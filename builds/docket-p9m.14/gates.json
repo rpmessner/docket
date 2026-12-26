@@ -1,0 +1,17 @@
+{
+  "base": "9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc",
+  "base_source": "origin",
+  "tip": "d3c3f01b4cc26245b49a31883d9e97d4314999fb",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T06:40:11.113548+00:00"
+    },
+    {
+      "command": "timeout 600 bash .agents/skills/verify-carry/verify-carry.sh",
+      "exit": 0,
+      "time": "2026-12-20T06:40:12.471876+00:00"
+    }
+  ]
+}

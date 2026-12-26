@@ -1,0 +1,39 @@
+# Loop: docket-xg4.44
+
+- Build name: docket-xg4.44-stalled-rule
+- Tickets: docket-xg4.44
+- Worktree: ~/dev/utils/docket-xg4.44-stalled-rule
+- Branch: feat/docket-xg4.44-stalled-rule
+- Base SHA: 9b282791b7023b552c8f97e1cf6f16126d608207
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-xg4.44/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.44/report-r2.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T17:02:41Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.44-stalled-meaning --branch design/docket-xg4.44-stalled-meaning", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:02:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.44-stalled-meaning --branch design/docket-xg4.44-stalled-meaning", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:03:06Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5k1 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T17:03:06Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5k1", "foreman": "t5cg"}
+- Design: docket-xg4.44 docket-q-85f4b9d161b0237b b2097853307cf50cb6be6b58021942452022111caeb872253d4c34566d6e134b Coordinator handoff shelf
+- Launch: attempted
+- Terminal: t5p5
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T17:38:12Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5p5 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T17:38:12Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5p5", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T18:50:37Z", "kind": "check", "check": "gate", "head": "0dba43e465c07d49bb6854c12534d07f58c0b47f", "result": "fail", "stage": "build", "foreman": "t5rb", "evidence": "builds/docket-xg4.44/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T19:18:49Z", "kind": "check", "check": "gate", "head": "0dba43e465c07d49bb6854c12534d07f58c0b47f", "result": "pass", "stage": "build", "foreman": "t5s8", "evidence": "builds/docket-xg4.44/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.44/report-r2.md at 2026-12-21T19:20:14Z
+- Stage log: {"at": "2026-12-21T19:20:16Z", "kind": "check", "check": "gate", "head": "595222739225673fe117180da17398acb13a2995", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-xg4.44/gates.json", "tested": "0dba43e465c07d49bb6854c12534d07f58c0b47f"}
+- Stage log: {"at": "2026-12-21T19:20:16Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 595222739225673fe117180da17398acb13a2995", "foreman": "t5cg", "head": "595222739225673fe117180da17398acb13a2995"}
+- Stage log: {"at": "2026-12-21T19:20:16Z", "kind": "check", "check": "review", "head": "595222739225673fe117180da17398acb13a2995", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.44/pr.md"}
+- Stage log: {"at": "2026-12-21T19:20:16Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 595222739225673fe117180da17398acb13a2995", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:20:17Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 595222739225673fe117180da17398acb13a2995", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:20:28Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/502 at 595222739225673fe117180da17398acb13a2995", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:47:04Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/502 at 595222739225673fe117180da17398acb13a2995", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:49:26Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/502", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:49:36Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 502: one Stalled rule for Board, List and footer, with a Coordinator handoff shelf, per the owner pick; gate exit 0 at 0dba43e4.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 102.08333333333333, "model_switches": 0}

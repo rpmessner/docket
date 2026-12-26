@@ -1,0 +1,32 @@
+# Loop: docket-p9m.19
+
+- Build name: collide
+- Tickets: docket-p9m.19
+- Worktree: ~/dev/utils/collide
+- Branch: spec/docket-p9m.19-collisions
+- Base SHA: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc
+- Coordinator: t2j6
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-p9m.19/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.19/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-20T06:26:29Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name collide --branch spec/docket-p9m.19-collisions", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:26:29Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name collide --branch spec/docket-p9m.19-collisions", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t453
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T06:26:36Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t453", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:46:04Z", "kind": "check", "check": "gate", "head": "185e8317d3eaf6e3f160cc0d36719c4f218128a0", "result": "pass", "stage": "build", "foreman": "t45c", "evidence": "builds/docket-p9m.19/gates.json"}
+- Stage log: {"at": "2026-12-20T16:36:41Z", "kind": "check", "check": "gate", "head": "c4a610f11b5a53574241b0390bd2e7c845b99a4d", "result": "pass", "stage": "build", "foreman": "t48c", "evidence": "builds/docket-p9m.19/gates.json"}
+- Stage log: {"at": "2026-12-20T16:53:48Z", "kind": "check", "check": "gate", "head": "dcd8c0303347335c75de9fb66321bedff6ede0da", "result": "pass", "stage": "build", "foreman": "t493", "evidence": "builds/docket-p9m.19/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-p9m.19/report.md at 2026-12-20T16:54:23Z
+- Stage log: {"at": "2026-12-20T16:54:25Z", "kind": "check", "check": "gate", "head": "18d1f80f2377ae583b912ecf18bfc3cd2918b81a", "result": "pass", "stage": "build", "foreman": "t2j6", "evidence": "builds/docket-p9m.19/gates.json", "tested": "dcd8c0303347335c75de9fb66321bedff6ede0da"}
+- Stage log: {"at": "2026-12-20T16:54:25Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 18d1f80f2377ae583b912ecf18bfc3cd2918b81a", "foreman": "t2j6", "head": "18d1f80f2377ae583b912ecf18bfc3cd2918b81a"}
+- Stage log: {"at": "2026-12-20T16:54:26Z", "kind": "check", "check": "review", "head": "18d1f80f2377ae583b912ecf18bfc3cd2918b81a", "result": "pass", "stage": "review", "foreman": "t2j6", "evidence": "builds/docket-p9m.19/pr.md"}
+- Stage log: {"at": "2026-12-20T16:54:26Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 18d1f80f2377ae583b912ecf18bfc3cd2918b81a", "foreman": "t2j6", "head": "18d1f80f2377ae583b912ecf18bfc3cd2918b81a"}
+- Stage log: {"at": "2026-12-20T16:54:33Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/459 at 18d1f80f2377ae583b912ecf18bfc3cd2918b81a", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T16:56:56Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/459 at 18d1f80f2377ae583b912ecf18bfc3cd2918b81a", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T16:57:32Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/459", "foreman": "t2j6"}

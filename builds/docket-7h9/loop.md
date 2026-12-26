@@ -1,0 +1,51 @@
+# Loop: docket-7h9
+
+- Build name: mermaid
+- Tickets: docket-7h9
+- Worktree: ~/dev/utils/docket-7h9
+- Branch: feat/docket-7h9-mermaid
+- Base SHA: 40833877aa09603d4933ec455ff2bb578aa23583
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-20T06:43:59Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mermaid --branch design/docket-7h9-mermaid", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:43:59Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mermaid --branch design/docket-7h9-mermaid", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:44:05Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t45f", "foreman": "t2j6"}
+- Design: docket-7h9 docket-q-48460bf79ca3ffd4 2c33e4eb1cf603f7f52e768ee37242d9b0157964a220c1bf5afb9c030c821472 Code below diagram
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T20:45:35Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4q4", "foreman": "t4d6", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T01:03:57Z", "kind": "check", "check": "gate", "head": "04b0dd3b029499195cf029e0d2a84dd5e66fb8f6", "result": "pass", "stage": "build", "foreman": "t555", "evidence": "builds/docket-7h9/gates.json"}
+- Switch coordinator: t5cg
+- Recovery: coordinator t4d6 ended 2026-12-21; t5cg recovered the build by ticket label, worktree and loop record
+- Switch coordinator: t5cg
+- Startup: state=live status=working turn=9
+- Stage log: {"at": "2026-12-21T16:37:51Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-7h9/brief-r3.md", "foreman": "t5cg", "head": "04b0dd3b029499195cf029e0d2a84dd5e66fb8f6"}
+- Stage log: {"at": "2026-12-21T16:37:51Z", "kind": "check", "check": "review", "head": "04b0dd3b029499195cf029e0d2a84dd5e66fb8f6", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-7h9/brief-r3.md"}
+- Stage log: {"at": "2026-12-21T16:37:51Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-7h9/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:46:14Z", "kind": "check", "check": "gate", "head": "2c02a4bcf38094fb5c28d39563a8ef5ff2eefdbb", "result": "fail", "stage": "correct", "foreman": "t5h0", "evidence": "builds/docket-7h9/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T17:10:39Z", "kind": "check", "check": "gate", "head": "45d54aa57a25dc612043178ff15a2b3a347c3d62", "result": "pass", "stage": "correct", "foreman": "t5hr", "evidence": "builds/docket-7h9/gates.json"}
+- Stage log: {"at": "2026-12-21T17:11:51Z", "kind": "event", "event": "hold", "stage": "correct", "foreman": "t5cg", "reason": "reviewed report-r3; publish waits on docket-e7x.3 (branch carries the 47 work-branch commits)", "evidence": "builds/docket-7h9/report-r3.md, gates.json exit 0 at 45d54aa5"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-7h9/brief-r4.md
+- Report: ~/dev/utils/docket/builds/docket-7h9/report-r4.md
+- Fix rounds: 2
+- Round HEAD: 45d54aa57a25dc612043178ff15a2b3a347c3d62
+- Previous terminal: t4q4
+- Launch: attempted
+- Terminal: t4q4
+- Startup: state=live status=working turn=11
+- Stage log: {"at": "2026-12-21T18:35:16Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-7h9/brief-r4.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T18:35:16Z", "kind": "check", "check": "review", "head": "45d54aa57a25dc612043178ff15a2b3a347c3d62", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-7h9/brief-r4.md"}
+- Stage log: {"at": "2026-12-21T18:35:16Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-7h9/brief-r4.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T18:59:57Z", "kind": "check", "check": "gate", "head": "d8b86b378c94539a60f244bf396179e266dbcd01", "result": "pass", "stage": "correct", "foreman": "t5rs", "evidence": "builds/docket-7h9/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-7h9/report-r4.md at 2026-12-21T19:01:32Z
+- Stage log: {"at": "2026-12-21T19:01:34Z", "kind": "check", "check": "gate", "head": "a7575e52ecf8351ea5db7e01deca859b31187020", "result": "pass", "stage": "correct", "foreman": "t5cg", "evidence": "builds/docket-7h9/gates.json", "tested": "d8b86b378c94539a60f244bf396179e266dbcd01"}
+- Stage log: {"at": "2026-12-21T19:01:35Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a7575e52ecf8351ea5db7e01deca859b31187020", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:01:35Z", "kind": "check", "check": "review", "head": "a7575e52ecf8351ea5db7e01deca859b31187020", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-7h9/pr.md"}
+- Stage log: {"at": "2026-12-21T19:01:35Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a7575e52ecf8351ea5db7e01deca859b31187020", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:01:35Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a7575e52ecf8351ea5db7e01deca859b31187020", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:01:47Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/499 at a7575e52ecf8351ea5db7e01deca859b31187020", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:46:09Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/499 at a7575e52ecf8351ea5db7e01deca859b31187020", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:39Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/499", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:51Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 499: the document reader draws Mermaid diagrams natively with the source one click below, per the owner pick Code below diagram; gate exit 0 at d8b86b37.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 2, "minutes_to_publish": 1336.0, "model_switches": 0}

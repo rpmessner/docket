@@ -1,0 +1,25 @@
+{
+  "base": "d1d3a1c422bf105c9dd77117cd6b3c0012752c4c",
+  "base_source": "local_tracking_ref",
+  "tip": "bd731a0ebd2688b328fbaa72f258ac02b8fb1df1",
+  "gates": [
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh",
+      "exit": 0,
+      "time": "2026-12-23T17:55:06.206269+00:00"
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-23T18:29:10.413005+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-nwi.46/brief-r3.md",
+    "builds/docket-nwi.46/brief-r4.md",
+    "builds/docket-nwi.46/report-r3.md",
+    "builds/docket-nwi.46/report-r4.md",
+    "builds/docket-nwi.46/review.md"
+  ],
+  "tested": "78818efc6e3276e42f6cd59a94aad5bd0ceae162"
+}

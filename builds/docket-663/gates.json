@@ -1,0 +1,25 @@
+{
+  "base": "40833877aa09603d4933ec455ff2bb578aa23583",
+  "base_source": "local_tracking_ref",
+  "tip": "05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T21:15:33.157501+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-663/brief-r2.md",
+    "builds/docket-663/brief-r3.md",
+    "builds/docket-663/brief-r4.md",
+    "builds/docket-663/brief.md",
+    "builds/docket-663/pr.md",
+    "builds/docket-663/report-r2.md",
+    "builds/docket-663/report-r3.md",
+    "builds/docket-663/report-r4.md",
+    "builds/docket-663/report.md",
+    "tickets/docket-663.md"
+  ],
+  "tested": "f2bdf4d8bcee28d851ba72fa1650bb18c7e07e7a"
+}

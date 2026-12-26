@@ -1,0 +1,24 @@
+# Loop: docket-n0r.12
+
+- Build name: docket-n0r.12-started-by
+- Tickets: docket-n0r.12
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.12-started-by
+- Branch: fix/docket-n0r.12-contract-started-by
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-n0r.12/brief.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.12/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.12.json
+- Stage log: {"at": "2026-12-26T19:59:52Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.12-started-by --branch fix/docket-n0r.12-contract-started-by", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T19:59:52Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.12-started-by --branch fix/docket-n0r.12-contract-started-by", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t88z
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T20:00:09Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t88z", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:28:52Z", "kind": "check", "check": "gate", "head": "9db4176ac5083d00a240f765e32d724af53b08a3", "result": "fail", "stage": "build", "foreman": "t891", "evidence": "builds/docket-n0r.12/gate-fail-1.log"}

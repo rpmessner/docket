@@ -1,0 +1,34 @@
+# Loop: docket-vbd
+
+- Build name: docket-vbd-stalled-asks
+- Tickets: docket-vbd
+- Worktree: ~/dev/utils/docket-worktrees/docket-vbd-stalled-asks
+- Branch: fix/docket-vbd-stalled-asks
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-vbd/brief.md
+- Report: ~/dev/utils/docket/builds/docket-vbd/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-vbd.json
+- Stage log: {"at": "2026-12-26T18:36:19Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-vbd-stalled-asks --branch fix/docket-vbd-stalled-asks", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T18:36:20Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-vbd-stalled-asks --branch fix/docket-vbd-stalled-asks", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t88r
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T19:33:01Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t88r", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:26:24Z", "kind": "check", "check": "gate", "head": "14285ff8d06e3164323c2c74d23af211fefe77af", "result": "pass", "stage": "build", "foreman": "t88w", "evidence": "builds/docket-vbd/gates.json"}
+- Stage log: {"at": "2026-12-26T21:27:02Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 14285ff8d06e3164323c2c74d23af211fefe77af", "foreman": "t805", "head": "14285ff8d06e3164323c2c74d23af211fefe77af"}
+- Reviewed: ~/dev/utils/docket/builds/docket-vbd/report.md at 2026-12-26T21:54:58Z
+- Stage log: {"at": "2026-12-26T21:55:01Z", "kind": "check", "check": "gate", "head": "93d7be6b8686ea338903c4d9551bcab4b9cb5620", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-vbd/gates.json", "tested": "14285ff8d06e3164323c2c74d23af211fefe77af"}
+- Stage log: {"at": "2026-12-26T21:55:01Z", "kind": "check", "check": "review", "head": "93d7be6b8686ea338903c4d9551bcab4b9cb5620", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-vbd/pr.md"}
+- Stage log: {"at": "2026-12-26T21:55:01Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 93d7be6b8686ea338903c4d9551bcab4b9cb5620", "foreman": "t805", "head": "93d7be6b8686ea338903c4d9551bcab4b9cb5620"}
+- Stage log: {"at": "2026-12-26T21:55:08Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/616 at 93d7be6b8686ea338903c4d9551bcab4b9cb5620", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/616", "head": "93d7be6b8686ea338903c4d9551bcab4b9cb5620", "target": "main", "base": "b5ff03021482e96b665b3a695fdb2765091e33ba"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/616", "head": "93d7be6b8686ea338903c4d9551bcab4b9cb5620", "status": "started"}
+- Stage log: {"at": "2026-12-26T21:58:46Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/616 at 93d7be6b8686ea338903c4d9551bcab4b9cb5620", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:59:08Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/616", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:59:16Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #616: docket stalled counts a cross-repo Backlog blocker named by an open owner ask as waiting on that ask; same-repo case and the window follow in docket-075", "foreman": "t805"}

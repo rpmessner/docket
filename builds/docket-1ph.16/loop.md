@@ -1,0 +1,43 @@
+# Loop: docket-1ph.16
+
+- Build name: docket-1ph.16-timeout-build
+- Tickets: docket-1ph.16
+- Worktree: ~/dev/utils/docket-worktrees/docket-1ph.16-timeout-build
+- Branch: feat/docket-1ph.16-answer-timeout
+- Base SHA: b0731817059d58c9b8c74145e63ee9b9914a483e
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Stage log: {"at": "2026-12-24T01:58:56Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-1ph.16-timeout-design --branch design/docket-1ph.16-answer-timeout", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T01:58:56Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-1ph.16-timeout-design --branch design/docket-1ph.16-answer-timeout", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T01:59:32Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t7r5", "foreman": "t5cg"}
+- Design: docket-1ph.16 docket-q-4db1110f020b9ce0 61d6711551a2df38c04ceaa5ec8c6dd933e6f6bac902da983a498c1046f636eb Name the question and terminal (mockup)
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-24T02:42:28Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t7rx", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-24T03:00:13Z", "kind": "check", "check": "gate", "head": "e8c504f8477349ab5a18b01a5dfb1305249c26dd", "result": "fail", "stage": "build", "foreman": "t7rx", "evidence": "builds/docket-1ph.16/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-24T03:13:21Z", "kind": "check", "check": "gate", "head": "f65f5ac5705651f1b517e3bd45b9f1db2cb90348", "result": "pass", "stage": "build", "foreman": "t7rx", "evidence": "builds/docket-1ph.16/gates.json"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-1ph.16/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-1ph.16/report-r3.md
+- Fix rounds: 1
+- Round HEAD: f65f5ac5705651f1b517e3bd45b9f1db2cb90348
+- Previous terminal: t7rx
+- Launch: attempted
+- Terminal: t7rx
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-24T03:24:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.16/brief-r3.md", "foreman": "t5cg", "head": "f65f5ac5705651f1b517e3bd45b9f1db2cb90348"}
+- Stage log: {"at": "2026-12-24T03:24:34Z", "kind": "check", "check": "review", "head": "f65f5ac5705651f1b517e3bd45b9f1db2cb90348", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-1ph.16/brief-r3.md"}
+- Stage log: {"at": "2026-12-24T03:24:34Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.16/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T03:37:24Z", "kind": "check", "check": "gate", "head": "ec2d3490442ee55eb220309c768bc6eaa00df3cf", "result": "pass", "stage": "correct", "foreman": "t7rx", "evidence": "builds/docket-1ph.16/gates.json"}
+- Stage log: {"at": "2026-12-24T03:38:02Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD ec2d3490442ee55eb220309c768bc6eaa00df3cf", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.16/report-r3.md at 2026-12-24T03:49:10Z
+- Stage log: {"at": "2026-12-24T03:49:11Z", "kind": "check", "check": "gate", "head": "b28a669bfaef155904a6ea6c23f9791f4e1e7253", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-1ph.16/gates.json", "tested": "ec2d3490442ee55eb220309c768bc6eaa00df3cf"}
+- Stage log: {"at": "2026-12-24T03:49:12Z", "kind": "check", "check": "review", "head": "b28a669bfaef155904a6ea6c23f9791f4e1e7253", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-1ph.16/pr.md"}
+- Stage log: {"at": "2026-12-24T03:49:12Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b28a669bfaef155904a6ea6c23f9791f4e1e7253", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T03:49:12Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b28a669bfaef155904a6ea6c23f9791f4e1e7253", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T03:49:21Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/575 at b28a669bfaef155904a6ea6c23f9791f4e1e7253", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/575", "head": "b28a669bfaef155904a6ea6c23f9791f4e1e7253", "target": "main", "base": "b0731817059d58c9b8c74145e63ee9b9914a483e"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/575", "head": "b28a669bfaef155904a6ea6c23f9791f4e1e7253", "status": "started"}
+- Stage log: {"at": "2026-12-24T03:50:27Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/575 at b28a669bfaef155904a6ea6c23f9791f4e1e7253", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T03:51:50Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/575", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T03:51:58Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #575 as f0b9d14a47ba9e59f39e7d67f58d98aa525ff9bc", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 66.73333333333333, "model_switches": 0}

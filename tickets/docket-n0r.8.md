@@ -2,7 +2,7 @@
 id: docket-n0r.8
 title: "Add your own steps to a project"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5","sk-04s.5"]
@@ -48,3 +48,4 @@ Spec: docket `docs/specs/project-settings.md`. Design pack: docket `docs/specs/p
 
 ## Notes
 - 2026-12-25 docket: Backlog: Deferred by request
+- 2026-12-25 user: 2026-12-25 coordinator t805, from docket-n0r.2's report: custom steps are in the stored format and the preview (added = stricter, removed or changed = looser), but no command adds one yet; this ticket adds it.

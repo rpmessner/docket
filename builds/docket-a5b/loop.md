@@ -1,0 +1,33 @@
+# Loop: docket-a5b
+
+- Build name: flakyload
+- Tickets: docket-a5b
+- Worktree: ~/dev/utils/docket-a5b
+- Branch: fix/docket-a5b-load-flakes
+- Base SHA: 40833877aa09603d4933ec455ff2bb578aa23583
+- Coordinator: t4d6
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-a5b/brief.md
+- Report: ~/dev/utils/docket/builds/docket-a5b/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-20T22:51:33Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name flakyload --branch fix/docket-a5b-load-flakes", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:51:33Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name flakyload --branch fix/docket-a5b-load-flakes", "foreman": "t4d6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t50k
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T22:51:46Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t50k", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T23:01:53Z", "kind": "check", "check": "gate", "head": "7ad6b4c104fcb85c44963f14e08ea6a4033b8690", "result": "fail", "stage": "build", "foreman": "t51b", "evidence": "builds/docket-a5b/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T23:13:36Z", "kind": "check", "check": "gate", "head": "24c0ee539a26e7fa6918a06b8237a2a2a85cfba9", "result": "pass", "stage": "build", "foreman": "t51j", "evidence": "builds/docket-a5b/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-a5b/report.md at 2026-12-20T23:14:21Z
+- Stage log: {"at": "2026-12-20T23:14:22Z", "kind": "check", "check": "gate", "head": "cd687662d232fbcc078de177d02849fd6cee5b4f", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-a5b/gates.json", "tested": "24c0ee539a26e7fa6918a06b8237a2a2a85cfba9"}
+- Stage log: {"at": "2026-12-20T23:14:22Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cd687662d232fbcc078de177d02849fd6cee5b4f", "foreman": "t4d6", "head": "cd687662d232fbcc078de177d02849fd6cee5b4f"}
+- Stage log: {"at": "2026-12-20T23:14:22Z", "kind": "check", "check": "review", "head": "cd687662d232fbcc078de177d02849fd6cee5b4f", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-a5b/pr.md"}
+- Stage log: {"at": "2026-12-20T23:14:22Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cd687662d232fbcc078de177d02849fd6cee5b4f", "foreman": "t4d6", "head": "cd687662d232fbcc078de177d02849fd6cee5b4f"}
+- Stage log: {"at": "2026-12-20T23:14:29Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/484 at cd687662d232fbcc078de177d02849fd6cee5b4f", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:07:12Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/484 at cd687662d232fbcc078de177d02849fd6cee5b4f", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:13:04Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/484", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:13:08Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 484.", "foreman": "t4d6"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 22.6, "model_switches": 0}

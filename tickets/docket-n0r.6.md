@@ -2,7 +2,7 @@
 id: docket-n0r.6
 title: "Settings history, and settings that can’t be read"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5"]
