@@ -239,6 +239,152 @@ mod tests {
         assert!(row.go.is_some_and(|go| go.at.is_some()));
     }
 
+    impl Scratch {
+        fn started_alone(&self) -> PathBuf {
+            self.root
+                .join(".local/share/docket/settings/started-alone/scratch")
+        }
+
+        /// Let `docket remote` see the project, with a build roster that has no builds.
+        fn remote_ready(&self) {
+            use std::os::unix::fs::PermissionsExt;
+            put(
+                &self.root.join("docket/config.toml"),
+                &format!("repos = [{:?}]\n", self.project),
+            );
+            let hc = self.root.join("hc");
+            put(&hc, "#!/bin/sh\necho '{\"terminals\":[]}'\n");
+            fs::set_permissions(&hc, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        fn remote(&self, verb: &str, payload: &[u8]) -> Vec<u8> {
+            use std::io::Write;
+            let mut child = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .env_clear()
+                .envs(super::support::sandbox(&self.root))
+                .env("PATH", format!("{}:/usr/bin:/bin", self.root.display()))
+                .current_dir(&self.root)
+                .args(["remote", verb])
+                .args((verb == "act").then_some("--owner"))
+                .arg("--json")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(payload).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{verb}: {out:?}");
+            out.stdout
+        }
+
+        fn overview(&self) -> docket_core::remote::Overview {
+            let lookup: &[String] = &[];
+            let bytes = serde_json::to_vec(&docket_core::remote::Lookup {
+                v: 1,
+                read: "overview",
+                lookup,
+            })
+            .unwrap();
+            serde_json::from_slice(&self.remote("snapshot", &bytes)).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_settings_start_is_nobodys_go_in_the_remote_rows() {
+        let s = Scratch::new(Some("bugs_and_chores"));
+        s.ticket("scr-2", "bug", None, "No");
+        s.ticket("scr-6", "task", None, "No");
+        assert_eq!(s.ready(), ids(&["scr-2"]));
+        s.remote_ready();
+        let data = s.overview();
+        let sections = &data.projects[0].sections;
+        let work = sections.go.rows.as_ref().unwrap();
+        assert!(work.iter().any(|w| w.id == "scr-2"));
+        for row in work {
+            assert!(
+                row.approved_by.is_none(),
+                "{}: {:?}",
+                row.id,
+                row.approved_by
+            );
+        }
+    }
+
+    #[test]
+    fn the_owners_go_through_the_remote_batch_path_wins_after_a_settings_start() {
+        use docket_core::remote::{Args, Outcome, Receipt, Request};
+        let s = Scratch::new(Some("bugs_and_chores"));
+        s.ticket("scr-2", "bug", None, "No");
+        assert_eq!(s.show("scr-2").started_by.as_deref(), Some("settings"));
+        s.remote_ready();
+        let data = s.overview();
+        let project = &data.projects[0];
+        let request = Request {
+            v: 1,
+            store: data.store.clone(),
+            id: docket_core::remote::random_id().unwrap(),
+            project: project.key.clone(),
+            target: "scr-2".into(),
+            version: project.sections.approvals.as_ref().unwrap().version.clone(),
+            op: "mark_go".into(),
+            args: Args::Empty {},
+        };
+        let receipt: Receipt =
+            serde_json::from_slice(&s.remote("act", &serde_json::to_vec(&request).unwrap()))
+                .unwrap();
+        assert!(
+            matches!(receipt.outcome, Outcome::Confirmed { .. }),
+            "{receipt:?}"
+        );
+        let row = s.show("scr-2");
+        assert!(row.go.is_some_and(|go| go.at.is_some()));
+        assert!(row.started_by.is_none());
+        assert!(row.go_from.is_none());
+    }
+
+    #[test]
+    fn the_started_alone_record_sits_under_a_guarded_settings_path() {
+        #[derive(serde::Deserialize)]
+        struct Paths {
+            settings: Vec<PathBuf>,
+        }
+        let s = Scratch::new(Some("bugs_and_chores"));
+        s.ticket("scr-2", "bug", None, "No");
+        s.ok(&["update", "scr-2", "--status", "in_progress"]);
+        let marker = s.started_alone().join("scr-2");
+        assert!(marker.is_file(), "{marker:?}");
+        let paths: Paths = serde_json::from_str(&s.ok(&["guard", "paths"])).unwrap();
+        assert!(
+            paths.settings.iter().any(|dir| marker.starts_with(dir)),
+            "{marker:?} not under {:?}",
+            paths.settings
+        );
+    }
+
+    #[test]
+    fn a_marker_for_a_ticket_settings_never_started_keeps_nothing_going() {
+        let s = Scratch::new(Some("bugs_and_chores"));
+        s.ticket("scr-6", "task", None, "No");
+        s.ticket("scr-7", "task", None, "No");
+        fs::create_dir_all(s.started_alone()).unwrap();
+        // An open task with a marker is not ready, and an in-progress task whose marker
+        // names a type that never starts alone is not kept going by it.
+        put(
+            &s.started_alone().join("scr-6"),
+            "bug\n2026-12-01T00:00:00Z\n",
+        );
+        put(
+            &s.started_alone().join("scr-7"),
+            "task\n2026-12-01T00:00:00Z\n",
+        );
+        assert_eq!(s.ready(), ids(&[]));
+        s.ok(&["update", "scr-7", "--status", "in_progress"]);
+        assert!(s.show("scr-7").started_by.is_none());
+        // An empty or unreadable record keeps nothing going either.
+        put(&s.started_alone().join("scr-7"), "");
+        assert!(s.show("scr-7").started_by.is_none());
+    }
+
     #[test]
     fn a_project_without_the_marker_behaves_as_before() {
         let s = Scratch::new(None);

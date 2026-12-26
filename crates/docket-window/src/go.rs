@@ -71,11 +71,10 @@ pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
             label: Some(format!("Approved via {go_from}")),
             action: "Approve separately",
         },
-        Decision::Go(Approval::Settings { .. }) => Wording {
-            label: Some("Started by settings".into()),
-            action: "Approve",
-        },
-        Decision::Undecided | Decision::Backlog { .. } => Wording {
+        // A settings start shows what a ticket with no Go shows today; docket-n0r.5 owns the screen.
+        Decision::Go(Approval::Settings { .. })
+        | Decision::Undecided
+        | Decision::Backlog { .. } => Wording {
             label: None,
             action: "Approve",
         },

@@ -158,10 +158,10 @@ impl Shell {
                 t.colors[1],
                 Some(Icon::Approved),
             ),
-            Decision::Go(Approval::Settings { .. }) => {
-                ("Started by settings".into(), t.muted, Some(Icon::Approved))
+            // Same as no Go today; docket-n0r.5 owns how a settings start looks.
+            Decision::Go(Approval::Settings { .. }) | Decision::Undecided => {
+                ("Not decided".into(), t.needs_you, Some(Icon::Square))
             }
-            Decision::Undecided => ("Not decided".into(), t.needs_you, Some(Icon::Square)),
             Decision::Backlog { .. } => ("Backlog".into(), t.muted, None),
         };
         let open = self.go.menu.as_ref() == Some(id);

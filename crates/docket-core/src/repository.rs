@@ -241,9 +241,12 @@ impl Repository {
         }
         fs::create_dir_all(&follows.started)?;
         let mut file = tempfile::NamedTempFile::new_in(&follows.started)?;
+        // Line one is the type that made it start alone; a marker that names anything else
+        // keeps nothing going.
+        let ticket_type = self.get(id).map_or("", |t| t.ticket_type.as_str());
         std::io::Write::write_all(
             &mut file,
-            format!("{}\n", jiff::Timestamp::now()).as_bytes(),
+            format!("{ticket_type}\n{}\n", jiff::Timestamp::now()).as_bytes(),
         )?;
         file.as_file().sync_all()?;
         file.persist(follows.started.join(id))
@@ -592,7 +595,9 @@ impl Repository {
         }
         // Once the build starts its type is fixed: the record says settings started it.
         if t.status() == Status::InProgress {
-            return if follows.started.join(&t.id).is_file() {
+            let recorded =
+                fs::read_to_string(follows.started.join(&t.id)).unwrap_or_else(|_| String::new());
+            return if matches!(recorded.lines().next(), Some("bug" | "chore")) {
                 Some(Plan::Alone)
             } else {
                 inherited()
@@ -627,6 +632,18 @@ impl Repository {
             Decision::Go(Approval::Inherited { go_from }) => self.get(go_from),
             Decision::Backlog { .. } | Decision::Undecided => None,
         }
+    }
+
+    /// The ticket whose Go covers `id`. A settings start is nobody's Go, so it has none.
+    #[must_use]
+    pub fn go_approver(&self, id: &str) -> Option<&str> {
+        if matches!(
+            self.get(id).map(Ticket::decision),
+            Some(Decision::Go(Approval::Settings { .. }))
+        ) {
+            return None;
+        }
+        self.go_source(id).map(|t| t.id.as_str())
     }
 
     #[must_use]
