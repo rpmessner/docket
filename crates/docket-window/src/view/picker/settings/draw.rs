@@ -160,17 +160,17 @@ impl Shell {
     }
 
     fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
-        let line = if s.changed == 0 {
-            format!(
-                "Starts from {} · Nothing changed",
-                template_name(s.template)
-            )
+        // A project without settings shows "Starts from <type>" in its type row, so the
+        // summary there only counts changes.
+        let count = if s.changed == 0 {
+            "Nothing changed".to_string()
         } else {
-            format!(
-                "Starts from {} · {} changed",
-                template_name(s.template),
-                s.changed
-            )
+            format!("{} changed", s.changed)
+        };
+        let line = if s.follows {
+            format!("Starts from {} · {count}", template_name(s.template))
+        } else {
+            count
         };
         let root = s.root.clone();
         row()
@@ -198,8 +198,9 @@ impl Shell {
                     .child(
                         row()
                             .gap_2()
-                            .child(muted(t, line))
-                            .when(!s.follows, |d| d.child(Self::type_row(t, s, &root, cx))),
+                            .items_center()
+                            .when(!s.follows, |d| d.child(Self::type_row(t, s, &root, cx)))
+                            .child(muted(t, line)),
                     ),
             )
             .child(div().flex_1())
