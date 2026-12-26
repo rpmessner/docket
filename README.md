@@ -201,6 +201,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   find the controls below it. For before and after pictures, choose **Single** or **Paired**.
   **Approve on Local** records the owner's assent in docket. The button shows **Saving…**
   while docket saves it. It does not merge or submit a GitHub review.
+  The selected repo and repos with something waiting are read every minute; other repos every
+  5 minutes, and parked repos not in the background. When GitHub refuses a read, docket waits
+  before trying again and records the refusal in its interaction log.
 
 - **Work approvals**: **Needs your decision** lists new tickets, finished epics awaiting
   closure and older tickets without approval. Click a title to read the ticket.
