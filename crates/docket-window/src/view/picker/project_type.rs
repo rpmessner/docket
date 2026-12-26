@@ -65,7 +65,7 @@ pub(super) struct Types {
     open: Option<Open>,
 }
 
-fn main_of(model: &model::Model, root: &Path) -> Option<PathBuf> {
+pub(super) fn main_of(model: &model::Model, root: &Path) -> Option<PathBuf> {
     let recorded = model.roots.get(root).unwrap_or(&root.to_path_buf()).clone();
     let Ok(main) = recorded.canonicalize() else {
         return None;
@@ -91,9 +91,12 @@ impl Types {
         }
     }
 
-    /// A panel is open, so the list needs room for it.
-    pub(super) fn is_open(&self) -> bool {
-        self.open.is_some()
+    /// The type's name as the owner reads it, for a project that has no saved settings.
+    pub(super) fn type_name(&self, root: &Path) -> Option<String> {
+        match self.shown(root)? {
+            Shown::Known { kind, .. } => Some(kind.name.clone()),
+            Shown::Unknown(_) => None,
+        }
     }
 
     fn kind(&self, key: &str) -> Option<&MergeType> {

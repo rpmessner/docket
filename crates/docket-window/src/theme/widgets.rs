@@ -84,7 +84,7 @@ icons! {
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",
-    Settings => "settings", Grip => "grip-vertical", Restore => "archive-restore",
+    Archive => "archive", Settings => "settings", Grip => "grip-vertical", Restore => "archive-restore",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
     ServerOff => "server-off",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
