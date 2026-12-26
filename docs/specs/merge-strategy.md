@@ -49,7 +49,7 @@ Success: work reaches main the day it merges; the owner approves a change once u
     | 2 | + Target is a declared release branch | `release_branch` |
     | 3 | Owner Approve at the current head | `owner_approved` (then step 6) |
     | 4 | + Owner Approve at an earlier head, carried by decisions 9 and 12 | `approval_carried` (then step 6) |
-    | 5 | merge-types' type rules, then records only (unchanged) | `type_personal`, `type_prototyping`, `records_only` |
+    | 5 | For a project that follows its settings (docket-n0r.3): the stricter of the build's rule copy and the saved Approve setting, applied to this pull request; otherwise merge-types' type rules. Then records only (unchanged) | `settings_allowed`, `type_personal`, `type_prototyping`, `records_only` |
     | 6 | + The ticket named in the head branch has an open blocker; applies to steps 3 to 5 except `records_only` | `blocked` |
     | 7 | none of the above | `missing` or `stale`, as today |
 

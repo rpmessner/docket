@@ -71,24 +71,32 @@ pub struct SettingsAllowed {
     pub why: Why,
 }
 
-/// `Some` only when the combined settings allow this merge. Missing rules (no rule copy, or
-/// settings that can't be read and have no last good copy) and unreadable facts are `None`,
-/// which means the owner's Approve is needed.
-pub(super) fn decide(
+/// What the combined settings say about this pull request: whether they allow it, and the
+/// rule that decided either way.
+pub(super) struct SettingsAnswer {
+    pub allowance: Option<Allowance>,
+    pub why: Why,
+}
+
+/// `None` when the rules are missing (no rule copy, or settings that can't be read and have
+/// no last good copy), which means the owner's Approve is needed.
+pub(super) fn answer(
     copy: Option<Settings>,
     current: Option<Settings>,
     ticket: Ticket,
     pull: &Pull,
-) -> Option<SettingsAllowed> {
+) -> Option<SettingsAnswer> {
     let rules = copy?.stricter(current?);
     let answer = rules::answer(&rules, ticket, Some(pull));
-    let allowance = answer.approval.without_owner?;
     let why = answer
         .stages
         .into_iter()
         .find(|stage| stage.stage == Stage::MergeApproval)?
         .why;
-    Some(SettingsAllowed { allowance, why })
+    Some(SettingsAnswer {
+        allowance: answer.approval.without_owner,
+        why,
+    })
 }
 
 #[cfg(test)]

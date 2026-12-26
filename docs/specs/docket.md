@@ -132,7 +132,10 @@ read, or whose view disagrees with its command line.
     `changedFiles`, at most 3000; both sides of a rename) is non-empty and entirely
     under `tickets/` or `builds/` (owner decision docket-q-1accdba2dd1b728a), and its
     required checks pass: all checks except `advisory_checks`
-    from the same blob (decision 38). `pull show` answers `records_only` with
+    from the same blob (decision 38). A project that follows its settings
+    (docket-n0r.3) answers `settings_allowed`, with a `why`, only when the stricter of the
+    build's rule copy and the saved settings allows the pull request at the pinned head.
+    `pull show` answers `records_only` with
     `approved: true` and `approved_at: null`. An unreadable list is `unavailable`;
     failing, pending or missing required checks give `checks_*`; anything else keeps
     the owner verdict.

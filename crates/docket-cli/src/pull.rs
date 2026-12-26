@@ -171,7 +171,8 @@ struct Lookup {
     blockers: Option<Vec<String>>,
     // The resolution error behind `WorkBranchUnresolved`.
     detail: Option<String>,
-    // The rule that let the merge through, only with `SettingsAllowed`.
+    // The rule behind a followed project's answer: it let the merge through (`SettingsAllowed`) or
+    // made it wait (`Missing`, `Stale`).
     why: Option<docket_core::rules::Why>,
 }
 
@@ -378,7 +379,15 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
                 blockers = Some(open);
                 (Verdict::Blocked, None, None)
             }
-            Err(Refused::Verdict(reason)) => (reason, None, None),
+            Err(Refused::Verdict(reason)) => {
+                if matches!(reason, Verdict::Missing | Verdict::Stale) {
+                    // A followed project says which setting made this wait.
+                    let head =
+                        PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+                    why = store.settings_waiting(head, || read_changes(&store, url, fields, &live));
+                }
+                (reason, None, None)
+            }
         },
         "CLOSED" | "MERGED" => {
             notify_finished(url);

@@ -589,30 +589,19 @@ impl<'a> Store<'a> {
         })
     }
 
-    /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
-    /// build started under and the settings as saved now, whichever is stricter, applied to
-    /// this pull request. Anything that can't be read or isn't there asks for the owner's Approve.
-    fn settings_approval<'b>(
+    /// What the rules a followed project merges under say about this pull request, or `None`
+    /// when anything they need can't be read (the owner's Approve is then needed).
+    fn settings_answer<'b>(
         &self,
         head: PullHead<'_>,
         follows: &Follows,
-        reason: Verdict,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
-    ) -> Result<Allowed, Verdict> {
+    ) -> Option<merge_settings::SettingsAnswer> {
         let stages = self.type_stages(head.branch, head.oid);
-        let Some((id, _)) = &stages else {
-            return Err(reason);
-        };
-        let Ok(main) = super::super::recorded::main_root(&self.checkout) else {
-            return Err(reason);
-        };
-        let Ok(repository) = Repository::load(&main) else {
-            return Err(reason);
-        };
-        let Some(ticket) = repository.get(id) else {
-            return Err(reason);
-        };
-        let ticket = crate::rules::Ticket::read(&repository, ticket);
+        let (id, _) = stages.as_ref()?;
+        let main = super::super::recorded::main_root(&self.checkout).ok()?;
+        let repository = Repository::load(&main).ok()?;
+        let ticket = crate::rules::Ticket::read(&repository, repository.get(id)?);
         let copy = match follows.settings.existing_copy(id) {
             Ok(Some(copy)) => Some(copy.values.settings()),
             Ok(None) | Err(_) => None,
@@ -624,16 +613,12 @@ impl<'a> Store<'a> {
             ) => Some(values.settings()),
             None => None,
         };
-        let (Some(copy), Some(current)) = (copy, current) else {
-            return Err(reason);
-        };
-        let combined = copy.stricter(current);
+        let combined = copy?.stricter(current?);
         // The changed files and the protected folders are judged under the combined settings.
-        let Some(factory) = &follows.factory else {
-            return Err(reason);
-        };
         let changes = changes();
-        let (one_way, named_folders) = factory
+        let (one_way, named_folders) = follows
+            .factory
+            .as_ref()?
             .under(combined)
             .check_changes(changes.body, &changes.files)
             .facts();
@@ -646,9 +631,43 @@ impl<'a> Store<'a> {
             gate: self.gate_requirement(head, stages.as_ref()).evidence(),
             review: self.review_requirement(head, stages.as_ref()).evidence(),
         };
-        merge_settings::decide(Some(copy), Some(current), ticket, &pull)
-            .map(Allowed::Settings)
-            .ok_or(reason)
+        merge_settings::answer(copy, current, ticket, &pull)
+    }
+
+    /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
+    /// build started under and the settings as saved now, whichever is stricter, applied to
+    /// this pull request. Anything that can't be read or isn't there asks for the owner's Approve.
+    fn settings_approval<'b>(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        reason: Verdict,
+        changes: impl FnOnce() -> &'b PullChanges<'b>,
+    ) -> Result<Allowed, Verdict> {
+        let answer = self.settings_answer(head, follows, changes).ok_or(reason)?;
+        match answer.allowance {
+            Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
+                allowance,
+                why: answer.why,
+            })),
+            None => Err(reason),
+        }
+    }
+
+    /// Why a followed project's pull request waits for the owner's Approve: the Approve setting
+    /// and the risks that counted. `None` for a project that does not follow its settings, and
+    /// when the rules or facts can't be read (then there is no rule to name).
+    #[must_use]
+    pub fn settings_waiting<'b>(
+        &self,
+        head: PullHead<'_>,
+        changes: impl FnOnce() -> PullChanges<'b>,
+    ) -> Option<crate::rules::Why> {
+        let project = self.project_policy();
+        let follows = project.follows.as_ref()?;
+        let changes = LazyCell::new(changes);
+        let answer = self.settings_answer(head, follows, || &changes)?;
+        answer.allowance.is_none().then_some(answer.why)
     }
 
     fn typed_approval<'b>(

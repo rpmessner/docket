@@ -542,3 +542,31 @@ fn a_followed_project_still_refuses_what_never_merges_unasked() {
     fixture.finished();
     assert!(waits(&fixture.follows_verdict(".factory/rules.md")));
 }
+
+#[test]
+fn a_followed_project_names_the_setting_and_risk_that_made_it_wait() {
+    // Acceptance 5: the wait says why.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=risky"]);
+    fixture.start_build();
+    fixture.finished();
+    let head = PullHead::new(HEAD, BRANCH, "main");
+    let why = |path: &str| {
+        fixture
+            .store
+            .settings_waiting(head, || PullChanges {
+                body: Some(""),
+                files: file(path),
+            })
+    };
+    let why_dependency = why("Cargo.toml").expect("the dependency makes it wait");
+    assert_eq!(why_dependency.value, "risky");
+    assert!(
+        why_dependency
+            .risks
+            .iter()
+            .any(|counted| counted.risk == crate::rules::Risk::NewDependency)
+    );
+    // A pull request the settings allow is not waiting.
+    assert!(why("src/app.rs").is_none());
+}

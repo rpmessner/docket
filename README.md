@@ -1007,6 +1007,14 @@ pending or missing checks, or leaving the setting off still prevents the exempti
 It also applies when the default branch is the work branch, but never in linked
 projects. Merge guards allow `records_only` only after they are updated to accept it.
 
+A project that follows its settings (`docket-n0r`) merges by its Approve setting. With the
+`follows` marker file in the project's settings folder and a rule copy for the ticket,
+`docket pull show URL --json` answers `approved: true`, `approved_at: null`,
+`reason: "settings_allowed"` plus a `why` (the setting, its value and the risks checked) only
+when the stricter of the copy and the saved setting allows that pull request at that head. The
+owner's Approve at the head still wins. A missing or unreadable copy, setting or fact asks for
+Approve. A project without the marker keeps today's rules exactly.
+
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
 To confirm the window has a pending request, look for its path in the `requests`

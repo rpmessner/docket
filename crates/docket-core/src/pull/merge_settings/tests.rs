@@ -1,4 +1,4 @@
-use super::{decide, touches_dependencies};
+use super::{SettingsAllowed, answer, touches_dependencies};
 use crate::pull::records::{ChangedFile, FileList};
 use crate::rules::{
     Allowance, Evidence, Fact, Kind, Pull, Setting, Settings, Template, Ticket, When,
@@ -29,6 +29,20 @@ fn bug() -> Ticket {
         kind: Kind::Bug,
         ..Ticket::default()
     }
+}
+
+/// `Some` only when the combined settings allow the merge.
+fn decide(
+    copy: Option<Settings>,
+    current: Option<Settings>,
+    ticket: Ticket,
+    pull: &Pull,
+) -> Option<SettingsAllowed> {
+    let answer = answer(copy, current, ticket, pull)?;
+    Some(SettingsAllowed {
+        allowance: answer.allowance?,
+        why: answer.why,
+    })
 }
 
 fn allowed(copy: Settings, current: Settings, ticket: Ticket, pull: Pull) -> bool {
