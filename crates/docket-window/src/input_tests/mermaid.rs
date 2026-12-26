@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 const FLOW: &str = "flowchart LR\n  A[Return arrives] --> B[Inspect item]\n";
 
@@ -90,7 +91,13 @@ fn the_design_pack_draws_its_state_charts_and_actor_sequence() {
     let pack = include_str!("mermaid_design_pack.fixture");
     for (index, source) in pack.split("```mermaid\n").skip(1).enumerate() {
         let mut s = open_document(&format!("```mermaid\n{source}"));
+        // The drawing is made on a background thread: redraw until it lands.
+        let deadline = Instant::now() + Duration::from_secs(30);
         s.draw();
+        while !s.visible("Mermaid diagram 0") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            s.draw();
+        }
         assert!(
             s.visible("Mermaid diagram 0"),
             "design pack fence {index} did not draw"

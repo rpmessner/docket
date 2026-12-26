@@ -296,7 +296,24 @@ mod tests {
             self.config.repos.first().expect("fixture repo")
         }
 
+        // The window reader never waits for the slot lock: a read that finds it
+        // held reports `Paused` and the next poll retries. Under load a sibling
+        // test's fork can hold the descriptor for a moment, so poll until ranked.
         fn read(&mut self, total: u32, builds: Vec<String>) -> Reading {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            loop {
+                match self.read_once(total, builds.clone()) {
+                    Slots::Ranked(reading) => return *reading,
+                    Slots::Paused(reason) if std::time::Instant::now() < deadline => {
+                        drop(reason);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    other => panic!("expected rank: {other:?}"),
+                }
+            }
+        }
+
+        fn read_once(&mut self, total: u32, builds: Vec<String>) -> Slots {
             let (reader, machine) = self
                 .projects
                 .read(
@@ -337,10 +354,7 @@ mod tests {
                     },
                 )
                 .expect("read slots");
-            let Slots::Ranked(reading) = slots else {
-                panic!("expected rank: {slots:?}");
-            };
-            *reading
+            slots
         }
 
         fn grant_and_settle(&mut self) {

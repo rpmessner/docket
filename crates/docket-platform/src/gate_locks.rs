@@ -1252,7 +1252,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn live_orphaned_holder_is_resolved_via_proc_fd() {
-        use std::{fs, process::Command, thread, time::Duration};
+        use std::{
+            fs,
+            process::Command,
+            thread,
+            time::{Duration, Instant},
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join("gate.lock");
@@ -1261,12 +1266,11 @@ mod tests {
 
         let mut starter = Command::new("flock")
             .arg(&lock)
-            .args(["sh", "-c", "sleep 5 &"])
+            .args(["sh", "-c", "sleep 30 &"])
             .current_dir(&holder_wt)
             .spawn()
             .unwrap();
         assert!(starter.wait().unwrap().success());
-        thread::sleep(Duration::from_millis(100));
 
         let mut waiter = Command::new("flock")
             .arg(&lock)
@@ -1274,9 +1278,16 @@ mod tests {
             .current_dir(dir.path())
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
 
-        let result = inspect(&[waiter.id()]);
+        // Wait until the waiter is actually blocked on the lock, not a fixed time.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let result = loop {
+            let seen = inspect(&[waiter.id()]);
+            if seen.contains_key(&waiter.id()) || Instant::now() >= deadline {
+                break seen;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
 
         drop(waiter.kill());
         drop(waiter.wait());
@@ -1292,7 +1303,7 @@ mod tests {
             .get(&waiter.id())
             .expect("waiter should find orphaned holder");
         assert_eq!(wait.kind, GateKind::BlockedOnLock);
-        assert!(wait.holder.command.contains("sleep 5"));
+        assert!(wait.holder.command.contains("sleep 30"));
         assert_eq!(wait.holder.worktree.as_deref(), Some(holder_wt.as_path()));
     }
 }
