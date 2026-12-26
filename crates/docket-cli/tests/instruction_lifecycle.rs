@@ -260,6 +260,9 @@ mod tests {
                 .status
                 .success()
         );
+        for status in ["seen", "acting", "done"] {
+            assert!(outcome(root, &work, status, "ok").status.success());
+        }
         let stop = ok::<Made>(
             root,
             &[
@@ -295,10 +298,6 @@ mod tests {
         }
         refused(root, &["instruction", "check", TICKET], &stop);
         // Work finished before the stop does not free it; a later one does.
-        for status in ["seen", "acting", "done"] {
-            assert!(outcome(root, &work, status, "ok").status.success());
-        }
-        refused(root, &["instruction", "check", TICKET], &stop);
         let resume = ok::<Made>(root, &["instruction", "resume", TICKET, "--json"]).id;
         for status in ["seen", "acting", "done"] {
             assert!(outcome(root, &resume, status, "ok").status.success());
