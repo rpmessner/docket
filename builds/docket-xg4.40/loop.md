@@ -1,0 +1,41 @@
+# Loop: docket-xg4.40
+
+- Build name: docket-xg4.40-revision-dot
+- Tickets: docket-xg4.40
+- Worktree: ~/dev/utils/docket-xg4.40-revision-dot
+- Branch: fix/docket-xg4.40-revision-dot
+- Base SHA: 87e8c8a9b6f5daa20a41e661927cf232ca594e51
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-xg4.40/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.40/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T22:21:50Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name revdot --branch design/docket-xg4.40-revision-dot", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:21:51Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name revdot --branch design/docket-xg4.40-revision-dot", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:22:01Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4x9", "foreman": "t4d6"}
+- Design: docket-xg4.40 docket-q-6ea17846fd9293da eba3a0500a3dbc3397db4d1e96b4c0e9a8f9763191b7191efbddc98bfa07e534 Dot over Local
+- Launch: attempted
+- Terminal: t5cz
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T15:50:13Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5cz anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T15:50:13Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5cz", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T16:09:11Z", "kind": "check", "check": "gate", "head": "066773b995805b677ada13ed8ce60182999c4bc1", "result": "pass", "stage": "build", "foreman": "t5dj", "evidence": "builds/docket-xg4.40/gates.json"}
+- Stage log: {"at": "2026-12-21T16:09:48Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 066773b995805b677ada13ed8ce60182999c4bc1", "foreman": "t5cg", "head": "066773b995805b677ada13ed8ce60182999c4bc1"}
+- Stage log: {"at": "2026-12-21T16:15:25Z", "kind": "event", "event": "hold", "stage": "review", "foreman": "t5cg", "reason": "publish waits for the work branch commits to reach main (docket-e7x.3)", "evidence": "build branch is based on 87e8c8a9, main is 4b438090"}
+- Stage log: {"at": "2026-12-21T18:19:21Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "merge round onto main ebdd0dab sent to the live build terminal on its fix-round grant; launch.py round refused mismatched round paths (brief-r2 with report.md)", "evidence": "hc send t5cz; scratchpad xg4.40-round.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:08:45Z", "kind": "check", "check": "gate", "head": "bd9e0df3432707ac8bee0fcccbf748e9884bf9f2", "result": "pass", "stage": "build", "foreman": "t5rg", "evidence": "builds/docket-xg4.40/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.40/report.md at 2026-12-21T19:09:18Z
+- Stage log: {"at": "2026-12-21T19:09:20Z", "kind": "check", "check": "gate", "head": "1b974813ed50cdd0316191a2e65f64b2f5a2484c", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-xg4.40/gates.json", "tested": "bd9e0df3432707ac8bee0fcccbf748e9884bf9f2"}
+- Stage log: {"at": "2026-12-21T19:09:20Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1b974813ed50cdd0316191a2e65f64b2f5a2484c", "foreman": "t5cg", "head": "1b974813ed50cdd0316191a2e65f64b2f5a2484c"}
+- Stage log: {"at": "2026-12-21T19:09:20Z", "kind": "check", "check": "review", "head": "1b974813ed50cdd0316191a2e65f64b2f5a2484c", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.40/pr.md"}
+- Stage log: {"at": "2026-12-21T19:09:20Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1b974813ed50cdd0316191a2e65f64b2f5a2484c", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:09:21Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1b974813ed50cdd0316191a2e65f64b2f5a2484c", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:09:31Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/501 at 1b974813ed50cdd0316191a2e65f64b2f5a2484c", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:46:48Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/501 at 1b974813ed50cdd0316191a2e65f64b2f5a2484c", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:49:11Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/501", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:49:21Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 501: the revision dot sits whole on the Local tab when remote machines are listed, per the owner pick Dot over Local; gate exit 0 at bd9e0df3.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 199.13333333333333, "model_switches": 0}

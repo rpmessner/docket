@@ -1,0 +1,50 @@
+# Loop: docket-sux
+
+- Build name: docket-sux-pr-type
+- Tickets: docket-sux
+- Worktree: ~/dev/utils/docket-sux-pr-type
+- Branch: feat/docket-sux-pr-type
+- Base SHA: 4b438090dfa7922a3cd327c71baa33ab37d7cbaa
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-20T15:53:43Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sux --branch design/docket-sux-pr-type", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:53:43Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sux --branch design/docket-sux-pr-type", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:53:50Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t477", "foreman": "t2j6"}
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:52:48Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5j1 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:52:48Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5j1", "foreman": "t5cg", "gate": "design-question"}
+- Design: docket-sux docket-q-73b199b377e3f57a 0cacc8efb3ca8597167435995205008db6c5379dde5727c457612b3efa04b43d Chips on the branch row
+- Design replaced: docket-sux docket-q-6b5085900809418f ae56bee29226452756baa4a62210f359c77afb80c83e2ab68327cb4054417b45 Inline requirements at 2026-12-21T17:04:42Z
+- Stage log: {"at": "2026-12-21T17:15:04Z", "kind": "check", "check": "gate", "head": "2ecf3d5723e94eebe8711158a7b1d8bb909c5e44", "result": "fail", "stage": "build", "foreman": "t5mj", "evidence": "builds/docket-sux/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T17:19:59Z", "kind": "check", "check": "gate", "head": "0f2825515816d95d43657c982ccc5e24518dbe63", "result": "fail", "stage": "build", "foreman": "t5mx", "evidence": "builds/docket-sux/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-21T17:28:37Z", "kind": "check", "check": "gate", "head": "0f2825515816d95d43657c982ccc5e24518dbe63", "result": "fail", "stage": "build", "foreman": "t5n2", "evidence": "builds/docket-sux/gate-fail-3.log"}
+- Stage log: {"at": "2026-12-21T17:49:40Z", "kind": "check", "check": "gate", "head": "83dacdd94aa5e0d731957bda1a84ea63d9a0a772", "result": "pass", "stage": "build", "foreman": "t5ns", "evidence": "builds/docket-sux/gates.json"}
+- Stage log: {"at": "2026-12-21T17:50:43Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t5cg", "reason": "reviewed report-r2; publish waits on docket-e7x.3", "evidence": "builds/docket-sux/report-r2.md, gates.json exit 0 at 83dacdd9"}
+- Stage log: {"at": "2026-12-21T18:16:57Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator read and reviewed report-r2: pictures match the pick, gate exit 0 at 83dacdd9; next is a merge round onto main ebdd0dab", "evidence": "builds/docket-sux/report-r2.md; gates.json", "foreman": "t5cg"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-sux/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-sux/report-r3.md
+- Fix rounds: 1
+- Round HEAD: 83dacdd94aa5e0d731957bda1a84ea63d9a0a772
+- Previous terminal: t5j1
+- Launch: attempted
+- Terminal: t5j1
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-21T18:48:03Z", "kind": "check", "check": "review", "head": "83dacdd94aa5e0d731957bda1a84ea63d9a0a772", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-sux/brief-r3.md"}
+- Stage log: {"at": "2026-12-21T18:48:03Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-sux/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:08:03Z", "kind": "check", "check": "gate", "head": "f4161942f7082ccc5db205d2ed7b0a00db83901f", "result": "pass", "stage": "correct", "foreman": "t5s7", "evidence": "builds/docket-sux/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-sux/report-r3.md at 2026-12-21T19:08:58Z
+- Stage log: {"at": "2026-12-21T19:09:00Z", "kind": "check", "check": "gate", "head": "f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "result": "pass", "stage": "correct", "foreman": "t5cg", "evidence": "builds/docket-sux/gates.json", "tested": "f4161942f7082ccc5db205d2ed7b0a00db83901f"}
+- Stage log: {"at": "2026-12-21T19:09:00Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:09:00Z", "kind": "check", "check": "review", "head": "f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-sux/pr.md"}
+- Stage log: {"at": "2026-12-21T19:09:00Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:09:00Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:09:11Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/500 at f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:46:29Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/500 at f95f0f692dc9c0db9c7c594f58a0b2cea50d430f", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:56Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/500", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:49:07Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 500: pull request cards name the project type and what is still missing, per the owner pick Chips on the branch row; gate exit 0 at f4161942.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 136.2, "model_switches": 0}

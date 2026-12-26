@@ -1,0 +1,46 @@
+# Loop: docket-nwi.33
+
+- Build name: docket-nwi.33-lapsed-launch
+- Tickets: docket-nwi.33
+- Worktree: ~/dev/utils/docket-nwi.33-lapsed-launch
+- Branch: fix/docket-nwi.33-lapsed-launch
+- Base SHA: 29730edbf4c0191cd17c404208c147a63857b16d
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-nwi.33/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.33/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-22T00:03:34Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.33-lapsed-launch --branch fix/docket-nwi.33-lapsed-launch", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:03:34Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.33-lapsed-launch --branch fix/docket-nwi.33-lapsed-launch", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T00:03:54Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t65q anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T00:03:54Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t65q", "foreman": "t5cg"}
+- Previous terminal: t65q
+- Terminal: t6gk
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-22T19:18:31Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5cg", "outcome": "resume", "resume_at": "build", "reason": "reopened the finished build session", "evidence": "launch.py resume: t6gk"}
+- Stage log: {"at": "2026-12-22T19:43:02Z", "kind": "check", "check": "gate", "head": "92e62ae526d39fc6256044118232f1fa4a77934f", "result": "pass", "stage": "build", "foreman": "t6gw", "evidence": "builds/docket-nwi.33/gates.json"}
+- Stage log: {"at": "2026-12-22T19:48:13Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 92e62ae526d39fc6256044118232f1fa4a77934f", "foreman": "t5cg", "head": "92e62ae526d39fc6256044118232f1fa4a77934f"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.33/report.md at 2026-12-22T20:45:35Z
+- Stage log: {"at": "2026-12-22T21:19:56Z", "kind": "check", "check": "gate", "head": "d19a46c62600cc3529beef2864e370b699f60387", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.33/gates.json"}
+- Stage log: {"at": "2026-12-22T21:19:56Z", "kind": "check", "check": "review", "head": "d19a46c62600cc3529beef2864e370b699f60387", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.33/pr.md"}
+- Stage log: {"at": "2026-12-22T21:19:56Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head d19a46c62600cc3529beef2864e370b699f60387", "foreman": "t5cg", "head": "d19a46c62600cc3529beef2864e370b699f60387"}
+- Stage log: {"at": "2026-12-22T22:22:20Z", "kind": "stage", "from": "publish", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 15fd13c4af6703b8ba6963852cdb02f021311803", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T22:58:27Z", "kind": "check", "check": "gate", "head": "15fd13c4af6703b8ba6963852cdb02f021311803", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.33/gates.json"}
+- Stage log: {"at": "2026-12-23T00:02:08Z", "kind": "check", "check": "gate", "head": "ed17399005272469e24e01b7271192f778082fc2", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.33/gates.json"}
+- Stage log: {"at": "2026-12-23T00:02:08Z", "kind": "check", "check": "review", "head": "ed17399005272469e24e01b7271192f778082fc2", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.33/pr.md"}
+- Stage log: {"at": "2026-12-23T00:02:08Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head ed17399005272469e24e01b7271192f778082fc2", "foreman": "t5cg", "head": "ed17399005272469e24e01b7271192f778082fc2"}
+- Stage log: {"at": "2026-12-23T00:27:28Z", "kind": "check", "check": "gate", "head": "93e3f6aab68f7e33c369fa7d1c67fbd7af018708", "result": "pass", "stage": "publish", "foreman": "t5cg", "evidence": "builds/docket-nwi.33/gates.json"}
+- Stage log: {"at": "2026-12-23T00:27:35Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/518 at 93e3f6aab68f7e33c369fa7d1c67fbd7af018708", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/518", "head": "93e3f6aab68f7e33c369fa7d1c67fbd7af018708", "target": "main", "base": "58aa75d77bb3a2227f2b6c9503b8d426cc1a286f"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/518", "head": "93e3f6aab68f7e33c369fa7d1c67fbd7af018708", "status": "started"}
+- Stage log: {"at": "2026-12-23T00:31:12Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/518 at 93e3f6aab68f7e33c369fa7d1c67fbd7af018708", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T00:31:28Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/518", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T00:31:38Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as #518: a build can no longer start on a slot grant that lapsed after its coordinator read it", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 1276.0333333333333, "model_switches": 0}

@@ -2,7 +2,7 @@
 id: docket-vbd
 title: "docket stalled counts a Backlog blocker as stalled while an open owner ask already asks for its Go"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR #616: docket stalled counts a cross-repo Backlog blocker named by an open owner ask as waiting on that ask; same-repo case and the window follow in docket-075"
+stage: "end"
 ---
 
 ## For you
