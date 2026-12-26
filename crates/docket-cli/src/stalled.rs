@@ -350,7 +350,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         holds: Some(&holds),
         pulls: pulls.mentions,
         pulls_unknown,
-        foreign_asks: &foreign_asks,
+        foreign_asks: foreign_asks.into(),
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
     let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;

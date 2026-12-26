@@ -52,6 +52,13 @@ fn read(root: &Path) -> Result<Repository, RepositoryError> {
     Repository::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))
 }
 
+impl Repository {
+    /// Ancestor epics of a ticket here, nearest first. Unknown ids have none.
+    pub(crate) fn lineage(&self, id: &str) -> Vec<String> {
+        self.get(id).map_or_else(Vec::new, |t| lineage(self, t))
+    }
+}
+
 fn lineage(repo: &Repository, ticket: &Ticket) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut ids = Vec::new();
