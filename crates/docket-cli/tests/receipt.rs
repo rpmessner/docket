@@ -1977,7 +1977,7 @@ x-house:
                     "#!/bin/sh\n",
                     "case \"$*\" in\n",
                     "  'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles') cat live.json ;;\n",
-                    "  'api repos/demo/app/pulls/42/files?per_page=100&page='*' --hostname github.com --jq [.[] | {{filename, previous_filename}}]')\n",
+                    "  'api repos/demo/app/pulls/42/files?per_page=100&page='*' --hostname github.com --jq [.[] | {{filename, previous_filename, additions, deletions}}]')\n",
                     "    page=${{2##*page=}}; cat \"pages/$page.json\" ;;\n",
                     "  *) exit 1 ;;\n",
                     "esac\n"

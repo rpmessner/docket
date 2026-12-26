@@ -9,15 +9,22 @@ pub const MAX_FILES: u64 = 3000;
 /// Entries per page requested from the listing.
 pub const PAGE_SIZE: u64 = 100;
 /// Record trees (owner decision docket-q-1accdba2dd1b728a): tickets and build documents.
-const RECORDS: [&str; 2] = ["tickets", "builds"];
+const RECORDS: [&str; 2] = ["tickets", CHANGE_DOCUMENTS];
+const CHANGE_DOCUMENTS: &str = "builds";
 
 /// One entry of the pull request's REST file listing. A rename names both paths.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ChangedFile {
     pub filename: String,
     #[serde(default)]
     pub previous_filename: Option<String>,
+    /// Lines added and removed in this file, as GitHub reports them. Absent when the listing
+    /// did not carry them, which makes the pull request's size unknown.
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
 }
 
 /// The pull request's complete file list, or the knowledge that it could not be read in full.
@@ -58,8 +65,19 @@ impl FileList {
 /// A path inside `tickets/` or `builds/`, without empty, `.` or `..` components.
 #[must_use]
 pub fn is_record(path: &str) -> bool {
+    under_any(path, &RECORDS)
+}
+
+/// A path inside `builds/`: the change documents `closeout.py publish` adds to every pull
+/// request. They are not part of the change, so the size risk leaves them out.
+#[must_use]
+pub fn is_change_document(path: &str) -> bool {
+    under_any(path, &[CHANGE_DOCUMENTS])
+}
+
+fn under_any(path: &str, roots: &[&str]) -> bool {
     let mut parts = path.split('/');
-    parts.next().is_some_and(|top| RECORDS.contains(&top))
+    parts.next().is_some_and(|top| roots.contains(&top))
         && path.contains('/')
         && parts.all(|part| !matches!(part, "" | "." | ".."))
 }
@@ -100,6 +118,7 @@ mod tests {
         ChangedFile {
             filename: name.into(),
             previous_filename: previous.map(Into::into),
+            ..Default::default()
         }
     }
 
