@@ -630,8 +630,7 @@ impl<'a> Store<'a> {
             one_way,
             named_folders,
             new_dependency: merge_settings::touches_dependencies(&changes.files),
-            // The file list carries no line counts, so the size is unknown, never "small".
-            size: crate::rules::Fact::Unreadable,
+            size: merge_settings::changed_lines(&changes.files),
             gate: self.gate_requirement(head, stages.as_ref()).evidence(),
             review: self.review_requirement(head, stages.as_ref()).evidence(),
         };

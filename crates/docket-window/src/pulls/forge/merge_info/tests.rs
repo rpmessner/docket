@@ -25,6 +25,7 @@ fn renamed_from_protected() -> Vec<ChangedFile> {
     vec![ChangedFile {
         filename: "src/new.rs".into(),
         previous_filename: Some(".factory/old.rs".into()),
+        ..Default::default()
     }]
 }
 

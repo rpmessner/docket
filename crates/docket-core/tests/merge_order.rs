@@ -424,6 +424,7 @@ mod merge_order {
             FileList::Complete(vec![ChangedFile {
                 filename: "tickets/test-1-note.txt".into(),
                 previous_filename: None,
+                ..Default::default()
             }])
         };
         let store = fixture.store();

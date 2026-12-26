@@ -518,9 +518,9 @@ pub fn compare_command(slug: &str, branch: &str, head: &str) -> Option<Command> 
     ]))
 }
 
-const FILES_JQ: &str = "[.[] | {filename, previous_filename}]";
+const FILES_JQ: &str = "[.[] | {filename, previous_filename, additions, deletions}]";
 
-/// One page of a pull request's REST file listing, keeping only both sides of each path.
+/// One page of a pull request's REST file listing, keeping both sides of each path and its line counts.
 #[must_use]
 pub fn pull_files_command(slug: &str, number: u64, page: u64) -> Option<Command> {
     if !valid_slug(slug) || number == 0 || page == 0 {
