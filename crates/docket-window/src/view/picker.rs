@@ -11,9 +11,11 @@ mod menu_machine;
 mod order;
 mod project_type;
 mod rows;
+mod settings;
 mod shortcuts;
 mod summaries;
 use order::ProjectOrder;
+pub(crate) use settings::Screen;
 pub(crate) use shortcuts::{
     Mark, Marks, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
     width,
@@ -49,8 +51,6 @@ struct Menu {
     hovered: Option<usize>,
     /// Each project's second line, read once when the menu opens.
     summaries: std::collections::BTreeMap<PathBuf, summaries::Summary>,
-    /// Today's type change, until the settings screen's "Change type" takes it over.
-    types: project_type::Types,
 }
 impl Menu {
     /// Run one event through the table; `Some(true)` when it asks for the order to be written,
@@ -153,6 +153,7 @@ impl Picker {
 impl Shell {
     fn choose_scope(&mut self, choice: &Choice, cx: &mut Context<Self>) {
         self.picker.menu = None;
+        self.settings = None;
         match choice {
             Choice::All => {
                 drop(self.show_all());
@@ -223,11 +224,6 @@ impl Shell {
             current: !self.all_projects() && i == self.repo,
             pinned: self.picker.pins.contains(root),
         })
-    }
-    /// The gear: opens the project's settings screen (stub until the screen lands).
-    fn open_settings(&mut self, _root: &std::path::Path, cx: &mut Context<Self>) {
-        self.picker.menu = None;
-        cx.notify();
     }
     pub(crate) fn choose_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.choose_scope(&Choice::Project(root), cx);
@@ -488,7 +484,6 @@ impl Shell {
         self.picker.menu = Some(Menu {
             first,
             summaries,
-            types,
             ..Menu::default()
         });
         if let Some(h) = &self.desk_focus {

@@ -2,6 +2,7 @@ pub(crate) mod messages;
 pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
+pub(super) use picker::Screen as SettingsScreen;
 pub(super) use picker::{
     Mark, Marks, Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more,
     projects_button, width,
@@ -1006,6 +1007,9 @@ impl Render for Shell {
         self.prepare_local(start, t, window, cx);
         let mut header = self.top_bar(t, cx);
         let mut body = self.panes(t, window, cx);
+        if self.settings.is_some() {
+            body = self.settings_screen(t, window, cx);
+        }
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
             body = crate::input_tests::kit::sheet(t);
@@ -1248,6 +1252,9 @@ impl Shell {
             .capture_key_down(cx.listener(Self::pull_picture_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
+        }
+        if self.settings.is_some() {
+            return root.capture_key_down(cx.listener(Self::settings_key));
         }
         let root = root.capture_key_down(cx.listener(Self::menu_key));
         if self.popup.open() || self.machine_form_focused(window, cx) {

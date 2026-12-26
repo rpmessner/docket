@@ -82,7 +82,7 @@ fn drag(s: &mut Session, from: &str, onto: &str) {
     for _ in 0..2 {
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: target,
-            pressed_button: Some(gpui::MouseButton::Left),
+            pressed_button: Some(MouseButton::Left),
             ..Default::default()
         }));
         s.draw();
