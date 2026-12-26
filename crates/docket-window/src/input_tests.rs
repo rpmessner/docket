@@ -27,6 +27,7 @@ mod graph_factory;
 mod graph_fit;
 mod graph_input;
 mod graph_stages;
+mod graph_unblocks;
 mod history;
 pub(crate) mod kit;
 mod list;

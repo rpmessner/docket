@@ -969,7 +969,24 @@ impl Camera {
         let right = self.project(sum(origin, point(WIDTH, 0))).x;
         (top, point(right, top.y.saturating_add(height)))
     }
-    fn card_secondary(self, t: Theme, card: &diagram::Card, closed: bool) -> Option<Div> {
+    // "unblocks N": muted, on the title line; compact cards have no title
+    // line and keep it in the header.
+    fn card_unblocks(self, card: &diagram::Card, closed: bool) -> Option<String> {
+        (pixels(self.length(WIDTH)) >= px(155.)
+            && !card.in_review
+            && !closed
+            && card.state != Work(Status::Building)
+            && card.unblocks > 0)
+            .then(|| format!("unblocks {}", card.unblocks))
+    }
+
+    fn card_secondary(
+        self,
+        t: Theme,
+        card: &diagram::Card,
+        closed: bool,
+        compact: bool,
+    ) -> Option<Div> {
         let unit = |n| pixels(self.length(n));
         // Below this card width the ID needs the whole row, so the secondary
         // labels drop out together, as "unblocks" always has.
@@ -979,8 +996,12 @@ impl Camera {
         if card.state == Work(Status::Building) {
             return Some(stages::metadata(card.stage.as_ref(), &card.id, t));
         }
-        let show_unblocks = !card.in_review && !closed && card.unblocks > 0;
-        if !(card.in_review || card.go.is_some() || show_unblocks) {
+        let unblocks = if compact {
+            self.card_unblocks(card, closed)
+        } else {
+            None
+        };
+        if !(card.in_review || card.go.is_some() || unblocks.is_some()) {
             return None;
         }
         Some(
@@ -1009,9 +1030,7 @@ impl Camera {
                             .child(label.clone()),
                     )
                 })
-                .when(show_unblocks, |m| {
-                    m.child(format!("unblocks {}", card.unblocks))
-                }),
+                .children(unblocks),
         )
     }
 
@@ -1153,7 +1172,7 @@ impl Camera {
                 id.text_color(rgb(t.accent))
                     .text_size(unit(11).max(px(10.))),
             )
-            .children(self.card_secondary(t, card, closed))
+            .children(self.card_secondary(t, card, closed, compact))
             .when(!hide_stale_mark, |d| d.children(self.card_status(t, card)))
             .children(head.map(Styled::ml_auto));
         node.rounded(unit(6))
@@ -1164,10 +1183,19 @@ impl Camera {
             .justify_center()
             .border_1()
             .child(meta)
-            .when(!compact, |s| s.child(self.card_title(t, card, tail)))
+            .when(!compact, |s| {
+                s.child(self.card_title(t, card, tail, self.card_unblocks(card, closed)))
+            })
     }
 
-    fn card_title(self, t: Theme, card: &diagram::Card, tail: Option<Div>) -> Div {
+    fn card_title(
+        self,
+        t: Theme,
+        card: &diagram::Card,
+        tail: Option<Div>,
+        unblocks: Option<String>,
+    ) -> Div {
+        let unit = |n| pixels(self.length(n));
         let title = div()
             .text_size(pixels(self.length(12)).max(px(10.)))
             .line_height(pixels(self.length(18)).max(px(10.)))
@@ -1179,13 +1207,21 @@ impl Camera {
             .truncate()
             .map(crate::hit!(format!("node {} title", card.id)))
             .child(card.title.clone());
-        if let Some(tail) = tail {
+        if tail.is_some() || unblocks.is_some() {
             div()
                 .flex()
                 .items_center()
                 .gap_1()
                 .child(title.min_w_0().flex_1())
-                .child(tail)
+                .children(unblocks.map(|label| {
+                    div()
+                        .flex_none()
+                        .text_size(unit(11).max(px(10.)))
+                        .text_color(rgb(t.muted))
+                        .map(crate::hit!(format!("node {} unblocks", card.id)))
+                        .child(label)
+                }))
+                .children(tail)
         } else {
             title
         }
