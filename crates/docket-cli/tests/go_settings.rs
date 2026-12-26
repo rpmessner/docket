@@ -7,11 +7,33 @@ mod support;
 mod tests {
     use std::{
         fs,
-        path::PathBuf,
+        path::{Path, PathBuf},
         process::{Command, Output},
     };
 
     const BASE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+
+    #[derive(serde::Deserialize)]
+    struct Row {
+        #[serde(default)]
+        id: String,
+        go: Option<GoRow>,
+        go_from: Option<String>,
+        started_by: Option<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct GoRow {
+        at: Option<String>,
+    }
+
+    /// Write through a temp file, as the product does.
+    fn put(path: &Path, text: &str) {
+        let dir = path.parent().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+        file.persist(path).unwrap();
+    }
 
     struct Scratch {
         _dir: tempfile::TempDir,
@@ -35,14 +57,13 @@ mod tests {
                     .unwrap()
                     .success()
             );
-            fs::write(
-                root.join("docket/projects.toml"),
-                format!(
+            put(
+                &root.join("docket/projects.toml"),
+                &format!(
                     "[[repos]]\nkey = \"scratch\"\npath = \"{}\"\n",
                     project.display()
                 ),
-            )
-            .unwrap();
+            );
             let scratch = Self {
                 _dir: dir,
                 root,
@@ -61,7 +82,7 @@ mod tests {
                 }
                 // The marker is presence only; docket-n0r.10 writes it from the window.
                 fs::create_dir_all(scratch.settings_dir()).unwrap();
-                fs::write(scratch.settings_dir().join("follows"), "follows\n").unwrap();
+                put(&scratch.settings_dir().join("follows"), "follows\n");
             }
             scratch
         }
@@ -101,21 +122,17 @@ mod tests {
                     "## Visual change\nNo",
                     &format!("## Visual change\n{visual}"),
                 );
-            fs::write(self.project.join(format!("tickets/{id}.md")), text).unwrap();
+            put(&self.project.join(format!("tickets/{id}.md")), &text);
         }
 
         fn ready(&self) -> Vec<String> {
-            let rows: Vec<serde_json::Value> =
-                serde_json::from_str(&self.ok(&["ready", "--go"])).unwrap();
-            let mut ids: Vec<_> = rows
-                .iter()
-                .map(|row| row["id"].as_str().unwrap().to_owned())
-                .collect();
+            let rows: Vec<Row> = serde_json::from_str(&self.ok(&["ready", "--go"])).unwrap();
+            let mut ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
             ids.sort();
             ids
         }
 
-        fn show(&self, id: &str) -> serde_json::Value {
+        fn show(&self, id: &str) -> Row {
             serde_json::from_str(&self.ok(&["show", id])).unwrap()
         }
     }
@@ -154,8 +171,8 @@ mod tests {
         table(&s);
         assert_eq!(s.ready(), ids(&["scr-1.1", "scr-1.2", "scr-1.3"]));
         let child = s.show("scr-1.1");
-        assert_eq!(child["go_from"], "scr-1");
-        assert!(child.get("started_by").is_none());
+        assert_eq!(child.go_from.as_deref(), Some("scr-1"));
+        assert!(child.started_by.is_none());
     }
 
     #[test]
@@ -170,17 +187,17 @@ mod tests {
         );
         for alone in ["scr-2", "scr-3"] {
             let row = s.show(alone);
-            assert_eq!(row["started_by"], "settings", "{alone}");
-            assert!(row.get("go").is_none(), "{alone}: never the owner's Go");
-            assert!(row.get("go_from").is_none(), "{alone}");
+            assert_eq!(row.started_by.as_deref(), Some("settings"), "{alone}");
+            assert!(row.go.is_none(), "{alone}: never the owner's Go");
+            assert!(row.go_from.is_none(), "{alone}");
         }
         for waits in ["scr-4", "scr-5", "scr-6"] {
             let row = s.show(waits);
-            assert!(row.get("started_by").is_none(), "{waits}");
-            assert!(row.get("go").is_none() && row.get("go_from").is_none());
+            assert!(row.started_by.is_none(), "{waits}");
+            assert!(row.go.is_none() && row.go_from.is_none());
         }
         // The epic's own children keep saying whose Go covers them.
-        assert_eq!(s.show("scr-1.1")["go_from"], "scr-1");
+        assert_eq!(s.show("scr-1.1").go_from.as_deref(), Some("scr-1"));
     }
 
     #[test]
@@ -194,7 +211,7 @@ mod tests {
         let file = fs::read_to_string(s.project.join("tickets/scr-2.md")).unwrap();
         assert!(file.contains("Started by settings"), "{file}");
         assert!(!file.contains("go:"), "{file}");
-        assert_eq!(s.show("scr-2")["started_by"], "settings");
+        assert_eq!(s.show("scr-2").started_by.as_deref(), Some("settings"));
     }
 
     #[test]
@@ -208,8 +225,8 @@ mod tests {
         // and relabelling the one that settings started does not stop it.
         s.ok(&["update", "scr-3", "--type", "chore"]);
         s.ok(&["update", "scr-2", "--type", "task"]);
-        assert!(s.show("scr-3").get("started_by").is_none());
-        assert_eq!(s.show("scr-2")["started_by"], "settings");
+        assert!(s.show("scr-3").started_by.is_none());
+        assert_eq!(s.show("scr-2").started_by.as_deref(), Some("settings"));
     }
 
     #[test]
@@ -218,8 +235,8 @@ mod tests {
         s.ticket("scr-2", "bug", None, "No");
         s.ok(&["go", "scr-2", "--owner"]);
         let row = s.show("scr-2");
-        assert!(row.get("started_by").is_none());
-        assert!(row["go"]["at"].is_string());
+        assert!(row.started_by.is_none());
+        assert!(row.go.is_some_and(|go| go.at.is_some()));
     }
 
     #[test]
@@ -249,7 +266,7 @@ mod tests {
         }
         let versions = s.settings_dir().join("versions");
         fs::create_dir_all(&versions).unwrap();
-        fs::write(versions.join("1.json"), "not json").unwrap();
+        put(&versions.join("1.json"), "not json");
         assert_eq!(s.ready(), ids(&[]));
     }
 }

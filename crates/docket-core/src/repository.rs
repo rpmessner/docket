@@ -240,10 +240,14 @@ impl Repository {
             return Ok(false);
         }
         fs::create_dir_all(&follows.started)?;
-        fs::write(
-            follows.started.join(id),
-            format!("{}\n", jiff::Timestamp::now()),
+        let mut file = tempfile::NamedTempFile::new_in(&follows.started)?;
+        std::io::Write::write_all(
+            &mut file,
+            format!("{}\n", jiff::Timestamp::now()).as_bytes(),
         )?;
+        file.as_file().sync_all()?;
+        file.persist(follows.started.join(id))
+            .map_err(|e| e.error)?;
         Ok(true)
     }
 
