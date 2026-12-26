@@ -743,6 +743,40 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "model-defaults",
+        "Show or set defaults for new sessions on this machine.",
+        "show | set",
+        "Applies across projects. Running sessions keep their current model.",
+        &[],
+        ["model-defaults show"],
+        "The saved choices for builds, coordinators and chats."
+    ),
+    command!(
+        Read,
+        "model-defaults show",
+        "Show the machine's saved model defaults.",
+        "",
+        "JSON also includes the model that would start next for each session kind.",
+        &[],
+        ["model-defaults show --json"],
+        "Saved choices and, in JSON, availability and next models."
+    ),
+    command!(
+        Write,
+        "model-defaults set",
+        "Set the machine's model defaults (owner only).",
+        "<builds=MODEL|coordinators=MODEL|chats=MODEL>... --owner",
+        "Uses provider/model for Pi, claude:model for Claude Code, agy:model for Antigravity, codex:model for Codex CLI, and automatic for separate owner and issue chat choices. Only models this machine can start for that kind may be selected. All changes are saved together.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not change model defaults."
+        )],
+        ["model-defaults set chats=automatic --owner"],
+        "The saved choices."
+    ),
+    command!(
+        Read,
         "settings",
         "Show, change, preview, save and restore this project's settings (owner only to change).",
         "show | history | change | preview | save | discard | restore | rule-copy",

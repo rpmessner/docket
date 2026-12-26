@@ -13,6 +13,7 @@ mod inbox;
 mod install_receipt;
 mod instruction;
 mod message;
+mod model_defaults;
 mod output;
 mod parked_hold;
 mod pull;
@@ -255,6 +256,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;
+        }
+        Job::Read | Job::Write if args.cmd.path.starts_with("model-defaults ") => {
+            return model_defaults::run(&args);
         }
         Job::Read | Job::Write if args.cmd.path.starts_with("settings") => {
             return settings::run(&write::checkout(&args, input)?, &args);

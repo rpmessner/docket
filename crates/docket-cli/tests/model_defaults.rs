@@ -1,0 +1,138 @@
+#[cfg(test)]
+mod tests {
+    use serde::{Deserialize, de::DeserializeOwned};
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt as _,
+        path::PathBuf,
+        process::{Command, Output},
+    };
+
+    const SETTINGS: &str = "data/docket/settings";
+    const SONNET: &str = "claude:claude-sonnet-5-5";
+
+    #[derive(Debug, Deserialize, Eq, PartialEq)]
+    struct Shown {
+        saved: docket_core::model_defaults::Choices,
+        next: Next,
+    }
+
+    #[derive(Debug, Deserialize, Eq, PartialEq)]
+    struct Next {
+        owner_chat: Resolution,
+        issue_chat: Resolution,
+    }
+
+    #[derive(Debug, Deserialize, Eq, PartialEq)]
+    struct Resolution {
+        model: Option<Model>,
+    }
+
+    #[derive(Debug, Deserialize, Eq, PartialEq)]
+    struct Model {
+        id: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Guard {
+        owner_commands: Vec<String>,
+        settings: Vec<PathBuf>,
+    }
+
+    fn ok<T: DeserializeOwned>(result: &Output) -> T {
+        assert!(
+            result.status.success(),
+            "{}",
+            str::from_utf8(&result.stderr).unwrap()
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    }
+
+    fn run(home: &tempfile::TempDir, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_RUNTIME_DIR", home.path().join("run"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("PATH", home.path())
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn machine_with_claude() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let claude = home.path().join("claude");
+        docket_platform::save_capture(&claude, b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
+        home
+    }
+
+    #[test]
+    fn shows_factory_choices_without_a_repository_or_saved_record() {
+        let home = tempfile::tempdir().unwrap();
+        let out: Shown = ok(&run(&home, &["model-defaults", "show", "--json"]));
+        assert_eq!(out.saved.builds, "openai-codex/gpt-6.2-sol");
+        assert_eq!(out.saved.coordinators, "claude:claude-opus-5-5");
+        assert_eq!(out.saved.chats, "automatic");
+    }
+
+    #[test]
+    fn owner_set_persists_for_both_kinds_of_new_chat() {
+        let home = machine_with_claude();
+        let result = run(
+            &home,
+            &[
+                "model-defaults",
+                "set",
+                "chats=claude:claude-sonnet-5-5",
+                "--owner",
+                "--json",
+            ],
+        );
+        let out: Shown = ok(&run(&home, &["model-defaults", "show", "--json"]));
+        assert_eq!(ok::<Shown>(&result), out);
+        assert_eq!(out.next.owner_chat.model.unwrap().id, SONNET);
+        assert_eq!(out.next.issue_chat.model.unwrap().id, SONNET);
+    }
+
+    #[test]
+    fn agent_set_is_refused_without_writing_any_settings() {
+        let home = tempfile::tempdir().unwrap();
+        let result = run(&home, &["model-defaults", "set", "chats=automatic"]);
+        assert!(!result.status.success());
+        assert!(
+            str::from_utf8(&result.stderr)
+                .unwrap()
+                .contains("Only the owner can change model defaults.")
+        );
+        assert!(!home.path().join(SETTINGS).exists());
+        let guard: Guard = ok(&run(&home, &["guard", "paths", "--json"]));
+        assert!(
+            guard
+                .owner_commands
+                .iter()
+                .any(|cmd| cmd == "model-defaults set")
+        );
+        assert!(guard.settings.contains(&home.path().join(SETTINGS)));
+    }
+
+    #[test]
+    fn an_ineligible_role_refuses_the_entire_set() {
+        let home = machine_with_claude();
+        let result = run(
+            &home,
+            &[
+                "model-defaults",
+                "set",
+                "chats=claude:claude-sonnet-5-5",
+                "coordinators=openai-codex/gpt-6.2-sol",
+                "--owner",
+            ],
+        );
+        assert!(!result.status.success());
+        assert!(!home.path().join(SETTINGS).exists());
+    }
+}
