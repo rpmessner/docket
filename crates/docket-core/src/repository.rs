@@ -204,16 +204,19 @@ impl Repository {
         if !store.follows() {
             return false;
         }
-        let mut settings = match store.read(jiff::Timestamp::now()).effective() {
+        let read = store.read(jiff::Timestamp::now());
+        let settings = match read.effective() {
             Some(
                 crate::settings::Effective::Current(values)
                 | crate::settings::Effective::LastGood { values, .. },
             ) => values.settings(),
-            None => crate::rules::Settings::template(crate::rules::Template::Production),
+            None => {
+                let mut strict =
+                    crate::rules::Settings::template(crate::rules::Template::Production);
+                strict.go = crate::rules::GoScope::EveryTicket;
+                strict
+            }
         };
-        if store.read(jiff::Timestamp::now()).effective().is_none() {
-            settings.go = crate::rules::GoScope::EveryTicket;
-        }
         self.follows = Some(Follows {
             settings,
             started: store.started_alone_dir(),
