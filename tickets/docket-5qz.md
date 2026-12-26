@@ -2,7 +2,7 @@
 id: docket-5qz
 title: "Should tickets live on their own branch that docket syncs by itself?"
 type: decision
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-25
+close_reason: "Merged in #605: tickets-branch recommendation and trial"
+stage: "end"
 ---
 
 ## For you
