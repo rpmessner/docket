@@ -65,6 +65,22 @@ pub(super) fn touches_dependencies(files: &FileList) -> Fact {
     }))
 }
 
+/// The pull request's size: lines added plus lines removed across every file, as GitHub
+/// reports them. A file list that can't be read in full, or a file without counts, is unreadable.
+pub(super) fn changed_lines(files: &FileList) -> Fact<u64> {
+    let FileList::Complete(files) = files else {
+        return Fact::Unreadable;
+    };
+    let mut total = 0_u64;
+    for file in files {
+        let (Some(added), Some(removed)) = (file.additions, file.deletions) else {
+            return Fact::Unreadable;
+        };
+        total = total.saturating_add(added).saturating_add(removed);
+    }
+    Fact::Known(total)
+}
+
 /// A merge the settings allow without the owner's Approve.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsAllowed {

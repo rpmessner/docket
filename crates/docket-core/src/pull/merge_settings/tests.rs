@@ -284,6 +284,7 @@ fn only_a_dependency_manifest_or_lockfile_counts_as_a_new_dependency() {
                 .map(|(name, before)| ChangedFile {
                     filename: (*name).to_owned(),
                     previous_filename: before.map(str::to_owned),
+                    ..Default::default()
                 })
                 .collect(),
         )

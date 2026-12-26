@@ -131,6 +131,7 @@ mod model {
         ChangedFile {
             filename: name.into(),
             previous_filename: previous.map(Into::into),
+            ..Default::default()
         }
     }
 

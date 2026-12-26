@@ -12,12 +12,18 @@ pub const PAGE_SIZE: u64 = 100;
 const RECORDS: [&str; 2] = ["tickets", "builds"];
 
 /// One entry of the pull request's REST file listing. A rename names both paths.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ChangedFile {
     pub filename: String,
     #[serde(default)]
     pub previous_filename: Option<String>,
+    /// Lines added and removed in this file, as GitHub reports them. Absent when the listing
+    /// did not carry them, which makes the pull request's size unknown.
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
 }
 
 /// The pull request's complete file list, or the knowledge that it could not be read in full.
@@ -100,6 +106,7 @@ mod tests {
         ChangedFile {
             filename: name.into(),
             previous_filename: previous.map(Into::into),
+            ..Default::default()
         }
     }
 

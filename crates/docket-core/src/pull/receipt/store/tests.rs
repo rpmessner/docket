@@ -158,6 +158,7 @@ fn file(path: &str) -> FileList {
     FileList::Complete(vec![ChangedFile {
         filename: path.to_owned(),
         previous_filename: None,
+        ..Default::default()
     }])
 }
 
@@ -252,6 +253,7 @@ fn terminal_change_refusals_are_positive_even_before_gate_passes() {
             FileList::Complete(vec![ChangedFile {
                 filename: path.to_owned(),
                 previous_filename: previous.map(str::to_owned),
+                ..Default::default()
             }])
         });
         assert_eq!(evaluation.verdict, Err(Verdict::Missing.into()));
@@ -602,25 +604,70 @@ fn a_followed_project_names_the_setting_and_risk_that_made_it_wait() {
     assert!(why("src/app.rs").is_none());
 }
 
-#[test]
-fn a_risky_project_with_the_size_limit_ticked_waits_on_every_pull_request() {
-    // The forge line count is not read yet, so the size fact is unreadable
-    // and counts as a match: with the tick and a limit set, nothing is allowed.
+fn sized(path: &str, additions: Option<u64>, deletions: Option<u64>) -> FileList {
+    FileList::Complete(vec![ChangedFile {
+        filename: path.to_owned(),
+        additions,
+        deletions,
+        ..Default::default()
+    }])
+}
+
+/// Whether a risky project with the size tick at 800 makes this pull request wait, and why.
+fn size_wait(files: FileList) -> Option<crate::rules::Why> {
     let fixture = Fixture::following();
     fixture.save_settings(&["approve=risky", "checklist=size", "size_over=800"]);
     fixture.start_build();
     fixture.finished();
     let head = PullHead::new(HEAD, BRANCH, "main");
-    let why = fixture
-        .store
-        .settings_waiting(head, || PullChanges {
-            body: Some(""),
-            files: file("src/app.rs"),
-        })
-        .expect("an unreadable size counts as a risk");
+    fixture.store.settings_waiting(head, || PullChanges {
+        body: Some(""),
+        files,
+    })
+}
+
+#[test]
+fn a_fifty_line_pull_request_merges_without_approve_under_the_size_limit() {
+    assert!(size_wait(sized("src/app.rs", Some(30), Some(20))).is_none());
+}
+
+#[test]
+fn a_pull_request_of_exactly_the_limit_is_not_over_it() {
+    assert!(size_wait(sized("src/app.rs", Some(500), Some(300))).is_none());
+}
+
+#[test]
+fn a_nine_hundred_line_pull_request_waits_and_names_the_size_risk() {
+    let why = size_wait(sized("src/app.rs", Some(700), Some(200))).expect("over the limit waits");
     assert!(
         why.risks
             .iter()
             .any(|counted| counted.risk == crate::rules::Risk::Size)
     );
+}
+
+#[test]
+fn added_and_removed_lines_are_summed_across_files() {
+    let files = FileList::Complete(vec![
+        ChangedFile {
+            filename: "a.rs".into(),
+            additions: Some(400),
+            deletions: Some(10),
+            ..Default::default()
+        },
+        ChangedFile {
+            filename: "b.rs".into(),
+            additions: Some(300),
+            deletions: Some(100),
+            ..Default::default()
+        },
+    ]);
+    assert!(size_wait(files).is_some());
+}
+
+#[test]
+fn a_size_that_cannot_be_read_counts_as_risky() {
+    assert!(size_wait(FileList::Unreadable).is_some());
+    assert!(size_wait(sized("src/app.rs", None, None)).is_some());
+    assert!(size_wait(sized("src/app.rs", Some(1), None)).is_some());
 }
