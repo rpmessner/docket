@@ -284,6 +284,7 @@ fn ledger(
 ) {
     let (questions, steps, pulls) = inputs;
     let holds = repo.observed_holds(roots);
+    let foreign_asks = docket_core::stalled::foreign_asks(repo);
     let evidence = docket_core::stalled::Evidence {
         questions,
         steps,
@@ -299,6 +300,7 @@ fn ledger(
             })
             .collect(),
         pulls_unknown: false,
+        foreign_asks: &foreign_asks,
     };
     remote::ledger(repo, &evidence, a.live.as_ref(), rows);
 }

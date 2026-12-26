@@ -2,7 +2,7 @@
 id: docket-n0r.11
 title: "Settings: read a pull request's line count so the size risk can be decided"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-n0r.3
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-26
+close_reason: "Merged in PR #614: a risky project with the size limit measures a PR by changed lines, excluding builds/ documents"
+stage: "end"
 ---
 
 ## For you
