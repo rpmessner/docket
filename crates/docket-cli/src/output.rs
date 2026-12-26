@@ -233,6 +233,20 @@ pub(crate) fn sent_back(
 mod tests {
     #[test]
     fn ready_json_keeps_the_fields_dispatch_reads() {
+        // Only sometimes emitted; `ready_json_declares_every_field_it_can_emit` covers them.
+        const SOMETIMES: [&str; 11] = [
+            "foreign_blockers",
+            "go",
+            "go_from",
+            "held_by",
+            "kind",
+            "provenance",
+            "pulls_checked",
+            "send_back",
+            "stage",
+            "started_by",
+            "unreadable_hold",
+        ];
         let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
         let mut ticket = docket_core::parse(text).unwrap();
         ticket.labels.push("wayfinder:map".into());
@@ -256,20 +270,6 @@ mod tests {
             serde_json::from_slice(&bytes).unwrap();
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
-        // Only sometimes emitted; `ready_json_declares_every_field_it_can_emit` covers them.
-        const SOMETIMES: [&str; 11] = [
-            "foreign_blockers",
-            "go",
-            "go_from",
-            "held_by",
-            "kind",
-            "provenance",
-            "pulls_checked",
-            "send_back",
-            "stage",
-            "started_by",
-            "unreadable_hold",
-        ];
         for key in contract.launcher_fields.get("ready --go").unwrap() {
             if SOMETIMES.contains(&key.as_str()) {
                 continue;
@@ -303,7 +303,7 @@ mod tests {
             }),
         })
         .unwrap();
-        let row: std::collections::BTreeMap<String, serde::de::IgnoredAny> =
+        let row: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
             serde_json::from_slice(&bytes).unwrap();
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();

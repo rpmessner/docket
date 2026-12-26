@@ -219,7 +219,7 @@ mod tests {
     fn started_by_is_declared_in_the_ready_go_contract() {
         let s = Scratch::new(Some("bugs_and_chores"));
         s.ticket("scr-2", "bug", None, "No");
-        let rows: Vec<std::collections::BTreeMap<String, serde_json::Value>> =
+        let rows: Vec<std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>> =
             serde_json::from_str(&s.ok(&["ready", "--go"])).unwrap();
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
