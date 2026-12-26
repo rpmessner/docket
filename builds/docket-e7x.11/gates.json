@@ -1,0 +1,32 @@
+{
+  "base": "817b4155200cfae0b94d04d05acab84165a58a85",
+  "base_source": "local_tracking_ref",
+  "tip": "78ee7b6443ccc4b2cb973cc8afe339f1443fd57a",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-24T16:13:01.599264+00:00",
+      "timing": [
+        "gate: fmt 2s",
+        "gate: clippy 1s",
+        "gate: test 435s",
+        "gate: deny 1s",
+        "gate: lint-floor 0s",
+        "gate: guard-text 1s",
+        "gate: script-tests 30s",
+        "gate: mac-tests 0s",
+        "gate: total 470s (including slot wait)"
+      ]
+    }
+  ],
+  "documents": [
+    "builds/docket-e7x.11/brief.md",
+    "builds/docket-e7x.11/pr.md",
+    "builds/docket-e7x.11/report.md",
+    "builds/docket-e7x.11/review.md",
+    "tickets/docket-e7x.11.md",
+    "tickets/docket-nwi.57.md"
+  ],
+  "tested": "baf40be7d69e4680f63f24b621e91fbdb642dc4b"
+}

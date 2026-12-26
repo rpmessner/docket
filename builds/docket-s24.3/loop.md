@@ -1,0 +1,44 @@
+# Loop: docket-s24.3
+
+- Build name: docket-s24.3-cheap-list
+- Tickets: docket-s24.3
+- Worktree: ~/dev/utils/docket-worktrees/docket-s24.3-cheap-list
+- Branch: feat/docket-s24.3-cheap-list
+- Base SHA: a0fdd6b78106f539a00a046c524a0118d2c5c1b9
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Stage log: {"at": "2026-12-25T18:13:57Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-s24.3-cheap-list --branch feat/docket-s24.3-cheap-list", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T18:13:57Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-s24.3-cheap-list --branch feat/docket-s24.3-cheap-list", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-25T18:14:09Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t82z", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T18:55:55Z", "kind": "check", "check": "gate", "head": "1534445394598452142e20d22cb1a8b6cd5f2f12", "result": "fail", "stage": "build", "foreman": "t838", "evidence": "builds/docket-s24.3/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-25T19:29:13Z", "kind": "check", "check": "gate", "head": "39dd6700e4009e5b263ca92e3bbc875d13b0df38", "result": "pass", "stage": "build", "foreman": "t83t", "evidence": "builds/docket-s24.3/gates.json"}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-s24.3/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-s24.3/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 39dd6700e4009e5b263ca92e3bbc875d13b0df38
+- Previous terminal: t82z
+- Launch: attempted
+- Terminal: t82z
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-25T19:30:41Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-s24.3/brief-r2.md", "foreman": "t805", "head": "39dd6700e4009e5b263ca92e3bbc875d13b0df38"}
+- Stage log: {"at": "2026-12-25T19:30:42Z", "kind": "check", "check": "review", "head": "39dd6700e4009e5b263ca92e3bbc875d13b0df38", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-s24.3/brief-r2.md"}
+- Stage log: {"at": "2026-12-25T19:30:42Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-s24.3/brief-r2.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T19:52:29Z", "kind": "check", "check": "gate", "head": "f5b925b9a71ff6a6c2afd55f0edf37817a8b5656", "result": "pass", "stage": "correct", "foreman": "t848", "evidence": "builds/docket-s24.3/gates.json"}
+- Stage log: {"at": "2026-12-25T19:53:00Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD f5b925b9a71ff6a6c2afd55f0edf37817a8b5656", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-s24.3/report-r2.md at 2026-12-25T19:55:03Z
+- Stage log: {"at": "2026-12-25T20:09:55Z", "kind": "check", "check": "gate", "head": "be68907e11bacabb9acf2098c9bd990f207d8160", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-s24.3/gates.json"}
+- Stage log: {"at": "2026-12-25T20:09:55Z", "kind": "check", "check": "review", "head": "be68907e11bacabb9acf2098c9bd990f207d8160", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-s24.3/pr.md"}
+- Stage log: {"at": "2026-12-25T20:09:55Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head be68907e11bacabb9acf2098c9bd990f207d8160", "foreman": "t805", "head": "be68907e11bacabb9acf2098c9bd990f207d8160"}
+- Stage log: {"at": "2026-12-25T20:10:01Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/606 at be68907e11bacabb9acf2098c9bd990f207d8160", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/606", "head": "be68907e11bacabb9acf2098c9bd990f207d8160", "target": "main", "base": "951833cb86e0ddf191b62247a938570a019fd1c2"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/606", "head": "be68907e11bacabb9acf2098c9bd990f207d8160", "status": "started"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/606", "head": "be68907e11bacabb9acf2098c9bd990f207d8160", "status": "cleared"}
+- Stage log: {"at": "2026-12-25T23:59:54Z", "kind": "check", "check": "gate", "head": "5027eec414f8d8102d2d90813fa97ca3a3881d91", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-s24.3/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/606", "head": "be68907e11bacabb9acf2098c9bd990f207d8160", "status": "started"}
+- Stage log: {"at": "2026-12-26T00:00:02Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/606 at be68907e11bacabb9acf2098c9bd990f207d8160", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:00:26Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/606", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:00:32Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #606: cheaper pull request list reads", "foreman": "t805"}

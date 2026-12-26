@@ -1,0 +1,38 @@
+# Loop: docket-c9s.2
+
+- Build name: docket-c9s.2-resume-popover
+- Tickets: docket-c9s.2
+- Worktree: ~/dev/utils/docket-c9s.2-resume-popover
+- Branch: feat/docket-c9s.2-resume-popover
+- Base SHA: 4b438090dfa7922a3cd327c71baa33ab37d7cbaa
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-c9s.2/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-c9s.2/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T22:22:47Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name resume --branch design/docket-c9s.2-resume", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:22:47Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name resume --branch design/docket-c9s.2-resume", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:22:58Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4xf", "foreman": "t4d6"}
+- Design: docket-c9s.2 docket-q-e019dddfbcc852bd aada37d2a44460ae83c244dcee1b70e9d2ad30fe577fc95dbd3b6a725a39da7a Popover
+- Launch: attempted
+- Terminal: t5f9
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:20:37Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5f9 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:20:37Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5f9", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T16:56:58Z", "kind": "check", "check": "gate", "head": "2279da8dd856598f9627820682fe664cef33c00e", "result": "pass", "stage": "build", "foreman": "t5gz", "evidence": "builds/docket-c9s.2/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-c9s.2/report.md at 2026-12-21T16:59:33Z
+- Stage log: {"at": "2026-12-21T16:59:35Z", "kind": "check", "check": "gate", "head": "5b1ea5c59ededd10dd7d02351cdb2edd98ddccef", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-c9s.2/gates.json", "tested": "2279da8dd856598f9627820682fe664cef33c00e"}
+- Stage log: {"at": "2026-12-21T16:59:35Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5b1ea5c59ededd10dd7d02351cdb2edd98ddccef", "foreman": "t5cg", "head": "5b1ea5c59ededd10dd7d02351cdb2edd98ddccef"}
+- Stage log: {"at": "2026-12-21T16:59:35Z", "kind": "check", "check": "review", "head": "5b1ea5c59ededd10dd7d02351cdb2edd98ddccef", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-c9s.2/pr.md"}
+- Stage log: {"at": "2026-12-21T16:59:35Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5b1ea5c59ededd10dd7d02351cdb2edd98ddccef", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:59:36Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5b1ea5c59ededd10dd7d02351cdb2edd98ddccef", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:00:23Z", "kind": "check", "check": "gate", "head": "c4abaa8f27ebfe806b7993ced2bbc6ce2cc71082", "result": "pass", "stage": "publish", "foreman": "t5cg", "evidence": "builds/docket-c9s.2/gates.json", "tested": "2279da8dd856598f9627820682fe664cef33c00e"}
+- Stage log: {"at": "2026-12-21T17:00:33Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/495 at c4abaa8f27ebfe806b7993ced2bbc6ce2cc71082", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:04:23Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/495 at c4abaa8f27ebfe806b7993ced2bbc6ce2cc71082", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:06:11Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/495", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:06:21Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 495 (9b282791): the footer shows Coordinator: stopped with a Resume popover. Captures matched the approved pictures; gate passed at 2279da8d. It reaches the installed window with the next install, after docket-e7x.3 brings the rest of the work onto main.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 38.983333333333334, "model_switches": 0}

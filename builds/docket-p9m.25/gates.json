@@ -1,0 +1,46 @@
+{
+  "base": "7a422b75ccd0770afece2a6110f3cbfde73ea1b8",
+  "base_source": "local_tracking_ref",
+  "tip": "415646dbcef77e74193437bdb1b9952a907b0c94",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-23T15:50:26.604903+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-p9m.25/brief.md",
+    "builds/docket-p9m.25/pr.md",
+    "builds/docket-p9m.25/report.md",
+    "builds/docket-p9m.25/review.md",
+    "tickets/docket-1ph.11.md",
+    "tickets/docket-1ph.12.md",
+    "tickets/docket-1xt.md",
+    "tickets/docket-2tn.md",
+    "tickets/docket-bgf.md",
+    "tickets/docket-c9s.4.md",
+    "tickets/docket-e7x.4.md",
+    "tickets/docket-e7x.5.md",
+    "tickets/docket-e7x.6.md",
+    "tickets/docket-e7x.7.md",
+    "tickets/docket-gi0.md",
+    "tickets/docket-jh1.md",
+    "tickets/docket-mrx.md",
+    "tickets/docket-nwi.34.md",
+    "tickets/docket-nwi.36.md",
+    "tickets/docket-nwi.47.md",
+    "tickets/docket-nwi.50.md",
+    "tickets/docket-p9m.19.17.md",
+    "tickets/docket-p9m.23.md",
+    "tickets/docket-p9m.25.md",
+    "tickets/docket-raf.md",
+    "tickets/docket-w5n.md",
+    "tickets/docket-xg4.35.md",
+    "tickets/docket-xg4.39.md",
+    "tickets/docket-xg4.43.md",
+    "tickets/docket-xg4.45.md",
+    "tickets/docket-xg4.47.md"
+  ],
+  "tested": "8f41440c84a63d12b86d9d53bf7e86d726697cd9"
+}

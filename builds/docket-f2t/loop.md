@@ -1,0 +1,29 @@
+# Loop: docket-f2t
+
+- Build name: adopt
+- Tickets: docket-f2t
+- Worktree: ~/dev/utils/adopt
+- Branch: feat/docket-f2t-registry-adopt
+- Base SHA: 4693bad7efdc9ee4b565583aa5f06f3c77869b36
+- Coordinator: t2j6
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-f2t/brief.md
+- Report: ~/dev/utils/docket/builds/docket-f2t/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T01:13:23Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name adopt --branch feat/docket-f2t-registry-adopt", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T01:13:23Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name adopt --branch feat/docket-f2t-registry-adopt", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3d2
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T01:13:28Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3d2", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-f2t/report.md at 2026-12-20T01:50:23Z
+- Stage log: {"at": "2026-12-20T02:03:40Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head fa4d8ea37768c5b2ffff51d53989948846987753", "foreman": "t2j6", "head": "fa4d8ea37768c5b2ffff51d53989948846987753"}
+- Stage log: {"at": "2026-12-20T02:03:40Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head fa4d8ea37768c5b2ffff51d53989948846987753", "foreman": "t2j6", "head": "fa4d8ea37768c5b2ffff51d53989948846987753"}
+- Stage log: {"at": "2026-12-20T02:18:24Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/433 at 48e53e8cbfb6c3d4d38bb2a6a2a5262e8cb95ccf", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:21:11Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/433 at 48e53e8cbfb6c3d4d38bb2a6a2a5262e8cb95ccf", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:21:57Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/433", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:22:02Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 433.", "foreman": "t2j6"}

@@ -1,0 +1,49 @@
+# Loop: docket-yxv
+
+- Build name: docket-yxv-graph-lines
+- Tickets: docket-yxv
+- Worktree: ~/dev/utils/docket-worktrees/docket-yxv-graph-lines
+- Branch: feat/docket-yxv-graph-lines
+- Base SHA: 72d3ad7662d28d4fcd24d9de359dd894ee4e8f97
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Stage log: {"at": "2026-12-25T19:10:06Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py prepare --name docket-yxv-graph-lines --branch design/docket-yxv-graph-lines", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T19:10:06Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py prepare --name docket-yxv-graph-lines --branch design/docket-yxv-graph-lines", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T19:10:45Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t83y", "foreman": "t805"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-25T19:13:53Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t843", "foreman": "t805", "gate": "design-question"}
+- Stage log: {"at": "2026-12-25T19:29:26Z", "kind": "event", "event": "needs-coordinator", "stage": "build", "foreman": "t805", "reason": "owner reopened the design question after the build started", "evidence": "docket-q-0b610fb5d632ec0c status open, design_approved false"}
+- Design: docket-yxv docket-q-0b610fb5d632ec0c 3462c00aa35c089a4c1211789d31ae469d4dfd7dc51baa4989cb59f03cc12619 A: lines spread, arrivals join (mockup)
+- Design replaced: docket-yxv docket-q-0b610fb5d632ec0c 3462c00aa35c089a4c1211789d31ae469d4dfd7dc51baa4989cb59f03cc12619 B: every line on its own (mockup) at 2026-12-25T19:29:40Z
+- Stage log: {"at": "2026-12-25T19:53:37Z", "kind": "check", "check": "gate", "head": "104189a147520cb2ea92277e82627b13aa4a15e6", "result": "fail", "stage": "build", "foreman": "t84d", "evidence": "builds/docket-yxv/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-25T20:11:52Z", "kind": "check", "check": "gate", "head": "d746f9008a0474e3f632ea6a09ccbd3c8217258f", "result": "pass", "stage": "build", "foreman": "t84f", "evidence": "builds/docket-yxv/gates.json"}
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-25T20:12:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-yxv/brief-r3.md", "foreman": "t805", "head": "d746f9008a0474e3f632ea6a09ccbd3c8217258f"}
+- Stage log: {"at": "2026-12-25T20:12:35Z", "kind": "check", "check": "review", "head": "d746f9008a0474e3f632ea6a09ccbd3c8217258f", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-yxv/brief-r3.md"}
+- Stage log: {"at": "2026-12-25T20:12:35Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-yxv/brief-r3.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T20:14:08Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD d746f9008a0474e3f632ea6a09ccbd3c8217258f", "foreman": "t805"}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-yxv/brief-r4.md
+- Report: ~/dev/utils/docket/builds/docket-yxv/report-r4.md
+- Fix rounds: 2
+- Round HEAD: d746f9008a0474e3f632ea6a09ccbd3c8217258f
+- Previous terminal: t843
+- Launch: attempted
+- Terminal: t843
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-25T20:19:40Z", "kind": "check", "check": "review", "head": "d746f9008a0474e3f632ea6a09ccbd3c8217258f", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-yxv/brief-r4.md"}
+- Stage log: {"at": "2026-12-25T20:19:40Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-yxv/brief-r4.md", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-yxv/report-r4.md at 2026-12-25T20:42:59Z
+- Stage log: {"at": "2026-12-25T20:49:46Z", "kind": "check", "check": "gate", "head": "a4482f4fa409c408351916b0574033ffa55a1688", "result": "pass", "stage": "correct", "foreman": "t805", "evidence": "builds/docket-yxv/gates.json"}
+- Stage log: {"at": "2026-12-25T20:49:53Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD a4482f4fa409c408351916b0574033ffa55a1688", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T20:49:58Z", "kind": "check", "check": "gate", "head": "b9600064bcf471dc1668b60b5517da7a0bfaa106", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-yxv/gates.json", "tested": "a4482f4fa409c408351916b0574033ffa55a1688"}
+- Stage log: {"at": "2026-12-25T20:49:58Z", "kind": "check", "check": "review", "head": "b9600064bcf471dc1668b60b5517da7a0bfaa106", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-yxv/pr.md"}
+- Stage log: {"at": "2026-12-25T20:49:58Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b9600064bcf471dc1668b60b5517da7a0bfaa106", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T20:49:58Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b9600064bcf471dc1668b60b5517da7a0bfaa106", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T20:50:08Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/610 at b9600064bcf471dc1668b60b5517da7a0bfaa106", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/610", "head": "b9600064bcf471dc1668b60b5517da7a0bfaa106", "target": "main", "base": "951833cb86e0ddf191b62247a938570a019fd1c2"}}
+- Stage log: {"at": "2026-12-26T01:06:07Z", "kind": "check", "check": "gate", "head": "53046271908b5a1d2c2a73498f23efc13ed1111f", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-yxv/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/610", "head": "b9600064bcf471dc1668b60b5517da7a0bfaa106", "status": "started"}
+- Stage log: {"at": "2026-12-26T01:06:15Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/610 at b9600064bcf471dc1668b60b5517da7a0bfaa106", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T01:06:33Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/610", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T01:06:37Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #610: Graph lines leaving a ticket and crossing a row each get their own height", "foreman": "t805"}

@@ -1,0 +1,31 @@
+{
+  "base": "b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034",
+  "base_source": "local_tracking_ref",
+  "tip": "1479106975054a859e87646b915e7f4857c391c8",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-21T02:38:33.515128+00:00"
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-21T02:38:33.744970+00:00"
+    },
+    {
+      "command": "timeout 600 nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 PATH=\"$HOME/.local/share/mise/installs/shfmt/3.14.1:$PATH\" /usr/sbin/mise exec -- python3 .agents/skills/verify-merge/verify-merge.py \"$HOME/dev/dotfiles/agents/claude-hooks\" \"$HOME/dev/utils/skills/pi/house-guard/index.ts\"",
+      "exit": 0,
+      "time": "2026-12-21T02:45:27.693514+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-xg4.38/brief-r2.md",
+    "builds/docket-xg4.38/brief.md",
+    "builds/docket-xg4.38/pr.md",
+    "builds/docket-xg4.38/report-r2.md",
+    "builds/docket-xg4.38/report.md",
+    "tickets/docket-xg4.38.md"
+  ],
+  "tested": "6b17b910894e35f55ce2c56bfb7ed80e1676c7aa"
+}

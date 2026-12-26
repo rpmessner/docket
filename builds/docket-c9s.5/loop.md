@@ -1,0 +1,60 @@
+# Loop: docket-c9s.5
+
+- Build name: noautostart
+- Tickets: docket-c9s.5
+- Worktree: ~/dev/utils/docket-c9s.5
+- Branch: fix/docket-c9s.5-no-autostart
+- Base SHA: 40833877aa09603d4933ec455ff2bb578aa23583
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-20T22:27:41Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name noautostart --branch fix/docket-c9s.5-no-autostart", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:27:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name noautostart --branch fix/docket-c9s.5-no-autostart", "foreman": "t4d6"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T22:27:52Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4xy", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T23:03:00Z", "kind": "check", "check": "gate", "head": "5f4d61143a60caba74f683913e4433154c0e9e75", "result": "pass", "stage": "build", "foreman": "t50r", "evidence": "builds/docket-c9s.5/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-c9s.5/report.md at 2026-12-20T23:04:13Z
+- Stage log: {"at": "2026-12-20T23:04:15Z", "kind": "check", "check": "gate", "head": "7e69e750511b121d0a9287b2dda38ab17eabd7bf", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-c9s.5/gates.json", "tested": "5f4d61143a60caba74f683913e4433154c0e9e75"}
+- Stage log: {"at": "2026-12-20T23:04:15Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 7e69e750511b121d0a9287b2dda38ab17eabd7bf", "foreman": "t4d6", "head": "7e69e750511b121d0a9287b2dda38ab17eabd7bf"}
+- Stage log: {"at": "2026-12-20T23:04:15Z", "kind": "check", "check": "review", "head": "7e69e750511b121d0a9287b2dda38ab17eabd7bf", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-c9s.5/pr.md"}
+- Stage log: {"at": "2026-12-20T23:04:15Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 7e69e750511b121d0a9287b2dda38ab17eabd7bf", "foreman": "t4d6", "head": "7e69e750511b121d0a9287b2dda38ab17eabd7bf"}
+- Stage log: {"at": "2026-12-20T23:04:22Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/482 at 7e69e750511b121d0a9287b2dda38ab17eabd7bf", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T23:18:36Z", "kind": "check", "check": "gate", "head": "4095f13e8899bc55dd6010aa874a41d61faa89c8", "result": "pass", "stage": "merge-approval", "foreman": "t4d6", "evidence": "builds/docket-c9s.5/gates.json", "tested": "5f4d61143a60caba74f683913e4433154c0e9e75"}
+- Stage log: {"at": "2026-12-20T23:18:37Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 4095f13e8899bc55dd6010aa874a41d61faa89c8", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T23:18:37Z", "kind": "check", "check": "review", "head": "4095f13e8899bc55dd6010aa874a41d61faa89c8", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-c9s.5/pr.md"}
+- Stage log: {"at": "2026-12-20T23:18:37Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 4095f13e8899bc55dd6010aa874a41d61faa89c8", "foreman": "t4d6", "head": "4095f13e8899bc55dd6010aa874a41d61faa89c8"}
+- Stage log: {"at": "2026-12-20T23:18:43Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/482 at 4095f13e8899bc55dd6010aa874a41d61faa89c8", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T23:18:51Z", "kind": "check", "check": "gate", "head": "2abaacf11c9885924becb8e219e7425575f66608", "result": "pass", "stage": "merge-approval", "foreman": "t4d6", "evidence": "builds/docket-c9s.5/gates.json", "tested": "5f4d61143a60caba74f683913e4433154c0e9e75"}
+- Stage log: {"at": "2026-12-20T23:18:51Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 2abaacf11c9885924becb8e219e7425575f66608", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T23:18:52Z", "kind": "check", "check": "review", "head": "2abaacf11c9885924becb8e219e7425575f66608", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-c9s.5/pr.md"}
+- Stage log: {"at": "2026-12-20T23:18:52Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 2abaacf11c9885924becb8e219e7425575f66608", "foreman": "t4d6", "head": "2abaacf11c9885924becb8e219e7425575f66608"}
+- Stage log: {"at": "2026-12-20T23:18:58Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/482 at 2abaacf11c9885924becb8e219e7425575f66608", "foreman": "t4d6"}
+- Switch coordinator: t5cg
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-c9s.5/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-c9s.5/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 2abaacf11c9885924becb8e219e7425575f66608
+- Previous terminal: t4xy
+- Launch: attempted
+- Terminal: t5g1
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:37:25Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/docket/builds/docket-c9s.5/brief-r2.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:37:25Z", "kind": "check", "check": "review", "head": "2abaacf11c9885924becb8e219e7425575f66608", "result": "sent-back", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-c9s.5/brief-r2.md"}
+- Stage log: {"at": "2026-12-21T16:37:25Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/docket/builds/docket-c9s.5/brief-r2.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:46:17Z", "kind": "check", "check": "gate", "head": "9a84e6a8a01996a49ce6349217d1fb99670629cb", "result": "fail", "stage": "build", "foreman": "t5h9", "evidence": "builds/docket-c9s.5/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T17:03:13Z", "kind": "check", "check": "gate", "head": "53c2ae38cbb4a22b60b0c719d54613f9eea45085", "result": "fail", "stage": "build", "foreman": "t5hh", "evidence": "builds/docket-c9s.5/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-21T17:23:35Z", "kind": "check", "check": "gate", "head": "69ad925fb6baaf2a87521218aae9a7e63121bbd4", "result": "pass", "stage": "build", "foreman": "t5k4", "evidence": "builds/docket-c9s.5/gates.json"}
+- Stage log: {"at": "2026-12-21T17:24:41Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t5cg", "reason": "reviewed report-r2; republish of 482 waits on docket-e7x.3", "evidence": "builds/docket-c9s.5/report-r2.md, gates.json exit 0 at 69ad925f"}
+- Reviewed: ~/dev/utils/docket/builds/docket-c9s.5/report-r2.md at 2026-12-21T18:13:48Z
+- Stage log: {"at": "2026-12-21T18:31:47Z", "kind": "check", "check": "gate", "head": "6dffea2f12031b796a3defe46c2ab7cb2d6abffc", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-c9s.5/gates.json"}
+- Stage log: {"at": "2026-12-21T18:31:47Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6dffea2f12031b796a3defe46c2ab7cb2d6abffc", "foreman": "t5cg", "head": "6dffea2f12031b796a3defe46c2ab7cb2d6abffc"}
+- Stage log: {"at": "2026-12-21T18:31:47Z", "kind": "check", "check": "review", "head": "6dffea2f12031b796a3defe46c2ab7cb2d6abffc", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-c9s.5/pr.md"}
+- Stage log: {"at": "2026-12-21T18:31:47Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6dffea2f12031b796a3defe46c2ab7cb2d6abffc", "foreman": "t5cg", "head": "6dffea2f12031b796a3defe46c2ab7cb2d6abffc"}
+- Stage log: {"at": "2026-12-21T18:31:53Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/482 at 6dffea2f12031b796a3defe46c2ab7cb2d6abffc", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:45:37Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/482 at 6dffea2f12031b796a3defe46c2ab7cb2d6abffc", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:10Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/482", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:20Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 482: background Herdr reads never start a server; gate exit 0 at 6dffea2f; Mac check at that head passes except the known macOS-only questions test (docket-vra).", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 1, "minutes_to_publish": 36.38333333333333, "model_switches": 0}

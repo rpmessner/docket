@@ -1,0 +1,26 @@
+# Loop: docket-q9m.2
+
+- Build name: docket-q9m.2-instructions
+- Tickets: docket-q9m.2
+- Worktree: ~/dev/utils/docket-worktrees/docket-q9m.2-instructions
+- Branch: feat/docket-q9m.2-instructions
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-q9m.2/brief.md
+- Report: ~/dev/utils/docket/builds/docket-q9m.2/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-q9m.2.json
+- Stage log: {"at": "2026-12-26T18:32:20Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-q9m.2-instructions --branch feat/docket-q9m.2-instructions", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T18:32:21Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-q9m.2-instructions --branch feat/docket-q9m.2-instructions", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t88g
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T18:32:37Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t88g", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T19:36:29Z", "kind": "check", "check": "gate", "head": "96e4b26f06584b851afd50af40c94b9829ac6111", "result": "fail", "stage": "build", "foreman": "t88n", "evidence": "builds/docket-q9m.2/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-26T20:17:32Z", "kind": "check", "check": "gate", "head": "0e518f08281c3125ff498f055f10858f42eb3398", "result": "fail", "stage": "build", "foreman": "t88s", "evidence": "builds/docket-q9m.2/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-26T21:55:13Z", "kind": "check", "check": "gate", "head": "0e518f08281c3125ff498f055f10858f42eb3398", "result": "fail", "stage": "build", "foreman": "t893", "evidence": "builds/docket-q9m.2/gate-fail-3.log"}

@@ -1,0 +1,25 @@
+# Loop: docket-e7x.7
+
+- Build name: docket-e7x.7-no-downgrade
+- Tickets: docket-e7x.7
+- Worktree: ~/dev/utils/docket-worktrees/docket-e7x.7-no-downgrade
+- Branch: fix/docket-e7x.7-no-downgrade
+- Base SHA: 7a422b75ccd0770afece2a6110f3cbfde73ea1b8
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-e7x.7/brief.md
+- Report: ~/dev/utils/docket/builds/docket-e7x.7/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-23T15:08:40Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-e7x.7-no-downgrade --branch fix/docket-e7x.7-no-downgrade", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:08:40Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-e7x.7-no-downgrade --branch fix/docket-e7x.7-no-downgrade", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t7b3
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T15:09:00Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t7b3", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:21:50Z", "kind": "check", "check": "gate", "head": "7a422b75ccd0770afece2a6110f3cbfde73ea1b8", "result": "fail", "stage": "build", "foreman": "t7b7", "evidence": "builds/docket-e7x.7/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-23T15:24:01Z", "kind": "stage", "from": "build", "to": "end", "graph": "allowed", "reason": "retired without a pull request", "evidence": "retire --close Verified, no new diff: the fix merged in #537 (452424a7, 8b093680) with docket-e7x.4; all four How to check tests pass at 7a422b75 (builds/docket-e7x.7/report.md). Known gap, fails closed: with a legacy CLI and no Docket.app, managed.legacy() reports unmanaged before reading the CLI probe, so it never downgrades but also never adopts that install.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": null, "fix_rounds": 0, "minutes_to_publish": null, "model_switches": 0}

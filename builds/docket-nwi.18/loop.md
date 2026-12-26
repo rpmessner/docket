@@ -1,0 +1,39 @@
+# Loop: docket-nwi.18
+
+- Build name: allocation
+- Tickets: docket-nwi.18
+- Worktree: ~/dev/utils/allocation
+- Branch: feat/docket-nwi.18-allocation
+- Base SHA: 4693bad7efdc9ee4b565583aa5f06f3c77869b36
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-19T22:22:32Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name buildsmenu --branch design/docket-nwi.18-builds-menu", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T22:22:32Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name buildsmenu --branch design/docket-nwi.18-builds-menu", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T22:22:35Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t32w", "foreman": "t2j6"}
+- Design: docket-nwi.18 docket-q-9073b161f99a12e4 acf3825a576151edf95eb2c5c0f3cb862f589b9b67f51c3fa4dde200bf4b461b Allocation
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T01:13:35Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3d3", "foreman": "t2j6"}
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-nwi.18/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.18/report-r3.md
+- Fix rounds: 1
+- Round HEAD: 60b378a09ab990c3428eab97a11d34dbd60ef962
+- Previous terminal: t3d3
+- Launch: attempted
+- Terminal: t3hj
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T02:17:41Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.18/brief-r3.md", "foreman": "t2j6", "head": "60b378a09ab990c3428eab97a11d34dbd60ef962"}
+- Stage log: {"at": "2026-12-20T02:17:41Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.18/brief-r3.md", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.18/report-r3.md at 2026-12-20T02:26:27Z
+- Stage log: {"at": "2026-12-20T02:38:36Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5113c1a692942d0c669f85a62113f4ec10964f93", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:38:36Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5113c1a692942d0c669f85a62113f4ec10964f93", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:38:36Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5113c1a692942d0c669f85a62113f4ec10964f93", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:38:44Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/435 at 5113c1a692942d0c669f85a62113f4ec10964f93", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:40:39Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/435 at 5113c1a692942d0c669f85a62113f4ec10964f93", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:41:01Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/435", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:41:06Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 435.", "foreman": "t2j6"}
