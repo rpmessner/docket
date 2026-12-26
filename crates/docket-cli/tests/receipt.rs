@@ -491,6 +491,30 @@ x-house:
     }
 
     #[test]
+    fn carried_gate_publish_documents_leave_out_the_gates_record() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        let tested = git_out(root, &["rev-parse", "HEAD"]);
+        put(&root.join("builds/demo-1/pr.md"), "published body\n");
+        put(&root.join("builds/demo-1/gates.json"), "{}\n");
+        git(
+            root,
+            &["add", "builds/demo-1/pr.md", "builds/demo-1/gates.json"],
+        );
+        git_out(
+            root,
+            &["commit", "-qm", "docs(demo-1): publish change documents"],
+        );
+        let head = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &head, "");
+        loop_text(
+            root,
+            &(carried_gate_check(&head, &tested) + &check("review", &head, "pass", "publish")),
+        );
+        refused(root, true, "missing");
+    }
+
+    #[test]
     fn carried_gate_refuses_a_clean_base_merge_that_changes_the_tested_tree() {
         let dir = typed_setup("prototyping");
         let root = dir.path();

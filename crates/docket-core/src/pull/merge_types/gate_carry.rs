@@ -37,7 +37,8 @@ pub(in crate::pull) fn gate_carries(
 }
 
 // closeout.py's build_records copies ticket Markdown and documents under a build
-// directory. Loop records, evidence and gate-failure logs ride separately.
+// directory. Loop records, evidence, the gates record and gate-failure logs ride
+// separately.
 fn publish_document(path: &str) -> bool {
     let mut parts = path.split('/');
     match (parts.next(), parts.next(), parts.next()) {
@@ -45,7 +46,7 @@ fn publish_document(path: &str) -> bool {
             Path::new(file).extension() == Some(OsStr::new("md"))
         }
         (Some("builds"), Some(_ticket), Some(file)) => {
-            !(matches!(file, "evidence" | "loop.md")
+            !(matches!(file, "evidence" | "loop.md" | "gates.json")
                 || (file.starts_with("gate-fail-")
                     && Path::new(file).extension() == Some(OsStr::new("log"))))
         }
