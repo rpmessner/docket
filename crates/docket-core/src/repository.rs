@@ -92,6 +92,23 @@ pub struct Repository {
     parked_epics: Vec<ParkedEpic>,
     pub repo_limit: Option<u32>,
     pub(crate) dependency_errors: Vec<(String, String)>,
+    /// Set only for a project that follows its settings (docket-n0r.4).
+    follows: Option<Follows>,
+}
+
+/// What a project that follows its settings says about starting work.
+#[derive(Debug)]
+struct Follows {
+    settings: crate::rules::Settings,
+    /// Where a build records that settings started it, beside its rule copy.
+    started: PathBuf,
+}
+
+/// How a ticket without its own Go is covered after a load.
+enum Plan {
+    Inherit(Option<String>),
+    Alone,
+    Clear,
 }
 
 #[derive(Debug, Serialize)]
@@ -169,6 +186,72 @@ impl Repository {
         };
         repo.resolve_with(roots);
         Ok(repo)
+    }
+
+    /// Whether the project follows its settings; if so, remember how it starts work.
+    /// Without the marker nothing changes. Settings that cannot be read, with no last good
+    /// copy, ask for the owner's Go on every ticket, the strictest choice.
+    fn read_follows(&mut self, root: &Path) -> bool {
+        let Ok(main) = Self::main_checkout(root) else {
+            return false;
+        };
+        let Some(project) = crate::config::project_merge_settings(&main) else {
+            return false;
+        };
+        let Ok(store) = crate::settings::Store::open(&project.key) else {
+            return false;
+        };
+        if !store.follows() {
+            return false;
+        }
+        let read = store.read(jiff::Timestamp::now());
+        let settings = match read.effective() {
+            Some(
+                crate::settings::Effective::Current(values)
+                | crate::settings::Effective::LastGood { values, .. },
+            ) => values.settings(),
+            None => {
+                let mut strict =
+                    crate::rules::Settings::template(crate::rules::Template::Production);
+                strict.go = crate::rules::GoScope::EveryTicket;
+                strict
+            }
+        };
+        self.follows = Some(Follows {
+            settings,
+            started: store.started_alone_dir(),
+        });
+        true
+    }
+
+    /// Record that the project's settings started `id`, so its type is fixed from here on
+    /// (a later relabel neither starts nor stops it). A project that does not follow its
+    /// settings, or a ticket they did not start, records nothing.
+    /// # Errors
+    /// A failed write.
+    pub fn record_started_alone(&self, id: &str) -> std::io::Result<bool> {
+        let Some(follows) = &self.follows else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.get(id).map(Ticket::decision),
+            Some(Decision::Go(Approval::Settings { .. }))
+        ) {
+            return Ok(false);
+        }
+        fs::create_dir_all(&follows.started)?;
+        let mut file = tempfile::NamedTempFile::new_in(&follows.started)?;
+        // Line one is the type that made it start alone; a marker that names anything else
+        // keeps nothing going.
+        let ticket_type = self.get(id).map_or("", |t| t.ticket_type.as_str());
+        std::io::Write::write_all(
+            &mut file,
+            format!("{ticket_type}\n{}\n", jiff::Timestamp::now()).as_bytes(),
+        )?;
+        file.as_file().sync_all()?;
+        file.persist(follows.started.join(id))
+            .map_err(|e| e.error)?;
+        Ok(true)
     }
 
     fn source_hash(path: &Path, text: &str) -> Result<String, RepositoryError> {
@@ -292,6 +375,7 @@ impl Repository {
             parked_epics: Vec::new(),
             repo_limit: None,
             dependency_errors: Vec::new(),
+            follows: None,
             config: crate::config::Config::load(root)?,
             tickets,
         };
@@ -309,6 +393,7 @@ impl Repository {
                 }
             }
         }
+        repository.read_follows(root);
         repository.resolve_inheritance();
         Ok(repository)
     }
@@ -473,21 +558,68 @@ impl Repository {
     }
 
     fn resolve_inheritance(&mut self) {
-        let inherited: Vec<_> = self
+        let plans: Vec<_> = self
             .tickets
             .values()
             .filter(|t| t.status() != Status::Closed && !t.is_backlogged() && t.own_go().is_none())
-            .filter_map(|t| {
-                if let Some(parent) = self.approved_ancestor(t) {
-                    return Some((t.id.clone(), Some(parent.id.clone())));
-                }
-                matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
-                    .then(|| (t.id.clone(), None))
-            })
+            .filter_map(|t| self.plan(t).map(|plan| (t.id.clone(), plan)))
             .collect();
-        for (id, epic) in inherited {
+        for (id, plan) in plans {
             if let Some(ticket) = self.tickets.get_mut(&id) {
-                ticket.inherit(epic);
+                match plan {
+                    Plan::Inherit(epic) => ticket.inherit(epic),
+                    Plan::Alone => ticket.start_alone(),
+                    Plan::Clear => ticket.clear_unowned(),
+                }
+            }
+        }
+    }
+
+    /// What covers `t` when it has no Go of its own. Without the settings marker this is
+    /// today's rule: the Go of an approved epic above it.
+    fn plan(&self, t: &Ticket) -> Option<Plan> {
+        let epic = self.approved_ancestor(t).map(|p| p.id.clone());
+        let inherited = || {
+            if epic.is_some() {
+                Some(Plan::Inherit(epic.clone()))
+            } else {
+                matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
+                    .then_some(Plan::Inherit(None))
+            }
+        };
+        let Some(follows) = &self.follows else {
+            return inherited();
+        };
+        if t.ticket_type == TicketType::Epic {
+            return inherited();
+        }
+        // Once the build starts its type is fixed: the record says settings started it.
+        if t.status() == Status::InProgress {
+            let recorded =
+                fs::read_to_string(follows.started.join(&t.id)).unwrap_or_else(|_| String::new());
+            return if matches!(recorded.lines().next(), Some("bug" | "chore")) {
+                Some(Plan::Alone)
+            } else {
+                inherited()
+            };
+        }
+        match crate::rules::answer(&follows.settings, crate::rules::Ticket::read(self, t), None)
+            .start
+        {
+            crate::rules::Start::OwnMark => Some(Plan::Clear),
+            crate::rules::Start::EpicMark => {
+                if epic.is_some() {
+                    inherited()
+                } else {
+                    Some(Plan::Clear)
+                }
+            }
+            crate::rules::Start::Alone => {
+                if epic.is_some() {
+                    inherited()
+                } else {
+                    Some(Plan::Alone)
+                }
             }
         }
     }
@@ -496,10 +628,22 @@ impl Repository {
     pub fn go_source(&self, id: &str) -> Option<&Ticket> {
         let ticket = self.get(id)?;
         match ticket.decision() {
-            Decision::Go(Approval::Own { .. }) => Some(ticket),
+            Decision::Go(Approval::Own { .. } | Approval::Settings { .. }) => Some(ticket),
             Decision::Go(Approval::Inherited { go_from }) => self.get(go_from),
             Decision::Backlog { .. } | Decision::Undecided => None,
         }
+    }
+
+    /// The ticket whose Go covers `id`. A settings start is nobody's Go, so it has none.
+    #[must_use]
+    pub fn go_approver(&self, id: &str) -> Option<&str> {
+        if matches!(
+            self.get(id).map(Ticket::decision),
+            Some(Decision::Go(Approval::Settings { .. }))
+        ) {
+            return None;
+        }
+        self.go_source(id).map(|t| t.id.as_str())
     }
 
     #[must_use]

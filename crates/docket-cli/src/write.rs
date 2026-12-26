@@ -312,7 +312,14 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             docket_core::ticket_pictures::append(root, &mut ticket, &args.pictures)?;
             Ok(ticket)
         }
-        ("update", [id]) => update::apply(existing(repo, id)?, options),
+        ("update", [id]) => {
+            let starts = options.get("--status").is_some_and(|v| *v == "in_progress");
+            let mut ticket = update::apply(existing(repo, id)?, options)?;
+            if starts && repo.record_started_alone(id)? {
+                ticket.add_note("docket", "Started by settings, not by the owner's Go");
+            }
+            Ok(ticket)
+        }
         _ => Err(usage("invalid write arguments")),
     })?;
     if args.json

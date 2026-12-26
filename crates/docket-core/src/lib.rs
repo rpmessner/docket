@@ -49,4 +49,6 @@ pub use repository::{
     RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
-pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};
+pub use ticket::{
+    Approval, Decision, Role, StartedBy, Status, Ticket, TicketType, natural_cmp, valid_id,
+};

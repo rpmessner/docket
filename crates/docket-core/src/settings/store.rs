@@ -359,6 +359,19 @@ impl Store {
         })
     }
 
+    /// Where a build records that settings started a ticket alone, under the guarded settings folder.
+    /// One file per ticket id; the type is fixed from then on (docket-n0r.4).
+    #[must_use]
+    pub fn started_alone_dir(&self) -> PathBuf {
+        // Under `data/settings`, a path the guard lists, so an agent cannot forge a marker.
+        self.dir
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(&self.dir)
+            .join("started-alone")
+            .join(&self.project)
+    }
+
     #[must_use]
     pub fn project(&self) -> &str {
         &self.project
