@@ -544,6 +544,39 @@ fn a_followed_project_still_refuses_what_never_merges_unasked() {
 }
 
 #[test]
+fn the_owners_approve_at_the_pinned_head_wins_over_a_settings_wait() {
+    // `always` waits for everyone; a risky change under `risky` waits too.
+    for (setting, path) in [
+        ("approve=always", "src/app.rs"),
+        ("approve=risky", "Cargo.toml"),
+    ] {
+        let fixture = Fixture::following();
+        fixture.save_settings(&[setting]);
+        fixture.start_build();
+        fixture.finished();
+        assert!(waits(&fixture.follows_verdict(path)), "{setting} {path}");
+        fixture.store.publish(HEAD).unwrap();
+        let verdict = fixture.follows_verdict(path);
+        assert!(
+            matches!(verdict, Ok(Allowed::Owner(_))),
+            "{setting} {path}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn an_owner_approve_for_an_older_head_does_not_turn_a_settings_wait_into_approved() {
+    const MOVED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=always"]);
+    fixture.start_build();
+    fixture.finished();
+    fixture.store.publish(MOVED).unwrap();
+    let verdict = fixture.follows_verdict("src/app.rs");
+    assert_eq!(verdict, Err(Verdict::Stale.into()), "{verdict:?}");
+}
+
+#[test]
 fn a_followed_project_names_the_setting_and_risk_that_made_it_wait() {
     // Acceptance 5: the wait says why.
     let fixture = Fixture::following();
