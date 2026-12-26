@@ -49,33 +49,46 @@ fn allowed(copy: Settings, current: Settings, ticket: Ticket, pull: Pull) -> boo
     decide(Some(copy), Some(current), ticket, &pull).is_some()
 }
 
-// One table of cases; splitting it would scatter the rows.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table of cases; splitting scatters the rows"
-)]
-#[test]
-fn the_verdict_table() {
-    struct Case {
-        name: &'static str,
-        approve: When,
-        ticket: Ticket,
-        pull: Pull,
-        allowed: bool,
-    }
-    let case = |name, approve, ticket, pull, allowed| Case {
+// Two tables of cases, one per half of the settings.
+struct Case {
+    name: &'static str,
+    approve: When,
+    ticket: Ticket,
+    pull: Pull,
+    allowed: bool,
+}
+
+fn case(name: &'static str, approve: When, ticket: Ticket, pull: Pull, allowed: bool) -> Case {
+    Case {
         name,
         approve,
         ticket,
         pull,
         allowed,
-    };
-    let with = |edit: fn(&mut Pull)| {
-        let mut pull = clean();
-        edit(&mut pull);
-        pull
-    };
-    let table = [
+    }
+}
+
+fn with(edit: fn(&mut Pull)) -> Pull {
+    let mut pull = clean();
+    edit(&mut pull);
+    pull
+}
+
+fn check(table: impl IntoIterator<Item = Case>) {
+    for case in table {
+        let settings = approving(case.approve);
+        assert_eq!(
+            allowed(settings, settings, case.ticket, case.pull),
+            case.allowed,
+            "{}",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn the_verdict_table_for_always_and_risky() {
+    check([
         // Always waits for the owner whatever the change is.
         case("always, clean", When::Always, bug(), clean(), false),
         // Risky waits only for a risk on the list; a plain fix merges.
@@ -126,6 +139,12 @@ fn the_verdict_table() {
             with(|p| p.named_folders = Fact::Unreadable),
             false,
         ),
+    ]);
+}
+
+#[test]
+fn the_verdict_table_for_never_and_evidence() {
+    check([
         // Never merges anything but one-way changes and protected folders.
         case("never, plain fix", When::Never, bug(), clean(), true),
         case(
@@ -178,16 +197,7 @@ fn the_verdict_table() {
             with(|p| p.review = Evidence::Unmet),
             false,
         ),
-    ];
-    for case in table {
-        let settings = approving(case.approve);
-        assert_eq!(
-            allowed(settings, settings, case.ticket, case.pull),
-            case.allowed,
-            "{}",
-            case.name
-        );
-    }
+    ]);
 }
 
 #[test]
