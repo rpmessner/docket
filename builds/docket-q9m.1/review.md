@@ -1,0 +1,1 @@
+docket-q9m.1 review: pass after round 2. Reuse under lock, opt-in --one-ask matching ask.py, open PR as the ask, contract entries; gate passed at 3cf9222d. Accepted: forge read under lock on the --one-ask path only.
