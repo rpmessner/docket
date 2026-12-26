@@ -1,0 +1,42 @@
+# Loop: docket-nwi.36
+
+- Build name: docket-nwi.36-question-line
+- Tickets: docket-nwi.36
+- Worktree: ~/dev/utils/docket-nwi.36-question-line
+- Branch: fix/docket-nwi.36-question-line
+- Base SHA: 29730edbf4c0191cd17c404208c147a63857b16d
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-nwi.36/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.36/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-22T00:12:45Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.36-question-line --branch fix/docket-nwi.36-question-line", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:12:45Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.36-question-line --branch fix/docket-nwi.36-question-line", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t678
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T00:13:11Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t678 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T00:13:11Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t678", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T22:53:32Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5cg", "reason": "Parked waiting on docket-p9m.19.9 with no hold naming it; #506 merged and no merge round was sent for about 18 hours", "evidence": "owner instruction; terminal parked on coordinator message; #506 a5152365 on main"}
+- Stage log: {"at": "2026-12-22T23:05:10Z", "kind": "check", "check": "gate", "head": "cf404092307b801669066acf9e3854bf6deb3dc2", "result": "fail", "stage": "build", "foreman": "t6v2", "evidence": "builds/docket-nwi.36/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-23T00:02:30Z", "kind": "check", "check": "gate", "head": "d42f403fbcd7291fd400a62233cb5c225d82ab60", "result": "pass", "stage": "build", "foreman": "t6vv", "evidence": "builds/docket-nwi.36/gates.json"}
+- Stage log: {"at": "2026-12-23T00:03:29Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD d42f403fbcd7291fd400a62233cb5c225d82ab60", "foreman": "t5cg", "head": "d42f403fbcd7291fd400a62233cb5c225d82ab60"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.36/report.md at 2026-12-23T05:20:40Z
+- Stage log: {"at": "2026-12-23T05:24:51Z", "kind": "check", "check": "gate", "head": "6419e8174da0762401dc4825a29b3cf8a5923f9d", "result": "fail", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.36/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-23T05:53:56Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "coordinator fix after main merge: clippy assert_is_empty on a nwi.36 test line once Waiting gained PartialEq", "evidence": "commit 89b4f15dbda1e28ed8fb7341e7f7ca678f326a89", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T05:53:56Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 89b4f15dbda1e28ed8fb7341e7f7ca678f326a89", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T06:12:34Z", "kind": "check", "check": "gate", "head": "e71801c19bd0de813f71465b3dd72c797cbe63ae", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.36/gates.json"}
+- Stage log: {"at": "2026-12-23T06:12:34Z", "kind": "check", "check": "review", "head": "e71801c19bd0de813f71465b3dd72c797cbe63ae", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.36/pr.md"}
+- Stage log: {"at": "2026-12-23T06:12:34Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e71801c19bd0de813f71465b3dd72c797cbe63ae", "foreman": "t5cg", "head": "e71801c19bd0de813f71465b3dd72c797cbe63ae"}
+- Stage log: {"at": "2026-12-23T06:12:40Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/536 at e71801c19bd0de813f71465b3dd72c797cbe63ae", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/536", "head": "e71801c19bd0de813f71465b3dd72c797cbe63ae", "target": "main", "base": "679b574191c8939b34a607dca786712578865c73"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/536", "head": "e71801c19bd0de813f71465b3dd72c797cbe63ae", "status": "started"}
+- Stage log: {"at": "2026-12-23T14:58:14Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/536 at e71801c19bd0de813f71465b3dd72c797cbe63ae", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:04:31Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/536", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:04:37Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #536 as 1670d367bb60058cdca47dccc0ab410d40e703d5", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 0, "minutes_to_publish": 1799.3833333333334, "model_switches": 0}

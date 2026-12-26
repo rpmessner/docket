@@ -1,0 +1,34 @@
+# Loop: docket-1ph.3
+
+- Build name: ownerops
+- Tickets: docket-1ph.3
+- Worktree: ~/dev/utils/docket-1ph.3
+- Branch: feat/docket-1ph.3-owner-ops
+- Base SHA: 3abd2c9bd2920d79f2aa452cbf8727119356c74b
+- Coordinator: t4d6
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-1ph.3/brief.md
+- Report: ~/dev/utils/docket/builds/docket-1ph.3/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-20T17:22:01Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name ownerops --branch feat/docket-1ph.3-owner-ops", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T17:22:02Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name ownerops --branch feat/docket-1ph.3-owner-ops", "foreman": "t4d6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4f1
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T17:22:39Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4f1", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T18:23:08Z", "kind": "check", "check": "gate", "head": "5de5fbf66bc6584af026f2f88c00137d26256b8e", "result": "fail", "stage": "build", "foreman": "t4h8", "evidence": "builds/docket-1ph.3/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T19:48:52Z", "kind": "check", "check": "gate", "head": "e11f37804054c45c93eeaa37d93e488022a1c3c2", "result": "pass", "stage": "build", "foreman": "t4kr", "evidence": "builds/docket-1ph.3/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.3/report.md at 2026-12-20T19:51:59Z
+- Stage log: {"at": "2026-12-20T19:52:01Z", "kind": "check", "check": "gate", "head": "e4225457ecdddd9e44b1d4d48935564729303704", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-1ph.3/gates.json", "tested": "e11f37804054c45c93eeaa37d93e488022a1c3c2"}
+- Stage log: {"at": "2026-12-20T19:52:01Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e4225457ecdddd9e44b1d4d48935564729303704", "foreman": "t4d6", "head": "e4225457ecdddd9e44b1d4d48935564729303704"}
+- Stage log: {"at": "2026-12-20T19:52:01Z", "kind": "check", "check": "review", "head": "e4225457ecdddd9e44b1d4d48935564729303704", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-1ph.3/pr.md"}
+- Stage log: {"at": "2026-12-20T19:52:01Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e4225457ecdddd9e44b1d4d48935564729303704", "foreman": "t4d6", "head": "e4225457ecdddd9e44b1d4d48935564729303704"}
+- Stage log: {"at": "2026-12-20T19:52:07Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/465 at e4225457ecdddd9e44b1d4d48935564729303704", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:05:10Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/465 at e4225457ecdddd9e44b1d4d48935564729303704", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:08:59Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/465", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:09:04Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 465.", "foreman": "t4d6"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 149.36666666666667, "model_switches": 0}

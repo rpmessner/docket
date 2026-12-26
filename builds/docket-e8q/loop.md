@@ -1,0 +1,43 @@
+# Loop: docket-e8q
+
+- Build name: docket-e8q-mac-menus
+- Tickets: docket-e8q
+- Worktree: ~/dev/utils/docket-e8q-mac-menus
+- Branch: feat/docket-e8q-mac-menus
+- Base SHA: 4b438090dfa7922a3cd327c71baa33ab37d7cbaa
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-20T06:10:44Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name menubar --branch design/docket-e8q-menu-bar", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:10:45Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name menubar --branch design/docket-e8q-menu-bar", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:10:50Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t43w", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T06:20:41Z", "kind": "check", "check": "gate", "head": "00c7c9c471f3753bb500f8875d9d88be9316becb", "result": "pass", "stage": "design", "foreman": "t43w", "evidence": "builds/docket-e8q/gates.json"}
+- Stage log: {"at": "2026-12-20T06:22:22Z", "kind": "check", "check": "gate", "head": "957857d9b2ec997d637977a4d254c8a316d06478", "result": "pass", "stage": "design", "foreman": "t43w", "evidence": "builds/docket-e8q/gates.json"}
+- Stage log: {"at": "2026-12-21T03:11:54Z", "kind": "check", "check": "gate", "head": "3c0c7a3a8d520f749cf1e536393d2541137f3058", "result": "pass", "stage": "design", "foreman": "t43w", "evidence": "builds/docket-e8q/gates.json"}
+- Stage log: {"at": "2026-12-21T03:15:34Z", "kind": "check", "check": "gate", "head": "e161db2c6f43e7988e89ef15bd6f91d53c67c0e3", "result": "pass", "stage": "design", "foreman": "t43w", "evidence": "builds/docket-e8q/gates.json"}
+- Design: docket-e8q docket-q-8aa392fa660f9733 85c7ce48acbecaff92a8f5b01532a841d6b2da38337fe4b957ee28bbd0e6b30d Standard menus
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:36:52Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5fy anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:36:52Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5fy", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T16:48:13Z", "kind": "check", "check": "gate", "head": "e1dab29b66cffb0d8b17b4659662d4368fa26824", "result": "fail", "stage": "build", "foreman": "t5h7", "evidence": "builds/docket-e8q/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T17:24:57Z", "kind": "check", "check": "gate", "head": "b7b07e67f201ae2915283ed0bc7c17e5d9b3b6e1", "result": "pass", "stage": "build", "foreman": "t5kk", "evidence": "builds/docket-e8q/gates.json"}
+- Stage log: {"at": "2026-12-21T17:26:06Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t5cg", "reason": "reviewed report-r2; publish waits on Mac captures and docket-xg4.46 (Before: new)", "evidence": "builds/docket-e8q/report-r2.md, gates.json exit 0 at b7b07e67; branch pushed"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-e8q/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-e8q/report-r3.md
+- Fix rounds: 1
+- Round HEAD: b7b07e67f201ae2915283ed0bc7c17e5d9b3b6e1
+- Previous terminal: t5fy
+- Launch: attempted
+- Terminal: t5fy
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-21T22:18:49Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-e8q/brief-r3.md", "foreman": "t5cg", "head": "b7b07e67f201ae2915283ed0bc7c17e5d9b3b6e1"}
+- Stage log: {"at": "2026-12-21T22:18:49Z", "kind": "check", "check": "review", "head": "b7b07e67f201ae2915283ed0bc7c17e5d9b3b6e1", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-e8q/brief-r3.md"}
+- Stage log: {"at": "2026-12-21T22:18:49Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-e8q/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T23:05:21Z", "kind": "check", "check": "gate", "head": "22a33d9dfe59f10d644f1dc1b60de91bcacea443", "result": "pass", "stage": "correct", "foreman": "t61w", "evidence": "builds/docket-e8q/gates.json"}
+- Stage log: {"at": "2026-12-21T23:07:54Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "report-r3 read and reviewed: fix, regression test and gate at 22a33d9d accepted; publish waits on the Mac checks session repeating the Hide-then-unhide case at that head", "evidence": "builds/docket-e8q/report-r3.md; branch pushed at 22a33d9d; request sent to work_mac/t28", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T23:08:18Z", "kind": "event", "event": "hold", "stage": "review", "foreman": "t5cg", "reason": "reviewed; publish waits on the Mac check at 22a33d9d", "evidence": "request sent to work_mac/t28"}
+- Reviewed: ~/dev/utils/docket/builds/docket-e8q/report-r3.md at 2026-12-21T23:27:25Z
+- Stage log: {"at": "2026-12-25T15:08:02Z", "kind": "event", "event": "hold", "stage": "review", "foreman": "t805", "cause": "timeout", "state": "held until 2026-12-26T15:00Z", "fact": "work_mac unreachable; Mac menu PNGs not yet sent", "reason": "work_mac still unreachable after the 15:00 UTC hold ended", "evidence": "hc get work_mac/t28: unavailable, no route to host at 15:07 UTC"}

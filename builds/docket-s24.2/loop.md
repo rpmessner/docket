@@ -1,0 +1,34 @@
+# Loop: docket-s24.2
+
+- Build name: docket-s24.2-idle-reads
+- Tickets: docket-s24.2
+- Worktree: ~/dev/utils/docket-worktrees/docket-s24.2-idle-reads
+- Branch: feat/docket-s24.2-idle-reads
+- Base SHA: a0fdd6b78106f539a00a046c524a0118d2c5c1b9
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-s24.2/brief.md
+- Report: ~/dev/utils/docket/builds/docket-s24.2/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-25T18:12:44Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-s24.2-idle-reads --branch feat/docket-s24.2-idle-reads", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T18:12:45Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-s24.2-idle-reads --branch feat/docket-s24.2-idle-reads", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t82y
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-25T18:13:48Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t82y", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T18:33:14Z", "kind": "check", "check": "gate", "head": "92c7e5c3d43bfcef42408552444438ea7e8b13a3", "result": "fail", "stage": "build", "foreman": "t835", "evidence": "builds/docket-s24.2/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-25T19:10:54Z", "kind": "check", "check": "gate", "head": "066fdd874f3885b491bcfacfa4b52b701527ffe6", "result": "fail", "stage": "build", "foreman": "t83f", "evidence": "builds/docket-s24.2/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-25T19:47:22Z", "kind": "check", "check": "gate", "head": "5deee8c044981d7c74ef73f45c7cad97c3d8f264", "result": "pass", "stage": "build", "foreman": "t83z", "evidence": "builds/docket-s24.2/gates.json"}
+- Stage log: {"at": "2026-12-25T19:48:10Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 5deee8c044981d7c74ef73f45c7cad97c3d8f264", "foreman": "t805", "head": "5deee8c044981d7c74ef73f45c7cad97c3d8f264"}
+- Reviewed: ~/dev/utils/docket/builds/docket-s24.2/report.md at 2026-12-25T19:48:13Z
+- Stage log: {"at": "2026-12-25T19:59:56Z", "kind": "check", "check": "gate", "head": "2ae54a611b1700f41d45ab26856f0a360d8bddbe", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-s24.2/gates.json"}
+- Stage log: {"at": "2026-12-25T19:59:56Z", "kind": "check", "check": "review", "head": "2ae54a611b1700f41d45ab26856f0a360d8bddbe", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-s24.2/pr.md"}
+- Stage log: {"at": "2026-12-25T19:59:56Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 2ae54a611b1700f41d45ab26856f0a360d8bddbe", "foreman": "t805", "head": "2ae54a611b1700f41d45ab26856f0a360d8bddbe"}
+- Stage log: {"at": "2026-12-25T20:00:03Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/604 at 2ae54a611b1700f41d45ab26856f0a360d8bddbe", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/604", "head": "2ae54a611b1700f41d45ab26856f0a360d8bddbe", "target": "main", "base": "951833cb86e0ddf191b62247a938570a019fd1c2"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/604", "head": "2ae54a611b1700f41d45ab26856f0a360d8bddbe", "status": "started"}
+- Stage log: {"at": "2026-12-25T23:48:49Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/604 at 2ae54a611b1700f41d45ab26856f0a360d8bddbe", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T23:49:36Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/604", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T23:49:42Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #604: idle Pull requests reads back off", "foreman": "t805"}

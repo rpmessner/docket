@@ -1,0 +1,25 @@
+# Loop: docket-xg4.41
+
+- Build name: docket-xg4.41-unread-state
+- Tickets: docket-xg4.41
+- Worktree: ~/dev/utils/docket-xg4.41-unread-state
+- Branch: proto/docket-xg4.41-unread-state
+- Base SHA: 29730edbf4c0191cd17c404208c147a63857b16d
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-xg4.41/brief.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.41/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-22T00:30:42Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.41-unread-state --branch proto/docket-xg4.41-unread-state", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:30:42Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.41-unread-state --branch proto/docket-xg4.41-unread-state", "foreman": "t5cg"}
+- Design: Design round: mockups only
+- Launch: attempted
+- Terminal: t69h
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T00:31:10Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t69h anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T00:31:10Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t69h", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:31:10Z", "kind": "event", "event": "recovery", "stage": "design", "foreman": "t5cg", "reason": "replaced the 2026-12-20 attempt (coordinator t4d6, terminal t51g, worktree unreadstate with 12 pictures, no commit or report); loop.md and brief kept in ~/.local/state/dispatch/abandoned/docket-xg4.41-unreadstate", "evidence": "launch.py go: inspect existing build"}

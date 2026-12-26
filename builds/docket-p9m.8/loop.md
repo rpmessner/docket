@@ -1,0 +1,30 @@
+# Loop: docket-p9m.8
+
+- Build name: carryapproval
+- Tickets: docket-p9m.8
+- Worktree: ~/dev/utils/carryapproval
+- Branch: feat/docket-p9m.8-carry-approval
+- Base SHA: 38bc5f4544d40289f9d6d2d39dd9d5c4b22b5970
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-opus-5-5
+- Brief: ~/dev/utils/docket/builds/docket-p9m.8/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.8/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T20:13:49Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name carryapproval --branch feat/docket-p9m.8-carry-approval", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:13:49Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name carryapproval --branch feat/docket-p9m.8-carry-approval", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t30q
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T20:13:52Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t30q", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-p9m.8/report.md at 2026-12-19T20:59:54Z
+- Stage log: {"at": "2026-12-19T20:59:59Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 2f3fcff1ee032950e73c49854923e8d0456e2330", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:59:59Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 2f3fcff1ee032950e73c49854923e8d0456e2330", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:00:08Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/420 at 2f3fcff1ee032950e73c49854923e8d0456e2330", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:00:31Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/420 at 2f3fcff1ee032950e73c49854923e8d0456e2330", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:00:55Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/420", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:01:02Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 420.", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:01:02Z", "kind": "stage", "from": "start", "to": "end", "graph": "off-graph", "reason": "build retired", "evidence": "retire --close Merged as pull request 420.", "foreman": "t2j6"}

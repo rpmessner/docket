@@ -1,0 +1,12 @@
+{
+  "base": "fd7d5635b5dca69fc93b991c6cb367b2aac1bc21",
+  "base_source": "origin",
+  "tip": "5113c1a692942d0c669f85a62113f4ec10964f93",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T02:38:36.433476+00:00"
+    }
+  ]
+}

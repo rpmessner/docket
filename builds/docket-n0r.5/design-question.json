@@ -1,0 +1,62 @@
+{
+  "title": "Projects menu: which redesign should we build?",
+  "ask": "Which Projects menu should we build: A (icons always visible, parked list collapsed), B (two lines per project, icons on hover, parked in the list), or C (pin column on the left, parked chips)? The settings screens stay as drawn.",
+  "design_options": {
+    "A: icons always visible": {
+      "menu-open": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-open/before-menu-open.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-open/a-menu-open.png?raw=true"
+      },
+      "menu-hover": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-hover/before-menu-hover.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-hover/a-menu-hover.png?raw=true"
+      },
+      "menu-drag": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-drag/before-menu-drag.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-drag/a-menu-drag.png?raw=true"
+      },
+      "menu-parked": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-parked/before-menu-parked.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-parked/a-menu-parked.png?raw=true"
+      }
+    },
+    "B: hover reveals": {
+      "menu-open": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-open/before-menu-open.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-open/b-menu-open.png?raw=true"
+      },
+      "menu-hover": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-hover/before-menu-hover.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-hover/b-menu-hover.png?raw=true"
+      },
+      "menu-drag": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-drag/before-menu-drag.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-drag/b-menu-drag.png?raw=true"
+      },
+      "menu-parked": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-parked/before-menu-parked.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-parked/b-menu-parked.png?raw=true"
+      }
+    },
+    "C: pin column and chip tray": {
+      "menu-open": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-open/before-menu-open.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-open/c-menu-open.png?raw=true"
+      },
+      "menu-hover": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-hover/before-menu-hover.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-hover/c-menu-hover.png?raw=true"
+      },
+      "menu-drag": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-drag/before-menu-drag.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-drag/c-menu-drag.png?raw=true"
+      },
+      "menu-parked": {
+        "before": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-parked/before-menu-parked.png?raw=true",
+        "after": "https://github.com/rpmessner/docket/blob/e243d29d1b75fa3352c74e03d509ad681122d37f/docket-n0r.5/menu-parked/c-menu-parked.png?raw=true"
+      }
+    },
+    "Change something first": {}
+  },
+  "recommendation": "A: icon buttons always visible, nothing hidden, closest to what you asked for."
+}

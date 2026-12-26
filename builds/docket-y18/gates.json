@@ -1,0 +1,31 @@
+{
+  "base": "c22fcdb2ff331906118d90556d1d5f88254671a4",
+  "base_source": "local_tracking_ref",
+  "tip": "399b773da62af52c2a65fce7d7e985794ac25ed5",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T18:48:10.868758+00:00"
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-20T18:48:10.951146+00:00"
+    },
+    {
+      "command": "timeout 600 nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 /usr/sbin/mise exec -- python3 .agents/skills/verify-merge/verify-merge.py ~/dev/dotfiles/agents/claude-hooks ~/dev/utils/skills/pi/house-guard/index.ts",
+      "exit": 0,
+      "time": "2026-12-20T18:54:51.530175+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-y18/brief-r2.md",
+    "builds/docket-y18/pr.md",
+    "builds/docket-y18/report-r2.md",
+    "tickets/docket-d9w.md",
+    "tickets/docket-m5x.md",
+    "tickets/docket-y18.md"
+  ],
+  "tested": "450e7d61ad1c49d73b5c15e14f593ac742bf8dd8"
+}

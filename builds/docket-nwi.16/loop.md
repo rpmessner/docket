@@ -21,3 +21,10 @@
 - Startup: state=live status=idle turn=0
 - Startup: state=live status=working turn=0
 - Stage log: {"at": "2026-12-19T17:57:34Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2zf", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.16/report.md at 2026-12-19T19:20:57Z
+- Stage log: {"at": "2026-12-19T19:21:08Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e691161a34014237d80e2a22fa32919604bb6b30", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:21:08Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e691161a34014237d80e2a22fa32919604bb6b30", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:21:14Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/414 at e691161a34014237d80e2a22fa32919604bb6b30", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:25:03Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/414 at e691161a34014237d80e2a22fa32919604bb6b30", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:25:32Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/414", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:25:37Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 414.", "foreman": "t2j6"}

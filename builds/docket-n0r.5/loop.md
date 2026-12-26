@@ -1,0 +1,25 @@
+# Loop: docket-n0r.5
+
+- Build name: docket-n0r.5-settings-build
+- Tickets: docket-n0r.5
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.5-settings-build
+- Branch: feat/docket-n0r.5-settings-screen
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-n0r.5/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.5/report-r3.md
+- Fix rounds: 0
+- Rule copy: existing settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.5.json
+- Stage log: {"at": "2026-12-26T04:27:56Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.5-settings-screen --branch design/docket-n0r.5-settings-screen", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T04:27:56Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.5-settings-screen --branch design/docket-n0r.5-settings-screen", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T04:28:07Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t864", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T16:55:11Z", "kind": "stage", "from": "design", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t87n", "foreman": "t805"}
+- Design: docket-n0r.5 docket-q-8f759ba1e7de5367 a5b97d7cd213f1a91831aa9e7db25a8e6e49eea7da81f7950114cedca4d54072 B: two lines, icons on hover
+- Launch: attempted
+- Terminal: t882
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T17:33:11Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t882", "foreman": "t805", "gate": "design-question"}
+- Stage log: {"at": "2026-12-26T20:45:46Z", "kind": "check", "check": "gate", "head": "dff5685bacf88a5a31df9b283aa697df4ea354a1", "result": "fail", "stage": "build", "foreman": "t88t", "evidence": "builds/docket-n0r.5/gate-fail-1.log"}

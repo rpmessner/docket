@@ -1,0 +1,33 @@
+# Loop: docket-p9m.10
+
+- Build name: mergeorder
+- Tickets: docket-p9m.10
+- Worktree: ~/dev/utils/mergeorder
+- Branch: feat/docket-p9m.10-merge-order
+- Base SHA: 9a9b2936e13323bff2473dfffc73ebc953d900e8
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-opus-5-5
+- Brief: ~/dev/utils/docket/builds/docket-p9m.10/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.10/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T21:01:14Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mergeorder --branch feat/docket-p9m.10-merge-order", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:01:14Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mergeorder --branch feat/docket-p9m.10-merge-order", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t30z
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T21:01:21Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t30z", "foreman": "t2j6"}
+- Usage limit: docket-p9m.10 t30z anthropic/claude-opus-5-5: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBn9PvB34QX3qhHSAKro"}
+- Fallback attempt: t30z turn 1
+- Fallback: docket-p9m.10 t30z anthropic/claude-opus-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBn9PvB34QX3qhHSAKro"}
+- Fallback model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-19T21:16:56Z", "kind": "event", "event": "fallback", "stage": "build", "reason": "provider usage limit", "evidence": "t30z anthropic/claude-opus-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"},\"request_id\":\"req_011CiBn9PvB34QX3qhHSAKro\"}", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-p9m.10/report.md at 2026-12-19T21:35:27Z
+- Stage log: {"at": "2026-12-19T21:35:38Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0795182df743e6dad3c6a6565e51dde9972ca59f", "foreman": "t2j6", "head": "0795182df743e6dad3c6a6565e51dde9972ca59f"}
+- Stage log: {"at": "2026-12-19T21:35:38Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0795182df743e6dad3c6a6565e51dde9972ca59f", "foreman": "t2j6", "head": "0795182df743e6dad3c6a6565e51dde9972ca59f"}
+- Stage log: {"at": "2026-12-19T21:35:45Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/422 at 0795182df743e6dad3c6a6565e51dde9972ca59f", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:36:43Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/422 at 0795182df743e6dad3c6a6565e51dde9972ca59f", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:37:00Z", "kind": "stage", "from": "integrate", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 422.", "foreman": "t2j6"}
