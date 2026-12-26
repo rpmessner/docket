@@ -297,6 +297,30 @@ impl Repository {
         })
     }
 
+    /// Append a note built from the ticket as it stands under the write lock, or none.
+    /// # Errors
+    /// Refuses a missing ticket, a refusal from `build` or a failed write.
+    pub fn note_checked(
+        root: &Path,
+        id: &str,
+        actor: &str,
+        build: impl FnOnce(&Ticket) -> Result<Option<String>, String>,
+    ) -> Result<Ticket, RepositoryError> {
+        Self::with_store(root, |dir| {
+            Self::write_locked(root, dir, |repo| {
+                let mut ticket = repo
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| std::io::Error::other("ticket not found"))?;
+                if let Some(text) = build(&ticket).map_err(std::io::Error::other)? {
+                    ticket.add_note(actor, &text);
+                }
+                Ok((ticket, Proposal::Exempt))
+            })
+            .map(|(ticket, _)| ticket)
+        })
+    }
+
     pub(crate) fn with_write_lock<T>(
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,

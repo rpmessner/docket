@@ -412,6 +412,15 @@ impl Repository {
         })
     }
 
+    /// Whether the ticket holds on exactly this wait target.
+    #[must_use]
+    pub fn waits_on(&self, id: &str, target: &str) -> bool {
+        self.holds
+            .records
+            .get(id)
+            .is_some_and(|hold| hold.waits_on == target)
+    }
+
     /// # Errors
     /// Invalid ticket id or store access failure.
     pub fn release(&self, id: &str) -> Result<(), RepositoryError> {
