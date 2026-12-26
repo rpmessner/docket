@@ -2,7 +2,7 @@
 id: docket-zoc
 title: "Audit heavy GitHub use in unpinned projects and file tickets for the fixes"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-ism
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #603: GitHub use audit; fixes filed as docket-s24 and its tickets"
+stage: "end"
 ---
 
 ## For you

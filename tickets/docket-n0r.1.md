@@ -2,7 +2,7 @@
 id: docket-n0r.1
 title: "One place answers which rules apply, and why"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-25
+close_reason: "Merged in #602: one function answers which rules apply, and why; docket repo rules shows it"
+stage: "end"
 ---
 
 ## For you

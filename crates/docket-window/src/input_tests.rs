@@ -645,6 +645,7 @@ mod card_titles;
 mod chat;
 mod choose_project;
 mod footer_scope;
+mod idle_reads;
 mod ledger;
 mod list_sign;
 mod machines;
@@ -1591,6 +1592,11 @@ fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     stub(s.dir.path(), &both);
     s.wait(59_000);
     assert_eq!(badges(&mut s), [0, 0]);
+    s.wait(1_000);
+    // The selected repo refreshes each minute; the unselected one waits five.
+    assert_eq!(badges(&mut s), [1, 0]);
+    s.wait(239_000);
+    assert_eq!(badges(&mut s), [1, 0]);
     s.wait(1_000);
     assert_eq!(badges(&mut s), [1, 1]);
     assert_eq!(s.state().screen, "Dashboard");
