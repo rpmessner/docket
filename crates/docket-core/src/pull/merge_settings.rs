@@ -44,7 +44,10 @@ fn is_dependency_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     DEPENDENCY_FILES.contains(&name)
         || name.ends_with(".rockspec")
-        || (name.starts_with("requirements") && name.ends_with(".txt"))
+        || (name.starts_with("requirements")
+            && std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt")))
 }
 
 /// Whether the pull request may add an outside dependency: it touches a dependency manifest

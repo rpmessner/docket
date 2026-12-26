@@ -519,15 +519,15 @@ impl<'a> Store<'a> {
             return ProjectPolicy::default();
         };
         // The marker is a file the guard keeps agents from writing; no marker, no change.
-        let follows = crate::settings::Store::open(&settings.key)
-            .ok()
-            .filter(crate::settings::Store::follows)
-            .map(|store| Follows {
+        let follows = match crate::settings::Store::open(&settings.key) {
+            Ok(store) if store.follows() => Some(Follows {
                 settings: store,
                 factory: settings.protected.clone().and_then(|protected| {
                     load_factory_policy(self.repos.as_deref()?, &settings.kind, protected)
                 }),
-            });
+            }),
+            Ok(_) | Err(_) => None,
+        };
         ProjectPolicy {
             kind: ProjectType::from_kind(&settings.kind),
             policy: settings
@@ -599,8 +599,12 @@ impl<'a> Store<'a> {
     ) -> Option<merge_settings::SettingsAnswer> {
         let stages = self.type_stages(head.branch, head.oid);
         let (id, _) = stages.as_ref()?;
-        let main = super::super::recorded::main_root(&self.checkout).ok()?;
-        let repository = Repository::load(&main).ok()?;
+        let Ok(main) = super::super::recorded::main_root(&self.checkout) else {
+            return None;
+        };
+        let Ok(repository) = Repository::load(&main) else {
+            return None;
+        };
         let ticket = crate::rules::Ticket::read(&repository, repository.get(id)?);
         let copy = match follows.settings.existing_copy(id) {
             Ok(Some(copy)) => Some(copy.values.settings()),

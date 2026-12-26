@@ -49,6 +49,8 @@ fn allowed(copy: Settings, current: Settings, ticket: Ticket, pull: Pull) -> boo
     decide(Some(copy), Some(current), ticket, &pull).is_some()
 }
 
+// One table of cases; splitting it would scatter the rows.
+#[expect(clippy::too_many_lines, reason = "one table of cases; splitting scatters the rows")]
 #[test]
 fn the_verdict_table() {
     struct Case {
@@ -192,7 +194,7 @@ fn a_merge_that_settings_allow_says_which_rule_decided() {
     assert_eq!(result.allowance, Allowance::GateAndReview);
     assert_eq!(result.why.setting, Setting::Approve);
     assert_eq!(result.why.value, "risky");
-    assert!(result.why.risks.is_empty());
+    assert_eq!(result.why.risks.len(), 0);
 
     let never = approving(When::Never);
     let result = decide(Some(never), Some(never), bug(), &clean()).unwrap();

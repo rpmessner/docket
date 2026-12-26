@@ -435,9 +435,9 @@ struct Report<'a> {
     // docket-p9m.10: present only with `blocked`.
     #[serde(skip_serializing_if = "Option::is_none")]
     blockers: Option<Vec<String>>,
-    // docket-n0r.3: present only with `settings_allowed`: the setting, its value and the risks
-    // that were checked.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // docket-n0r.3: the setting, its value and the risks behind a followed project's answer. Shown
+    // only in the human text: the merge guard accepts exactly the keys above.
+    #[serde(skip)]
     why: Option<docket_core::rules::Why>,
 }
 
@@ -458,15 +458,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         version: 1,
         pull: url,
         head,
-        approved: matches!(
-            reason,
-            Verdict::OwnerApproved
-                | Verdict::ApprovalCarried
-                | Verdict::RecordsOnly
-                | Verdict::TypePersonal
-                | Verdict::TypePrototyping
-                | Verdict::SettingsAllowed
-        ),
+        approved: is_approved(reason),
         approved_at,
         reason,
         approved_head,
@@ -494,14 +486,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 verdict.head.as_deref().unwrap_or_default(),
                 message(reason)
             )?;
-            if let Some(why) = &verdict.why {
-                let risks: Vec<String> = why.risks.iter().map(|r| format!("{:?}", r.risk)).collect();
-                write!(out, "  Approve is set to {}", why.value)?;
-                if !risks.is_empty() {
-                    write!(out, "; checked: {}", risks.join(", "))?;
-                }
-                writeln!(out)?;
-            }
+            write_why(&mut out, verdict.why.as_ref())?;
             Ok(())
         } else if let Some(approved) = verdict.approved_head.as_deref() {
             writeln!(
@@ -519,7 +504,8 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         } else if let Some(detail) = detail {
             writeln!(out, "{url}: Not approved: {}: {detail}", message(reason))
         } else {
-            writeln!(out, "{url}: Not approved: {}", message(reason))
+            writeln!(out, "{url}: Not approved: {}", message(reason))?;
+            write_why(&mut out, verdict.why.as_ref())
         }
     }
     .map_err(CliError::Stdout)?;
@@ -783,6 +769,32 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
         .map_err(CliError::Stdout)?;
     }
     Ok(())
+}
+
+/// Whether the verdict lets the merge through.
+fn is_approved(reason: Verdict) -> bool {
+    matches!(
+        reason,
+        Verdict::OwnerApproved
+            | Verdict::ApprovalCarried
+            | Verdict::RecordsOnly
+            | Verdict::TypePersonal
+            | Verdict::TypePrototyping
+            | Verdict::SettingsAllowed
+    )
+}
+
+/// The rule behind a followed project's answer, one line under the verdict.
+fn write_why(out: &mut impl Write, why: Option<&docket_core::rules::Why>) -> io::Result<()> {
+    let Some(why) = why else {
+        return Ok(());
+    };
+    let risks: Vec<String> = why.risks.iter().map(|r| format!("{:?}", r.risk)).collect();
+    write!(out, "  Approve is set to {}", why.value)?;
+    if !risks.is_empty() {
+        write!(out, "; checked: {}", risks.join(", "))?;
+    }
+    writeln!(out)
 }
 
 fn message(reason: Verdict) -> &'static str {

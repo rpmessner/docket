@@ -1010,7 +1010,8 @@ projects. Merge guards allow `records_only` only after they are updated to accep
 A project that follows its settings (`docket-n0r`) merges by its Approve setting. With the
 `follows` marker file in the project's settings folder and a rule copy for the ticket,
 `docket pull show URL --json` answers `approved: true`, `approved_at: null`,
-`reason: "settings_allowed"` plus a `why` (the setting, its value and the risks checked) only
+`reason: "settings_allowed"` (the usual six keys; the human `pull show` text adds the setting and
+risks checked) only
 when the stricter of the copy and the saved setting allows that pull request at that head. The
 owner's Approve at the head still wins. A missing or unreadable copy, setting or fact asks for
 Approve. A project without the marker keeps today's rules exactly.

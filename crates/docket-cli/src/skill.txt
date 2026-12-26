@@ -136,9 +136,8 @@ Run `docket pull show <url> --json`. Require exit zero, version=1, the exact
 pull URL, the full current GitHub commit ID as head, and approved=true. The
 `owner_approved` verdict has exactly six keys, including `approved_at` (UTC
 in RFC 3339). `records_only`, `type_personal` and `type_prototyping` have the
-same keys with null `approved_at`. `settings_allowed` also has them, plus a
-`why` object (the Approve setting, its value and the risks checked); a pull
-request that waits for Approve in a project that follows settings may carry `why` too. `approval_carried` adds `approved_head`.
+same keys with null `approved_at`. `settings_allowed` has them too (the human
+`pull show` text names the setting and risks checked). `approval_carried` adds `approved_head`.
 Use a reason only where the merge guards accept it. `blocked` lists open `blockers`
 and never authorizes a merge. Stop on any refusal. Old answers, legacy receipts
 and notices never authorize a merge. Use one literal --match-head-commit pin for
