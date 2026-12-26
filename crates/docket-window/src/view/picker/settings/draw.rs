@@ -19,6 +19,18 @@ fn pill(t: Theme, text: &str, hue: u32) -> Div {
         .child(text.to_owned())
 }
 
+/// A quiet badge: it marks a difference from the template without competing with "unsaved".
+fn quiet_pill(t: Theme, text: &str) -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_full()
+        .text_size(px(11.))
+        .text_color(rgb(t.muted))
+        .bg(rgb(t.well))
+        .child(text.to_owned())
+}
+
 fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(px(12.))
@@ -297,7 +309,7 @@ impl Shell {
                                 .child(div().child(step_label(step)))
                                 .child(muted(t, summary)),
                         )
-                        .when(differs, |d| d.child(pill(t, "changed", t.colors[0])))
+                        .when(differs, |d| d.child(quiet_pill(t, "changed")))
                         .child(muted(t, "\u{203a}"))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.with_settings(cx, |screen| screen.select(step));
