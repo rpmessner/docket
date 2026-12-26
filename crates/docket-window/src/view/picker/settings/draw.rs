@@ -476,7 +476,7 @@ impl Shell {
                 kit::secondary(
                     t,
                     ("settings-size-limit", n),
-                    lines.to_string().into(),
+                    lines.to_string(),
                     (on && limit == Some(lines)).into(),
                 )
                 .px_2()
@@ -629,7 +629,16 @@ impl Shell {
             }
             pane = pane.child(block);
         }
-        pane.child(muted(t, shown.effects.note.clone()))
+        pane = pane.child(muted(t, shown.effects.note.clone()));
+        if let Some(why) = &s.why {
+            pane = pane.child(
+                stack()
+                    .gap_1()
+                    .child(muted(t, "Why? (optional)"))
+                    .child(why.clone()),
+            );
+        }
+        pane
     }
 
     fn history_pane(t: Theme, history: &[docket_core::settings::Entry]) -> Div {
@@ -679,7 +688,7 @@ impl Shell {
         kit::primary(t, "settings-save", "Save".into(), state)
             .px_2()
             .map(crate::hit!("Save settings"))
-            .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::save)))
+            .on_click(cx.listener(|s, _, _, cx| s.save_settings(cx)))
     }
 
     fn settings_bar(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
@@ -703,7 +712,7 @@ impl Shell {
         )
         .px_2()
         .map(crate::hit!("Preview and save"))
-        .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::show_preview)));
+        .on_click(cx.listener(|s, _, w, cx| s.preview_settings(w, cx)));
         match s.state {
             State::Unsaved => {
                 bar = bar

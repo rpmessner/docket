@@ -7,7 +7,7 @@ use docket_core::{
     rules::{DesignPick, GoScope, Risk, Template, When},
     settings::{Edit, Entry, Reading, Saved, Shown, Store, Values, format::ChecklistValue},
 };
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{AppContext, Context, KeyDownEvent, Window};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -80,6 +80,8 @@ pub(crate) struct Screen {
     pub(super) error: Option<String>,
     pub(super) history: Option<Vec<Entry>>,
     pub(super) types: Types,
+    /// The preview's optional "Why?" field, saved with the version.
+    pub(crate) why: Option<gpui::Entity<crate::editor::Editor>>,
 }
 
 pub(super) fn template_name(template: Template) -> &'static str {
@@ -217,6 +219,7 @@ impl Screen {
             error: None,
             history: None,
             types,
+            why: None,
         };
         if key.is_some() {
             screen.reload();
@@ -367,6 +370,7 @@ impl Screen {
         match self.store().and_then(|store| store.discard(now())) {
             Ok(_) => {
                 self.error = None;
+                self.why = None;
                 self.reload();
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -391,20 +395,22 @@ impl Screen {
     pub(super) fn keep_editing(&mut self) {
         if let Ok(next) = self.allow(Event::KeepEditing) {
             self.preview = None;
+            self.why = None;
             self.state = next.to;
         }
     }
 
     /// Write exactly what the preview shows. A failed write keeps the edits.
-    pub(super) fn save(&mut self) {
+    pub(super) fn save(&mut self, why: Option<&str>) {
         let Ok(next) = self.allow(Event::Save) else {
             return;
         };
         debug_assert!(next.effects.contains(&Effect::Write));
         self.state = next.to;
-        match self.store().and_then(|store| store.save(None, now())) {
+        match self.store().and_then(|store| store.save(why, now())) {
             Ok(Saved::Written { .. }) => {
                 self.see_write(Event::Saved);
+                self.why = None;
                 self.error = None;
                 self.reload();
             }
@@ -490,6 +496,38 @@ impl Shell {
         }
     }
 
+    /// Open the preview and put the cursor in its "Why?" field.
+    pub(super) fn preview_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_settings(cx, Screen::show_preview);
+        let theme = self
+            .model
+            .as_ref()
+            .map_or_else(crate::theme::Theme::default, |m| m.theme)
+            .for_window(window);
+        let Some(screen) = &mut self.settings else {
+            return;
+        };
+        if screen.state != State::Preview {
+            return;
+        }
+        let editor = screen
+            .why
+            .get_or_insert_with(|| cx.new(|cx| crate::editor::Editor::reason(theme, cx)))
+            .clone();
+        editor.read(cx).focus.clone().focus(window, cx);
+    }
+
+    /// Save what the preview shows, with the typed reason when there is one.
+    pub(super) fn save_settings(&mut self, cx: &mut Context<Self>) {
+        let why = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.why.as_ref())
+            .map(|e| e.read(cx).text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        self.with_settings(cx, |s| s.save(why.as_deref()));
+    }
+
     pub(super) fn with_settings(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Screen)) {
         if let Some(screen) = &mut self.settings {
             f(screen);
@@ -501,11 +539,20 @@ impl Shell {
     pub(crate) fn settings_key(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
         let Some(screen) = &self.settings else { return };
+        // Typing a reason: only escape and enter belong to the screen.
+        let typing = screen.state == State::Preview
+            && screen
+                .why
+                .as_ref()
+                .is_some_and(|e| e.read(cx).focus.is_focused(window));
+        if typing && !matches!(key, "escape" | "enter") {
+            return;
+        }
         let (state, in_step, panel, history, follows, root) = (
             screen.state,
             screen.in_step,
@@ -540,8 +587,8 @@ impl Shell {
             "h" => self.with_settings(cx, Screen::show_history),
             "t" if !follows => self.toggle_type(&root, cx),
             "enter" => match state {
-                State::Preview => self.with_settings(cx, Screen::save),
-                State::Unsaved | State::Failed => self.with_settings(cx, Screen::show_preview),
+                State::Preview => self.save_settings(cx),
+                State::Unsaved | State::Failed => self.preview_settings(window, cx),
                 State::Loading | State::Viewing | State::Saving | State::CantRead => {}
             },
             _ => {}

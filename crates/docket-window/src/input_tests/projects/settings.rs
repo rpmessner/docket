@@ -186,3 +186,41 @@ fn a_changed_approve_and_a_changed_size_offer_the_template_back() {
     click(&mut s, "Use the template's risks");
     assert!(!s.visible("Use the template's risks"));
 }
+
+#[test]
+fn a_reason_typed_in_the_preview_is_saved_with_the_version_and_history_shows_it() {
+    use gpui::EntityInputHandler;
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    let root = s.dir.path().to_owned();
+    approve_step(&mut s);
+    click(&mut s, "Size limit 400");
+    click(&mut s, "Preview and save");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| {
+            shell.settings.as_ref().and_then(|x| x.why.clone())
+        })
+        .expect("the preview offers a Why? field");
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                assert!(input.focus.is_focused(w), "the cursor starts in the field");
+                input.replace_text_in_range(None, "Big diffs hide bugs", w, cx);
+            });
+        })
+        .unwrap();
+    s.draw();
+    click(&mut s, "Save settings");
+    let dir = store_dir(&root).expect("store");
+    let saved = fs::read_to_string(dir.join("versions/1.json")).expect("version 1");
+    assert!(saved.contains("Big diffs hide bugs"), "{saved}");
+    click(&mut s, "Settings history");
+    let key = dir.file_name().and_then(|n| n.to_str()).expect("key");
+    let history = Store::at(&root.join("data"), key)
+        .and_then(|store| store.history())
+        .expect("history");
+    assert_eq!(
+        history.last().and_then(|e| e.why.as_deref()),
+        Some("Big diffs hide bugs")
+    );
+}
