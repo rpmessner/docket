@@ -601,3 +601,26 @@ fn a_followed_project_names_the_setting_and_risk_that_made_it_wait() {
     // A pull request the settings allow is not waiting.
     assert!(why("src/app.rs").is_none());
 }
+
+#[test]
+fn a_risky_project_with_the_size_limit_ticked_waits_on_every_pull_request() {
+    // The forge line count is not read yet, so the size fact is unreadable
+    // and counts as a match: with the tick and a limit set, nothing is allowed.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=risky", "checklist=size", "size_over=800"]);
+    fixture.start_build();
+    fixture.finished();
+    let head = PullHead::new(HEAD, BRANCH, "main");
+    let why = fixture
+        .store
+        .settings_waiting(head, || PullChanges {
+            body: Some(""),
+            files: file("src/app.rs"),
+        })
+        .expect("an unreadable size counts as a risk");
+    assert!(
+        why.risks
+            .iter()
+            .any(|counted| counted.risk == crate::rules::Risk::Size)
+    );
+}
