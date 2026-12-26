@@ -82,6 +82,19 @@ pub(crate) struct Screen {
     pub(super) types: Types,
     /// The preview's optional "Why?" field, saved with the version.
     pub(crate) why: Option<gpui::Entity<crate::editor::Editor>>,
+    /// What the field holds, mirrored so a picture can draw it without the live field.
+    pub(crate) why_text: String,
+    /// Set on the copy a picture is drawn from: the field is open but not live.
+    pub(crate) why_static: bool,
+}
+
+impl Screen {
+    /// The copy a picture is drawn from: a live field belongs to the window's app.
+    pub(crate) fn for_picture(&self) -> Self {
+        let mut copy = self.clone();
+        copy.why_static = copy.why.take().is_some();
+        copy
+    }
 }
 
 pub(super) fn template_name(template: Template) -> &'static str {
@@ -220,6 +233,8 @@ impl Screen {
             history: None,
             types,
             why: None,
+            why_text: String::new(),
+            why_static: false,
         };
         if key.is_some() {
             screen.reload();
@@ -515,6 +530,13 @@ impl Shell {
             .get_or_insert_with(|| cx.new(|cx| crate::editor::Editor::reason(theme, cx)))
             .clone();
         editor.read(cx).focus.clone().focus(window, cx);
+        cx.observe(&editor, |shell, editor, cx| {
+            let text = editor.read(cx).text.clone();
+            if let Some(screen) = &mut shell.settings {
+                screen.why_text = text;
+            }
+        })
+        .detach();
     }
 
     /// Save what the preview shows, with the typed reason when there is one.

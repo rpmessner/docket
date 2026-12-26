@@ -210,6 +210,18 @@ fn a_reason_typed_in_the_preview_is_saved_with_the_version_and_history_shows_it(
         })
         .unwrap();
     s.draw();
+    // A picture is drawn in another app, so its copy holds the text, not the live field.
+    let picture = s
+        .shell
+        .update(&mut s.app, |shell, _| {
+            shell
+                .settings
+                .as_ref()
+                .map(crate::view::SettingsScreen::for_picture)
+        })
+        .expect("screen");
+    assert!(picture.why.is_none() && picture.why_static);
+    assert_eq!(picture.why_text, "Big diffs hide bugs");
     click(&mut s, "Save settings");
     let dir = store_dir(&root).expect("store");
     let saved = fs::read_to_string(dir.join("versions/1.json")).expect("version 1");

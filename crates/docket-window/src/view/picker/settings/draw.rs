@@ -630,12 +630,21 @@ impl Shell {
             pane = pane.child(block);
         }
         pane = pane.child(muted(t, shown.effects.note.clone()));
-        if let Some(why) = &s.why {
+        if s.why.is_some() || s.why_static {
+            let field = match &s.why {
+                Some(why) => div().child(why.clone()),
+                None => div()
+                    .border_1()
+                    .border_color(rgb(t.accent))
+                    .px_2()
+                    .py_1()
+                    .child(s.why_text.clone()),
+            };
             pane = pane.child(
                 stack()
                     .gap_1()
                     .child(muted(t, "Why? (optional)"))
-                    .child(why.clone()),
+                    .child(field),
             );
         }
         pane
