@@ -2,7 +2,7 @@
 id: docket-n0r.2
 title: "Change project settings from the command line"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.1","dot-rqr"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #608: docket settings"
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-cuj
 title: "Projects menu loses its order arrows and type button while a hidden project has builds running"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #609: the running-count menu keeps its order arrows, places and type button"
+stage: "end"
 ---
 
 ## For you
