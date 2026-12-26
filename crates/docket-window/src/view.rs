@@ -1,4 +1,5 @@
 pub(crate) mod messages;
+pub(crate) mod model_defaults;
 pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
@@ -986,6 +987,11 @@ impl Render for Shell {
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
         self.fit_top_bar(t, window, cx);
+        if let Some(page) = &self.model_defaults {
+            return self
+                .model_defaults_page(page, t, window, cx)
+                .font_family(ui_font);
+        }
         self.selection.frame(t.border);
         self.dismiss_stale_picture_browser(cx);
         if let Some(name) = self.machines.selected.clone() {
@@ -1002,6 +1008,18 @@ impl Render for Shell {
                 .font_family(ui_font);
         }
         window.set_window_title("docket");
+        self.local_desk_page(t, start, window, cx)
+            .font_family(ui_font)
+    }
+}
+impl Shell {
+    fn local_desk_page(
+        &mut self,
+        t: Theme,
+        start: std::time::Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
         let mut header = self.top_bar(t, cx);
@@ -1050,7 +1068,6 @@ impl Render for Shell {
             .on_scroll(cx.listener(Self::history_swipe))
             .size_full()
             .gap_0()
-            .font_family(ui_font)
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(t.frame(header.mx(Theme::inset()), false))
@@ -1066,8 +1083,6 @@ impl Render for Shell {
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
     }
-}
-impl Shell {
     fn prepare_local(
         &mut self,
         start: std::time::Instant,

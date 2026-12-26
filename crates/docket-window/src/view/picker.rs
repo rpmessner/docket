@@ -22,6 +22,7 @@ pub(crate) struct Picker {
     pub(crate) wrapped: bool,
     pub(crate) machine_focus: Option<gpui::FocusHandle>,
     pub(crate) project_focus: Option<gpui::FocusHandle>,
+    model_defaults_focus: Option<gpui::FocusHandle>,
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
@@ -76,6 +77,8 @@ impl Picker {
         self.machine_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.project_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.model_defaults_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
     }
     pub(crate) fn dismiss(&mut self) {
@@ -241,6 +244,27 @@ impl Shell {
             return;
         };
         let key = &e.keystroke;
+        let model_focus = self.picker.model_defaults_focus.as_ref();
+        let model_focused = model_focus.is_some_and(|focus| focus.is_focused(w));
+        if key.key == "tab" {
+            if model_focused {
+                if let Some(focus) = &self.desk_focus {
+                    focus.focus(w, cx);
+                }
+            } else if let Some(focus) = model_focus {
+                focus.focus(w, cx);
+            }
+            w.prevent_default();
+            return;
+        }
+        if model_focused && matches!(key.key.as_str(), "enter" | "space") {
+            w.prevent_default();
+            self.open_model_defaults(w, cx);
+            return;
+        }
+        if model_focused && let Some(focus) = &self.desk_focus {
+            focus.focus(w, cx);
+        }
         match key.key.as_str() {
             "escape" => {
                 if !self.close_type_panel() {
@@ -571,6 +595,27 @@ impl Shell {
         }
         Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
+    fn model_defaults_entry(&self, t: Theme, cx: &Context<Self>) -> Div {
+        row()
+            .px_2()
+            .gap_3()
+            .justify_between()
+            .child(div().text_color(rgb(t.muted)).child("This machine"))
+            .child(
+                kit::secondary(
+                    t,
+                    "project-menu-model-defaults",
+                    "Model defaults".into(),
+                    kit::State::Rest,
+                )
+                .when_some(
+                    self.picker.model_defaults_focus.as_ref(),
+                    InteractiveElement::track_focus,
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.open_model_defaults(w, cx))),
+            )
+    }
+
     fn picker_overlay(
         &self,
         list: gpui::Stateful<Div>,
@@ -598,6 +643,7 @@ impl Shell {
                     .saturating_sub(u32::from(top))
                     .saturating_sub(12),
             ))
+            .child(self.model_defaults_entry(t, cx))
             .child(
                 div()
                     .p_2()
