@@ -782,6 +782,35 @@ impl Store {
         self.copies.join(format!("{ticket}.json"))
     }
 
+    /// The marker that says this project's merges follow its settings: the file `follows` in
+    /// the project's settings folder, which the guard already protects. Only its presence
+    /// counts; docket-n0r.10 writes `follows\n` when the owner switches the project over.
+    #[must_use]
+    pub fn follows_path(&self) -> PathBuf {
+        self.dir.join("follows")
+    }
+
+    /// Whether this project's merges follow its settings. Without the marker nothing changes.
+    #[must_use]
+    pub fn follows(&self) -> bool {
+        self.follows_path().is_file()
+    }
+
+    /// The build's rule copy if it has one. Unlike `rule_copy` this never creates one, so a
+    /// merge check can't hand a build rules it did not start under.
+    /// # Errors
+    /// An unusable ticket name, or a copy that exists and can't be read.
+    pub fn existing_copy(&self, ticket: &str) -> Result<Option<RuleCopy>, Error> {
+        if !name_ok(ticket) {
+            return Err(Error::Invalid(format!(
+                "{ticket:?} is not a usable ticket ID"
+            )));
+        }
+        read_json::<RuleCopy>(&self.copy_path(ticket)).map_err(|e| {
+            Error::Unreadable(format!("this build's rule copy can't be read: {e}"))
+        })
+    }
+
     /// Saves the rules a build starts under, once. The copy is never replaced, and it takes the
     /// stored settings, the last good copy when they can't be read, or nothing (then the build
     /// has no copy and every merge needs the owner's Approve).
