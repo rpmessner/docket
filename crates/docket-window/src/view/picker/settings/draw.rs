@@ -111,6 +111,16 @@ const fn blurb(step: Step) -> &'static str {
     }
 }
 
+/// The one line a step shows in the list when it has no choices to summarise.
+const fn list_note(step: Step) -> &'static str {
+    match step {
+        Step::Install => "Written in the project's instructions",
+        Step::Checks => "Shows what happens today",
+        Step::Releases => "Nothing is released yet",
+        Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => "",
+    }
+}
+
 const GROUPS: [(&str, &[Step]); 4] = [
     ("BEFORE THE BUILD", &[Step::Go, Step::Design]),
     (
@@ -136,9 +146,16 @@ impl Shell {
         let short = self.size.height < px(640.);
         let show_list = wide || !s.in_step;
         let show_pane = wide || s.in_step;
-        let mut main = row().flex_1().min_h_0().items_start().gap_4().p_4();
+        let mut main = row().min_h_0().items_start().gap_4().p_4();
+        if short {
+            // Columns take the height left over and clip what does not fit, so the
+            // first example under the options stays on screen.
+            main = main.items_stretch().overflow_hidden();
+        }
         if show_list {
-            main = main.child(Self::steps_list(t, &s, wide, cx));
+            main = main.child(
+                Self::steps_list(t, &s, wide, cx).when(short, |d| d.min_h_0().overflow_hidden()),
+            );
         }
         if show_pane {
             main = main.child(Self::pane_column(t, &s, wide, short, cx));
@@ -155,7 +172,18 @@ impl Shell {
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
                     .flatten(),
             )
-            .child(main)
+            .child(if short {
+                main.flex_1().into_any_element()
+            } else {
+                // Tall steps (Approve and its examples) scroll under the bar, not past it.
+                div()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(main)
+                    .into_any_element()
+            })
             .child(Self::settings_bar(t, &s, cx))
     }
 
@@ -232,13 +260,15 @@ impl Shell {
             list = list.child(heading(t, group).pt_2());
             for step in steps {
                 let step = *step;
-                let on = s.step == step;
+                let on = wide && s.step == step;
                 let differs = step_differs(step, &s.base, &s.draft);
-                let summary = step.editable().then(|| {
+                let summary = if step.editable() {
                     options(step)
                         .get(chosen(step, &s.draft))
                         .map_or("", |(label, _)| *label)
-                });
+                } else {
+                    list_note(step)
+                };
                 list = list.child(
                     row()
                         .id((
@@ -260,9 +290,10 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .child(div().child(step_label(step)))
-                                .when_some(summary, |d, text| d.child(muted(t, text))),
+                                .child(muted(t, summary)),
                         )
                         .when(differs, |d| d.child(pill(t, "changed", t.colors[0])))
+                        .when(!wide, |d| d.child(muted(t, "\u{203a}")))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.with_settings(cx, |screen| screen.select(step));
                         })),
@@ -277,6 +308,9 @@ impl Shell {
 
     fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
         let mut col = stack().gap_3().flex_1().min_w_0().max_w(px(820.));
+        if short {
+            col = col.min_h_0();
+        }
         if !wide {
             col = col.child(
                 kit::secondary(
@@ -317,9 +351,9 @@ impl Shell {
         if s.state == State::Loading {
             return col.child(muted(t, "Loading settings\u{2026}"));
         }
-        col = col.child(Self::step_pane(t, s, cx));
+        col = col.child(Self::step_pane(t, s, cx).when(short, |d| d.min_h_0().overflow_hidden()));
         if s.step.editable() {
-            col = col.child(Self::what_will_happen(t, s, short));
+            col = col.child(Self::what_will_happen(t, s, short).flex_none());
         }
         col
     }

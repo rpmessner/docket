@@ -143,8 +143,11 @@ fn a_failed_save_says_so_and_keeps_the_edits() {
 fn the_first_example_stays_visible_in_a_short_window() {
     let (mut s, _) = session_sized(1600., 520., "", None);
     open_settings(&mut s, "alpha");
+    // With an edit the bottom bar shows too; the example must sit above it, not under it.
+    click(&mut s, "Choose Every ticket");
     assert!(s.visible("Example A small bug fix: 1 file, 12 lines"));
     assert!(!s.visible("Example A visual change: 3 files, 140 lines"));
     let first = s.bounds("Example A small bug fix: 1 file, 12 lines");
-    assert!(f32::from(first.bottom()) <= 520.);
+    let bar = s.bounds("Preview and save");
+    assert!(f32::from(first.bottom()) <= f32::from(bar.top()));
 }
