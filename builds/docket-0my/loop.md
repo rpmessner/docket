@@ -29,3 +29,9 @@
 - Startup: state=live status=None turn=0
 - Startup: state=live status=idle turn=0
 - Stage log: {"at": "2026-12-19T16:22:03Z", "kind": "event", "event": "recovery", "stage": "merge-approval", "reason": "reopened the finished build session", "evidence": "launch.py resume: t2yp", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:16:01Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e7b84bda83281bca2ef223098802c683ea68cad4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:16:01Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e7b84bda83281bca2ef223098802c683ea68cad4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:16:07Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/396 at e7b84bda83281bca2ef223098802c683ea68cad4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:24:51Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/396 at e7b84bda83281bca2ef223098802c683ea68cad4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:25:21Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/396", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:25:28Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 396.", "foreman": "t2j6"}

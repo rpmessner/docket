@@ -1,0 +1,34 @@
+# Loop: docket-e7x.9
+
+- Build name: docket-e7x.9-running-sha
+- Tickets: docket-e7x.9
+- Worktree: ~/dev/utils/docket-worktrees/docket-e7x.9-running-sha
+- Branch: fix/docket-e7x.9-running-sha
+- Base SHA: 12579cc532342c47ba0bf1d88511fe48c7b8ae18
+- Coordinator: t5cg
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-e7x.9/brief.md
+- Report: ~/dev/utils/docket/builds/docket-e7x.9/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-24T01:49:50Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-e7x.9-running-sha --branch fix/docket-e7x.9-running-sha", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T01:49:51Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-e7x.9-running-sha --branch fix/docket-e7x.9-running-sha", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t7r1
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-24T01:57:14Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t7r1", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T02:20:29Z", "kind": "check", "check": "gate", "head": "3994784b943e56ca85a5b0694fa5d1996693c19a", "result": "pass", "stage": "build", "foreman": "t7rb", "evidence": "builds/docket-e7x.9/gates.json"}
+- Stage log: {"at": "2026-12-24T02:20:57Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 3994784b943e56ca85a5b0694fa5d1996693c19a", "foreman": "t5cg", "head": "3994784b943e56ca85a5b0694fa5d1996693c19a"}
+- Reviewed: ~/dev/utils/docket/builds/docket-e7x.9/report.md at 2026-12-24T02:34:31Z
+- Stage log: {"at": "2026-12-24T02:34:32Z", "kind": "check", "check": "gate", "head": "9822928332cdaf815d3e2987ca78886917d8cec2", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-e7x.9/gates.json", "tested": "3994784b943e56ca85a5b0694fa5d1996693c19a"}
+- Stage log: {"at": "2026-12-24T02:34:32Z", "kind": "check", "check": "review", "head": "9822928332cdaf815d3e2987ca78886917d8cec2", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-e7x.9/pr.md"}
+- Stage log: {"at": "2026-12-24T02:34:32Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9822928332cdaf815d3e2987ca78886917d8cec2", "foreman": "t5cg", "head": "9822928332cdaf815d3e2987ca78886917d8cec2"}
+- Stage log: {"at": "2026-12-24T02:34:38Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/573 at 9822928332cdaf815d3e2987ca78886917d8cec2", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/573", "head": "9822928332cdaf815d3e2987ca78886917d8cec2", "target": "main", "base": "12579cc532342c47ba0bf1d88511fe48c7b8ae18"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/573", "head": "9822928332cdaf815d3e2987ca78886917d8cec2", "status": "started"}
+- Stage log: {"at": "2026-12-24T02:35:54Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/573 at 9822928332cdaf815d3e2987ca78886917d8cec2", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T02:36:55Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/573", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T02:37:03Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #573 as b0731817059d58c9b8c74145e63ee9b9914a483e", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 37.3, "model_switches": 0}

@@ -1,0 +1,34 @@
+# Loop: docket-std
+
+- Build name: docket-std-graphql-allowance
+- Tickets: docket-std
+- Worktree: ~/dev/utils/docket-worktrees/docket-std-graphql-allowance
+- Branch: research/docket-std-graphql-allowance
+- Base SHA: 3d5e5f8e448db275bdadbfc3ab6ef33d63c7da5e
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-std.json
+- Stage log: {"at": "2026-12-26T16:55:59Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-std-graphql-allowance --branch research/docket-std-graphql-allowance", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T16:55:59Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-std-graphql-allowance --branch research/docket-std-graphql-allowance", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T16:56:13Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t87r", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T17:40:25Z", "kind": "check", "check": "gate", "head": "b7cf5c6545765e4d06190e68c851c6a1dd9b9f9f", "result": "fail", "stage": "build", "foreman": "t87w", "evidence": "builds/docket-std/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-26T18:08:49Z", "kind": "check", "check": "gate", "head": "b7cf5c6545765e4d06190e68c851c6a1dd9b9f9f", "result": "pass", "stage": "build", "foreman": "t883", "evidence": "builds/docket-std/gates.json"}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-std/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-std/report-r2.md
+- Fix rounds: 1
+- Round HEAD: b7cf5c6545765e4d06190e68c851c6a1dd9b9f9f
+- Previous terminal: t87r
+- Launch: attempted
+- Terminal: t87r
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-26T18:09:47Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-std/brief-r2.md", "foreman": "t805", "head": "b7cf5c6545765e4d06190e68c851c6a1dd9b9f9f"}
+- Stage log: {"at": "2026-12-26T18:09:47Z", "kind": "check", "check": "review", "head": "b7cf5c6545765e4d06190e68c851c6a1dd9b9f9f", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-std/brief-r2.md"}
+- Stage log: {"at": "2026-12-26T18:09:47Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-std/brief-r2.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T19:08:52Z", "kind": "check", "check": "gate", "head": "95b0b9edf04d3faaa213d4660ad569766b44063c", "result": "fail", "stage": "correct", "foreman": "t88c", "evidence": "builds/docket-std/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-26T19:57:52Z", "kind": "check", "check": "gate", "head": "95b0b9edf04d3faaa213d4660ad569766b44063c", "result": "pass", "stage": "correct", "foreman": "t88q", "evidence": "builds/docket-std/gates.json"}
+- Stage log: {"at": "2026-12-26T19:58:12Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 95b0b9edf04d3faaa213d4660ad569766b44063c", "foreman": "t805"}

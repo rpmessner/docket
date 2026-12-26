@@ -1,0 +1,30 @@
+# Loop: docket-q9m.1
+
+- Build name: docket-q9m.1-ask-reuse
+- Tickets: docket-q9m.1
+- Worktree: ~/dev/utils/docket-worktrees/docket-q9m.1-ask-reuse
+- Branch: feat/docket-q9m.1-ask-reuse
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-q9m.1.json
+- Stage log: {"at": "2026-12-26T18:29:59Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-q9m.1-ask-reuse --branch feat/docket-q9m.1-ask-reuse", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T18:30:00Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-q9m.1-ask-reuse --branch feat/docket-q9m.1-ask-reuse", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T18:30:20Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t88f", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:04:28Z", "kind": "check", "check": "gate", "head": "ba0fe7138185c16b519a83aba078572a57f19107", "result": "pass", "stage": "build", "foreman": "t88v", "evidence": "builds/docket-q9m.1/gates.json"}
+- Stage log: {"at": "2026-12-26T21:05:10Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD ba0fe7138185c16b519a83aba078572a57f19107", "foreman": "t805", "head": "ba0fe7138185c16b519a83aba078572a57f19107"}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-q9m.1/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-q9m.1/report-r2.md
+- Fix rounds: 1
+- Round HEAD: ba0fe7138185c16b519a83aba078572a57f19107
+- Previous terminal: t88f
+- Launch: attempted
+- Terminal: t88f
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-26T21:05:51Z", "kind": "check", "check": "review", "head": "ba0fe7138185c16b519a83aba078572a57f19107", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-q9m.1/brief-r2.md"}
+- Stage log: {"at": "2026-12-26T21:05:51Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-q9m.1/brief-r2.md", "foreman": "t805"}

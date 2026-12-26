@@ -254,6 +254,75 @@ pub struct Evidence<'a> {
     pub pulls: BTreeMap<String, u64>,
     /// The pull request read failed, so `pulls` is unknown rather than empty.
     pub pulls_unknown: bool,
+    /// Open owner steps and questions in the repos that Backlog blockers live in.
+    pub foreign_asks: &'a [ForeignAsk],
+}
+
+/// An open owner ask read from the repo of a blocker, not this one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ForeignAsk {
+    /// The checkout the ask was read from, as a blocker's `repo` names it.
+    pub repo: std::path::PathBuf,
+    pub id: String,
+    pub ticket: Option<String>,
+    pub evidence: Vec<String>,
+}
+
+/// Read the open asks of every repo that holds a Backlog blocker of an approved
+/// ticket here. An unreadable repo adds none, so its blocker stays stalled.
+#[must_use]
+pub fn foreign_asks(repo: &Repository) -> Vec<ForeignAsk> {
+    let roots: BTreeSet<_> = repo
+        .approved_work()
+        .flat_map(|t| t.foreign_blockers.values())
+        .filter(|edge| edge.status.is_some_and(|s| s != Status::Closed))
+        .filter_map(|edge| edge.repo.clone())
+        .collect();
+    let mut asks = Vec::new();
+    for root in roots {
+        let Ok(main) = Repository::main_checkout(&root) else {
+            continue;
+        };
+        if let Ok(questions) = crate::question::Questions::open(&root).and_then(|q| q.list()) {
+            asks.extend(
+                questions
+                    .into_iter()
+                    .filter(|q| q.header.status == crate::question::State::Open)
+                    .map(|q| ForeignAsk {
+                        repo: root.clone(),
+                        id: q.header.id,
+                        ticket: q.header.ticket,
+                        evidence: q.evidence,
+                    }),
+            );
+        }
+        if let Ok(steps) = steps::Steps::open(&main).and_then(|s| s.list()) {
+            asks.extend(
+                steps
+                    .into_iter()
+                    .filter(|s| s.state == steps::State::Open)
+                    .map(|s| ForeignAsk {
+                        repo: root.clone(),
+                        id: s.id,
+                        ticket: s.ticket,
+                        evidence: s.evidence,
+                    }),
+            );
+        }
+    }
+    asks
+}
+
+impl ForeignAsk {
+    /// The ask names the root or one of its ancestor epics.
+    fn names(&self, root: &str, edge: &crate::ForeignBlocker) -> bool {
+        edge.repo.as_deref() == Some(self.repo.as_path())
+            && std::iter::once(root)
+                .chain(edge.lineage.iter().map(String::as_str))
+                .any(|id| {
+                    self.ticket.as_deref() == Some(id) || self.evidence.iter().any(|e| e == id)
+                })
+    }
 }
 
 // Only a rescope has no wait target.
@@ -453,6 +522,7 @@ fn waiting(
     ticket: &Ticket,
     known: &BTreeMap<String, Accounted>,
     terminals_unknown: bool,
+    foreign_asks: &[ForeignAsk],
 ) -> Accounted {
     use Accounted::{Asked, BlockedBy, Building, Held, InReview, Stalled};
     let mut first = None;
@@ -497,7 +567,14 @@ fn waiting(
                 .or_else(|| ticket.foreign_blockers.get(id)?.decision.as_ref())
             {
                 Some(Decision::Backlog { .. }) => {
-                    return stalled(format!("blocked by {id}, which is in Backlog"));
+                    let ask = ticket
+                        .foreign_blockers
+                        .get(id)
+                        .and_then(|edge| foreign_asks.iter().find(|a| a.names(id, edge)));
+                    match ask {
+                        Some(ask) => format!("waiting for {}", ask.id),
+                        None => return stalled(format!("blocked by {id}, which is in Backlog")),
+                    }
                 }
                 Some(Decision::Undecided) => {
                     return stalled(format!("blocked by {id}, which has no Go"));
@@ -677,7 +754,13 @@ pub fn account_slotted(
         if returning {
             known.insert(
                 id.clone(),
-                waiting(repo, ticket, &known, evidence.terminals.is_none()),
+                waiting(
+                    repo,
+                    ticket,
+                    &known,
+                    evidence.terminals.is_none(),
+                    evidence.foreign_asks,
+                ),
             );
         } else if let Some(value) = early(ticket) {
             known.insert(id.clone(), value);

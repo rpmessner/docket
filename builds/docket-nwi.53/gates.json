@@ -1,0 +1,46 @@
+{
+  "base": "8532469fed4a3473de09086951eb45d24291c042",
+  "base_source": "local_tracking_ref",
+  "tip": "cb430cc935a875d006ea1a3c596d56605b41b8d5",
+  "gates": [
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-slots/verify-slots.sh",
+      "exit": 0,
+      "time": "2026-12-24T23:27:43.090565+00:00",
+      "timing": []
+    },
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh",
+      "exit": 0,
+      "time": "2026-12-24T23:31:08.740901+00:00",
+      "timing": []
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-24T23:40:16.768969+00:00",
+      "timing": [
+        "gate: fmt 3s",
+        "gate: clippy 25s",
+        "gate: test 491s",
+        "gate: deny 0s",
+        "gate: lint-floor 1s",
+        "gate: guard-text 0s",
+        "gate: script-tests 28s",
+        "gate: mac-tests 0s",
+        "gate: total 548s (including slot wait)"
+      ]
+    }
+  ],
+  "documents": [
+    "builds/docket-nwi.53/brief-r2.md",
+    "builds/docket-nwi.53/brief.md",
+    "builds/docket-nwi.53/pr.md",
+    "builds/docket-nwi.53/report-r2.md",
+    "builds/docket-nwi.53/report.md",
+    "builds/docket-nwi.53/review.md",
+    "tickets/docket-1ph.14.md",
+    "tickets/docket-nwi.53.md"
+  ],
+  "tested": "e148c815dfea203462f2a53bf7e844812f512fe5"
+}

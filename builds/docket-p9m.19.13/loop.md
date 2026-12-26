@@ -1,0 +1,37 @@
+# Loop: docket-p9m.19.13
+
+- Build name: docket-p9m.19.13-held-visible
+- Tickets: docket-p9m.19.13
+- Worktree: ~/dev/utils/docket-worktrees/docket-p9m.19.13-held-visible
+- Branch: fix/docket-p9m.19.13-held-visible
+- Base SHA: 789724f366defaddba99ff5bf38ef57c21681bc4
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-p9m.19.13/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.19.13/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-22T23:31:57Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-p9m.19.13-held-visible --branch fix/docket-p9m.19.13-held-visible", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T23:31:57Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-p9m.19.13-held-visible --branch fix/docket-p9m.19.13-held-visible", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t6wy
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T23:32:26Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t6wy anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T23:32:26Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t6wy", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T00:21:49Z", "kind": "check", "check": "gate", "head": "16dff9bd5c9264bca3664e2cafd837e062e1b112", "result": "pass", "stage": "build", "foreman": "t6y0", "evidence": "builds/docket-p9m.19.13/gates.json"}
+- Stage log: {"at": "2026-12-23T00:22:49Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 16dff9bd5c9264bca3664e2cafd837e062e1b112", "foreman": "t5cg", "head": "16dff9bd5c9264bca3664e2cafd837e062e1b112"}
+- Reviewed: ~/dev/utils/docket/builds/docket-p9m.19.13/report.md at 2026-12-23T00:58:55Z
+- Stage log: {"at": "2026-12-23T01:29:56Z", "kind": "check", "check": "gate", "head": "73ed79f5371b8e4741c200d062f4fcad18329909", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-p9m.19.13/gates.json"}
+- Stage log: {"at": "2026-12-23T01:29:56Z", "kind": "check", "check": "review", "head": "73ed79f5371b8e4741c200d062f4fcad18329909", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-p9m.19.13/pr.md"}
+- Stage log: {"at": "2026-12-23T01:29:56Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 73ed79f5371b8e4741c200d062f4fcad18329909", "foreman": "t5cg", "head": "73ed79f5371b8e4741c200d062f4fcad18329909"}
+- Stage log: {"at": "2026-12-23T01:46:57Z", "kind": "check", "check": "gate", "head": "4a2b25232bb9cfb9acfe8544e6f718173300404e", "result": "pass", "stage": "publish", "foreman": "t5cg", "evidence": "builds/docket-p9m.19.13/gates.json"}
+- Stage log: {"at": "2026-12-23T01:47:03Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/521 at 4a2b25232bb9cfb9acfe8544e6f718173300404e", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/521", "head": "4a2b25232bb9cfb9acfe8544e6f718173300404e", "target": "main", "base": "9da5efc5811d919e5dd25fa582dfe23b8ec46847"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/521", "head": "4a2b25232bb9cfb9acfe8544e6f718173300404e", "status": "started"}
+- Stage log: {"at": "2026-12-23T01:51:37Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/521 at 4a2b25232bb9cfb9acfe8544e6f718173300404e", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T01:51:49Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/521", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T01:51:59Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #521: a build held by a file collision shows why (waiting_for_slot with held_by) instead of reading as unclaimed", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 117.5, "model_switches": 0}

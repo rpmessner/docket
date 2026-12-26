@@ -1,0 +1,36 @@
+{
+  "base": "ff3339fb019f02d9e533e674e30bc3acde009d84",
+  "base_source": "origin",
+  "tip": "b6187199c74e5a4a36974c86d7c300b67e6c226c",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-26T05:50:56.917339+00:00",
+      "timing": [
+        "gate: fmt 2s",
+        "gate: clippy 0s",
+        "gate: no-desktop 0s",
+        "gate: test 388s",
+        "gate: deny 0s",
+        "gate: lint-floor 1s",
+        "gate: guard-text 0s",
+        "gate: script-tests 27s",
+        "gate: mac-tests 0s",
+        "gate: total 418s (including slot wait)"
+      ]
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-26T05:50:57.113804+00:00",
+      "timing": []
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 python3 .agents/skills/verify-merge/verify-merge.py \"$HOME/dev/dotfiles/agents/claude-hooks\" \"$HOME/dev/utils/skills/pi/house-guard/index.ts\"",
+      "exit": 0,
+      "time": "2026-12-26T05:55:31.603020+00:00",
+      "timing": []
+    }
+  ]
+}

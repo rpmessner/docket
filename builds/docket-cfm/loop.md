@@ -1,0 +1,23 @@
+# Loop: docket-cfm
+
+- Build name: docket-cfm-load-flakes
+- Tickets: docket-cfm
+- Worktree: ~/dev/utils/docket-worktrees/docket-cfm-load-flakes
+- Branch: fix/docket-cfm-load-flakes
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-cfm/brief.md
+- Report: ~/dev/utils/docket/builds/docket-cfm/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-cfm.json
+- Stage log: {"at": "2026-12-26T20:23:03Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-cfm-load-flakes --branch fix/docket-cfm-load-flakes", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T20:23:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-cfm-load-flakes --branch fix/docket-cfm-load-flakes", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t894
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T20:23:19Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t894", "foreman": "t805"}

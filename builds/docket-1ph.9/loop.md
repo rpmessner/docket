@@ -1,0 +1,40 @@
+# Loop: docket-1ph.9
+
+- Build name: docket-1ph.9-desk-expand
+- Tickets: docket-1ph.9
+- Worktree: ~/dev/utils/docket-1ph.9-desk-expand
+- Branch: feat/docket-1ph.9-desk-expand
+- Base SHA: 9b282791b7023b552c8f97e1cf6f16126d608207
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-1ph.9/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-1ph.9/report-r2.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T16:39:42Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-1ph.9-desk-sidebar --branch design/docket-1ph.9-desk-sidebar", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:39:43Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-1ph.9-desk-sidebar --branch design/docket-1ph.9-desk-sidebar", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:47:21Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5hk anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:47:21Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5hk", "foreman": "t5cg"}
+- Launch: attempted
+- Terminal: t5mf
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T17:12:47Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5mf anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T17:12:47Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5mf", "foreman": "t5cg", "gate": "design-question"}
+- Design: docket-1ph.9 docket-q-03f70380469eeb4e bf63aa1d8119d73fe45960a10272959d37acb40cdd5e74bcc8993e92a944f6d6 Queue and item tabs
+- Design replaced: docket-1ph.9 docket-q-03f70380469eeb4e bf63aa1d8119d73fe45960a10272959d37acb40cdd5e74bcc8993e92a944f6d6 Expand in place at 2026-12-21T17:15:29Z
+- Stage log: {"at": "2026-12-21T18:14:26Z", "kind": "check", "check": "gate", "head": "00f9fc735dca0d0fa4c50b141f2da830d1f17005", "result": "fail", "stage": "build", "foreman": "t5pr", "evidence": "builds/docket-1ph.9/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T18:45:56Z", "kind": "check", "check": "gate", "head": "61fe8d8996cd7d514b0d0556ae01b88a7103d3fb", "result": "pass", "stage": "build", "foreman": "t5r8", "evidence": "builds/docket-1ph.9/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.9/report-r2.md at 2026-12-21T18:48:32Z
+- Stage log: {"at": "2026-12-21T18:48:33Z", "kind": "check", "check": "gate", "head": "15145aeb42394f6d89a1055d318ef3e8026cd099", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-1ph.9/gates.json", "tested": "61fe8d8996cd7d514b0d0556ae01b88a7103d3fb"}
+- Stage log: {"at": "2026-12-21T18:48:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 15145aeb42394f6d89a1055d318ef3e8026cd099", "foreman": "t5cg", "head": "15145aeb42394f6d89a1055d318ef3e8026cd099"}
+- Stage log: {"at": "2026-12-21T18:48:34Z", "kind": "check", "check": "review", "head": "15145aeb42394f6d89a1055d318ef3e8026cd099", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-1ph.9/pr.md"}
+- Stage log: {"at": "2026-12-21T18:48:34Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 15145aeb42394f6d89a1055d318ef3e8026cd099", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T18:48:34Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 15145aeb42394f6d89a1055d318ef3e8026cd099", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T18:48:45Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/498 at 15145aeb42394f6d89a1055d318ef3e8026cd099", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:45:52Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/498 at 15145aeb42394f6d89a1055d318ef3e8026cd099", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:25Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/498", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T19:48:34Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 498: the Review desk has a Queues menu and queue/item tabs in place of the second tab bar, per the owner pick Queue and item tabs; gate exit 0 at 61fe8d89.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 95.78333333333333, "model_switches": 0}

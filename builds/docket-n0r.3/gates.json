@@ -1,0 +1,49 @@
+{
+  "base": "5f087a6b33158c66cfed5c9eac1b0d9b96761ec0",
+  "base_source": "local_tracking_ref",
+  "tip": "b1c584a6c82fa7c4edcb11bf550e31fb63b8e2d0",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-26T04:16:25.893576+00:00",
+      "timing": [
+        "gate: fmt 3s",
+        "gate: clippy 4s",
+        "gate: no-desktop 0s",
+        "gate: test 444s",
+        "gate: deny 1s",
+        "gate: lint-floor 0s",
+        "gate: guard-text 1s",
+        "gate: script-tests 29s",
+        "gate: mac-tests 0s",
+        "gate: total 482s (including slot wait)"
+      ]
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-26T04:16:26.127917+00:00",
+      "timing": []
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 python3 .agents/skills/verify-merge/verify-merge.py \"$HOME/dev/dotfiles/agents/claude-hooks\" \"$HOME/dev/utils/skills/pi/house-guard/index.ts\"",
+      "exit": 0,
+      "time": "2026-12-26T04:21:32.446533+00:00",
+      "timing": []
+    }
+  ],
+  "documents": [
+    "builds/docket-n0r.3/brief-r2.md",
+    "builds/docket-n0r.3/brief.md",
+    "builds/docket-n0r.3/pr.md",
+    "builds/docket-n0r.3/report-r2.md",
+    "builds/docket-n0r.3/report.md",
+    "builds/docket-n0r.3/review.md",
+    "tickets/docket-n0r.3.md",
+    "tickets/docket-s24.1.md",
+    "tickets/docket-t9p.md",
+    "tickets/docket-yxv.md"
+  ],
+  "tested": "a9bc8d45c22b22ea030ab974d82800b0d599cef9"
+}

@@ -1,0 +1,30 @@
+# Loop: docket-ivk
+
+- Build name: docket-ivk-gates-json
+- Tickets: docket-ivk
+- Worktree: ~/dev/utils/docket-worktrees/docket-ivk-gates-json
+- Branch: fix/docket-ivk-gates-json
+- Base SHA: 3d5e5f8e448db275bdadbfc3ab6ef33d63c7da5e
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-ivk/brief.md
+- Report: ~/dev/utils/docket/builds/docket-ivk/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-ivk.json
+- Stage log: {"at": "2026-12-26T16:55:38Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-ivk-gates-json --branch fix/docket-ivk-gates-json", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T16:55:38Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-ivk-gates-json --branch fix/docket-ivk-gates-json", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t87p
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T16:55:53Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t87p", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T17:44:32Z", "kind": "check", "check": "gate", "head": "b5c466231eef66e7a83c2688971a447d48946456", "result": "fail", "stage": "build", "foreman": "t87x", "evidence": "builds/docket-ivk/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-26T18:38:51Z", "kind": "check", "check": "gate", "head": "b5c466231eef66e7a83c2688971a447d48946456", "result": "fail", "stage": "build", "foreman": "t884", "evidence": "builds/docket-ivk/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-26T19:32:01Z", "kind": "check", "check": "gate", "head": "b5c466231eef66e7a83c2688971a447d48946456", "result": "pass", "stage": "build", "foreman": "t88m", "evidence": "builds/docket-ivk/gates.json"}
+- Stage log: {"at": "2026-12-26T19:32:26Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD b5c466231eef66e7a83c2688971a447d48946456", "foreman": "t805", "head": "b5c466231eef66e7a83c2688971a447d48946456"}
+- Reviewed: ~/dev/utils/docket/builds/docket-ivk/report.md at 2026-12-26T19:33:15Z
+- Stage log: {"at": "2026-12-26T20:17:12Z", "kind": "check", "check": "gate", "head": "c5c80641825deaa28b406924f32d4cfc16ca8a23", "result": "fail", "stage": "review", "foreman": "t805", "evidence": "builds/docket-ivk/gate-fail-3.log"}
+- Stage log: {"at": "2026-12-26T21:54:53Z", "kind": "check", "check": "gate", "head": "c5c80641825deaa28b406924f32d4cfc16ca8a23", "result": "fail", "stage": "review", "foreman": "t805", "evidence": "builds/docket-ivk/gate-fail-4.log"}
