@@ -17,6 +17,7 @@ step() {
 
 step fmt command /usr/sbin/mise exec -- cargo fmt --all --check
 step clippy env CARGO_BUILD_WARNINGS=deny /usr/sbin/mise exec -- cargo clippy --workspace --all-targets --all-features --locked
+step no-desktop env CARGO_BUILD_WARNINGS=deny /usr/sbin/mise exec -- cargo build --locked -p docket-cli --no-default-features
 step test env INSTA_UPDATE=no /usr/sbin/mise exec -- cargo test --workspace --locked
 step deny command /usr/sbin/mise exec -- cargo deny --locked check
 step lint-floor python3 scripts/lint_floor.py guard/lints.floor.toml Cargo.toml
