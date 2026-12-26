@@ -820,6 +820,59 @@ x-house:
         assert_eq!(show_output(root).stdout, expected.as_bytes());
     }
 
+    // docket-n0r.3: the marker file is what switches a project over; the settings then decide.
+    #[test]
+    fn a_followed_project_merges_by_its_settings_with_the_same_six_keys() {
+        let dir = typed_setup("production");
+        let root = dir.path();
+        fs::create_dir_all(root.join("tickets")).unwrap();
+        put(
+            &root.join("tickets/demo-1.md"),
+            "---\nid: demo-1\ntitle: \"Work\"\ntype: bug\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\n## Visual change\n\nNo\n",
+        );
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD)
+                + &stage("review", "publish", HEAD)
+                + &check("gate", HEAD, "pass", "publish")
+                + &check("review", HEAD, "pass", "try-it")),
+        );
+        let owner = |args: &[&str]| {
+            let output = docket(root)
+                .args(args)
+                .arg("--owner")
+                .output()
+                .expect("settings");
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        owner(&["settings", "change", "approve=never"]);
+        owner(&["settings", "preview"]);
+        owner(&["settings", "save", "--why", "trial"]);
+        let copy = docket(root)
+            .args(["settings", "rule-copy", "demo-1"])
+            .output()
+            .expect("rule-copy");
+        assert!(copy.status.success(), "{copy:?}");
+
+        // No marker: today's rules, exactly.
+        assert_eq!(show(root, true).reason, "missing");
+        // The marker is presence only; docket-n0r.10 writes `follows\n`.
+        put(
+            &root.join("docket/settings/projects/app/follows"),
+            "follows\n",
+        );
+        let decision = show(root, true);
+        assert_eq!(decision.reason, "settings_allowed");
+        assert!(decision.approved);
+        assert!(decision.approved_at.is_none());
+        // Approve set back to always after the build started: the copy still lets it through only
+        // if the stricter of the two does, and `always` is stricter.
+        owner(&["settings", "change", "approve=always"]);
+        owner(&["settings", "preview"]);
+        owner(&["settings", "save", "--why", "tighten"]);
+        assert_eq!(show(root, true).reason, "missing");
+    }
+
     #[test]
     fn typed_approval_still_waits_for_the_build_tickets_blockers() {
         let dir = typed_setup("personal");
