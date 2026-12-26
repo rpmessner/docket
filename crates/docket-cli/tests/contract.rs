@@ -47,6 +47,9 @@ mod tests {
         assert!(contract.launcher_fields["question new"].contains(&"reused".into()));
         let step = &contract.launcher_fields["step create"];
         assert!(step.contains(&"id".into()) && step.contains(&"reused".into()));
+        for verb in ["question new flags", "step create flags"] {
+            assert_eq!(contract.launcher_fields[verb], ["--one-ask"], "{verb}");
+        }
     }
 
     #[test]

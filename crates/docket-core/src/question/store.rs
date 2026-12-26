@@ -320,6 +320,7 @@ impl Questions {
         &self,
         draft: Draft,
         design: Option<(super::DesignOptions, Option<String>)>,
+        scope: crate::ask::Scope<'_>,
     ) -> Result<crate::ask::Outcome<Question>, RepositoryError> {
         use crate::ask::{Decision, Existing, Outcome, Wanted, decide};
         if draft.kind == super::Kind::Review {
@@ -349,7 +350,7 @@ impl Questions {
                 title: &draft.title,
                 ask: &draft.ask,
             };
-            let mut decision = decide(&ticket, waits_on.as_deref(), &steps, &rows, &wanted);
+            let mut decision = decide(&ticket, waits_on.as_deref(), &steps, &rows, &wanted, scope);
             // A successor is a new record by definition, never a reuse.
             if matches!(design, Some((_, Some(_))))
                 && let Decision::Reuse { release, .. } = decision
@@ -358,6 +359,8 @@ impl Questions {
             }
             match decision {
                 Decision::Pull(url) => Ok(Outcome::Pull(url)),
+                Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
+                Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
                 Decision::Reuse { existing, release } => {
                     let Existing::Question(id) = existing else {
                         return Err(invalid(&self.root, "matched a step for a question"));

@@ -1,7 +1,7 @@
 use super::herdr::asker;
 use super::{CliError, Questions, display_filed, output, usage};
 use docket_core::{
-    ask::Outcome,
+    ask::{Outcome, Scope},
     question::{Draft, Kind},
 };
 use std::io::{self, Write};
@@ -26,7 +26,16 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
     let (mut design_options, mut supersedes) = (None, None);
     let mut options = Vec::new();
     let mut evidence = Vec::new();
-    while let [key, value, rest @ ..] = args {
+    let mut one_ask = false;
+    while let [first, rest @ ..] = args {
+        if first == "--one-ask" {
+            one_ask = true;
+            args = rest;
+            continue;
+        }
+        let [key, value, rest @ ..] = args else {
+            break;
+        };
         if value.trim().is_empty() {
             return Err(usage("expected a nonempty question value").into());
         }
@@ -94,9 +103,18 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
         (_, None, None) => None,
         _ => return Err(usage("--design-options and --supersedes require --kind design").into()),
     };
-    match store.file_or_reuse(draft, design)? {
+    let ticket = draft.ticket.clone().unwrap_or_default();
+    let lookup = || crate::stalled::open_review(&ticket);
+    let scope = if one_ask {
+        Scope::One(&lookup)
+    } else {
+        Scope::Many
+    };
+    match store.file_or_reuse(draft, design, scope)? {
         Outcome::Filed(q) => display_filed(&q, json, false),
         Outcome::Reused(q) => display_filed(&q, json, true),
         Outcome::Pull(url) => output::pull_is_the_ask(&url, json).map_err(CliError::Stdout),
+        Outcome::Conflict { kind, id } => Err(output::one_ask_conflict(&ticket, kind, &id)),
+        Outcome::Refused(reason) => Err(output::one_ask_refused(&reason)),
     }
 }

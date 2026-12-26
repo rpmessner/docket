@@ -385,7 +385,7 @@ impl Steps {
     /// The refusals of `create_with_details` or store failures.
     pub fn file_or_reuse(
         &self,
-        ticket: &str,
+        reuse: crate::ask::Reuse<'_>,
         instruction: &str,
         then: &str,
         copy: Option<&str>,
@@ -393,6 +393,7 @@ impl Steps {
         extras: Extras,
     ) -> Result<crate::ask::Outcome<OwnerStep>, RepositoryError> {
         use crate::ask::{Decision, Existing, Outcome, Wanted, decide};
+        let crate::ask::Reuse { ticket, scope } = reuse;
         Repository::with_write_lock_waiting(&self.root, || {
             let waits_on = Repository::load(&self.root)?
                 .hold_waits_on(ticket)
@@ -405,9 +406,12 @@ impl Steps {
                 &rows,
                 &questions,
                 &Wanted::Step { instruction },
+                scope,
             );
             match decision {
                 Decision::Pull(url) => Ok(Outcome::Pull(url)),
+                Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
+                Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
                 Decision::Reuse { existing, release } => {
                     let Existing::Step(id) = existing else {
                         return Err(invalid(&self.root, "matched a question for a step"));
