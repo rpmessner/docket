@@ -131,6 +131,73 @@ impl Settings {
     }
 }
 
+impl When {
+    /// 2 asks most often, 0 least.
+    const fn strictness(self) -> u8 {
+        match self {
+            Self::Always => 2,
+            Self::Risky => 1,
+            Self::Never => 0,
+        }
+    }
+
+    const fn stricter(self, other: Self) -> Self {
+        if other.strictness() > self.strictness() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+impl Ticks {
+    const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl Settings {
+    /// The stricter of two rule sets (decision 38), setting by setting: the step that applies
+    /// more often wins, every risk tick on either side applies, and the smaller size limit
+    /// applies. It never allows what either side refuses.
+    #[must_use]
+    pub const fn stricter(self, other: Self) -> Self {
+        let approve = self.approve.stricter(other.approve);
+        let mut ticked = self.checklist.ticked.union(other.checklist.ticked);
+        // "Never" still asks for a one-way change and protected folders (decision 9). When the
+        // other side makes the combined Approve "risky", those two have to stay on the list.
+        if matches!(approve, When::Risky)
+            && (matches!(self.approve, When::Never) || matches!(other.approve, When::Never))
+        {
+            ticked = ticked.with(Risk::HardToUndo).with(Risk::NamedFolders);
+        }
+        Self {
+            go: match (self.go, other.go) {
+                (GoScope::EveryTicket, _) | (_, GoScope::EveryTicket) => GoScope::EveryTicket,
+                (GoScope::Epics, _) | (_, GoScope::Epics) => GoScope::Epics,
+                (GoScope::BugsAndChores, GoScope::BugsAndChores) => GoScope::BugsAndChores,
+            },
+            design_pick: match (self.design_pick, other.design_pick) {
+                (DesignPick::Agent, DesignPick::Agent) => DesignPick::Agent,
+                _ => DesignPick::Owner,
+            },
+            design: self.design.stricter(other.design),
+            review: self.review.stricter(other.review),
+            visual_skips_review: self.visual_skips_review && other.visual_skips_review,
+            try_it: self.try_it.stricter(other.try_it),
+            approve,
+            checklist: Checklist {
+                ticked,
+                size_over: match (self.checklist.size_over, other.checklist.size_over) {
+                    (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+                    (Some(limit), None) | (None, Some(limit)) => Some(limit),
+                    (None, None) => None,
+                },
+            },
+        }
+    }
+}
+
 /// A fact about a change, which may not exist yet or may not be readable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fact<T = bool> {
