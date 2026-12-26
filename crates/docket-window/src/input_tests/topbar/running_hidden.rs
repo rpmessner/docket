@@ -94,24 +94,111 @@ fn the_label_reserves_room_so_the_button_never_leaves_the_window() {
 }
 
 #[test]
-fn the_list_puts_hidden_running_projects_first_each_tagged() {
+fn the_list_keeps_saved_order_with_hidden_running_projects_tagged_in_place() {
     let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
     s.hit("Projects · 2 running");
     s.draw();
+    // Saved order: the hidden project is last, not first.
     let hidden = s.bounds(&format!("Choose {OVERFLOW_PROJECT}"));
     let open = s.bounds("Choose dockyard");
-    let all = s.bounds("Choose All projects");
-    assert!(
-        hidden.top() < open.top(),
-        "hidden running project not first"
-    );
-    assert!(hidden.top() < all.top());
+    assert!(open.top() < hidden.top(), "running project was lifted");
     assert!(s.visible("2 running"));
     // dockyard's one build is on its own tab: untagged.
     assert!(!s.visible("1 running"));
     s.hit(&format!("Choose {OVERFLOW_PROJECT}"));
     s.draw();
     assert_eq!(s.state().repo.as_deref(), Some(OVERFLOW_PROJECT));
+}
+
+/// Save an order, as the owner would from the list, with the hidden project in the middle.
+fn save_order(s: &mut Session) {
+    let dir = s.dir.path().to_path_buf();
+    let config = dir.join("config.toml");
+    let order: Vec<_> = [
+        "herald",
+        "dockyard",
+        OVERFLOW_PROJECT,
+        "skyline",
+        "dotcraft",
+    ]
+    .iter()
+    .map(|n| dir.join(n))
+    .collect();
+    // The move writes the order back to the settings file, so it must hold the saved order.
+    docket_core::capacity::Limits::set_global(&config, Some(4)).unwrap();
+    let limits = docket_core::capacity::Limits::set_order_if(&config, &order, &[]).unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        model.config_path = config;
+        model.limits = limits;
+        cx.notify();
+    });
+    s.draw();
+}
+
+#[test]
+fn the_running_list_has_places_arrows_and_type_buttons_for_every_unparked_project() {
+    let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
+    save_order(&mut s);
+    s.hit("Projects · 2 running");
+    s.draw();
+    let names = [
+        "dockyard",
+        "dotcraft",
+        "skyline",
+        "herald",
+        OVERFLOW_PROJECT,
+    ];
+    for name in names {
+        assert!(
+            (1..=5).any(|n| s.visible(&format!("Place {n} {name}"))),
+            "{name} place"
+        );
+        // The first can't go up and the last can't go down: those arrows are disabled.
+        if name != "herald" {
+            assert!(s.visible(&format!("Move up {name}")), "{name} up");
+        }
+        if name != "dotcraft" {
+            assert!(s.visible(&format!("Move down {name}")), "{name} down");
+        }
+        assert!(s.visible(&format!("Park {name}")), "{name} park");
+        assert!(s.visible(&format!("Pin {name}")), "{name} pin");
+    }
+    // One row: the running label sits left of the controls.
+    let label = s.bounds("2 running");
+    assert!(label.right() <= s.bounds(&format!("Move up {OVERFLOW_PROJECT}")).left());
+    // Moving the hidden project up renumbers it.
+    let place = |s: &mut Session| {
+        (1..=5)
+            .find(|n| s.visible(&format!("Place {n} {OVERFLOW_PROJECT}")))
+            .unwrap()
+    };
+    let before = place(&mut s);
+    assert_eq!(before, 3, "hidden project sits at its saved place");
+    s.hit(&format!("Move up {OVERFLOW_PROJECT}"));
+    s.draw();
+    assert_eq!(place(&mut s), 2);
+    assert!(s.visible("2 running"), "the label follows the project");
+}
+
+#[test]
+fn the_running_list_is_wide_enough_for_the_project_name() {
+    for width in [1198., 658.] {
+        let mut s = session(width, &["fb-1", "fb-2", "dy-1"]);
+        let label = if s.visible("Projects · 2 running") {
+            "Projects · 2 running"
+        } else {
+            "Projects"
+        };
+        s.hit(label);
+        s.draw();
+        let choose = s.bounds(&format!("Choose {OVERFLOW_PROJECT}"));
+        // The name plus its tag need room beyond a few letters.
+        assert!(
+            f32::from(choose.right()) - f32::from(choose.left()) > 150.,
+            "{width}: name cell {choose:?}"
+        );
+    }
 }
 
 #[test]
@@ -156,9 +243,8 @@ fn projects_without_a_tab_because_they_are_unranked_count_too() {
     assert!(s.visible("Projects · 2 running"));
     s.hit("Projects · 2 running");
     s.draw();
-    let zeta = s.bounds("Choose zeta-garage");
-    assert!(zeta.top() < s.bounds("Choose dockyard").top());
-    assert!(zeta.top() < s.bounds("Choose All projects").top());
+    assert!(s.visible("Choose zeta-garage"));
+    assert!(s.visible("Move up zeta-garage"));
     assert!(s.visible("2 running"));
 }
 
@@ -216,6 +302,88 @@ fn running_hidden_capture() {
         docket_platform::write_private_atomic(
             &folder,
             &folder.join(format!("{name}.png")),
+            &bytes.into_inner(),
+        )
+        .unwrap();
+    }
+}
+
+/// Pictures for the owner (`docket-cuj`): `DOCKET_CUJ_OUT` names the folder and `DOCKET_CUJ_NAME`
+/// is `before` or `after`. Made-up projects; writes `<folder>/<name>-menu-<width>.png`.
+#[test]
+fn running_menu_capture() {
+    use docket_platform::Appearance::{Dark, Light};
+    let (Some(out), Ok(name)) = (
+        std::env::var_os("DOCKET_CUJ_OUT"),
+        std::env::var("DOCKET_CUJ_NAME"),
+    ) else {
+        return;
+    };
+    let out = std::path::Path::new(&out);
+    for (width, appearance) in [(1198_u16, Dark), (658, Light)] {
+        let mut s = session(f32::from(width), &["fb-1", "fb-2", "dy-1"]);
+        save_order(&mut s);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+            cx.notify();
+        });
+        s.draw();
+        let button = if s.visible("Projects · 2 running") {
+            "Projects · 2 running"
+        } else {
+            "Projects"
+        };
+        s.hit(button);
+        s.draw();
+        let rows: Vec<_> = [
+            "All projects",
+            "dockyard",
+            "dotcraft",
+            "skyline",
+            "herald",
+            OVERFLOW_PROJECT,
+        ]
+        .iter()
+        .map(|n| s.bounds(&format!("Choose {n}")))
+        .collect();
+        let first = rows
+            .iter()
+            .map(gpui::Bounds::top)
+            .fold(px(1e6), gpui::Pixels::min);
+        let last = rows
+            .iter()
+            .map(gpui::Bounds::bottom)
+            .fold(px(0.), gpui::Pixels::max);
+        let png = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.request(Request::Shot).1);
+        let img = image::load_from_memory(&png).unwrap();
+        let k = img.width() / u32::from(width);
+        let px_of = |p: gpui::Pixels| u32::from(p.max(px(0.)));
+        let panel = if s.visible("Move up dockyard") {
+            660
+        } else {
+            382
+        };
+        let left = u32::from(width) - 12 - panel.min(u32::from(width) - 24);
+        let top = px_of(first).saturating_sub(60);
+        let bottom = px_of(last) + 36;
+        let cropped = img.crop_imm(
+            left * k,
+            top * k,
+            (u32::from(width) - left) * k,
+            (bottom - top) * k,
+        );
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        cropped
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        fs::create_dir_all(out).unwrap();
+        docket_platform::write_private_atomic(
+            out,
+            &out.join(format!("{name}-menu-{width}.png")),
             &bytes.into_inner(),
         )
         .unwrap();
