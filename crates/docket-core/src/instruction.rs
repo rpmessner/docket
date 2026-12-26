@@ -169,9 +169,13 @@ pub fn resume_text(ticket: &str) -> String {
 fn is_date(text: &str) -> bool {
     let b = text.as_bytes();
     b.len() == 10
-        && b.iter()
-            .enumerate()
-            .all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
 }
 
 fn word_char(c: char) -> bool {
@@ -197,7 +201,9 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
         return None;
     }
     let rest = rest.strip_prefix(" [instruction ")?;
-    let end = rest.find(|c: char| !(word_char(c) || c == '-')).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| !(word_char(c) || c == '-'))
+        .unwrap_or(rest.len());
     let (id, rest) = rest.split_at(end);
     if id.is_empty() {
         return None;
@@ -205,7 +211,9 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
     let (stop, status, rest) = if let Some(rest) = rest.strip_prefix("] ") {
         (None, None, rest)
     } else if let Some(tail) = rest.strip_prefix(" stop round ") {
-        let digits = tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len());
+        let digits = tail
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(tail.len());
         let (round, tail) = tail.split_at(digits);
         let tail = tail.strip_prefix(" terminal t")?;
         let name = tail
@@ -214,8 +222,8 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
         if round.is_empty() || name == 0 {
             return None;
         }
-        let terminal = &tail[..name];
-        let rest = tail[name..].strip_prefix("] ")?;
+        let (terminal, rest) = tail.split_at(name);
+        let rest = rest.strip_prefix("] ")?;
         (Some((round, terminal)), None, rest)
     } else {
         let tail = rest.strip_prefix(' ')?;
@@ -243,10 +251,11 @@ pub fn read(ticket: &str, body: &str) -> Result<Vec<Item>, String> {
     for (order, line) in lines {
         match (line.status, index.get(line.id)) {
             (Some(status), Some(&at)) => {
-                let item = &mut items[at];
-                item.status = status;
-                item.evidence = line.text.into();
-                item.order = order;
+                if let Some(item) = items.get_mut(at) {
+                    item.status = status;
+                    item.evidence = line.text.into();
+                    item.order = order;
+                }
             }
             (Some(_), None) => return Err(format!("outcome for unknown instruction {}", line.id)),
             (None, Some(_)) => return Err("duplicate instruction id".into()),
@@ -275,15 +284,15 @@ pub fn read(ticket: &str, body: &str) -> Result<Vec<Item>, String> {
 pub fn binding_stops(items: &[Item]) -> Vec<&Item> {
     items
         .iter()
-        .enumerate()
-        .filter(|(_, stop)| stop.terminal.is_some())
-        .filter(|(index, stop)| {
+        .filter(|stop| stop.terminal.is_some())
+        .filter(|stop| {
             !(stop.status == Status::Done
-                && items[index + 1..].iter().any(|later| {
-                    later.terminal.is_none() && later.status == Status::Done && later.order > stop.order
+                && items.iter().any(|later| {
+                    later.terminal.is_none()
+                        && later.status == Status::Done
+                        && later.order > stop.order
                 }))
         })
-        .map(|(_, stop)| stop)
         .collect()
 }
 
@@ -301,7 +310,10 @@ pub fn rows(items: &[Item]) -> Vec<StatusRow> {
             terminal: item.terminal.clone(),
             order: item.order,
             created_order: item.created_order,
-            binding: item.terminal.is_some().then(|| binding.contains(&item.id.as_str())),
+            binding: item
+                .terminal
+                .is_some()
+                .then(|| binding.contains(&item.id.as_str())),
         })
         .collect()
 }
@@ -343,7 +355,11 @@ pub fn check_submission(ticket: &str, body: &str) -> Result<(), String> {
 }
 
 fn one_line(text: &str) -> Result<String, String> {
-    let value = text.split('\n').map(str::trim_end).collect::<Vec<_>>().join(" ");
+    let value = text
+        .split('\n')
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join(" ");
     let value = value.trim();
     if value.is_empty() {
         return Err("empty text or evidence".into());
@@ -365,7 +381,12 @@ pub enum Decision {
 /// refuses to move one.
 /// # Errors
 /// Gives the refusal text `instruct.py` gives.
-pub fn decide(item: &Item, status: Status, evidence: &str, as_stop: bool) -> Result<Decision, String> {
+pub fn decide(
+    item: &Item,
+    status: Status,
+    evidence: &str,
+    as_stop: bool,
+) -> Result<Decision, String> {
     let is_stop = item.terminal.is_some();
     if as_stop && !is_stop {
         return Err("not a stop".into());
@@ -440,16 +461,19 @@ pub fn record(
 ) -> Result<String, RepositoryError> {
     let text = one_line(text).map_err(|m| failed(root, m))?;
     if let Some((round, terminal)) = stop {
-        let named = terminal
-            .strip_prefix('t')
-            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()));
+        let named = terminal.strip_prefix('t').is_some_and(|rest| {
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric())
+        });
         if round.is_empty() || !round.chars().all(|c| c.is_ascii_digit()) || !named {
-            return Err(failed(root, "a stop needs a numeric --round and a --terminal like t12"));
+            return Err(failed(
+                root,
+                "a stop needs a numeric --round and a --terminal like t12",
+            ));
         }
     }
-    let mut raw = [0u8; 6];
+    let mut raw = [0u8; 8];
     getrandom::fill(&mut raw).map_err(|e| failed(root, e.to_string()))?;
-    let id = raw.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let id = format!("{:012x}", u64::from_be_bytes(raw) >> 16);
     let line = note_line(&id, None, stop, &text);
     let ticket = Repository::note_checked(root, entry.ticket, entry.actor, |current| {
         read_ticket(current)?;
@@ -514,7 +538,9 @@ pub fn outcome(
     if next.is_some_and(|to| saved.status != to || saved.evidence != evidence) {
         return Err(failed(root, "outcome note readback mismatch"));
     }
-    let released = saved.status == Status::Done && saved.terminal.is_none() && release_resumed(root, &items, saved)?;
+    let released = saved.status == Status::Done
+        && saved.terminal.is_none()
+        && release_resumed(root, &items, saved)?;
     Ok(Moved {
         status: saved.status,
         written: next.is_some(),
@@ -525,10 +551,21 @@ pub fn outcome(
 /// A completed instruction ends the stop only when no stop was binding after it,
 /// some stop was binding just before it, and the ticket is held on that stop.
 fn release_resumed(root: &Path, items: &[Item], saved: &Item) -> Result<bool, RepositoryError> {
-    let at_completion: Vec<Item> = items.iter().filter(|i| i.order <= saved.order).cloned().collect();
-    let before: Vec<Item> = at_completion.iter().filter(|i| i.id != saved.id).cloned().collect();
+    let at_completion: Vec<Item> = items
+        .iter()
+        .filter(|i| i.order <= saved.order)
+        .cloned()
+        .collect();
+    let before: Vec<Item> = at_completion
+        .iter()
+        .filter(|i| i.id != saved.id)
+        .cloned()
+        .collect();
     let stops = binding_stops(&before);
-    if stops.is_empty() || !binding_stops(&at_completion).is_empty() || !binding_stops(items).is_empty() {
+    if stops.is_empty()
+        || !binding_stops(&at_completion).is_empty()
+        || !binding_stops(items).is_empty()
+    {
         return Ok(false);
     }
     let repo = Repository::load(root)?;

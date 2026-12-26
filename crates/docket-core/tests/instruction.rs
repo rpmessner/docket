@@ -9,7 +9,7 @@ mod tests {
     use std::{fs, io::Write, path::Path};
 
     const BASE: &str = include_str!("fixtures/complete.ticket");
-        const TICKET: &str = "test-1";
+    const TICKET: &str = "test-1";
 
     fn repo() -> tempfile::TempDir {
         docket_core::herdr::isolate_client(None).expect("no live Herdr");
@@ -88,10 +88,19 @@ mod tests {
         let root = dir.path();
         note(root, "[instruction 71b28b12a74a] use the new flag");
         note(root, "[instruction 71b28b12a74a seen] read it");
-        note(root, "[instruction 71b28b12a74a acting] editing\nsecond line");
-        note(root, "[instruction 237537029211 stop round 3 terminal t9a] halt please");
+        note(
+            root,
+            "[instruction 71b28b12a74a acting] editing\nsecond line",
+        );
+        note(
+            root,
+            "[instruction 237537029211 stop round 3 terminal t9a] halt please",
+        );
         note(root, "[instruction 237537029211 acting] checking t9a");
-        note(root, "[instruction 237537029211 paused] uncertain interrupt; lookup required");
+        note(
+            root,
+            "[instruction 237537029211 paused] uncertain interrupt; lookup required",
+        );
         note(root, "[instruction aabbccddeeff] resume test-1");
         note(root, "not an instruction line");
         let read = items(root);
@@ -155,9 +164,11 @@ mod tests {
         assert!(body.contains(&format!(
             "dispatch: [instruction {stop} stop round 2 terminal t12] stop now\n"
         )));
-        assert_eq!(
-            instruction::record(root, &entry(), "x", Some(("two", "t1"))).unwrap_err().to_string().contains("--round"),
-            true
+        assert!(
+            instruction::record(root, &entry(), "x", Some(("two", "t1")))
+                .unwrap_err()
+                .to_string()
+                .contains("--round")
         );
         assert!(instruction::record(root, &entry(), "  ", None).is_err());
     }
@@ -172,28 +183,71 @@ mod tests {
             let error = result.unwrap_err();
             assert!(error.ends_with(reason), "{error}");
         };
-        refused(outcome(root, &id, Status::Done, "x"), &illegal("recorded", "done"));
-        refused(outcome(root, &id, Status::Paused, "x"), &illegal("recorded", "paused"));
+        refused(
+            outcome(root, &id, Status::Done, "x"),
+            &illegal("recorded", "done"),
+        );
+        refused(
+            outcome(root, &id, Status::Paused, "x"),
+            &illegal("recorded", "paused"),
+        );
         assert_eq!(outcome(root, &id, Status::Seen, "read").unwrap(), "seen");
-        refused(outcome(root, &id, Status::Seen, "again"), &illegal("seen", "seen"));
-        refused(outcome(root, &id, Status::Done, "x"), &illegal("seen", "done"));
+        refused(
+            outcome(root, &id, Status::Seen, "again"),
+            &illegal("seen", "seen"),
+        );
+        refused(
+            outcome(root, &id, Status::Done, "x"),
+            &illegal("seen", "done"),
+        );
         assert_eq!(outcome(root, &id, Status::Acting, "go").unwrap(), "acting");
-        assert_eq!(outcome(root, &id, Status::Paused, "tool died").unwrap(), "paused");
+        assert_eq!(
+            outcome(root, &id, Status::Paused, "tool died").unwrap(),
+            "paused"
+        );
         let reconcile = "reconcile with lookup evidence before retry or completion";
         refused(outcome(root, &id, Status::Acting, "retry"), reconcile);
         refused(outcome(root, &id, Status::Done, "done anyway"), reconcile);
-        refused(outcome(root, &id, Status::Seen, "no lookup word"), reconcile);
-        refused(outcome(root, &id, Status::Paused, "lookup again"), reconcile);
-        assert_eq!(outcome(root, &id, Status::Seen, "LOOKUP found it").unwrap(), "seen");
-        assert_eq!(outcome(root, &id, Status::Acting, "retry").unwrap(), "acting");
-        assert_eq!(outcome(root, &id, Status::Done, "finished").unwrap(), "done");
-        refused(outcome(root, &id, Status::Acting, "x"), &illegal("done", "acting"));
+        refused(
+            outcome(root, &id, Status::Seen, "no lookup word"),
+            reconcile,
+        );
+        refused(
+            outcome(root, &id, Status::Paused, "lookup again"),
+            reconcile,
+        );
+        assert_eq!(
+            outcome(root, &id, Status::Seen, "LOOKUP found it").unwrap(),
+            "seen"
+        );
+        assert_eq!(
+            outcome(root, &id, Status::Acting, "retry").unwrap(),
+            "acting"
+        );
+        assert_eq!(
+            outcome(root, &id, Status::Done, "finished").unwrap(),
+            "done"
+        );
+        refused(
+            outcome(root, &id, Status::Acting, "x"),
+            &illegal("done", "acting"),
+        );
         let before = fs::read_to_string(root.join("tickets/test-1.md")).expect("ticket");
-        let again = instruction::outcome(root, &entry(), &id, Status::Done, "twice", false).expect("noop");
+        let again =
+            instruction::outcome(root, &entry(), &id, Status::Done, "twice", false).expect("noop");
         assert!(!again.written);
-        assert_eq!(before, fs::read_to_string(root.join("tickets/test-1.md")).expect("ticket"));
-        refused(outcome(root, "nope", Status::Seen, "x"), "no instruction nope on test-1");
-        refused(outcome(root, &id, Status::Seen, " \n "), "empty text or evidence");
+        assert_eq!(
+            before,
+            fs::read_to_string(root.join("tickets/test-1.md")).expect("ticket")
+        );
+        refused(
+            outcome(root, "nope", Status::Seen, "x"),
+            "no instruction nope on test-1",
+        );
+        refused(
+            outcome(root, &id, Status::Seen, " \n "),
+            "empty text or evidence",
+        );
         assert_eq!(items(root)[0].status, Status::Done);
     }
 
@@ -205,7 +259,10 @@ mod tests {
         outcome(root, &id, Status::Seen, "read").unwrap();
         outcome(root, &id, Status::Acting, "go").unwrap();
         outcome(root, &id, Status::Paused, "uncertain").unwrap();
-        assert_eq!(outcome(root, &id, Status::Done, "lookup shows it finished").unwrap(), "done");
+        assert_eq!(
+            outcome(root, &id, Status::Done, "lookup shows it finished").unwrap(),
+            "done"
+        );
     }
 
     #[test]
@@ -215,10 +272,22 @@ mod tests {
         let stop = record_stop(root);
         let ordinary = record(root, "plain");
         let error = outcome(root, &stop, Status::Acting, "x").unwrap_err();
-        assert!(error.ends_with("use stop for a stop instruction"), "{error}");
-        assert_eq!(outcome(root, &stop, Status::Seen, "saw it").unwrap(), "seen");
-        assert_eq!(stop_move(root, &stop, Status::Acting, "checking t12").unwrap(), "acting");
-        assert_eq!(stop_move(root, &stop, Status::Done, "interrupted").unwrap(), "done");
+        assert!(
+            error.ends_with("use stop for a stop instruction"),
+            "{error}"
+        );
+        assert_eq!(
+            outcome(root, &stop, Status::Seen, "saw it").unwrap(),
+            "seen"
+        );
+        assert_eq!(
+            stop_move(root, &stop, Status::Acting, "checking t12").unwrap(),
+            "acting"
+        );
+        assert_eq!(
+            stop_move(root, &stop, Status::Done, "interrupted").unwrap(),
+            "done"
+        );
         let error = stop_move(root, &ordinary, Status::Acting, "x").unwrap_err();
         assert!(error.ends_with("not a stop"), "{error}");
     }
@@ -233,7 +302,9 @@ mod tests {
             let ticket = repo.get(TICKET).expect("ticket");
             instruction::check_submission(&ticket.id, &ticket.body)
         };
-        assert!(blocked(root).unwrap_err().contains(&format!("stop {stop} blocks submission until done and resumed")));
+        assert!(blocked(root).unwrap_err().contains(&format!(
+            "stop {stop} blocks submission until done and resumed"
+        )));
         stop_move(root, &stop, Status::Acting, "checking t12").unwrap();
         stop_move(root, &stop, Status::Done, "interrupted").unwrap();
         assert!(blocked(root).is_err(), "done stop alone still binds");
@@ -257,17 +328,21 @@ mod tests {
         stop_move(root, &stop, Status::Acting, "checking").unwrap();
         stop_move(root, &stop, Status::Done, "interrupted").unwrap();
         let mut repo = Repository::load(root).expect("load");
-        repo.edit_go(TICKET, true, Some(Role::Owner)).expect("approve");
+        repo.edit_go(TICKET, true, Some(Role::Owner))
+            .expect("approve");
         let target = format!("instruction:{stop}");
-        repo.hold(TICKET, "Owner stop", &target, "t1", &[]).expect("hold");
+        repo.hold(TICKET, "Owner stop", &target, "t1", &[])
+            .expect("hold");
         assert!(Repository::load(root).unwrap().waits_on(TICKET, &target));
         let resume = record(root, &instruction::resume_text(TICKET));
         outcome(root, &resume, Status::Seen, "read").unwrap();
         outcome(root, &resume, Status::Acting, "resuming").unwrap();
-        let done = instruction::outcome(root, &entry(), &resume, Status::Done, "resumed", false).unwrap();
+        let done =
+            instruction::outcome(root, &entry(), &resume, Status::Done, "resumed", false).unwrap();
         assert!(done.released && done.written);
         assert!(!Repository::load(root).unwrap().waits_on(TICKET, &target));
-        let again = instruction::outcome(root, &entry(), &resume, Status::Done, "resumed", false).unwrap();
+        let again =
+            instruction::outcome(root, &entry(), &resume, Status::Done, "resumed", false).unwrap();
         assert!(!again.released && !again.written);
     }
 
@@ -283,14 +358,20 @@ mod tests {
         outcome(root, &first, Status::Done, "x").unwrap();
         assert_eq!(
             pending(root),
-            vec![(TICKET.to_owned(), stop.clone()), (TICKET.to_owned(), third.clone())]
+            vec![
+                (TICKET.to_owned(), stop.clone()),
+                (TICKET.to_owned(), third)
+            ]
         );
         let repo = Repository::load(root).unwrap();
         let rows = instruction::pending(repo.list(None, None)).unwrap();
         assert_eq!(rows[0].kind, Kind::Stop);
         assert_eq!(rows[1].kind, Kind::Ordinary);
         let line = serde_json::to_string(&rows[0]).unwrap();
-        assert_eq!(line, format!("{{\"id\":\"{stop}\",\"ticket\":\"{TICKET}\",\"kind\":\"stop\"}}"));
+        assert_eq!(
+            line,
+            format!("{{\"id\":\"{stop}\",\"ticket\":\"{TICKET}\",\"kind\":\"stop\"}}")
+        );
     }
 
     #[test]
@@ -302,6 +383,9 @@ mod tests {
         outcome(root, &id, Status::Acting, "x").unwrap();
         outcome(root, &id, Status::Done, "x").unwrap();
         let item = items(root).remove(0);
-        assert_eq!(instruction::decide(&item, Status::Done, "x", false), Ok(Decision::Unchanged));
+        assert_eq!(
+            instruction::decide(&item, Status::Done, "x", false),
+            Ok(Decision::Unchanged)
+        );
     }
 }
