@@ -178,7 +178,20 @@ pub(super) fn list(
                 if let Some((limit, generation)) = attempt
                     && let Ok(reply) = &output
                     && !reply.status.success()
-                    && limit.observe(generation, &reply.stderr, || graphql_reset(root, path))
+                    && limit.observe(
+                        generation,
+                        &reply.stderr,
+                        || forge::refusal::snapshot(root, path),
+                        |refusal, snapshot| {
+                            log_refusal(
+                                limit.journal(),
+                                repo,
+                                refusal,
+                                snapshot,
+                                forge::refusal::refused_bucket(root, path),
+                            );
+                        },
+                    )
                 {
                     return Err(LIMITED);
                 }
