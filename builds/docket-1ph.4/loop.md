@@ -1,0 +1,114 @@
+# Loop: docket-1ph.4
+
+- Build name: phoneinbox
+- Tickets: docket-1ph.4
+- Worktree: ~/dev/utils/phoneinbox
+- Branch: feat/docket-1ph.4-phone-inbox
+- Base SHA: ee9052ddaa91e9a4fefb92d3f67f156688522182
+- Harness: pi
+- Model: anthropic/claude-fable-5-2
+- Stage log: {"at": "2026-12-20T20:55:27Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name phoneinbox --branch design/docket-1ph.4-phone-inbox", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:55:27Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name phoneinbox --branch design/docket-1ph.4-phone-inbox", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:55:37Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4rn", "foreman": "t4d6"}
+- Design: docket-1ph.4 docket-q-97cc477d9f3e4d5b b6e42ae0d526ac02188d7a667fa1e5493bd5121d3781822334e941cd17037780 Full-screen detail
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T01:30:26Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t574", "foreman": "t4d6", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T02:08:25Z", "kind": "check", "check": "gate", "head": "134a5feff1d5d74b6d80cc948c4f577507b4c974", "result": "fail", "stage": "build", "foreman": "t58j", "evidence": "builds/docket-1ph.4/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T02:19:57Z", "kind": "check", "check": "gate", "head": "bfc47547468106ef623a72c6f8c49acdfbab2a38", "result": "fail", "stage": "build", "foreman": "t59c", "evidence": "builds/docket-1ph.4/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-21T02:49:44Z", "kind": "check", "check": "gate", "head": "0777e3843d931305e426896f29ee8d20790efbbf", "result": "pass", "stage": "build", "foreman": "t5bd", "evidence": "builds/docket-1ph.4/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.4/report-r2.md at 2026-12-21T02:51:18Z
+- Stage log: {"at": "2026-12-21T02:51:20Z", "kind": "check", "check": "gate", "head": "53c7e9335d7597de38e2dd7f20153052a9c42b32", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-1ph.4/gates.json", "tested": "0777e3843d931305e426896f29ee8d20790efbbf"}
+- Stage log: {"at": "2026-12-21T02:51:20Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 53c7e9335d7597de38e2dd7f20153052a9c42b32", "foreman": "t4d6", "head": "53c7e9335d7597de38e2dd7f20153052a9c42b32"}
+- Stage log: {"at": "2026-12-21T02:51:20Z", "kind": "check", "check": "review", "head": "53c7e9335d7597de38e2dd7f20153052a9c42b32", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-1ph.4/pr.md"}
+- Stage log: {"at": "2026-12-21T02:51:20Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 53c7e9335d7597de38e2dd7f20153052a9c42b32", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T02:51:20Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 53c7e9335d7597de38e2dd7f20153052a9c42b32", "foreman": "t4d6"}
+- Switch coordinator: t5c5
+- Recovery: Coordinator t4d6 ended (killed) 2026-12-21; initiative coordinator t5c5 took over docket-1ph builds
+- Stage log: {"at": "2026-12-21T15:31:53Z", "kind": "event", "event": "recovery", "stage": "publish", "foreman": "t5c5", "outcome": "owner", "reason": "previous coordinator t4d6 ended; scoped coordinator t5c5 took over", "evidence": "hc get t4d6: finished, killed, exit 1; build terminal live and idle with matching ticket label, worktree and branch"}
+- Stage log: {"at": "2026-12-21T15:32:00Z", "kind": "event", "event": "recovery", "stage": "publish", "foreman": "t5c5", "outcome": "resume", "resume_at": "publish", "reason": "corrects the previous recovery line: outcome is resume, not owner; coordinator t5c5 continues this build where t4d6 left it", "evidence": "hc get t4d6: finished, killed; build terminal live and idle, ticket label, worktree and branch match loop.md"}
+- Stage log: {"at": "2026-12-21T15:32:25Z", "kind": "event", "event": "hold", "stage": "publish", "foreman": "t5c5", "reason": "publish refused at push: the PR check demands a Before picture for a brand-new screen; waits on docket-xg4.46", "evidence": "hold recorded with waits-on docket-xg4.46, which is open and waiting for a build slot"}
+- Switch coordinator: t5cg
+- Recovery: coordinator t4d6 ended 2026-12-21; t5cg recovered the build by ticket label, worktree and loop record
+- Startup: state=live status=working turn=5
+- Stage log: {"at": "2026-12-21T22:18:23Z", "kind": "stage", "from": "publish", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T22:18:23Z", "kind": "check", "check": "review", "head": "53c7e9335d7597de38e2dd7f20153052a9c42b32", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r3.md"}
+- Stage log: {"at": "2026-12-21T22:18:23Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r3.md", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.4/report-r3.md at 2026-12-21T23:00:27Z
+- Startup: state=live status=working turn=6
+- Stage log: {"at": "2026-12-21T23:02:29Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r4.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T23:02:30Z", "kind": "check", "check": "review", "head": "3131ee0cbbb5c75ce7697ee452767cc809a261f9", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r4.md"}
+- Stage log: {"at": "2026-12-21T23:02:30Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r4.md", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.4/report-r4.md at 2026-12-21T23:04:05Z
+- Stage log: {"at": "2026-12-21T23:08:34Z", "kind": "check", "check": "gate", "head": "b41eee893a057fd8ca30b8ff23742a0a88fb7031", "result": "fail", "stage": "correct", "foreman": "t5cg", "evidence": "builds/docket-1ph.4/gate-fail-3.log"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-22T19:16:02Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "outcome": "resume", "resume_at": "correct", "reason": "reopened the finished build session", "evidence": "launch.py resume: t6gg"}
+- Stage log: {"at": "2026-12-22T19:29:00Z", "kind": "event", "event": "hold", "stage": "correct", "foreman": "t5cg", "reason": "report-r4 accepted; publish queued from the main checkout after docket-raf and docket-e8q; build session stopped, a second resume grant left unused", "evidence": "builds/docket-1ph.4/gate-fail-3.log fails only forge_boundary (fixed by #506); scratchpad pub-seq4"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-22T20:31:33Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "outcome": "resume", "resume_at": "correct", "reason": "reopened the finished build session", "evidence": "launch.py resume: t6km"}
+- Stage log: {"at": "2026-12-23T01:31:34Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 9cfdcdad500777752d1fdfe22be2135e78a8ff5a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T06:36:21Z", "kind": "event", "event": "recovery", "stage": "review", "foreman": "t5cg", "reason": "a round was sent by hand; Report pointed at report-r4.md. Pointed it at the final report-r5.md before the recapture round", "evidence": "builds/docket-1ph.4/report-r5.md"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T06:50:32Z", "kind": "check", "check": "review", "head": "9cfdcdad500777752d1fdfe22be2135e78a8ff5a", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r6.md"}
+- Stage log: {"at": "2026-12-23T06:50:32Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r6.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T06:54:31Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD e11b597d77cfc7ae5a4e16eee76a46ddd7c45d8a", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.4/report-r6.md at 2026-12-23T07:26:53Z
+- Stage log: {"at": "2026-12-23T07:27:53Z", "kind": "check", "check": "gate", "head": "d3404b8ef6e21289a5ea22a273cd76da68657f8e", "result": "fail", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-1ph.4/gate-fail-4.log"}
+- Stage log: {"at": "2026-12-23T07:28:43Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "coordinator fix after main merge: root help reached 31 lines (main added instruction); inbox folded into the message line", "evidence": "commit 9644e9fd1e994e8b7a49f83f548925616168611a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T07:28:44Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 9644e9fd1e994e8b7a49f83f548925616168611a", "foreman": "t5cg"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-1ph.4/brief-r7.md
+- Report: ~/dev/utils/docket/builds/docket-1ph.4/report-r7.md
+- Fix rounds: 4
+- Round HEAD: 9644e9fd1e994e8b7a49f83f548925616168611a
+- Switch model: anthropic/claude-fable-5-2
+- Launch: attempted
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T07:29:33Z", "kind": "check", "check": "review", "head": "9644e9fd1e994e8b7a49f83f548925616168611a", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r7.md"}
+- Stage log: {"at": "2026-12-23T07:29:33Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-1ph.4/brief-r7.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T07:30:32Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "reason": "step-up terminal t79r stopped on an Anthropic credit-balance error before doing work; stopping it to rerun the recapture on the ChatGPT fallback", "evidence": "hc: t79r 400 credit balance is too low"}
+- Stage log: {"at": "2026-12-23T07:30:50Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "reason": "step-up terminal stopped on an Anthropic credit-balance error before doing work; rerunning the recapture on the ChatGPT fallback", "evidence": "hc kill t79r"}
+- Stage log: {"at": "2026-12-23T07:40:38Z", "kind": "event", "event": "hold", "stage": "correct", "foreman": "t5cg", "reason": "step-up grant keeps re-granting; no launch command can redeem it while Anthropic is out of credit", "evidence": "docket capacity grant 192047 step_up"}
+- Restart: 2026-12-23T19:27:10Z previous terminal t79r, reason terminal gone
+- Restart HEAD: 9644e9fd1e994e8b7a49f83f548925616168611a
+- Step up recovery: ~/dev/utils/docket/builds/docket-1ph.4/brief-r7.md
+- Restart model: openai-codex/gpt-6.2-sol
+- Restart terminal: t7q9
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T19:27:11Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "outcome": "resume", "resume_at": "correct", "reason": "stopped step-up; reused its outstanding grant", "evidence": "launch.py restart: t79r -> t7q9"}
+- Usage limit: docket-1ph.4 t7q9 openai-codex/gpt-6.2-sol: Error: Codex error: The usage limit has been reached
+- Fallback attempt: t7q9 turn 1
+- Previous terminal: t7q9
+- Terminal: t7tp
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-24T08:15:07Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "outcome": "resume", "resume_at": "correct", "reason": "reopened the finished build session", "evidence": "launch.py resume: t7tp"}
+- Stage log: {"at": "2026-12-24T08:18:12Z", "kind": "event", "event": "hold", "stage": "correct", "foreman": "t5cg", "cause": "usage-limit", "state": "correct", "fact": "Codex usage limit reached on resume at 08:16 UTC", "reason": "Sol still at its usage limit after its reset time; stopping the idle resumed terminal", "evidence": "resume t7tp: Codex error: The usage limit has been reached"}
+- Restart: 2026-12-24T17:06:51Z previous terminal t7tp, reason terminal gone
+- Restart HEAD: 9644e9fd1e994e8b7a49f83f548925616168611a
+- Restart harness: claude
+- Restart model: claude-sonnet-5-5
+- Restart terminal: t7vj
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-24T17:06:51Z", "kind": "event", "event": "recovery", "stage": "correct", "foreman": "t5cg", "outcome": "resume", "resume_at": "correct", "reason": "terminal gone; restarted in the existing worktree", "evidence": "launch.py restart: t7tp -> t7vj"}
+- Stage log: {"at": "2026-12-24T17:08:14Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 09ee3302484500ae01c7f6352f432247952cc1f4", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T17:08:14Z", "kind": "event", "event": "needs-coordinator", "stage": "review", "foreman": "t5cg", "reason": "Report accepted; stopping the build terminal before publish", "evidence": "review.md round 7"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.4/report-r7.md at 2026-12-24T17:08:27Z
+- Stage log: {"at": "2026-12-24T17:17:53Z", "kind": "check", "check": "gate", "head": "55219e6fd61072d76dd423a55ba9111c33a51e35", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-1ph.4/gates.json"}
+- Stage log: {"at": "2026-12-24T17:17:53Z", "kind": "check", "check": "review", "head": "55219e6fd61072d76dd423a55ba9111c33a51e35", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-1ph.4/pr.md"}
+- Stage log: {"at": "2026-12-24T17:17:53Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 55219e6fd61072d76dd423a55ba9111c33a51e35", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T17:17:53Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 55219e6fd61072d76dd423a55ba9111c33a51e35", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T17:18:04Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/588 at 55219e6fd61072d76dd423a55ba9111c33a51e35", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/588", "head": "55219e6fd61072d76dd423a55ba9111c33a51e35", "target": "main", "base": "95bae44f9792765f56b9073db38e6d1b27c5e597"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/588", "head": "55219e6fd61072d76dd423a55ba9111c33a51e35", "status": "started"}
+- Stage log: {"at": "2026-12-24T17:18:50Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/588 at 55219e6fd61072d76dd423a55ba9111c33a51e35", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T17:19:16Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/588", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T17:19:24Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #588 as dff287d4e264a7c65d46cad04648acd7ebeb37ea", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 4, "minutes_to_publish": 80.9, "model_switches": 1}

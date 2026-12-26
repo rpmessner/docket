@@ -1,0 +1,34 @@
+# Loop: docket-1ph.2
+
+- Build name: ownerwall
+- Tickets: docket-1ph.2
+- Worktree: ~/dev/utils/docket-1ph.2
+- Branch: feat/docket-1ph.2-owner-boundary
+- Base SHA: 40833877aa09603d4933ec455ff2bb578aa23583
+- Coordinator: t4d6
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-1ph.2/brief.md
+- Report: ~/dev/utils/docket/builds/docket-1ph.2/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-20T20:56:53Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name ownerwall --branch feat/docket-1ph.2-owner-boundary", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:56:53Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name ownerwall --branch feat/docket-1ph.2-owner-boundary", "foreman": "t4d6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4rs
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T20:57:04Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4rs", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T21:21:14Z", "kind": "check", "check": "gate", "head": "e6946900d88820e131cca21c2ad66eaee809f215", "result": "fail", "stage": "build", "foreman": "t4sr", "evidence": "builds/docket-1ph.2/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T21:30:50Z", "kind": "check", "check": "gate", "head": "f765611d7263c9c73f9b4ec2f3aac21af1bb1d2b", "result": "pass", "stage": "build", "foreman": "t4t9", "evidence": "builds/docket-1ph.2/gates.json"}
+- Stage log: {"at": "2026-12-20T21:42:45Z", "kind": "check", "check": "gate", "head": "436d4ebc45ee07f7548f8bd82f9be7683d309d9c", "result": "pass", "stage": "build", "foreman": "t4tr", "evidence": "builds/docket-1ph.2/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-1ph.2/report.md at 2026-12-20T21:43:53Z
+- Stage log: {"at": "2026-12-20T21:43:55Z", "kind": "check", "check": "gate", "head": "884674134608988f337b295526b93fad4651030b", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-1ph.2/gates.json", "tested": "436d4ebc45ee07f7548f8bd82f9be7683d309d9c"}
+- Stage log: {"at": "2026-12-20T21:43:56Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 884674134608988f337b295526b93fad4651030b", "foreman": "t4d6", "head": "884674134608988f337b295526b93fad4651030b"}
+- Stage log: {"at": "2026-12-20T21:43:56Z", "kind": "check", "check": "review", "head": "884674134608988f337b295526b93fad4651030b", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-1ph.2/pr.md"}
+- Stage log: {"at": "2026-12-20T21:43:56Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 884674134608988f337b295526b93fad4651030b", "foreman": "t4d6", "head": "884674134608988f337b295526b93fad4651030b"}
+- Stage log: {"at": "2026-12-20T21:44:02Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/472 at 884674134608988f337b295526b93fad4651030b", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:04:19Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/472 at 884674134608988f337b295526b93fad4651030b", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:11:33Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/472", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:11:40Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 472.", "foreman": "t4d6"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 46.86666666666667, "model_switches": 0}

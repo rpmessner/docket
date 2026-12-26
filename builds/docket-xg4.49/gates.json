@@ -1,0 +1,36 @@
+{
+  "base": "f0b9d14a47ba9e59f39e7d67f58d98aa525ff9bc",
+  "base_source": "local_tracking_ref",
+  "tip": "df94af3fda028ab7e0a0b15b490dde8556e8d11b",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-24T04:28:37.529453+00:00",
+      "timing": [
+        "gate: fmt 2s",
+        "gate: clippy 16s",
+        "gate: test 691s",
+        "gate: deny 1s",
+        "gate: lint-floor 0s",
+        "gate: guard-text 1s",
+        "gate: script-tests 30s",
+        "gate: mac-tests 0s",
+        "gate: total 741s (including slot wait)"
+      ]
+    }
+  ],
+  "documents": [
+    "builds/docket-xg4.49/brief-r2.md",
+    "builds/docket-xg4.49/brief-r3.md",
+    "builds/docket-xg4.49/brief.md",
+    "builds/docket-xg4.49/design-question.json",
+    "builds/docket-xg4.49/pr.md",
+    "builds/docket-xg4.49/report-r2.md",
+    "builds/docket-xg4.49/report-r3.md",
+    "builds/docket-xg4.49/report.md",
+    "builds/docket-xg4.49/review.md",
+    "tickets/docket-xg4.49.md"
+  ],
+  "tested": "ee317ee4ade48f2f4a72a425b1405de0d143a844"
+}

@@ -1,0 +1,36 @@
+# Loop: docket-cuj
+
+- Build name: docket-cuj-menu-arrows
+- Tickets: docket-cuj
+- Worktree: ~/dev/utils/docket-worktrees/docket-cuj-menu-arrows
+- Branch: fix/docket-cuj-menu-arrows
+- Base SHA: 951833cb86e0ddf191b62247a938570a019fd1c2
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-cuj/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-cuj/report-r2.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-25T19:30:47Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-cuj-menu-arrows --branch design/docket-cuj-menu-arrows", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T19:30:47Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-cuj-menu-arrows --branch design/docket-cuj-menu-arrows", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T19:30:58Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t847", "foreman": "t805"}
+- Design: docket-cuj docket-q-b5f8a62a5c493610 e6a802ab94a6e9fba483bf4076d97185d85017facf06183c6d88066c5834046b A: saved order (mockup)
+- Launch: attempted
+- Terminal: t84b
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-25T19:47:30Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t84b", "foreman": "t805", "gate": "design-question"}
+- Stage log: {"at": "2026-12-25T20:10:49Z", "kind": "check", "check": "gate", "head": "04627ec8ba1487502e3e6943bb019db6b07efa0c", "result": "fail", "stage": "build", "foreman": "t84g", "evidence": "builds/docket-cuj/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-25T20:20:29Z", "kind": "check", "check": "gate", "head": "71380187be7a0e87a846c5c90a3a2b3e324f0bd6", "result": "pass", "stage": "build", "foreman": "t84j", "evidence": "builds/docket-cuj/gates.json"}
+- Stage log: {"at": "2026-12-25T20:21:21Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 71380187be7a0e87a846c5c90a3a2b3e324f0bd6", "foreman": "t805", "head": "71380187be7a0e87a846c5c90a3a2b3e324f0bd6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-cuj/report-r2.md at 2026-12-25T20:21:25Z
+- Stage log: {"at": "2026-12-25T20:21:26Z", "kind": "check", "check": "gate", "head": "3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-cuj/gates.json", "tested": "71380187be7a0e87a846c5c90a3a2b3e324f0bd6"}
+- Stage log: {"at": "2026-12-25T20:21:26Z", "kind": "check", "check": "review", "head": "3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-cuj/pr.md"}
+- Stage log: {"at": "2026-12-25T20:21:26Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T20:21:26Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T20:21:35Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/609 at 3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/609", "head": "3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "target": "main", "base": "951833cb86e0ddf191b62247a938570a019fd1c2"}}
+- Stage log: {"at": "2026-12-26T00:27:37Z", "kind": "check", "check": "gate", "head": "d0ea7fc02b460e8ccdc36b5a799e79efb9e651fa", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-cuj/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/609", "head": "3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "status": "started"}
+- Stage log: {"at": "2026-12-26T00:43:14Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/609 at 3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:43:36Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/609", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:43:40Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #609: the running-count menu keeps its order arrows, places and type button", "foreman": "t805"}

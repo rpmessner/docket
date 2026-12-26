@@ -1,0 +1,35 @@
+{
+  "base": "516188591a10d8e2d68710660ac005a625e655b3",
+  "base_source": "origin",
+  "tip": "f46d2521a2905eb7f136eb1d0601808591d24900",
+  "gates": [
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-slots/verify-slots.sh",
+      "exit": 0,
+      "time": "2026-12-24T18:38:07.683320+00:00",
+      "timing": []
+    },
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh",
+      "exit": 0,
+      "time": "2026-12-24T18:41:54.389066+00:00",
+      "timing": []
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-24T18:49:49.285044+00:00",
+      "timing": [
+        "gate: fmt 2s",
+        "gate: clippy 1s",
+        "gate: test 440s",
+        "gate: deny 1s",
+        "gate: lint-floor 0s",
+        "gate: guard-text 1s",
+        "gate: script-tests 30s",
+        "gate: mac-tests 0s",
+        "gate: total 475s (including slot wait)"
+      ]
+    }
+  ]
+}

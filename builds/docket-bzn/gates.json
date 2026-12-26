@@ -1,0 +1,26 @@
+{
+  "base": "9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc",
+  "base_source": "origin",
+  "tip": "04da1dad840df7c3fb12dc9b7587f27ae0c91817",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T03:56:59.768032+00:00"
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-20T03:56:59.853501+00:00"
+    },
+    {
+      "command": "timeout 600 nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 python3 .agents/skills/verify-merge/verify-merge.py \"$HOME/dev/dotfiles/agents/claude-hooks\" \"$HOME/dev/utils/skills/pi/house-guard/index.ts\"",
+      "exit": 0,
+      "time": "2026-12-20T04:02:44.613499+00:00"
+    }
+  ],
+  "documents": [
+    "tickets/docket-bzn.md"
+  ],
+  "tested": "70538ae15786223b70cb9e38f0f173df0c205652"
+}

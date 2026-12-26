@@ -1,0 +1,38 @@
+# Loop: docket-p9m.19.11
+
+- Build name: docket-p9m.19.11-late-fail
+- Tickets: docket-p9m.19.11
+- Worktree: ~/dev/utils/docket-p9m.19.11-late-fail
+- Branch: fix/docket-p9m.19.11-late-fail
+- Base SHA: a515236565aa4e19d0a5eee2fd3be231c02a3e42
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-p9m.19.11/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.19.11/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-22T01:02:41Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-p9m.19.11-late-fail --branch fix/docket-p9m.19.11-late-fail", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T01:02:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-p9m.19.11-late-fail --branch fix/docket-p9m.19.11-late-fail", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t6cx
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T01:03:15Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t6cx anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T01:03:15Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t6cx", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T01:39:32Z", "kind": "check", "check": "gate", "head": "defc1f74ba8616c36b5bc89222fb22a066336c24", "result": "pass", "stage": "build", "foreman": "t6dy", "evidence": "builds/docket-p9m.19.11/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-p9m.19.11/report.md at 2026-12-22T01:40:50Z
+- Stage log: {"at": "2026-12-22T16:16:32Z", "kind": "check", "check": "gate", "head": "3a80826f22aae0b7b7df87f1e662bff1c6dfeef3", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-p9m.19.11/gates.json"}
+- Stage log: {"at": "2026-12-22T16:16:32Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 3a80826f22aae0b7b7df87f1e662bff1c6dfeef3", "foreman": "t5cg", "head": "3a80826f22aae0b7b7df87f1e662bff1c6dfeef3"}
+- Stage log: {"at": "2026-12-22T16:16:32Z", "kind": "check", "check": "review", "head": "3a80826f22aae0b7b7df87f1e662bff1c6dfeef3", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-p9m.19.11/pr.md"}
+- Stage log: {"at": "2026-12-22T16:16:32Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 3a80826f22aae0b7b7df87f1e662bff1c6dfeef3", "foreman": "t5cg", "head": "3a80826f22aae0b7b7df87f1e662bff1c6dfeef3"}
+- Stage log: {"at": "2026-12-22T16:28:01Z", "kind": "check", "check": "gate", "head": "2cb571110f1ecfec2687e22f2800a557e490a8dd", "result": "pass", "stage": "publish", "foreman": "t5cg", "evidence": "builds/docket-p9m.19.11/gates.json"}
+- Stage log: {"at": "2026-12-22T16:28:07Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/510 at 2cb571110f1ecfec2687e22f2800a557e490a8dd", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/510", "head": "2cb571110f1ecfec2687e22f2800a557e490a8dd", "target": "main", "base": "a2926043433b275e51845c15c944a74f6bba78e7"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/510", "head": "2cb571110f1ecfec2687e22f2800a557e490a8dd", "status": "started"}
+- Stage log: {"at": "2026-12-22T16:37:22Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/510 at 2cb571110f1ecfec2687e22f2800a557e490a8dd", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T16:37:40Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/510", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T16:37:46Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 510: launch-failed refuses after the build has edited its worktree and keeps the file claim; the formal check now requires it, and gap 2 left the known gaps.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 913.2833333333333, "model_switches": 0}

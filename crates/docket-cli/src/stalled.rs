@@ -341,6 +341,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             (None, None, None, output::queue_filter(repo, scope, None)?)
         }
     };
+    let foreign_asks = docket_core::stalled::foreign_asks(repo);
     let evidence = Evidence {
         terminals,
         capacity,
@@ -349,6 +350,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         holds: Some(&holds),
         pulls: pulls.mentions,
         pulls_unknown,
+        foreign_asks: &foreign_asks,
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
     let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
