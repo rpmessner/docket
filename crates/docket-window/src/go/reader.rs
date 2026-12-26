@@ -41,7 +41,7 @@ pub(super) fn choices(ticket: &Ticket) -> &'static [Choice] {
     match ticket.decision() {
         Decision::Go(Approval::Own { .. }) => &[Remove, Move],
         Decision::Go(Approval::Inherited { .. }) => &[Separate, Move],
-        Decision::Undecided => &[Approve, Move],
+        Decision::Go(Approval::Settings { .. }) | Decision::Undecided => &[Approve, Move],
         Decision::Backlog { .. } => &[Approve],
     }
 }
@@ -158,7 +158,10 @@ impl Shell {
                 t.colors[1],
                 Some(Icon::Approved),
             ),
-            Decision::Undecided => ("Not decided".into(), t.needs_you, Some(Icon::Square)),
+            // Same as no Go today; docket-n0r.5 owns how a settings start looks.
+            Decision::Go(Approval::Settings { .. }) | Decision::Undecided => {
+                ("Not decided".into(), t.needs_you, Some(Icon::Square))
+            }
             Decision::Backlog { .. } => ("Backlog".into(), t.muted, None),
         };
         let open = self.go.menu.as_ref() == Some(id);

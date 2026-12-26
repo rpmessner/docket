@@ -108,6 +108,11 @@ pub fn go_clock(repos: &[&Repository], id: &str, zone: &TimeZone) -> Option<Time
             let filed = day.to_zoned(zone.clone()).into_iter().next()?.timestamp();
             Some(epic.max(filed))
         }
+        // Started by settings: no Go to wait for, so the clock starts at the filing day.
+        Decision::Go(Approval::Settings { .. }) => {
+            let day: Date = ticket.created.parse().into_iter().next()?;
+            Some(day.to_zoned(zone.clone()).into_iter().next()?.timestamp())
+        }
         Decision::Undecided | Decision::Backlog { .. } => None,
     }
 }

@@ -270,7 +270,9 @@ impl Repository {
             ("mark_go", Args::Empty {})
                 if matches!(
                     ticket.decision(),
-                    crate::Decision::Go(crate::Approval::Inherited { .. })
+                    crate::Decision::Go(
+                        crate::Approval::Inherited { .. } | crate::Approval::Settings { .. }
+                    )
                 ) && !self.conflicts.contains(id) =>
             {
                 self.edit_go_locked(store, id, true, Some(crate::Role::Owner))?;

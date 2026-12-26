@@ -2,7 +2,7 @@
 id: docket-n0r.4
 title: "Choose what needs your Go"
 type: feature
-status: deferred
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.3"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-25
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you
