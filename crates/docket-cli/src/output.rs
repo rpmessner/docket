@@ -415,6 +415,7 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
                 writeln!(out, "Go: {source} at {}", go.at)?;
             }
             docket_core::Approval::Inherited { go_from } => writeln!(out, "Go: via {go_from}")?,
+            docket_core::Approval::Settings { .. } => writeln!(out, "Started by: settings")?,
         }
     }
     if let Some(stage) = &ticket.stage {

@@ -81,8 +81,23 @@ pub struct GoMark {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Approval {
-    Own { go: GoMark },
-    Inherited { go_from: String },
+    Own {
+        go: GoMark,
+    },
+    Inherited {
+        go_from: String,
+    },
+    /// The project's settings let this ticket start alone. Never the owner's Go.
+    Settings {
+        started_by: StartedBy,
+    },
+}
+
+/// Who started a ticket that no Go covers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartedBy {
+    Settings,
 }
 
 /// Only the direct grant serializes as `go`. Inheritance is not a second grant.
@@ -134,6 +149,24 @@ impl Ticket {
         }
     }
 
+    /// Start this ticket by the project's settings. Never replaces the owner's own Go.
+    pub(crate) fn start_alone(&mut self) {
+        if !self.is_backlogged() && self.status() != Status::Closed && self.own_go().is_none() {
+            self.record.decision = Decision::Go(Approval::Settings {
+                started_by: StartedBy::Settings,
+            });
+        }
+    }
+
+    pub(crate) fn clear_unowned(&mut self) {
+        if matches!(
+            self.decision(),
+            Decision::Go(Approval::Inherited { .. } | Approval::Settings { .. })
+        ) {
+            self.record.decision = Decision::Undecided;
+        }
+    }
+
     pub fn transition(&mut self, event: crate::status::Event, date: &str) {
         use crate::status::{Effect, step};
         let next = match step(self.status(), event) {
@@ -174,7 +207,7 @@ impl Ticket {
     pub const fn own_go(&self) -> Option<&GoMark> {
         match self.decision() {
             Decision::Go(Approval::Own { go }) => Some(go),
-            Decision::Go(Approval::Inherited { .. })
+            Decision::Go(Approval::Inherited { .. } | Approval::Settings { .. })
             | Decision::Undecided
             | Decision::Backlog { .. } => None,
         }
