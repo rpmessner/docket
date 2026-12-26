@@ -74,21 +74,34 @@ impl ProjectOrder {
             })
     }
 
-    fn moved(
+    /// The saved order after `root` moves one place, as the arrows did.
+    fn moved(self, root: &Path, direction: Direction, saved: &[PathBuf]) -> Option<Vec<PathBuf>> {
+        let index = self.index(root)?;
+        let to = direction.destination(index, self.roots.len())?;
+        self.placed(root, to, saved)
+    }
+
+    /// The saved order after `root` takes place `to`: one write for an arrow, a drag or a key.
+    /// The listed prefix grows only as far as the move needs, so a neighbour that was unlisted
+    /// stays unlisted.
+    pub(super) fn placed(
         mut self,
         root: &Path,
-        direction: Direction,
+        to: usize,
         saved: &[PathBuf],
     ) -> Option<Vec<PathBuf>> {
         let index = self.index(root)?;
-        let to = direction.destination(index, self.roots.len())?;
-        self.roots.swap(index, to);
-        let listed_after_swap = if to < self.listed {
+        if to >= self.roots.len() || to == index {
+            return None;
+        }
+        let moving = self.roots.remove(index);
+        self.roots.insert(to, moving);
+        let listed_after = if to < self.listed {
             self.listed.max(index.saturating_add(1))
         } else {
             self.listed
         };
-        let prefix = listed_after_swap.max(to.saturating_add(1));
+        let prefix = listed_after.max(to.saturating_add(1));
         let mut active = self.roots.iter().take(prefix).cloned();
         let mut next = Vec::new();
         for path in saved {
@@ -217,5 +230,61 @@ impl super::Picker {
             menu.order_error = None;
             menu.active = active.unwrap_or_default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Direction, ProjectOrder};
+    use std::path::{Path, PathBuf};
+
+    fn roots(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    fn order(names: &[&str], listed: usize) -> ProjectOrder {
+        ProjectOrder {
+            roots: roots(names),
+            listed,
+        }
+    }
+
+    #[test]
+    fn one_place_is_what_the_arrow_wrote() {
+        let saved = roots(&["a", "b", "c"]);
+        for (root, direction, to) in [
+            ("b", Direction::Up, 0),
+            ("b", Direction::Down, 2),
+            ("a", Direction::Down, 1),
+            ("c", Direction::Up, 1),
+        ] {
+            let arrow = order(&["a", "b", "c"], 3).moved(Path::new(root), direction, &saved);
+            let placed = order(&["a", "b", "c"], 3).placed(Path::new(root), to, &saved);
+            assert_eq!(arrow, placed, "{root} to {to}");
+        }
+    }
+
+    #[test]
+    fn a_drag_over_several_rows_writes_the_order_those_arrows_would_have() {
+        let saved = roots(&["a", "b", "c", "d"]);
+        let dragged = order(&["a", "b", "c", "d"], 4).placed(Path::new("a"), 2, &saved);
+        assert_eq!(dragged, Some(roots(&["b", "c", "a", "d"])));
+        let upward = order(&["a", "b", "c", "d"], 4).placed(Path::new("d"), 0, &saved);
+        assert_eq!(upward, Some(roots(&["d", "a", "b", "c"])));
+    }
+
+    #[test]
+    fn a_drag_keeps_unlisted_neighbours_unlisted() {
+        let saved = roots(&["a"]);
+        let next = order(&["a", "b", "c", "d"], 1).placed(Path::new("d"), 2, &saved);
+        assert_eq!(next, Some(roots(&["a", "b", "d"])));
+    }
+
+    #[test]
+    fn staying_put_or_leaving_the_list_writes_nothing() {
+        let saved = roots(&["a", "b"]);
+        assert_eq!(order(&["a", "b"], 2).placed(Path::new("a"), 0, &saved), None);
+        assert_eq!(order(&["a", "b"], 2).placed(Path::new("a"), 2, &saved), None);
+        assert_eq!(order(&["a", "b"], 2).placed(Path::new("x"), 1, &saved), None);
     }
 }
