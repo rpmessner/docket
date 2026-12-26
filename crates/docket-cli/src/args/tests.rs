@@ -131,6 +131,12 @@ const SLOTS: &[(Job, &str)] = &[
 const INSTRUCTIONS: &[(Job, &str)] = &[
     (Job::Write, "instruction abandon ID --reason changed"),
     (Job::Read, "instruction list --json"),
+    (Job::Write, "instruction new ID --text work"),
+    (Job::Write, "instruction stop ID WORD done --evidence ok"),
+    (Job::Write, "instruction resume ID"),
+    (Job::Read, "instruction status ID"),
+    (Job::Read, "instruction pending"),
+    (Job::Read, "instruction check ID"),
     (
         Job::Write,
         "instruction outcome ID --acceptance TOKEN --detail verified",

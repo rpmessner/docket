@@ -738,7 +738,10 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "Author. Defaults to DOCKET_ACTOR, then user."
             )
         ],
-        ["instruction stop app-1 0123456789ab done --evidence 'interrupted t12'"],
+        [
+            "instruction stop app-1 0123456789ab acting --evidence 'interrupting t12'",
+            "instruction stop app-1 0123456789ab done --evidence 'interrupted t12'"
+        ],
         "A JSON object with id, ticket, status, written and released."
     ),
     command!(
@@ -752,7 +755,10 @@ pub(crate) static COMMANDS: &[Command] = &[
             "NAME",
             "Author. Defaults to DOCKET_ACTOR, then user."
         )],
-        ["instruction resume app-1 --json"],
+        [
+            "instruction resume app-1",
+            "instruction resume app-1 --json"
+        ],
         "A JSON object with the instruction id and ticket."
     ),
     command!(
@@ -762,7 +768,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "TICKET [--json]",
         "Run in the main checkout. Rows come in note order; a stop shows whether it is still binding.",
         &[],
-        ["instruction status app-1 --json"],
+        [
+            "instruction status app-1",
+            "instruction status app-1 --json"
+        ],
         "A JSON array of id, kind, status, round, terminal, order, created_order and binding."
     ),
     command!(
@@ -772,7 +781,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "[--json]",
         "Run in the main checkout. Any unreadable ticket fails the whole read.",
         &[],
-        ["instruction pending --json"],
+        ["instruction pending", "instruction pending --json"],
         "A JSON array of id, ticket and kind."
     ),
     command!(
@@ -782,7 +791,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "TICKET... [--json]",
         "Run in the main checkout. Exits nonzero and names the stop.",
         &[],
-        ["instruction check app-1"],
+        [
+            "instruction check app-1",
+            "instruction check app-1 app-2 --json"
+        ],
         "ok, or the refusal."
     ),
     command!(
