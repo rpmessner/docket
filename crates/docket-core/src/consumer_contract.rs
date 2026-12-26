@@ -21,6 +21,9 @@ pub struct Contract {
     pub retired_pickup_values: BTreeMap<String, u64>,
     pub guard_paths_keys: Vec<String>,
     pub launcher_fields: BTreeMap<String, Vec<String>>,
+    /// Verbs and the flags they accept, for guards that name a command.
+    #[serde(default)]
+    pub commands: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -121,7 +124,38 @@ mod tests {
                 .launcher_fields
                 .clone_from(&contract.launcher_fields);
         }
+        if contract.version == 1
+            && snapshot.commands.iter().all(|(verb, flags)| {
+                contract
+                    .commands
+                    .get(verb)
+                    .is_some_and(|current| flags.iter().all(|flag| current.contains(flag)))
+            })
+        {
+            snapshot.commands.clone_from(&contract.commands);
+        }
         contract == &snapshot
+    }
+
+    #[test]
+    fn v1_lists_the_instruction_verbs() {
+        let contract: Contract = serde_json::from_str(JSON).unwrap();
+        for verb in [
+            "new", "outcome", "stop", "resume", "status", "pending", "check",
+        ] {
+            assert!(
+                contract
+                    .commands
+                    .contains_key(&format!("instruction {verb}")),
+                "{verb}"
+            );
+        }
+        let mut released = release(1);
+        released
+            .commands
+            .insert("instruction new".into(), vec!["--text".into()]);
+        released.commands.insert("instruction gone".into(), vec![]);
+        assert!(!matches_release(&contract, released));
     }
 
     #[test]
