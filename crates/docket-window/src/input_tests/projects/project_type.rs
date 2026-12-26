@@ -115,6 +115,42 @@ fn each_project_shows_its_type_and_no_type_shows_production() {
 }
 
 #[test]
+fn the_list_from_the_running_button_keeps_type_buttons_and_arrows() {
+    let (mut s, _) = session(1198., "type = 'staging'", None);
+    let beta = s.dir.path().join("beta");
+    let live = ["beta-1".to_owned()].into();
+    s.shell
+        .update(&mut s.app, |shell, _| shell.builds = Some(live));
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            cx.update_entity(&s.shell, |shell, cx| {
+                shell.open_running_picker(vec![beta], w, cx);
+            });
+        })
+        .expect("open");
+    s.draw();
+    assert!(s.visible("Type alpha: Production"));
+    assert!(s.visible("Type beta: Staging"));
+    assert!(s.visible("Move up beta"));
+}
+
+#[test]
+fn the_more_need_you_list_keeps_its_short_form() {
+    let (mut s, _) = session(1198., "type = 'staging'", None);
+    let beta = s.dir.path().join("beta");
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            cx.update_entity(&s.shell, |shell, cx| shell.open_picker(vec![beta], w, cx));
+        })
+        .expect("open");
+    s.draw();
+    assert!(s.visible("Choose beta"));
+    assert!(!s.visible("Move up beta"));
+    assert!(!s.visible("Type beta: Staging"));
+    assert!(!s.visible("Place 2 beta"));
+}
+
+#[test]
 fn an_unknown_type_is_a_warning_and_never_a_choice() {
     let (mut s, _) = session(1198., "type = 'someday'", None);
     open_picker(&mut s);
