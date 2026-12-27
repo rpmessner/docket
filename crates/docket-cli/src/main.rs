@@ -44,12 +44,19 @@ enum CliError {
     Io(io::Error),
     Stdout(io::Error),
     Repository(RepositoryError),
+    /// A filing the one-ask rule refused. Printed as is, with its own exit code,
+    /// the way dispatch's `ask.py` does.
+    Refused {
+        message: String,
+        code: u8,
+    },
 }
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) | Self::Stdout(error) => error.fmt(f),
             Self::Repository(error) => error.fmt(f),
+            Self::Refused { message, .. } => f.write_str(message),
         }
     }
 }
@@ -203,7 +210,7 @@ fn run() -> Result<ExitCode, CliError> {
                 )?;
             }
             return result.map_err(|e| match e {
-                CliError::Stdout(_) => e,
+                CliError::Stdout(_) | CliError::Refused { .. } => e,
                 _ if needs_setup
                     && env::current_dir().is_ok_and(|cwd| {
                         Repository::discover(&cwd).is_ok_and(|root| {
@@ -509,6 +516,12 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(CliError::Stdout(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
+        }
+        Err(CliError::Refused { message, code }) => {
+            match writeln!(io::stderr().lock(), "{message}") {
+                Ok(()) | Err(_) => {}
+            }
+            ExitCode::from(code)
         }
         Err(error) => {
             match output::error(&error) {
