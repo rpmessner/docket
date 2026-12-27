@@ -2,7 +2,7 @@
 id: docket-n0r.10
 title: "Move projects over to settings"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.4","docket-n0r.5","fm-0v5.31","sk-04s.10","sk-04s.3","sk-04s.4"]
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-25
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you
