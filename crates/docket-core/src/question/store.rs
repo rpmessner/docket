@@ -311,6 +311,78 @@ impl Questions {
         }
         Repository::with_write_lock(&self.root, || self.insert(draft, None, None))
     }
+    /// File the question unless the ticket already has an open one that asks the
+    /// same thing, all under the checkout write lock. A new ask also releases
+    /// the ticket's owner hold.
+    /// # Errors
+    /// Refuses the same drafts as `create` or store failures.
+    pub fn file_or_reuse(
+        &self,
+        draft: Draft,
+        design: Option<(super::DesignOptions, Option<String>)>,
+        scope: crate::ask::Scope<'_>,
+    ) -> Result<crate::ask::Outcome<Question>, RepositoryError> {
+        use crate::ask::{Decision, Existing, Outcome, Wanted, decide};
+        if draft.kind == super::Kind::Review {
+            return Err(invalid(
+                &self.root,
+                "ask for a review with: docket review report <id> --note <path>",
+            ));
+        }
+        let Some(ticket) = draft.ticket.clone() else {
+            return Err(invalid(&self.root, "missing --ticket"));
+        };
+        Repository::with_write_lock_waiting(&self.root, || {
+            let repo = Repository::load(&self.root)?;
+            let waits_on = repo.hold_waits_on(&ticket).map(str::to_owned);
+            // The gates a fresh filing meets apply to a reused ask too.
+            if let Some(found) = repo
+                .get(&ticket)
+                .filter(|_| ticket.starts_with(&format!("{}-", self.prefix)))
+            {
+                self.admit(found, &draft)?;
+            }
+            drop(repo);
+            let steps = crate::steps::Steps::open(&self.root)?.list()?;
+            let rows = self.list()?;
+            let wanted = Wanted::Question {
+                kind: draft.kind,
+                title: &draft.title,
+                ask: &draft.ask,
+            };
+            let mut decision = decide(&ticket, waits_on.as_deref(), &steps, &rows, &wanted, scope);
+            // A successor is a new record by definition, never a reuse.
+            if matches!(design, Some((_, Some(_))))
+                && let Decision::Reuse { release, .. } = decision
+            {
+                decision = Decision::File { release };
+            }
+            match decision {
+                Decision::Pull(url) => Ok(Outcome::Pull(url)),
+                Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
+                Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
+                Decision::Reuse { existing, release } => {
+                    let Existing::Question(id) = existing else {
+                        return Err(invalid(&self.root, "matched a step for a question"));
+                    };
+                    let found = rows.into_iter().find(|q| q.header.id == id);
+                    if release {
+                        Repository::release_locked(&self.root, &ticket)?;
+                    }
+                    found
+                        .map(Outcome::Reused)
+                        .ok_or_else(|| invalid(&self.root, "matched question vanished"))
+                }
+                Decision::File { release } => {
+                    let q = self.insert(draft, None, design)?;
+                    if release {
+                        Repository::release_locked(&self.root, &ticket)?;
+                    }
+                    Ok(Outcome::Filed(q))
+                }
+            }
+        })
+    }
     /// Accept the displayed confirmation, including a legacy ticket question.
     /// # Errors
     /// Refuses a stale card, ambiguous pull request or failed publication.
