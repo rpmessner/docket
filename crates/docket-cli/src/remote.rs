@@ -300,7 +300,7 @@ fn ledger(
             })
             .collect(),
         pulls_unknown: false,
-        foreign_asks: &foreign_asks,
+        foreign_asks: foreign_asks.into(),
     };
     remote::ledger(repo, &evidence, a.live.as_ref(), rows);
 }
