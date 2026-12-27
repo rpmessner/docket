@@ -8,6 +8,7 @@
 ```
 
 Tickets: docket-m0e
+Design: Specified: the owner described the look
 Visual change: docket-m0e/long-note: a long intro note on a step card wraps inside the card
 
 On a step card with numbered actions, a single long intro note ran past the card's right edge and couldn't be read (seen on a 192-character note). Two or more notes already went through `annotate` and wrapped. Short notes still sit beside the action count; nothing else on the card moves, apart from the card growing for the wrapped lines.
