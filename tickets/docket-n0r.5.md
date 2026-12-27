@@ -13,7 +13,7 @@ labels: ["design"]
 created: 2026-12-25
 closed: null
 close_reason: null
-stage: "build"
+stage: "review"
 ---
 
 ## For you
@@ -64,3 +64,4 @@ Spec: docket `docs/specs/project-settings.md`. Design pack: docket `docs/specs/p
 - 2026-12-26 user: From docket-n0r.4 (coordinator t805): a ticket that settings started (started_by: settings) shows in the window like a ticket with no Go, as a placeholder. This screen's build decides how a settings start looks; it must never read as the owner's Go.
 - 2026-12-26 user: Owner picked menu option B (docket-q-8f759ba1e7de5367). Per the owner's round 1 answer the type dropdown leaves the Projects menu, overriding 'the type button stays': a project's type is its template, shown as 'Starts from' and changed on the settings screen. Build brief: /tmp/claude-1000/s/897114023771/scratchpad/n0r5-build-fills.md (waiting for a slot).
 - 2026-12-26 user: Build question (t882): non-following projects keep today's type change, moved from the menu onto the settings screen ('Starts from' row + 'Change type' with the loosening confirm); following projects edit the template via unsaved/preview/save. Coordinator chose A: keeps working behavior, matches the owner's 'dropdown goes away'. Captured as an extra picture for the owner at PR review.
+- 2026-12-26 user: Reviewed (pass, round 4). Publish waits for docket-cfm (flaky gate_locks test fix).
