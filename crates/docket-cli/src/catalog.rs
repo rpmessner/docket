@@ -133,7 +133,9 @@ const ASK: &[Flag] = &[
         "ITEM",
         "Repeat for each source. Default: none (warns).",
     ),
+    ("--one-ask", "", ONE_ASK),
 ];
+const ONE_ASK: &str = "Keep one ask per ticket: refuse when a different ask is open, and stop when the ticket's pull request is the ask. Default: file alongside.";
 const ANSWER: &[Flag] = &[
     ("--owner", "", "Required. Only the owner may answer."),
     (
@@ -1309,11 +1311,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step create",
         "Request an owner action.",
-        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
+        "INSTRUCTION --then TEXT [--ticket ID [--one-ask]] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
         "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
+            ("--one-ask", "", ONE_ASK),
             (
                 "--copy",
                 "TEXT",
