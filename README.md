@@ -401,8 +401,6 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
 docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
-docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
-docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
 Every ticket needs a proposal. Bugs and chores need only `## For you`, `## How to check`
@@ -461,6 +459,40 @@ even if several terminals share it. A repo cap applies if any ID belongs to that
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
+
+### Build slots
+
+Build slots are shared by the projects on one machine, not across machines. Each
+unparked project can claim one slot inside the machine's total. The rest are shared.
+Other projects can borrow an unused guaranteed slot. If that project needs it back,
+it gets the next free slot ahead of shared work. Running builds are never stopped to
+make room. Parking a project stops new grants, not running builds.
+
+The owner sets the total in **Builds** in the footer or with `docket capacity set N --owner`.
+Zero pauses dispatch. **Clear** leaves the total unset, so nothing new starts. An
+optional repo cap (`docket capacity set N --repo --owner`) can only reduce that repo's
+slots. To change shared-slot priority, open **Projects** and drag an unparked project's
+row by its grip, or select it with the arrow keys and press **Alt+Up** or **Alt+Down**.
+Docket saves the order on this machine. P0, finishing work, and unblock value take
+precedence over project order in the shared queue.
+
+From the project's main checkout, run `docket capacity --json`. `next` lists this
+project's live grants, not all ready approvals. Start only on a live grant for the
+matching job. Free capacity alone is not permission to start. If Herdr is unavailable
+or the total is unset, no new grants are available. A grant expires if unused for ten
+minutes. **Work approvals → Approved** shows tickets waiting for a slot. Don't put a
+ticket on hold just because it's waiting for a slot.
+
+New starts and design rounds join the queue when they can start. For a fix round,
+resume, model step-up, or build after a design pick, use `docket slot ask <id> <kind>`.
+Docket refuses the ask if no build exists. A coordinator's `--self` build takes its
+grant with `docket slot self <id>` and holds it until `docket slot release <id>`,
+review, or close. A working turn without a grant still counts and appears in
+`ungranted`.
+
+`docket capacity report` reads the saved wait history without ranking or granting
+slots. It reports slot wait and Go to start by project and job kind, even after
+closed tickets lose their Go marks. See the [first live-week results](notes/2026-12-27-check-build-slots-live-week.md).
 
 ### Find stalled work
 
@@ -722,55 +754,7 @@ and repo limits. `docket ready --go --json --scope <epic id>` lists one epic's q
 notices fall back to the repo coordinator.
 
 For a repo, use **Start coordinator** in the footer (**Start** when space is short). The session runs in the
-**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the IDs that fit, in priority then ticket order. `excluded` counts otherwise ready
-approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`, plus
-`turn_ended`, `build_blocked` and `build_error` when nonzero. If Herdr is unavailable,
-`next` is empty and `excluded` is null. Wait before starting work.
-
-Open **Set build limit** or the current **Build limit** in the footer to change the global limit.
-In a compact footer the button reads **Limit**.
-Zero pauses builds. **Clear** returns to unset, not unlimited. A repo limit can only
-reduce the available slots. Until the owner chooses, `docket check` warns in the main
-checkout and **Work approvals** flags approved work waiting for that choice.
-
-For example, with one ready approval, no global limit, a repo cap of two and no running builds,
-`docket capacity --json` returns:
-
-```json
-{"limit":null,"running":0,"ids":[],"repo_limit":2,"repo_running":0,"remaining":null,"status":"global limit unset","next":[],"excluded":{"held":0,"waiting_on_you":0,"waiting_for_slot":1,"building":0}}
-```
-
-The same ticket in `ready --go --json` and `stalled --json` (selected fields):
-
-```json
-{"id":"demo-1","pickup":"waiting_for_slot","why":"limit_unset"}
-```
-```json
-{"id":"demo-1","accounted":{"kind":"waiting_for_slot","why":"limit_unset"}}
-```
-
-With a global limit, `why` is `limit_reached` when either cap is full or earlier
-approvals take the remaining slots. The tickets in `next` stay `unclaimed` and
-show as stalled unless another observation, such as an open pull, accounts for them.
-Unknown liveness never counts as a slot wait.
-
-`global limit unset` takes precedence even if Herdr is unavailable (`running`, `ids`,
-`repo_running` and `excluded` are then null). With a global limit, `status` is
-`running count unknown` when Herdr is unavailable, `limit reached` at zero slots,
-or `available` with positive `remaining`. Never launch on a null `remaining`.
-
-With a total set, every job needs a grant and counts while it runs. New starts and
-design rounds join the line by themselves; a design round waiting for its slot reads
-`waiting_for_slot`, then `granted`, not `needs_design` (a pending owner pick stays
-`needs_design`). A fix round, resume, model step-up or the build after a pick joins
-when its coordinator runs `docket slot ask <id> <kind>`, and goes before new starts;
-docket refuses it when no build exists (no logged start, build terminal or report).
-A coordinator's `--self` build takes its grant with `docket slot self <id>` and holds
-it until `docket slot release <id>`, review or close. `free` is the total minus running
-builds and every live grant; the text names each project's grant not yet started.
-A turn seen working with no grant still counts, even over the total, and is listed in
-`ungranted` with the warning "Started without a slot grant". `stalled` shows a job in
-the line as `waiting_for_slot` with `why: "in_line"` and its `place`.
+**main checkout** with `role=coordinator`. Use [Build slots](#build-slots) to see what can start.
 
 Click **Focus** beside the coordinator's name to visit that repo's coordinator. When the
 global coordinator covers the repo, notices go to the global terminal and say the repo
