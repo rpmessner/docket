@@ -235,6 +235,9 @@ fn run() -> Result<ExitCode, CliError> {
 /// After a command that can give Go or change ticket text, score what is due
 /// for an opted-in project. Go has already succeeded; scoring never fails it.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    if args.cmd.path.starts_with("ticket-rules ") {
+        return ticket_rules::run(&write::checkout(&args, input)?, &args);
+    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
@@ -274,9 +277,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Read | Job::Write if args.cmd.path.starts_with("settings") => {
             return settings::run(&write::checkout(&args, input)?, &args);
-        }
-        Job::Read | Job::Write if args.cmd.path.starts_with("ticket-rules ") => {
-            return ticket_rules::run(&checkout()?, &args);
         }
         Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
