@@ -328,6 +328,7 @@ impl Shell {
     ) -> Div {
         let (details, gallery) = pictures;
         let card = column()
+            .map(crate::hit!(format!("Rich step {}", r.id)))
             .mt_3()
             .p_3()
             .rounded(px(11.))
@@ -374,6 +375,7 @@ impl Shell {
                     status
                         .child(
                             div()
+                                .max_w_full()
                                 .text_color(rgb(t.muted))
                                 .child(StepText.plain(cx, note.clone())),
                         )
