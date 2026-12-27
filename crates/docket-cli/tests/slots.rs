@@ -3776,6 +3776,98 @@ esac
     }
 
     #[test]
+    fn slot_notice_appends_one_grant_linked_observation() {
+        #[derive(Deserialize)]
+        struct Receipt {
+            grant_id: usize,
+            result: String,
+            at: jiff::Timestamp,
+        }
+
+        #[derive(Deserialize)]
+        struct JournalNotice {
+            event: String,
+            ticket: String,
+            grant_id: usize,
+            grant_notice: String,
+            at: jiff::Timestamp,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        go(&home, &root, &[]);
+        let grant = read(&home, &root).granted.remove(0);
+        let path = home.join(".local/share/docket/wait-history.jsonl");
+        let before = std::fs::read_to_string(&path).unwrap();
+
+        let earliest = jiff::Timestamp::now();
+        // The caller needs only the machine's data, not a checkout.
+        let id = grant.id.to_string();
+        let receipt: Receipt = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "notice", &id, "--result", "delivered", "--json"],
+        ))
+        .unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        let added = after.strip_prefix(&before).unwrap();
+        assert_eq!(added.lines().count(), 1);
+        let line: JournalNotice = serde_json::from_str(added).unwrap();
+        assert_eq!(line.event, "collision");
+        assert_eq!(line.ticket, "");
+        assert_eq!(line.grant_id, grant.id);
+        assert_eq!(line.grant_notice, "delivered");
+        assert!(line.at >= earliest && line.at <= jiff::Timestamp::now());
+        assert_eq!(receipt.grant_id, grant.id);
+        assert_eq!(receipt.result, "delivered");
+        assert_eq!(receipt.at, line.at);
+        assert_eq!(read(&home, &root).granted[0].id, grant.id);
+
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &grant.ticket, &grant.job, &id],
+        );
+        ok(&home, &home, &["slot", "notice", &id, "--result", "read"]);
+        let state = read(&home, &root);
+        assert_eq!(state.launching[0].id, grant.id);
+        assert!(state.granted.is_empty());
+    }
+
+    #[test]
+    fn slot_notice_refuses_unknown_grants_and_results_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        go(&home, &root, &[]);
+        let grant = read(&home, &root).granted.remove(0);
+        let path = home.join(".local/share/docket/wait-history.jsonl");
+        let before = std::fs::read(&path).unwrap();
+
+        let error = refused(
+            &home,
+            &home,
+            &["slot", "notice", "9999", "--result", "delivered"],
+        );
+        assert!(error.contains("unknown grant ID 9999"), "{error}");
+        let id = grant.id.to_string();
+        let error = refused(
+            &home,
+            &home,
+            &["slot", "notice", &id, "--result", "guessed"],
+        );
+        assert!(error.contains("unknown notice result"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
     fn a_plain_redeemed_slot_survives_replay_until_returned_or_started() {
         #[derive(Deserialize)]
         struct Receipt {

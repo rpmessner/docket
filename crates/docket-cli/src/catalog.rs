@@ -1142,6 +1142,23 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "slot notice",
+        "Record what happened to a grant notice or before launch.",
+        "<grant-id> --result <result>",
+        "Appends an observation for a grant in this machine's history, even after expiry or redemption. Delivered means the notice route accepted it; read means a coordinator's capacity read returned the grant. Recording does not take or give back a slot.",
+        &[(
+            "--result",
+            "result",
+            "One of delivered, refused, failed, not-routed, uncertain, read, launch-attempted, launch-refused."
+        )],
+        [
+            "slot notice 42 --result delivered",
+            "slot notice 42 --result read --json"
+        ],
+        "The grant ID, result and recording time."
+    ),
+    command!(
+        Write,
         "slot release",
         "Give back a --self build's slot.",
         "<id>",
