@@ -655,26 +655,6 @@ fn waiting(
     })
 }
 
-/// The nearest map at or above the ticket: the ticket itself when it is labelled `wayfinder:map`.
-fn map_epic(repo: &Repository, ticket: &Ticket) -> Option<String> {
-    if ticket.labels.iter().any(|label| label == "wayfinder:map") {
-        return Some(ticket.id.clone());
-    }
-    let mut seen = BTreeSet::new();
-    let mut parent = ticket.parent.as_deref();
-    while let Some(id) = parent {
-        if !seen.insert(id) {
-            return None;
-        }
-        let ancestor = repo.get(id)?;
-        if ancestor.labels.iter().any(|label| label == "wayfinder:map") {
-            return Some(ancestor.id.clone());
-        }
-        parent = ancestor.parent.as_deref();
-    }
-    None
-}
-
 /// Resolve each blocker once, before its dependants. Direct evidence wins over
 /// dependencies. Report a stalled Go blocker once, not again for every dependant.
 #[must_use]
@@ -773,7 +753,7 @@ pub fn account_slotted(
             })
             .or_else(|| {
                 crate::pickup::map_work(ticket).then(|| Accounted::Map {
-                    map: map_epic(repo, ticket),
+                    map: crate::pickup::map_epic(repo, ticket).map(str::to_owned),
                 })
             })
     };

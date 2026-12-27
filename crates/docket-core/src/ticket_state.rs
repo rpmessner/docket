@@ -2,6 +2,8 @@
 use jiff::Timestamp;
 use serde::Serialize;
 
+pub mod blocked;
+
 #[cfg(test)]
 mod tests;
 
