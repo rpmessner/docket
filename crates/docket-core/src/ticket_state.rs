@@ -1,0 +1,469 @@
+//! The current state of a ticket, projected from evidence rather than persisted.
+use jiff::Timestamp;
+use serde::Serialize;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Done,
+    Building,
+    Blocked,
+    Stuck,
+    FinishingUp,
+    NeedsApproval,
+    OnDeck,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Cause<'a> {
+    Owner,
+    Question { id: &'a str },
+    Step { id: &'a str },
+    Ticket { id: &'a str },
+    Date { at: Timestamp },
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wait<'a> {
+    pub explanation: &'a str,
+    pub cause: Cause<'a>,
+    pub since: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    Hold,
+    Question,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Working,
+    Ended,
+    Failed,
+    Died,
+    Prompt,
+    UsageLimit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Check {
+    Waiting(Timestamp),
+    Running(Timestamp),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Build {
+    pub turn: Turn,
+    pub check: Option<Check>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Herdr {
+    Fresh(Option<Build>),
+    Last {
+        build: Option<Build>,
+        observed_at: Timestamp,
+    },
+    #[default]
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Design,
+    Build,
+    Fix,
+    Review,
+    TryIt,
+    Publish,
+    MergeApproval,
+    Integrate,
+    End,
+    Other,
+}
+
+/// State stored on the ticket, before interpreting its build and wait records.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum TicketRecord<'a> {
+    #[default]
+    Open,
+    Backlog,
+    Claimed {
+        at: Option<Timestamp>,
+    },
+    Closed {
+        day: Option<&'a str>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Facts<'a> {
+    pub ticket: TicketRecord<'a>,
+    pub unreadable: Option<Unreadable>,
+    pub herdr: Herdr,
+    pub wait: Option<Wait<'a>>,
+    pub stage: Option<Stage>,
+    pub stage_at: Option<Timestamp>,
+    pub round: Option<u64>,
+    pub last_activity_at: Option<Timestamp>,
+    pub report_at: Option<Timestamp>,
+    pub released_at: Option<Timestamp>,
+    pub test_running: bool,
+    pub approved: bool,
+    pub planning: bool,
+    pub blocker: Option<Wait<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Answer<'a> {
+    pub state: Option<State>,
+    pub reason: Option<&'a str>,
+    pub cause: Option<Cause<'a>>,
+    pub started_at: Option<Timestamp>,
+    pub round: Option<u64>,
+}
+
+// A refresh can miss intermediate events. The ordered guards interpret the
+// observed facts; the machine applies that event from any previous state.
+pub mod observed {
+    docket_fsm::machine! {
+        states { Backlog, Done, Building, Blocked, Stuck, FinishingUp, NeedsApproval, OnDeck }
+        events { Parked, Closed, Working, Waiting, Stalled, Handoff, Unapproved, Ready }
+        effects {}
+        refusals {}
+        transitions {
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Parked => Backlog;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Closed => Done;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Working => Building;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Waiting => Blocked;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Stalled => Stuck;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Handoff => FinishingUp;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Unapproved => NeedsApproval;
+            Backlog | Done | Building | Blocked | Stuck | FinishingUp | NeedsApproval | OnDeck + Ready => OnDeck;
+        }
+        refuse {}
+    }
+}
+
+impl State {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Done => "Done",
+            Self::Building => "Building",
+            Self::Blocked => "Blocked",
+            Self::Stuck => "Stuck",
+            Self::FinishingUp => "Finishing up",
+            Self::NeedsApproval => "Needs your approval",
+            Self::OnDeck => "On deck",
+        }
+    }
+}
+
+impl Stage {
+    #[must_use]
+    pub fn recorded(name: &str) -> Self {
+        match name {
+            "design" => Self::Design,
+            "build" => Self::Build,
+            "correct" | "fix" => Self::Fix,
+            "review" => Self::Review,
+            "try-it" => Self::TryIt,
+            "publish" => Self::Publish,
+            "merge-approval" => Self::MergeApproval,
+            "integrate" => Self::Integrate,
+            "end" => Self::End,
+            _ => Self::Other,
+        }
+    }
+
+    const fn finishing_reason(self) -> Option<&'static str> {
+        match self {
+            Self::Review => Some("In review"),
+            Self::TryIt => Some("At Try it"),
+            Self::Publish => Some("Publishing"),
+            Self::MergeApproval => Some("At merge approval stage"),
+            Self::Integrate => Some("Integrating"),
+            Self::End => Some("Build loop ended"),
+            Self::Design | Self::Build | Self::Fix | Self::Other => None,
+        }
+    }
+}
+
+impl Herdr {
+    /// Time of the terminal answer, not the time when an outage was detected.
+    #[must_use]
+    pub const fn observed_at(self, now: Timestamp) -> Option<Timestamp> {
+        self.evidence(now).1
+    }
+
+    #[must_use]
+    pub fn age_seconds(self, now: Timestamp) -> Option<i64> {
+        age_seconds(now, self.observed_at(now))
+    }
+
+    const fn evidence(self, now: Timestamp) -> (Option<Build>, Option<Timestamp>) {
+        match self {
+            Self::Fresh(build) => (build, Some(now)),
+            Self::Last { build, observed_at } => (build, Some(observed_at)),
+            Self::Unavailable => (None, None),
+        }
+    }
+}
+
+use observed::{Event, State as Observed};
+
+struct Match<'a> {
+    event: Event,
+    reason: Option<&'a str>,
+    cause: Option<Cause<'a>>,
+    since: Option<Timestamp>,
+    round: Option<u64>,
+}
+
+impl<'a> Match<'a> {
+    const fn new(event: Event, reason: Option<&'a str>, since: Option<Timestamp>) -> Self {
+        Self {
+            event,
+            reason,
+            cause: None,
+            since,
+            round: None,
+        }
+    }
+
+    const fn wait(wait: Wait<'a>) -> Self {
+        Self {
+            cause: Some(wait.cause),
+            ..Self::new(Event::Waiting, Some(wait.explanation), wait.since)
+        }
+    }
+}
+
+struct Read<'a, 'f> {
+    facts: &'f Facts<'a>,
+    turn: Option<Turn>,
+    check: Option<Check>,
+    /// Stop live-dependent clocks at the last successful observation, or do
+    /// not evaluate them at all if Herdr has never answered.
+    as_of: Option<Timestamp>,
+}
+
+type Guard = for<'a> fn(&Read<'a, '_>) -> Option<Match<'a>>;
+const RULES: &[Guard] = &[
+    closed,
+    backlog,
+    unreadable,
+    working,
+    recorded_wait,
+    failed,
+    // 7–11: merge evidence and the slot line are a separate slice.
+    ended,
+    finishing,
+    unapproved,
+    planning,
+    dependency,
+    claim,
+];
+
+/// Decide one ticket from saved and live facts. The clock is a caller input;
+/// `started_at` never substitutes the time at which this function was called.
+#[must_use]
+pub fn decide<'a>(facts: &Facts<'a>, now: Timestamp) -> Answer<'a> {
+    let (build, as_of) = facts.herdr.evidence(now);
+    let read = Read {
+        facts,
+        turn: build.map(|b| b.turn),
+        check: build.and_then(|b| b.check),
+        as_of,
+    };
+    let found = RULES
+        .iter()
+        .find_map(|guard| guard(&read))
+        .unwrap_or_else(|| Match::new(Event::Ready, Some("Not in line yet"), None));
+    let next = match observed::step(observed::State::Backlog, found.event) {
+        Ok(next) => next.to,
+        Err(never) => match never {},
+    };
+    let state = match next {
+        Observed::Backlog => None,
+        Observed::Done => Some(State::Done),
+        Observed::Building => Some(State::Building),
+        Observed::Blocked => Some(State::Blocked),
+        Observed::Stuck => Some(State::Stuck),
+        Observed::FinishingUp => Some(State::FinishingUp),
+        Observed::NeedsApproval => Some(State::NeedsApproval),
+        Observed::OnDeck => Some(State::OnDeck),
+    };
+    Answer {
+        state,
+        reason: found.reason,
+        cause: found.cause,
+        started_at: found.since,
+        round: found.round,
+    }
+}
+
+fn elapsed(now: Option<Timestamp>, since: Option<Timestamp>) -> Option<jiff::SignedDuration> {
+    Some(now?.duration_since(since?))
+}
+
+fn age_seconds(now: Timestamp, since: Option<Timestamp>) -> Option<i64> {
+    elapsed(Some(now), since).map(|age| age.as_secs().max(0))
+}
+
+impl Answer<'_> {
+    #[must_use]
+    pub fn age_seconds(&self, now: Timestamp) -> Option<i64> {
+        age_seconds(now, self.started_at)
+    }
+}
+
+fn closed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let TicketRecord::Closed { day } = r.facts.ticket else {
+        return None;
+    };
+    Some(Match::new(Event::Closed, day, None))
+}
+
+fn backlog<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    matches!(r.facts.ticket, TicketRecord::Backlog).then(|| Match::new(Event::Parked, None, None))
+}
+
+fn unreadable<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let reason = match r.facts.unreadable? {
+        Unreadable::Hold => "Its hold can't be read",
+        Unreadable::Question => "Its question can't be read",
+    };
+    Some(Match::new(Event::Waiting, Some(reason), None))
+}
+
+fn working<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    if r.turn != Some(Turn::Working) || failed(r).is_some() {
+        return None;
+    }
+    let reason = match r.facts.stage {
+        None | Some(Stage::Build) => "Building",
+        Some(Stage::Design) => "Designing",
+        Some(Stage::Fix) => "Fixing",
+        Some(_) => return None,
+    };
+    Some(Match {
+        round: r.facts.round,
+        ..Match::new(Event::Working, Some(reason), r.facts.stage_at)
+    })
+}
+
+fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    r.facts.wait.map(Match::wait)
+}
+
+fn failed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    if let Some(check) = r.check {
+        let (since, reason) = match check {
+            Check::Waiting(since) => (since, "Check waiting for over 45 minutes"),
+            Check::Running(since) => (since, "Check running for over 45 minutes"),
+        };
+        let limit = jiff::SignedDuration::from_secs(crate::stalled::GATE_STALL_LIMIT_SECS);
+        if elapsed(r.as_of, Some(since)).is_some_and(|age| age > limit) {
+            return Some(Match::new(Event::Stalled, Some(reason), Some(since)));
+        }
+    }
+    let reason = match r.turn? {
+        Turn::Failed => "Build failed",
+        Turn::Died => "Build died",
+        Turn::Prompt => "Build stopped at a prompt",
+        Turn::UsageLimit => "Usage limit reached",
+        Turn::Working | Turn::Ended => return None,
+    };
+    Some(Match::new(Event::Stalled, Some(reason), None))
+}
+
+fn ended<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let f = r.facts;
+    if f.stage.and_then(Stage::finishing_reason).is_some() || r.turn == Some(Turn::Working) {
+        return None;
+    }
+    let since = f.released_at.into_iter().chain(f.report_at).min();
+    if since.is_none() && r.turn != Some(Turn::Ended) {
+        return None;
+    }
+    let stale =
+        elapsed(r.as_of, since).is_some_and(|age| age >= jiff::SignedDuration::from_mins(30));
+    Some(Match::new(
+        if stale {
+            Event::Stalled
+        } else {
+            Event::Handoff
+        },
+        Some("Finished, waiting for review"),
+        since,
+    ))
+}
+
+fn finishing<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let f = r.facts;
+    let label = f.stage?.finishing_reason()?;
+    let since = f.last_activity_at.or(f.stage_at);
+    let stale = r.turn != Some(Turn::Working)
+        && !f.test_running
+        && elapsed(r.as_of, since).is_some_and(|age| age >= jiff::SignedDuration::from_hours(2));
+    let reason = if f.test_running {
+        "Tests running"
+    } else {
+        label
+    };
+    Some(Match::new(
+        if stale {
+            Event::Stalled
+        } else {
+            Event::Handoff
+        },
+        Some(reason),
+        since,
+    ))
+}
+
+fn unapproved<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    (!r.facts.approved).then(|| Match {
+        cause: Some(Cause::Owner),
+        ..Match::new(Event::Unapproved, None, None)
+    })
+}
+
+fn planning<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    (r.facts.planning && r.facts.blocker.is_none()).then(|| {
+        Match::wait(Wait {
+            explanation: "Planning you're doing in chat",
+            cause: Cause::Owner,
+            since: None,
+        })
+    })
+}
+
+fn dependency<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    r.facts.blocker.map(Match::wait)
+}
+
+fn claim<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let TicketRecord::Claimed { at } = r.facts.ticket else {
+        return None;
+    };
+    if r.turn == Some(Turn::Working) {
+        return None;
+    }
+    let stale = elapsed(r.as_of, at).is_some_and(|age| age >= jiff::SignedDuration::from_mins(30));
+    let (event, reason) = if stale {
+        (Event::Stalled, "Claimed, nothing running")
+    } else {
+        (Event::Ready, "Starting")
+    };
+    Some(Match::new(event, Some(reason), at))
+}

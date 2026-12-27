@@ -6,7 +6,7 @@ use docket_core::{
         exception::{Actor, Exception, Field},
     },
     settings::{
-        Direction, Reading, Store,
+        Direction, Effective, Store,
         store::{RuleChange, RulePreview, TicketRules},
     },
 };
@@ -46,10 +46,10 @@ impl Card {
     }
 
     fn load(store: &Store, ticket: &str) -> Result<Self, String> {
-        let Reading::Readable { document, .. } = store.read(jiff::Timestamp::now()) else {
+        let Some(Effective::Current(values)) = store.effective(jiff::Timestamp::now()) else {
             return Err("Project settings can't be read.".to_owned());
         };
-        let project = document.values().map_err(|e| e.to_string())?.settings();
+        let project = values.settings();
         let rules = store.ticket_rules(ticket).map_err(|e| e.to_string())?;
         Ok(Self { project, rules })
     }

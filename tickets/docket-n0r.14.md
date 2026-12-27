@@ -2,7 +2,7 @@
 id: docket-n0r.14
 title: "pull show refuses a merge when review applies at the pull request but the build skipped it as risky"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-27
+close_reason: "pull show refuses a merge when a risky review skip applies at the pull request; merged in #630"
+stage: "end"
 ---
 
 ## For you

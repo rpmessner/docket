@@ -275,6 +275,20 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "ticket-state",
+        "Read the state of every open ticket.",
+        "[--all-projects]",
+        "Reads this checkout's tickets, or all configured projects. Includes Backlog, where tickets have no state. Does not check pull requests, rank slots or write records.",
+        &[(
+            "--all-projects",
+            "",
+            "Read every configured project; works outside a checkout."
+        )],
+        ["ticket-state", "ticket-state --all-projects --json"],
+        "Observation time, Herdr availability and projects with ticket state, reason, cause, start time and age. Missing facts are null."
+    ),
+    command!(
+        Read,
         "stalled",
         "List Go tickets with no visible progress.",
         "",
@@ -980,6 +994,32 @@ pub(crate) static COMMANDS: &[Command] = &[
             "settings restore 2 --owner --json"
         ],
         "The preview of going back."
+    ),
+    command!(
+        Write,
+        "settings resolve",
+        "Choose which value to keep after settings changed elsewhere (owner only).",
+        "<setting> <mine|elsewhere> --owner",
+        "Updates the preview without saving. Until a choice is saved, the stricter rules apply to the overlap.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings resolve approve mine --owner",
+            "settings resolve approve elsewhere --owner --json"
+        ],
+        "A new preview and any choices still needed."
+    ),
+    command!(
+        Write,
+        "settings template-update",
+        "Preview moving to a newer version of this project's template (owner only).",
+        "--owner",
+        "Keeps settings you set yourself. Nothing changes until settings save. Refused with unsaved edits or when no newer version is shipped.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings template-update --owner",
+            "settings template-update --owner --json"
+        ],
+        "The affected project, settings that stay, and a preview of the update."
     ),
     command!(
         Write,

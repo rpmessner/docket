@@ -104,7 +104,7 @@ fn followed_answer(
 ) -> Option<rules::Answer> {
     use docket_core::settings::Effective;
     let (Effective::Current(values) | Effective::LastGood { values, .. }) =
-        store.read(jiff::Timestamp::now()).effective()?;
+        store.effective(jiff::Timestamp::now())?;
     let current = values.settings();
     let (Ok(copy), Ok(exceptions)) = (store.existing_copy(id), store.ticket_rules(id)) else {
         return None;

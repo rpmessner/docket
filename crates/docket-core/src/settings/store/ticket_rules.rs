@@ -1,6 +1,6 @@
 //! Ticket records share the existing guarded settings folder. Agents can add stricter bounds
 //! through the checked write path, but cannot edit the files or erase an existing bound.
-use super::{Error, Reading, Store, read_json, write_json};
+use super::{Effective, Error, Store, read_json, write_json};
 use crate::{
     Repository,
     rules::{
@@ -121,15 +121,12 @@ impl Store {
         if !self.follows() {
             return Err(invalid("This project does not follow project settings."));
         }
-        let Reading::Readable { document, .. } = self.read(now) else {
+        let Some(Effective::Current(values)) = self.effective(now) else {
             return Err(Error::Unreadable(
                 "ticket rules cannot be changed".to_owned(),
             ));
         };
-        let project = document
-            .values()
-            .map_err(|error| Error::Unreadable(error.to_string()))?
-            .settings();
+        let project = values.settings();
         let base = self.ticket_rules(ticket)?;
         preview(self, ticket, project, base, change, by)
     }
