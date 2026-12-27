@@ -1,0 +1,808 @@
+//! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
+//! and a bar for what to do with unsaved edits.
+use super::{
+    RISKS, SIZE_LIMITS, Screen, Step, chosen, examples::examples, machine::State, options,
+    step_differs, template_name,
+};
+use crate::view::picker::{Shell, Theme, kit, row, stack};
+use docket_core::{rules::Risk, settings::Direction};
+use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+
+fn pill(t: Theme, text: &str, hue: u32) -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_full()
+        .text_size(px(11.))
+        .text_color(rgb(t.on(hue)))
+        .bg(rgb(hue))
+        .child(text.to_owned())
+}
+
+/// A quiet badge: it marks a difference from the template without competing with "unsaved".
+fn quiet_pill(t: Theme, text: &str) -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_full()
+        .text_size(px(11.))
+        .text_color(rgb(t.muted))
+        .bg(rgb(t.well))
+        .child(text.to_owned())
+}
+
+fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
+    div()
+        .text_size(px(12.))
+        .text_color(rgb(t.muted))
+        .child(text.into())
+}
+
+fn card(t: Theme) -> Div {
+    stack()
+        .p_3()
+        .rounded_md()
+        .bg(rgb(t.surface))
+        .border_1()
+        .border_color(rgb(t.border))
+}
+
+fn heading(t: Theme, text: &str) -> Div {
+    div()
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(t.muted))
+        .child(text.to_owned())
+}
+
+fn radio(t: Theme, on: bool) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(if on { t.accent } else { t.muted }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |d| {
+            d.child(div().size(px(8.)).rounded_full().bg(rgb(t.accent)))
+        })
+}
+
+fn tick(t: Theme, on: bool) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .rounded_sm()
+        .border_1()
+        .border_color(rgb(if on { t.accent } else { t.muted }))
+        .when(on, |d| d.bg(rgb(t.accent)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |d| {
+            d.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(t.on(t.accent)))
+                    .child("\u{2713}"),
+            )
+        })
+}
+
+pub(super) const fn step_label(step: Step) -> &'static str {
+    match step {
+        Step::Go => "Starting work (Go)",
+        Step::Design => "Design",
+        Step::Review => "Review",
+        Step::TryIt => "Try it",
+        Step::Approve => "Approve",
+        Step::Install => "Install",
+        Step::Checks => "Checks",
+        Step::Releases => "Releases",
+    }
+}
+
+const fn blurb(step: Step) -> &'static str {
+    match step {
+        Step::Go => "Which tickets need your Go before a build starts.",
+        Step::Design => "Pictures you pick between before a visual change is built.",
+        Step::Review => "A second read of the finished change, and fixing what it finds.",
+        Step::TryIt => "The change runs and is recorded so you can try it before you Approve.",
+        Step::Approve => "When a pull request waits for your Approve.",
+        Step::Install => {
+            "Written in the project's instructions. Until you turn it into a step, docket leaves it as it is."
+        }
+        Step::Checks => {
+            "Shows what happens today. These settings come in a later part, so there are no controls yet."
+        }
+        Step::Releases => {
+            "Nothing is released yet. A project gets release settings when it gets a target."
+        }
+    }
+}
+
+/// The one line a step shows in the list when it has no choices to summarise.
+const fn list_note(step: Step) -> &'static str {
+    match step {
+        Step::Install => "Written in the project's instructions",
+        Step::Checks => "Shows what happens today",
+        Step::Releases => "Nothing is released yet",
+        Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => "",
+    }
+}
+
+const GROUPS: [(&str, &[Step]); 4] = [
+    ("BEFORE THE BUILD", &[Step::Go, Step::Design]),
+    (
+        "AFTER THE BUILD",
+        &[Step::Review, Step::TryIt, Step::Approve],
+    ),
+    ("AFTER THE MERGE", &[Step::Install]),
+    ("NOT YET HERE", &[Step::Checks, Step::Releases]),
+];
+
+impl Shell {
+    /// The whole screen, in place of the board under the top bar.
+    pub(in crate::view) fn settings_screen(
+        &mut self,
+        t: Theme,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Some(s) = self.settings.clone() else {
+            return div();
+        };
+        let wide = self.size.width >= px(900.);
+        let short = self.size.height < px(640.);
+        let show_list = wide || !s.in_step;
+        let show_pane = wide || s.in_step;
+        let mut main = row().min_h_0().items_start().gap_4().p_4();
+        if short {
+            // Columns take the height left over and clip what does not fit, so the
+            // first example under the options stays on screen.
+            main = main.items_stretch().overflow_hidden();
+        }
+        if show_list {
+            main = main.child(
+                Self::steps_list(t, &s, wide, cx).when(short, |d| d.min_h_0().overflow_hidden()),
+            );
+        }
+        if show_pane {
+            main = main.child(Self::pane_column(t, &s, wide, short, cx));
+        }
+        stack()
+            .gap_0()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .bg(rgb(t.background))
+            .child(Self::settings_header(t, &s, wide, cx))
+            .children(
+                (!s.follows)
+                    .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
+                    .flatten(),
+            )
+            .child(if short {
+                main.flex_1().into_any_element()
+            } else {
+                // Tall steps (Approve and its examples) scroll under the bar, not past it.
+                div()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(main)
+                    .into_any_element()
+            })
+            .child(Self::settings_bar(t, &s, cx))
+    }
+
+    fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
+        // A project without settings shows "Starts from <type>" in its type row, so the
+        // summary there only counts changes.
+        let count = if s.changed == 0 {
+            "Nothing changed".to_string()
+        } else {
+            format!("{} changed", s.changed)
+        };
+        let line = if s.follows {
+            format!("Starts from {} · {count}", template_name(s.template))
+        } else {
+            count
+        };
+        let root = s.root.clone();
+        row()
+            .px_4()
+            .py_3()
+            .gap_3()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(
+                kit::secondary(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
+                    .px_2()
+                    .map(crate::hit!("Back from settings"))
+                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            )
+            .child(
+                stack()
+                    .gap_0()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Settings · {}", s.name)),
+                    )
+                    .child(
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .when(!s.follows, |d| d.child(Self::type_row(t, s, &root, cx)))
+                            .child(muted(t, line)),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(muted(
+                t,
+                match (wide, s.versions > 0) {
+                    (true, true) => {
+                        "The coordinator runs builds here \u{b7} Saved here. Not on your other machines yet."
+                    }
+                    (true, false) => "The coordinator runs builds here",
+                    (false, true) => "Saved here. Not on your other machines yet.",
+                    (false, false) => "",
+                },
+            ))
+            .child(
+                kit::secondary(
+                    t,
+                    "settings-history",
+                    "History".into(),
+                    s.history.is_some().into(),
+                )
+                .px_2()
+                .map(crate::hit!("Settings history"))
+                .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::show_history))),
+            )
+    }
+
+    fn steps_list(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
+        let mut list = card(t).gap_1().flex_none().when(wide, |d| d.w(px(300.)));
+        if !wide {
+            list = list.w_full();
+        }
+        for (group, steps) in GROUPS {
+            list = list.child(heading(t, group).pt_2());
+            for step in steps {
+                let step = *step;
+                let on = wide && s.step == step;
+                let differs = step_differs(step, &s.base, &s.draft);
+                let summary = if step.editable() {
+                    options(step)
+                        .get(chosen(step, &s.draft))
+                        .map_or("", |(label, _)| *label)
+                } else {
+                    list_note(step)
+                };
+                list = list.child(
+                    row()
+                        .id((
+                            "settings-step",
+                            Step::ALL.iter().position(|x| *x == step).unwrap_or(0),
+                        ))
+                        .map(crate::hit!(format!("Settings step {}", step_label(step))))
+                        .px_2()
+                        .py_1()
+                        .gap_2()
+                        .cursor_pointer()
+                        .border_l_2()
+                        .border_color(rgb(if on { t.accent } else { t.surface }))
+                        .when(on, |d| d.bg(rgb(t.wash(t.accent, 10))))
+                        .hover(|d| d.bg(rgb(t.wash(t.accent, 10))))
+                        .child(
+                            stack()
+                                .gap_0()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().child(step_label(step)))
+                                .child(muted(t, summary)),
+                        )
+                        .when(differs, |d| d.child(quiet_pill(t, "changed")))
+                        .child(muted(t, "\u{203a}"))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.with_settings(cx, |screen| screen.select(step));
+                        })),
+                );
+            }
+        }
+        list.child(muted(
+            t,
+            "Select, prepare, build, publish, merge and close-out always run. The coordinator runs builds here.",
+        ).pt_2())
+    }
+
+    fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
+        let mut col = stack().gap_3().flex_1().min_w_0().max_w(px(820.));
+        if short {
+            col = col.min_h_0();
+        }
+        if !wide {
+            col = col.child(
+                kit::secondary(
+                    t,
+                    "settings-all",
+                    "\u{2039} All steps".into(),
+                    kit::State::Rest,
+                )
+                .px_2()
+                .map(crate::hit!("All steps"))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.with_settings(cx, |screen| screen.in_step = false);
+                })),
+            );
+        }
+        if let Some(history) = &s.history {
+            return col.child(Self::history_pane(t, history));
+        }
+        if s.state == State::Preview {
+            return col.child(Self::preview_pane(t, s));
+        }
+        if let Some(why) = &s.unreadable {
+            return col.child(
+                card(t)
+                    .border_color(rgb(t.needs_you))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("These settings can't be read"),
+                    )
+                    .child(muted(t, why.clone()))
+                    .child(muted(
+                        t,
+                        "Until they can, every pull request needs your Approve.",
+                    )),
+            );
+        }
+        if s.state == State::Loading {
+            return col.child(muted(t, "Loading settings\u{2026}"));
+        }
+        col = col.child(if short {
+            Self::step_pane(t, s, cx).min_h_0().overflow_hidden()
+        } else {
+            // The column scrolls, so the pane keeps its height instead of shrinking under the
+            // examples below it.
+            Self::step_pane(t, s, cx).flex_none()
+        });
+        if s.step.editable() {
+            col = col.child(Self::what_will_happen(t, s, short).flex_none());
+        }
+        col
+    }
+
+    fn step_pane(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+        let step = s.step;
+        let mut pane = card(t)
+            .gap_3()
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(step_label(step)),
+            )
+            .child(muted(t, blurb(step)));
+        if !step.editable() {
+            return pane;
+        }
+        let template_n = chosen(step, &s.base);
+        let draft_n = chosen(step, &s.draft);
+        let saved_n = chosen(step, &s.saved);
+        for (i, (label, _)) in options(step).into_iter().enumerate() {
+            let on = i == draft_n;
+            let edited = on && draft_n != saved_n;
+            pane = pane.child(
+                row()
+                    .id(("settings-choice", i))
+                    .map(crate::hit!(format!("Choose {label}")))
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(rgb(if on { t.accent } else { t.border }))
+                    .when(on, |d| d.bg(rgb(t.wash(t.accent, 10))))
+                    .hover(|d| d.bg(rgb(t.wash(t.accent, 10))))
+                    .child(radio(t, on))
+                    .child(div().flex_1().child(label))
+                    .when(!on && i == template_n, |d| {
+                        d.child(muted(t, "Template")).child(
+                            kit::secondary(
+                                t,
+                                ("settings-use", i),
+                                "Use this".into(),
+                                kit::State::Rest,
+                            )
+                            .px_2()
+                            .map(crate::hit!(format!("Use {label}")))
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    s.with_settings(cx, |screen| screen.choose(i));
+                                },
+                            )),
+                        )
+                    })
+                    .when(edited, |d| d.child(pill(t, "unsaved", t.accent)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.with_settings(cx, |screen| screen.choose(i));
+                    })),
+            );
+        }
+        if step == Step::Approve {
+            pane = pane.child(Self::risk_rows(t, s, cx));
+        }
+        pane
+    }
+
+    fn risk_rows(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+        let mut rows = stack()
+            .gap_1()
+            .child(heading(t, "RISKY MEANS ANY OF THESE"));
+        for (n, (risk, label)) in RISKS.into_iter().enumerate() {
+            let on = s.draft.checklist.ticked.contains(&risk);
+            rows = rows.child(
+                row()
+                    .id(("settings-risk", n))
+                    .map(crate::hit!(format!("Risk {label}")))
+                    .gap_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .child(tick(t, on))
+                    .child(div().child(label))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.with_settings(cx, |screen| screen.toggle_risk(risk));
+                    })),
+            );
+        }
+        let limit = s.draft.checklist.size_over;
+        let on = s.draft.checklist.ticked.contains(&Risk::Size) && limit.is_some();
+        let text = limit.map_or_else(
+            || "A pull request over a size".to_owned(),
+            |n| format!("A pull request over {n} lines"),
+        );
+        let template_limit = s.base.checklist.size_over;
+        let size_edited = s.draft.checklist.size_over != s.saved.checklist.size_over
+            || s.draft.checklist.ticked != s.saved.checklist.ticked;
+        let template_text = template_limit.map_or_else(
+            || "Template: no limit".to_owned(),
+            |n| format!("Template: {n} lines"),
+        );
+        let mut limits = row()
+            .gap_1()
+            .items_center()
+            .pl_6()
+            .child(muted(t, "Limit, in lines:"));
+        for (n, lines) in SIZE_LIMITS.into_iter().enumerate() {
+            limits = limits.child(
+                kit::secondary(
+                    t,
+                    ("settings-size-limit", n),
+                    lines.to_string(),
+                    (on && limit == Some(lines)).into(),
+                )
+                .px_2()
+                .map(crate::hit!(format!("Size limit {lines}")))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.with_settings(cx, |screen| screen.set_size(lines));
+                })),
+            );
+        }
+        rows.child(
+            stack()
+                .gap_1()
+                .py_1()
+                .child(
+                    row()
+                        .gap_2()
+                        .child(
+                            row()
+                                .id("settings-size")
+                                .map(crate::hit!("Risk A pull request over a size"))
+                                .gap_2()
+                                .cursor_pointer()
+                                .child(tick(t, on))
+                                .child(div().child(text))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.with_settings(cx, |screen| screen.toggle_risk(Risk::Size));
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .when(
+                            s.draft.checklist.size_over != template_limit
+                                || s.draft.checklist.ticked != s.base.checklist.ticked,
+                            |d| {
+                                d.child(muted(t, template_text)).child(
+                                    kit::secondary(
+                                        t,
+                                        "settings-size-use",
+                                        "Use this".into(),
+                                        kit::State::Rest,
+                                    )
+                                    .px_2()
+                                    .map(crate::hit!("Use the template's risks"))
+                                    .on_click(cx.listener(
+                                        |s, _, _, cx| {
+                                            s.with_settings(cx, |screen| {
+                                                screen.use_template_size();
+                                            });
+                                        },
+                                    )),
+                                )
+                            },
+                        )
+                        .when(size_edited, |d| d.child(pill(t, "unsaved", t.accent))),
+                )
+                .child(limits),
+        )
+    }
+
+    fn what_will_happen(t: Theme, s: &Screen, short: bool) -> Div {
+        let all = examples(&s.saved, &s.draft);
+        let hidden = if short {
+            all.len().saturating_sub(1)
+        } else {
+            0
+        };
+        let mut c = card(t).gap_2().child(heading(t, "WHAT WILL HAPPEN"));
+        for (i, example) in all.iter().enumerate() {
+            if short && i > 0 {
+                break;
+            }
+            c = c.child(
+                stack()
+                    .id(("settings-example", i))
+                    .map(crate::hit!(format!("Example {}", example.title)))
+                    .gap_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(example.title))
+                    .child(
+                        div()
+                            .text_color(rgb(if example.was.is_some() {
+                                t.colors[0]
+                            } else {
+                                t.foreground
+                            }))
+                            .child(example.after.clone()),
+                    )
+                    .when_some(example.was.clone(), |d, was| {
+                        d.child(muted(t, format!("Was: {was}")))
+                    }),
+            );
+        }
+        if hidden > 0 {
+            c = c.child(muted(t, format!("{hidden} more examples below")));
+        }
+        c
+    }
+
+    fn preview_pane(t: Theme, s: &Screen) -> Div {
+        let Some(shown) = &s.preview else {
+            return muted(t, "Loading the preview\u{2026}");
+        };
+        let count = shown
+            .preview
+            .stricter
+            .len()
+            .saturating_add(shown.preview.looser.len());
+        let mut pane = card(t).gap_3().child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!(
+                    "Preview: {count} change{}",
+                    if count == 1 { "" } else { "s" }
+                )),
+        );
+        for (title, sub, lines, hue) in [
+            (
+                "Stricter: starts now",
+                "Applies at once, to builds already running too.",
+                &shown.preview.stricter,
+                t.needs_you,
+            ),
+            (
+                "Looser: only for builds that start later",
+                "Builds already running keep the rules they started with.",
+                &shown.preview.looser,
+                t.accent,
+            ),
+        ] {
+            if lines.is_empty() {
+                continue;
+            }
+            let mut block = stack()
+                .gap_1()
+                .pl_3()
+                .border_l_2()
+                .border_color(rgb(hue))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                        .map(crate::hit!(title)),
+                )
+                .child(muted(t, sub));
+            for line in lines {
+                debug_assert!(matches!(
+                    line.direction,
+                    Direction::Stricter | Direction::Looser
+                ));
+                block = block.child(div().child(super::say::line_words(line)));
+            }
+            pane = pane.child(block);
+        }
+        pane = pane.child(muted(t, shown.effects.note.clone()));
+        if s.why.is_some() || s.why_static {
+            let field = match &s.why {
+                Some(why) => div().child(why.clone()),
+                None => div()
+                    .border_1()
+                    .border_color(rgb(t.accent))
+                    .px_2()
+                    .py_1()
+                    .child(s.why_text.clone()),
+            };
+            pane = pane.child(
+                stack()
+                    .gap_1()
+                    .child(muted(t, "Why? (optional)"))
+                    .child(field),
+            );
+        }
+        pane
+    }
+
+    fn history_pane(t: Theme, history: &[docket_core::settings::Entry]) -> Div {
+        let mut pane = card(t).gap_2().child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("History"),
+        );
+        if history.is_empty() {
+            return pane.child(muted(t, "Nothing has been saved yet."));
+        }
+        for entry in history.iter().rev() {
+            pane = pane.child(
+                row()
+                    .gap_2()
+                    .child(div().child(format!("Version {}", entry.version)))
+                    .child(muted(t, format!("{} · {}", entry.at, entry.by)))
+                    .when_some(entry.why.clone(), |d, why| d.child(muted(t, why))),
+            );
+        }
+        pane
+    }
+
+    /// "Keep editing", which leaves the preview; off while the save is being written.
+    fn keep_button(t: Theme, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = if busy {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        kit::secondary(t, "settings-keep", "Keep editing".into(), state)
+            .px_2()
+            .map(crate::hit!("Keep editing"))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.with_settings(cx, Screen::keep_editing);
+            }))
+    }
+
+    /// "Save", which writes what the preview showed.
+    fn save_button(t: Theme, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = if busy {
+            kit::State::Busy("Saving\u{2026}")
+        } else {
+            kit::State::Rest
+        };
+        kit::primary(t, "settings-save", "Save".into(), state)
+            .px_2()
+            .map(crate::hit!("Save settings"))
+            .on_click(cx.listener(|s, _, _, cx| s.save_settings(cx)))
+    }
+
+    fn settings_bar(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+        let n = s.unsaved_count();
+        let mut bar = row()
+            .px_4()
+            .py_2()
+            .gap_3()
+            .border_t_1()
+            .border_color(rgb(t.border))
+            .bg(rgb(t.chrome));
+        let discard = kit::secondary(t, "settings-discard", "Discard".into(), kit::State::Rest)
+            .px_2()
+            .map(crate::hit!("Discard changes"))
+            .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::discard)));
+        let preview = kit::primary(
+            t,
+            "settings-preview",
+            "Preview and save".into(),
+            kit::State::Rest,
+        )
+        .px_2()
+        .map(crate::hit!("Preview and save"))
+        .on_click(cx.listener(|s, _, w, cx| s.preview_settings(w, cx)));
+        match s.state {
+            State::Unsaved => {
+                bar = bar
+                    .child(div().child(format!(
+                        "{n} unsaved change{}",
+                        if n == 1 { "" } else { "s" }
+                    )))
+                    .child(div().flex_1())
+                    .child(discard)
+                    .child(preview);
+            }
+            State::Failed => {
+                let why = s.error.clone().unwrap_or_default();
+                bar = bar
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.colors[2]))
+                            .child(why),
+                    )
+                    .child(muted(t, "Your changes are still here."))
+                    .child(div().flex_1())
+                    .child(discard)
+                    .child(preview);
+            }
+            State::Preview | State::Saving => {
+                bar = bar
+                    .child(div().child("Saving writes exactly what is shown above."))
+                    .child(div().flex_1())
+                    .child(Self::keep_button(t, s.state == State::Saving, cx))
+                    .child(Self::save_button(t, s.state == State::Saving, cx));
+            }
+            State::Loading | State::Viewing | State::CantRead => {
+                bar = bar
+                    .child(muted(t, "No unsaved changes"))
+                    .when(s.state == State::CantRead, |d| d.child(discard));
+            }
+        }
+        stack()
+            .gap_0()
+            .child(bar)
+            .child(
+                muted(
+                    t,
+                    "\u{2191} \u{2193} Step   1 2 3 Choose   U Use template   Enter Preview, then Save   D Discard   H History   Esc Back",
+                )
+                .px_4()
+                .py_1()
+                .bg(rgb(t.chrome)),
+            )
+    }
+
+    /// "Starts from <type>" and the control that changes it, for a project no settings drive yet.
+    fn type_row(t: Theme, s: &Screen, root: &std::path::Path, cx: &mut Context<Self>) -> Div {
+        let root_owned = root.to_path_buf();
+        let open = s.types.is_open(root);
+        let mut line = row().gap_2().child(
+            muted(t, s.types.label(root))
+                .id("settings-starts-from")
+                .map(crate::hit!(s.types.label(root))),
+        );
+        if s.types.can_change(root) {
+            line = line.child(
+                kit::secondary(t, "settings-type", "Change type".into(), open.into())
+                    .px_2()
+                    .map(crate::hit!(format!("Change type for {}", s.name)))
+                    .on_click(cx.listener(move |s, _, _, cx| s.toggle_type(&root_owned, cx))),
+            );
+        }
+        line
+    }
+}

@@ -109,6 +109,8 @@ struct Shell {
     repo: usize,
     scope: scope::Scope,
     picker: view::Picker,
+    /// The open project settings screen, drawn in place of the board.
+    settings: Option<view::SettingsScreen>,
     popup: menu::Popup,
     inboxes: std::collections::BTreeMap<PathBuf, questions::Inbox>,
     review: Option<docket_core::onboarding::Request>,
@@ -301,6 +303,7 @@ impl Shell {
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
             picker,
+            settings: None,
             popup: menu::Popup::default(),
             divider,
             screenshot_mode,

@@ -46,6 +46,26 @@ pub(super) fn choices(ticket: &Ticket) -> &'static [Choice] {
     }
 }
 
+/// What the reader's approval line says, in what colour and with what sign. A ticket the
+/// project's settings started is a placeholder: muted, with no sign, and never "Approved".
+fn reading(decision: &Decision, t: Theme) -> (String, u32, Option<Icon>) {
+    match decision {
+        Decision::Go(Approval::Own { .. }) => {
+            ("Approved".into(), t.colors[1], Some(Icon::Approved))
+        }
+        Decision::Go(Approval::Inherited { go_from }) => (
+            format!("Approved through epic {go_from}"),
+            t.colors[1],
+            Some(Icon::Approved),
+        ),
+        Decision::Go(Approval::Settings { .. }) => {
+            ("Starts by project settings".into(), t.muted, None)
+        }
+        Decision::Undecided => ("Not decided".into(), t.needs_you, Some(Icon::Square)),
+        Decision::Backlog { .. } => ("Backlog".into(), t.muted, None),
+    }
+}
+
 impl Shell {
     fn toggle_approval(&mut self, cx: &mut Context<Self>) {
         if self.go.menu.take().is_none() {
@@ -149,21 +169,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let id = &ticket.id;
-        let (label, color, sign): (String, _, _) = match ticket.decision() {
-            Decision::Go(Approval::Own { .. }) => {
-                ("Approved".into(), t.colors[1], Some(Icon::Approved))
-            }
-            Decision::Go(Approval::Inherited { go_from }) => (
-                format!("Approved through epic {go_from}"),
-                t.colors[1],
-                Some(Icon::Approved),
-            ),
-            // Same as no Go today; docket-n0r.5 owns how a settings start looks.
-            Decision::Go(Approval::Settings { .. }) | Decision::Undecided => {
-                ("Not decided".into(), t.needs_you, Some(Icon::Square))
-            }
-            Decision::Backlog { .. } => ("Backlog".into(), t.muted, None),
-        };
+        let (label, color, sign) = reading(ticket.decision(), t);
         let open = self.go.menu.as_ref() == Some(id);
         let lock = match self.build_reading(id) {
             None => Some("Build state unknown"),
@@ -522,5 +528,27 @@ impl Shell {
             panel = panel.children(self.reader_park(repo, id, t, cx));
         }
         panel
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+    use docket_core::StartedBy;
+
+    #[test]
+    fn a_settings_started_ticket_never_reads_as_the_owners_go() {
+        let t = Theme::default();
+        let settings = Decision::Go(Approval::Settings {
+            started_by: StartedBy::Settings,
+        });
+        let (label, color, sign) = reading(&settings, t);
+        assert_eq!(label, "Starts by project settings");
+        assert!(sign.is_none(), "no approved tick");
+        assert_ne!(color, t.colors[1], "not the approved colour");
+        assert_ne!(label, reading(&Decision::Undecided, t).0);
+        // The list, board and drawer read "approved" from the wording's label.
+        assert!(crate::go::decision_wording(&settings).label.is_none());
+        assert_eq!(crate::go::decision_wording(&settings).action, "Approve");
     }
 }

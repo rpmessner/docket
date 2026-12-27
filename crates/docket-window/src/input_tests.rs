@@ -140,6 +140,13 @@ pub(super) fn text_style_target(name: String) -> impl gpui::IntoElement {
     .absolute()
 }
 
+/// The project a menu-row tool label belongs to ("Pin alpha" → "alpha").
+fn row_tool_owner(label: &str) -> Option<&str> {
+    ["Settings ", "Pin ", "Unpin ", "Park ", "Bring back "]
+        .iter()
+        .find_map(|verb| label.strip_prefix(verb))
+}
+
 impl gpui::Global for Targets {}
 pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
     use gpui::Styled;
@@ -931,7 +938,22 @@ impl Session {
         {
             self.reveal(label, "›");
         }
+        // A project row's tools show on the hovered row, so reach for them the way a hand does.
+        if !self.visible(label)
+            && let Some(name) = row_tool_owner(label)
+        {
+            self.hover_row(name);
+        }
         self.click_target(label);
+    }
+    /// Park the mouse over a menu row and draw, so the row shows its tools.
+    fn hover_row(&mut self, name: &str) {
+        let p = self.bounds(&format!("Choose {name}")).center();
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: p,
+            ..Default::default()
+        }));
+        self.draw();
     }
     fn choose_desk_queue(&mut self, label: &str) {
         if !self.visible("Switch queue") {

@@ -56,8 +56,17 @@ fn skills(dir: &Path) -> PathBuf {
 }
 
 /// alpha has no type, beta an unknown one; `gamma` is not in the settings.
-fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
-    let mut s = Session::sized(width, 689.);
+pub(super) fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
+    session_sized(width, 689., beta, local)
+}
+
+pub(super) fn session_sized(
+    width: f32,
+    height: f32,
+    beta: &str,
+    local: Option<&str>,
+) -> (Session, PathBuf) {
+    let mut s = Session::sized(width, height);
     let root = s.dir.path().to_owned();
     let config = root.join("settings");
     fs::create_dir_all(&config).expect("settings");
@@ -76,18 +85,22 @@ fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().expect("model");
         model.registry_dir = Some(config.clone());
+        model.data_dir = Some(root.join("data"));
         model.routing.repos = vec![skills];
     });
     s.draw();
     (s, config)
 }
 
-fn open_picker(s: &mut Session) {
+/// Open a project's settings screen from the gear in the Projects menu.
+pub(super) fn open_settings(s: &mut Session, name: &str) {
     s.hit("Project picker");
+    s.draw();
+    s.hit(&format!("Settings {name}"));
     s.draw();
 }
 
-fn click(s: &mut Session, label: &str) {
+pub(super) fn click(s: &mut Session, label: &str) {
     s.hit(label);
     s.draw();
 }
@@ -97,55 +110,30 @@ fn local(config: &Path) -> String {
 }
 
 #[test]
-fn each_project_shows_its_type_and_no_type_shows_production() {
+fn each_project_shows_the_type_it_starts_from_and_no_type_shows_production() {
     let (mut s, _) = session(
         1198.,
         "type = 'staging'",
         Some("[[repos]]\nkey = 'alpha'\ntype = 'prototyping'\n"),
     );
-    open_picker(&mut s);
     // The local file's type is the one in force.
-    assert!(s.visible("Type alpha: Prototyping"));
-    assert!(s.visible("Type beta: Staging"));
+    open_settings(&mut s, "alpha");
+    assert!(s.visible("Starts from Prototyping"));
+    s.list_key("escape");
+    open_settings(&mut s, "beta");
+    assert!(s.visible("Starts from Staging"));
 
     let (mut s, _) = session(1198., "", None);
-    open_picker(&mut s);
-    assert!(s.visible("Type alpha: Production"));
-    assert!(s.visible("Type beta: Production"));
+    open_settings(&mut s, "alpha");
+    assert!(s.visible("Starts from Production"));
 }
 
 #[test]
-fn the_list_from_the_running_button_keeps_type_buttons_and_arrows() {
+fn the_projects_menu_no_longer_carries_a_type_control() {
     let (mut s, _) = session(1198., "type = 'staging'", None);
-    let beta = s.dir.path().join("beta");
-    let live = ["beta-1".to_owned()].into();
-    s.shell
-        .update(&mut s.app, |shell, _| shell.builds = Some(live));
-    s.app
-        .update_window(s.handle.into(), |_, w, cx| {
-            cx.update_entity(&s.shell, |shell, cx| {
-                shell.open_running_picker(vec![beta], w, cx);
-            });
-        })
-        .expect("open");
-    s.draw();
-    assert!(s.visible("Type alpha: Production"));
-    assert!(s.visible("Type beta: Staging"));
-    assert!(s.visible("Move up beta"));
-}
-
-#[test]
-fn the_more_need_you_list_keeps_its_short_form() {
-    let (mut s, _) = session(1198., "type = 'staging'", None);
-    let beta = s.dir.path().join("beta");
-    s.app
-        .update_window(s.handle.into(), |_, w, cx| {
-            cx.update_entity(&s.shell, |shell, cx| shell.open_picker(vec![beta], w, cx));
-        })
-        .expect("open");
+    s.hit("Project picker");
     s.draw();
     assert!(s.visible("Choose beta"));
-    assert!(!s.visible("Move up beta"));
     assert!(!s.visible("Type beta: Staging"));
     assert!(!s.visible("Place 2 beta"));
 }
@@ -153,9 +141,9 @@ fn the_more_need_you_list_keeps_its_short_form() {
 #[test]
 fn an_unknown_type_is_a_warning_and_never_a_choice() {
     let (mut s, _) = session(1198., "type = 'someday'", None);
-    open_picker(&mut s);
-    assert!(s.visible("Type beta: Unknown type"));
-    click(&mut s, "Type beta: Unknown type");
+    open_settings(&mut s, "beta");
+    assert!(s.visible("Starts from Unknown type"));
+    click(&mut s, "Change type for beta");
     // The factory's own types are offered, the unknown one is not.
     for kind in ["Production", "Personal", "Prototyping", "Staging"] {
         assert!(s.visible(&format!("Choose type {kind} for beta")), "{kind}");
@@ -167,20 +155,17 @@ fn an_unknown_type_is_a_warning_and_never_a_choice() {
 #[test]
 fn types_follow_the_factory_table() {
     let (mut s, _) = session(658., "", None);
-    open_picker(&mut s);
-    click(&mut s, "Type alpha: Production");
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Change type for alpha");
     assert!(s.visible("Choose type Staging for alpha"));
     assert!(!s.visible("Types of beta"));
-    // Opening another project's panel closes this one.
-    click(&mut s, "Type beta: Production");
-    assert!(s.visible("Types of beta") && !s.visible("Types of alpha"));
 }
 
 #[test]
 fn loosening_asks_first_and_nothing_is_written_until_confirmed() {
     let (mut s, config) = session(1198., "", None);
-    open_picker(&mut s);
-    click(&mut s, "Type alpha: Production");
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Personal for alpha");
     assert!(s.visible("Confirm type change for alpha"));
     assert!(s.visible("Change alpha to Personal"));
@@ -196,7 +181,7 @@ fn loosening_asks_first_and_nothing_is_written_until_confirmed() {
         local(&config),
         "[[repos]]\nkey = \"alpha\"\ntype = \"personal\"\n"
     );
-    assert!(s.visible("Type alpha: Personal"));
+    assert!(s.visible("Starts from Personal"));
     assert!(!s.visible("Types of alpha") && !s.visible("Confirm type change for alpha"));
 }
 
@@ -207,45 +192,45 @@ fn a_stricter_or_sideways_move_needs_no_confirmation() {
         "",
         Some("[[repos]]\nkey = 'alpha'\ntype = 'personal'\n"),
     );
-    open_picker(&mut s);
-    click(&mut s, "Type alpha: Personal");
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Prototyping for alpha");
     assert!(!s.visible("Confirm type change for alpha"));
-    assert!(s.visible("Type alpha: Prototyping"));
+    assert!(s.visible("Starts from Prototyping"));
     assert!(local(&config).contains("type = \"prototyping\""));
 
-    click(&mut s, "Type alpha: Prototyping");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Production for alpha");
     assert!(!s.visible("Confirm type change for alpha"));
-    assert!(s.visible("Type alpha: Production"));
+    assert!(s.visible("Starts from Production"));
 
     // A type that still needs Approve loosens nothing.
-    click(&mut s, "Type alpha: Production");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Staging for alpha");
     assert!(!s.visible("Confirm type change for alpha"));
-    assert!(s.visible("Type alpha: Staging"));
+    assert!(s.visible("Starts from Staging"));
 }
 
 #[test]
 fn leaving_an_unknown_type_for_a_looser_one_asks_but_production_does_not() {
     let (mut s, config) = session(1198., "type = 'someday'", None);
-    open_picker(&mut s);
-    click(&mut s, "Type beta: Unknown type");
+    open_settings(&mut s, "beta");
+    click(&mut s, "Change type for beta");
     click(&mut s, "Choose type Prototyping for beta");
     assert!(s.visible("Confirm type change for beta"));
     assert_eq!(local(&config), "");
     click(&mut s, "Cancel type change for beta");
     click(&mut s, "Choose type Production for beta");
     assert!(!s.visible("Confirm type change for beta"));
-    assert!(s.visible("Type beta: Production"));
+    assert!(s.visible("Starts from Production"));
     assert!(local(&config).contains("type = \"production\""));
 }
 
 #[test]
 fn choosing_the_type_in_force_writes_nothing_and_closes_the_panel() {
     let (mut s, config) = session(1198., "", None);
-    open_picker(&mut s);
-    click(&mut s, "Type alpha: Production");
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Production for alpha");
     assert!(!s.visible("Types of alpha"));
     assert!(!config.join("projects.local.toml").exists());
@@ -254,22 +239,22 @@ fn choosing_the_type_in_force_writes_nothing_and_closes_the_panel() {
 #[test]
 fn a_failed_write_says_so_and_changes_nothing() {
     let (mut s, config) = session(1198., "", Some("repos = [{ key = 'x' }]\n"));
-    open_picker(&mut s);
-    click(&mut s, "Type alpha: Production");
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Production for alpha");
-    click(&mut s, "Type alpha: Production");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Prototyping for alpha");
     click(&mut s, "Change alpha to Prototyping");
     assert!(
         s.visible("Types of alpha"),
         "the panel stays for another try"
     );
-    assert!(s.visible("Type alpha: Production"));
+    assert!(s.visible("Starts from Production"));
     assert_eq!(local(&config), "repos = [{ key = 'x' }]\n");
 }
 
 #[test]
-fn the_window_and_the_command_write_the_same_file_and_an_unlisted_project_has_no_button() {
+fn an_unlisted_project_has_no_change_type_control() {
     let (mut s, _) = session(1198., "", None);
     let gamma = s.dir.path().join("gamma");
     fs::create_dir_all(gamma.join("tickets")).expect("gamma");
@@ -279,21 +264,23 @@ fn the_window_and_the_command_write_the_same_file_and_an_unlisted_project_has_no
         model.add_repo(docket_core::Repository::load(&gamma).expect("gamma"));
     });
     s.draw();
-    open_picker(&mut s);
-    assert!(s.visible("Type alpha: Production"));
-    assert!(!s.visible("Type gamma: Production"));
+    open_settings(&mut s, "alpha");
+    assert!(s.visible("Change type for alpha"));
+    s.list_key("escape");
+    open_settings(&mut s, "gamma");
+    assert!(!s.visible("Change type for gamma"));
 }
 
 #[test]
-fn escape_closes_the_panel_first_and_then_the_picker() {
+fn escape_closes_the_panel_first_and_then_the_screen() {
     let (mut s, config) = session(1198., "", None);
-    open_picker(&mut s);
-    click(&mut s, "Type alpha: Production");
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Personal for alpha");
     assert!(s.visible("Confirm type change for alpha"));
     s.list_key("escape");
-    assert!(!s.visible("Confirm type change for alpha") && s.visible("Choose alpha"));
+    assert!(!s.visible("Confirm type change for alpha") && s.visible("Back from settings"));
     s.list_key("escape");
-    assert!(!s.visible("Choose alpha"));
+    assert!(!s.visible("Back from settings"));
     assert!(!config.join("projects.local.toml").exists());
 }
