@@ -571,33 +571,27 @@ fn install_serializes_after_integrate_and_uses_post_merge_risks() {
         ..clear()
     };
     for (when, pull, applies, value, hits) in [
-        (When::Never, None, false, "never", serde_json::json!([])),
-        (
-            When::Risky,
-            Some(&clear()),
-            false,
-            "risky",
-            serde_json::json!([]),
-        ),
+        (When::Never, None, false, "never", &[][..]),
+        (When::Risky, Some(&clear()), false, "risky", &[]),
         (
             When::Risky,
             Some(&changed),
             true,
             "risky",
-            serde_json::json!([{"risk": "new_dependency", "hit": "matched"}]),
+            &[("new_dependency", "matched")],
         ),
         (
             When::Risky,
             None,
             true,
             "risky",
-            serde_json::json!([
-                {"risk": "hard_to_undo", "hit": "unreadable"},
-                {"risk": "named_folders", "hit": "unreadable"},
-                {"risk": "new_dependency", "hit": "unreadable"},
-            ]),
+            &[
+                ("hard_to_undo", "unreadable"),
+                ("named_folders", "unreadable"),
+                ("new_dependency", "unreadable"),
+            ],
         ),
-        (When::Always, None, true, "always", serde_json::json!([])),
+        (When::Always, None, true, "always", &[]),
     ] {
         let settings = Settings {
             install: when,
@@ -610,14 +604,18 @@ fn install_serializes_after_integrate_and_uses_post_merge_risks() {
             .iter()
             .skip_while(|row| row["stage"] != "integrate")
             .skip(1);
-        assert_eq!(
-            after_integrate.next(),
-            Some(&serde_json::json!({
-                "stage": "install",
-                "applies": applies,
-                "why": {"setting": "install", "value": value, "risks": hits},
-            }))
-        );
+        let row = after_integrate.next().unwrap();
+        assert_eq!(row["stage"], "install");
+        assert_eq!(row["applies"], applies);
+        assert_eq!(row["why"]["setting"], "install");
+        assert_eq!(row["why"]["value"], value);
+        let risks: Vec<_> = row["why"]["risks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| (hit["risk"].as_str().unwrap(), hit["hit"].as_str().unwrap()))
+            .collect();
+        assert_eq!(risks, hits);
         assert_eq!(after_integrate.next().unwrap()["stage"], "close-out");
     }
 }

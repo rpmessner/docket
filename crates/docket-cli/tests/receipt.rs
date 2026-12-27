@@ -268,10 +268,20 @@ x-house:
         approval: RulesApproval,
     }
 
-    #[derive(serde::Deserialize)]
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct RulesStage {
         stage: String,
         applies: bool,
+        why: RulesWhy,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RulesWhy {
+        setting: String,
+        value: String,
+        risks: Vec<serde::de::IgnoredAny>,
     }
 
     #[derive(serde::Deserialize)]
@@ -336,23 +346,12 @@ x-house:
         }
         for kind in ["production", "personal", "prototyping"] {
             project_type(root, kind);
-            let output = docket(root)
-                .args(["repo", "rules", "demo-1", "--json"])
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            let rows = report["answer"]["stages"].as_array().unwrap();
-            let install = rows.iter().find(|row| row["stage"] == "install");
-            assert_eq!(
-                install,
-                Some(&serde_json::json!({
-                    "stage": "install",
-                    "applies": true,
-                    "why": {"setting": "install", "value": "always", "risks": []},
-                })),
-                "{kind}"
-            );
+            let answer = rules(root).answer.unwrap();
+            let install = answer.stages.iter().find(|s| s.stage == "install").unwrap();
+            assert!(install.applies, "{kind}");
+            assert_eq!(install.why.setting, "install", "{kind}");
+            assert_eq!(install.why.value, "always", "{kind}");
+            assert!(install.why.risks.is_empty(), "{kind}");
         }
     }
 
