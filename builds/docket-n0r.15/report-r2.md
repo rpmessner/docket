@@ -57,17 +57,17 @@ Read `docket model-defaults show --json`. The v1 response has `saved.builds`, `s
 
 ## Guard command shapes for dot-95t
 
-The machine-wide guard must match `model-defaults set` with either standalone `--owner` or the supported deprecated alias `--ryan`. Flags may precede or follow the assignments after `set`. The shared parser permits `--json` before the group, between command words, or among the arguments before `--`. The write target does not depend on the checkout. Apply the existing scratch-checkout requirement **and** require a literal, existing, isolated absolute `XDG_DATA_HOME` on the same command.
+The machine-wide guard must match `model-defaults set` with either standalone `--owner` or its supported deprecated owner-name alias. Flags may precede or follow the assignments after `set`. The shared parser permits `--json` before the group, between command words, or among the arguments before `--`. The write target does not depend on the checkout. Apply the existing scratch-checkout requirement **and** require a literal, existing, isolated absolute `XDG_DATA_HOME` on the same command.
 
 | Exact shape | Observed or expected verdict |
 | --- | --- |
 | `docket model-defaults show --json` | Read allowed by the installed guard without isolation. |
 | `docket model-defaults set chats=automatic` | Docket exits 2 without a write. |
 | `docket model-defaults set chats=automatic --owner` | Before `dot-95t`, the guard refused in a configured project but allowed the invocation from an unrelated checkout. The installed update now refuses in both. No write was attempted. |
-| `docket --json model-defaults set --ryan chats=automatic` | The installed update refuses this alias and argument order in both checkouts too. |
+| `docket --json model-defaults set --<owner-alias> chats=automatic` | The installed update refuses this alias and argument order in both checkouts too. |
 | `env XDG_DATA_HOME=/literal/existing/scratch docket model-defaults set chats=automatic --owner --json` | The updated guard allows this in the unrelated scratch checkout. Docket exited 0 with these arguments and isolated data. |
-| `env XDG_DATA_HOME=/literal/existing/scratch docket --json model-defaults set --ryan chats=automatic` | The updated guard allows the alias with isolated data. Docket exited 0 with these arguments and isolated data. |
-| `docket model-defaults set --owner=true chats=automatic` or `docket model-defaults set --ryan=true chats=automatic` | Docket exits 2. The flags do not take values. |
+| `env XDG_DATA_HOME=/literal/existing/scratch docket --json model-defaults set --<owner-alias> chats=automatic` | The updated guard allows the alias with isolated data. Docket exited 0 with these arguments and isolated data. |
+| `docket model-defaults set --owner=true chats=automatic` or `docket model-defaults set --<owner-alias>=true chats=automatic` | Docket exits 2. The flags do not take values. |
 | `docket model-defaults set chats=claude:claude-sonnet-5-5 coordinators=openai-codex/gpt-6.2-sol --owner` | Docket rejects the entire batch in scratch data because Pi is not eligible for Coordinators. |
 
 The installed guard also refused a direct write to the isolated protected record. Guard probe and verdicts before and after the update: `/var/tmp/docket-n0r.15-model-build/verify_guard.py`, `guard-verdicts.log`, and `guard-verdicts-final.log` in the same folder.
@@ -75,7 +75,7 @@ The installed guard also refused a direct write to the isolated protected record
 The shell refused the literal reply before `hc` ran. Refusal: `BLOCKED: Owner action or unclear target: ask the owner through a docket question.` The exact rejected command was:
 
 ```sh
-hc send t805 '[docket-n0r.15 guard shapes] CLI tests: `docket model-defaults set chats=automatic` is refused by Docket (no owner flag); `docket model-defaults set chats=claude:claude-sonnet-5-5 --owner --json` succeeds as owner against scratch data; `docket model-defaults set chats=claude:claude-sonnet-5-5 coordinators=openai-codex/gpt-6.2-sol --owner` is refused atomically for an ineligible role. Guard must catch `docket model-defaults set chats=automatic --owner` and the identical `--ryan` deprecated alias, including owner flag before assignments, and optional `--json` before or between command words or anywhere before `--`. Guard should let `env XDG_DATA_HOME=/literal/existing/scratch docket model-defaults set chats=automatic --owner` through in an otherwise eligible scratch checkout. `--owner=...` and `--ryan=...` are not accepted by Docket. Reads: `docket model-defaults show --json` needs no isolation.'
+hc send t805 '[docket-n0r.15 guard shapes] CLI tests: `docket model-defaults set chats=automatic` is refused by Docket (no owner flag); `docket model-defaults set chats=claude:claude-sonnet-5-5 --owner --json` succeeds as owner against scratch data; `docket model-defaults set chats=claude:claude-sonnet-5-5 coordinators=openai-codex/gpt-6.2-sol --owner` is refused atomically for an ineligible role. Guard must catch `docket model-defaults set chats=automatic --owner` and the identical `--<owner-alias>` deprecated alias, including owner flag before assignments, and optional `--json` before or between command words or anywhere before `--`. Guard should let `env XDG_DATA_HOME=/literal/existing/scratch docket model-defaults set chats=automatic --owner` through in an otherwise eligible scratch checkout. `--owner=...` and `--<owner-alias>=...` are not accepted by Docket. Reads: `docket model-defaults show --json` needs no isolation.'
 ```
 
 ## Try it
