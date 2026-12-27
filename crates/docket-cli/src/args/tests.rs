@@ -11,6 +11,8 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "pull check-body pr.md BASE HEAD app-1"),
         (Read, "pull sent-back"),
         (Read, "coordinator"),
+        (Read, "ticket-state"),
+        (Read, "ticket-state --all-projects --json"),
         (Read, "stalled"),
         (Read, "branch"),
         (Read, "capacity"),
