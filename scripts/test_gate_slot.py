@@ -1,5 +1,4 @@
 """Checks for the machine-wide gate slots."""
-from pathlib import Path
 import os
 import select
 import signal
@@ -8,15 +7,19 @@ import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import gate_slot
 
 SCRIPT = Path(__file__).resolve().parent / "gate_slot.py"
+PROC_FIXTURE = SCRIPT.parent / "fixtures" / "gate-proc"
 
 
 class SlotCount(unittest.TestCase):
     def test_sized_to_the_machine(self):
         self.assertEqual(gate_slot.slot_count(16), 3)
+        self.assertEqual(gate_slot.slot_count(32), 3)
         self.assertEqual(gate_slot.slot_count(8), 1)
         self.assertEqual(gate_slot.slot_count(2), 1)
 
@@ -32,6 +35,33 @@ class SlotCount(unittest.TestCase):
         self.assertFalse(gate_slot.usable(1, 16.0, 16))
 
 
+class Admission(unittest.TestCase):
+    def test_memory_pressure_keeps_extra_lanes_shut(self):
+        psi = (PROC_FIXTURE / "pressure" / "memory-busy").read_text()
+        memory_ok = gate_slot.memory_headroom(psi, None)
+        self.assertFalse(gate_slot.usable(1, 0.0, 16, idle=12, memory_ok=memory_ok))
+        self.assertTrue(gate_slot.usable(0, 0.0, 16, idle=0, memory_ok=memory_ok))
+
+    def test_without_psi_uses_available_ram(self):
+        meminfo = (PROC_FIXTURE / "meminfo").read_text()
+        self.assertTrue(gate_slot.memory_headroom(None, meminfo))
+        low = (PROC_FIXTURE / "meminfo-busy").read_text()
+        self.assertFalse(gate_slot.memory_headroom(None, low))
+
+    def test_nice_cpu_time_is_occupied_even_at_low_load(self):
+        before = gate_slot.cpu_times((PROC_FIXTURE / "stat").read_text())
+        after = gate_slot.cpu_times((PROC_FIXTURE / "stat-nice").read_text())
+        idle = gate_slot.idle_cores(before, after, 16)
+        self.assertEqual(idle, 4)
+        self.assertFalse(gate_slot.usable(1, 0.0, 16, idle=idle))
+
+
+    def test_a_just_opened_lane_reserves_unseen_cpu_before_the_next_opens(self):
+        self.assertFalse(gate_slot.usable(2, 0.0, 16, idle=8, recent=1))
+        self.assertTrue(gate_slot.usable(2, 0.0, 16, idle=8, recent=0))
+        self.assertTrue(gate_slot.usable(2, 0.0, 16, idle=12, recent=1))
+
+
 class Acquire(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -40,8 +70,9 @@ class Acquire(unittest.TestCase):
         self.lines = []
 
     def take(self, slots=2, load=0.0, cpus=16):
-        return gate_slot.acquire(self.folder, slots, cpus, poll=0.01,
-                                 load=lambda: (load, 0, 0), say=self.lines.append)
+        with patch.object(gate_slot, "PROC", self.folder / "missing-proc"):
+            return gate_slot.acquire(self.folder, slots, cpus, poll=0.01,
+                                     load=lambda: (load, 0, 0), say=self.lines.append)
 
     def test_second_gate_takes_the_next_slot(self):
         first, first_lock = self.take()
@@ -50,8 +81,25 @@ class Acquire(unittest.TestCase):
         first_lock.close()
         second_lock.close()
 
+    def test_a_recent_lock_reserves_a_lane_only_while_held(self):
+        second = 1_000_000_000
+        previous = (gate_slot.cpu_times((PROC_FIXTURE / "stat").read_text()), 8 * second)
+        _, held = gate_slot.try_slot(self.folder, 1)
+        self.addCleanup(held.close)
+        os.utime(held.fileno(), ns=(8 * second, 8 * second))
+        with (patch.object(gate_slot.time, "time_ns", return_value=10 * second),
+              patch.object(gate_slot, "read_proc", side_effect=lambda path: (
+                  path.with_name("stat-after") if path.name == "stat" else path).read_text())):
+            with held:
+                extra, _ = gate_slot.measured_headroom(
+                    self.folder, PROC_FIXTURE, 16, previous, 2 * second)
+                self.assertFalse(extra)
+            extra, _ = gate_slot.measured_headroom(
+                self.folder, PROC_FIXTURE, 16, previous, 2 * second)
+            self.assertTrue(extra)
+
     def test_busy_machine_waits_for_slot_zero_held_by_older_gate(self):
-        _, held = gate_slot.try_slots(self.folder, 2, 40.0, 16)
+        _, held = gate_slot.try_slot(self.folder, 0)
         threading.Timer(0.2, held.close).start()
         slot, lock = self.take(load=40.0)
         self.assertEqual(slot, 0)
@@ -67,19 +115,48 @@ class Command(unittest.TestCase):
         self.env = dict(os.environ, DOCKET_GATE_LOCK_DIR=self.folder, DOCKET_GATE_SLOTS="1")
         self.env.pop("HOUSE_GATE_ADMISSION_FD", None)
 
-    def start(self, *command, slots=1, headroom=None, admission_fd=None, stdout=subprocess.PIPE):
+    def start(self, *command, slots=1, headroom=None, proc=None, admission_fd=None,
+              stdout=subprocess.PIPE):
         launcher = [str(SCRIPT)]
         if headroom is not None:
             launcher = ["-c", """
 import os
-import runpy
+from pathlib import Path
 import sys
 
-marker, script = sys.argv[1:3]
-os.getloadavg = lambda: (0 if os.path.exists(marker) else os.cpu_count() or 1, 0, 0)
-sys.argv = sys.argv[2:]
-runpy.run_path(script, run_name="__main__")
+marker, script = map(Path, sys.argv[1:3])
+sys.path.insert(0, str(script.parent))
+os.getloadavg = lambda: (0 if marker.exists() else os.cpu_count() or 1, 0, 0)
+import gate_slot
+gate_slot.PROC = marker.parent / 'missing-proc'
+sys.exit(gate_slot.main(sys.argv[3:]))
 """, str(headroom), str(SCRIPT)]
+        if proc is not None:
+            launcher = ["-c", """
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+proc, scripts = map(Path, sys.argv[1:3])
+sys.path.insert(0, str(scripts))
+os.cpu_count = lambda: 16
+os.getloadavg = lambda: (20.9, 0, 0)
+read_text = Path.read_text
+reads = 0
+
+def fixture(path, *args, **kwargs):
+    global reads
+    if path == proc / 'stat':
+        path = proc / 'stat-after' if reads else path
+        reads += 1
+    return read_text(path, *args, **kwargs)
+
+import gate_slot
+gate_slot.PROC = proc
+with patch.object(Path, 'read_text', fixture):
+    sys.exit(gate_slot.main(sys.argv[3:]))
+""", str(proc), str(SCRIPT.parent)]
         env = dict(self.env, DOCKET_GATE_SLOTS=str(slots))
         pass_fds = ()
         if admission_fd is not None:
@@ -234,6 +311,17 @@ else:
         holder.kill()
         self.assertEqual(holder.wait(timeout=10), -signal.SIGKILL)
         self.assertEqual(waiter.wait(timeout=10), 0)
+
+    def test_high_load_with_idle_cores_opens_the_second_lane(self):
+        holder = self.start("sh", "-c", 'echo "$DOCKET_GATE_SLOT"; read _',
+                            slots=2, proc=PROC_FIXTURE)
+        self.assertEqual(self.line(holder.stdout), "0")
+        os.utime(Path(self.folder) / "slot-0.lock", ns=(0, 0))  # already running when sampled
+        waiter = self.start("sh", "-c", 'echo "$DOCKET_GATE_SLOT"', slots=2, proc=PROC_FIXTURE)
+        ready, _, _ = select.select([waiter.stdout], [], [], 10)
+        self.assertTrue(ready, "the second lane stayed shut at load 20.9 with 41% idle")
+        self.assertEqual(self.line(waiter.stdout), "1")
+        self.assertEqual(waiter.wait(timeout=5), 0)
 
     def test_head_takes_the_higher_slot_when_load_drops(self):
         headroom = Path(self.folder) / "headroom"
