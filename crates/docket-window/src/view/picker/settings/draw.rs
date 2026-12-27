@@ -5,6 +5,8 @@ use super::{
     step_differs, template_name,
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
+
+mod custom_steps;
 use docket_core::{rules::Risk, settings::Direction};
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
@@ -97,8 +99,10 @@ pub(super) const fn step_label(step: Step) -> &'static str {
         Step::Design => "Design",
         Step::Review => "Review",
         Step::TryIt => "Try it",
+        Step::BeforePullRequest => "Before the pull request",
         Step::Approve => "Approve",
         Step::Install => "Install",
+        Step::AfterMergeSteps => "Custom steps",
         Step::Checks => "Checks",
         Step::Releases => "Releases",
     }
@@ -110,7 +114,13 @@ const fn blurb(step: Step) -> &'static str {
         Step::Design => "Pictures you pick between before a visual change is built.",
         Step::Review => "A second read of the finished change, and fixing what it finds.",
         Step::TryIt => "The change runs and is recorded so you can try it before you Approve.",
+        Step::BeforePullRequest => {
+            "If a step fails, the pull request doesn’t open and the build goes back for a fix."
+        }
         Step::Approve => "When a pull request waits for your Approve.",
+        Step::AfterMergeSteps => {
+            "If a step fails, the merge stays, the ticket stays open, and Docket tells you."
+        }
         Step::Install => {
             "Written in the project's instructions. Until you turn it into a step, docket leaves it as it is."
         }
@@ -129,7 +139,13 @@ const fn list_note(step: Step) -> &'static str {
         Step::Install => "Written in the project's instructions",
         Step::Checks => "Shows what happens today",
         Step::Releases => "Nothing is released yet",
-        Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => "",
+        Step::Go
+        | Step::Design
+        | Step::Review
+        | Step::TryIt
+        | Step::Approve
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => "",
     }
 }
 
@@ -137,9 +153,14 @@ const GROUPS: [(&str, &[Step]); 4] = [
     ("BEFORE THE BUILD", &[Step::Go, Step::Design]),
     (
         "AFTER THE BUILD",
-        &[Step::Review, Step::TryIt, Step::Approve],
+        &[
+            Step::Review,
+            Step::TryIt,
+            Step::BeforePullRequest,
+            Step::Approve,
+        ],
     ),
-    ("AFTER THE MERGE", &[Step::Install]),
+    ("AFTER THE MERGE", &[Step::Install, Step::AfterMergeSteps]),
     ("NOT YET HERE", &[Step::Checks, Step::Releases]),
 ];
 
@@ -155,7 +176,7 @@ impl Shell {
             return div();
         };
         let wide = self.size.width >= px(900.);
-        let short = self.size.height < px(640.);
+        let short = self.size.height < px(640.) && s.step.custom_point().is_none();
         let show_list = wide || !s.in_step;
         let show_pane = wide || s.in_step;
         let mut main = row().min_h_0().items_start().gap_4().p_4();
@@ -278,13 +299,19 @@ impl Shell {
             for step in steps {
                 let step = *step;
                 let on = wide && s.step == step;
-                let differs = step_differs(step, &s.base, &s.draft);
-                let summary = if step.editable() {
-                    options(step)
-                        .get(chosen(step, &s.draft))
-                        .map_or("", |(label, _)| *label)
+                let (summary, differs) = if let Some(point) = step.custom_point() {
+                    let count = super::custom_steps::at(&s.draft_steps, point).count();
+                    (custom_steps::count_label(count), count > 0)
+                } else if step.editable() {
+                    (
+                        options(step)
+                            .get(chosen(step, &s.draft))
+                            .map_or("", |(label, _)| *label)
+                            .to_owned(),
+                        step_differs(step, &s.base, &s.draft),
+                    )
                 } else {
-                    list_note(step)
+                    (list_note(step).to_owned(), false)
                 };
                 list = list.child(
                     row()
@@ -339,7 +366,10 @@ impl Shell {
                 .px_2()
                 .map(crate::hit!("All steps"))
                 .on_click(cx.listener(|s, _, _, cx| {
-                    s.with_settings(cx, |screen| screen.in_step = false);
+                    s.with_settings(cx, |screen| {
+                        screen.in_step = false;
+                        screen.close_custom_step();
+                    });
                 })),
             );
         }
@@ -383,6 +413,9 @@ impl Shell {
 
     fn step_pane(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
         let step = s.step;
+        if let Some(point) = step.custom_point() {
+            return custom_steps::pane(t, s, point, cx);
+        }
         let mut pane = card(t)
             .gap_3()
             .child(

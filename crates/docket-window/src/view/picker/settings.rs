@@ -5,7 +5,10 @@
 use super::{Shell, model, project_type::Types};
 use docket_core::{
     rules::{DesignPick, GoScope, Risk, Template, When},
-    settings::{Edit, Entry, Reading, Saved, Shown, Store, Values, format::ChecklistValue},
+    settings::{
+        Edit, Entry, Reading, Saved, Shown, Store, Values,
+        format::{ChecklistValue, CustomStep, StepPoint},
+    },
 };
 use gpui::{AppContext, Context, KeyDownEvent, Window};
 use std::{
@@ -13,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod custom_steps;
 mod draw;
 mod examples;
 mod machine;
@@ -26,25 +30,37 @@ pub(super) enum Step {
     Design,
     Review,
     TryIt,
+    BeforePullRequest,
     Approve,
     Install,
+    AfterMergeSteps,
     Checks,
     Releases,
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::Go,
         Self::Design,
         Self::Review,
         Self::TryIt,
+        Self::BeforePullRequest,
         Self::Approve,
         Self::Install,
+        Self::AfterMergeSteps,
         Self::Checks,
         Self::Releases,
     ];
 
-    /// The steps with controls; the others only explain.
+    pub(super) const fn custom_point(self) -> Option<StepPoint> {
+        match self {
+            Self::BeforePullRequest => Some(StepPoint::BeforePullRequest),
+            Self::AfterMergeSteps => Some(StepPoint::AfterMerge),
+            _ => None,
+        }
+    }
+
+    /// The steps with choices and examples.
     pub(super) const fn editable(self) -> bool {
         matches!(
             self,
@@ -71,6 +87,9 @@ pub(crate) struct Screen {
     pub(super) base: Values,
     pub(super) saved: Values,
     pub(super) draft: Values,
+    saved_steps: Vec<CustomStep>,
+    draft_steps: Vec<CustomStep>,
+    step_form: Option<custom_steps::Form>,
     pub(super) changed: usize,
     pub(super) versions: u32,
     pub(super) follows: bool,
@@ -93,6 +112,9 @@ impl Screen {
     pub(crate) fn for_picture(&self) -> Self {
         let mut copy = self.clone();
         copy.why_static = copy.why.take().is_some();
+        if let Some(form) = &mut copy.step_form {
+            form.fields = None;
+        }
         copy
     }
 }
@@ -160,7 +182,11 @@ pub(super) fn options(step: Step) -> Vec<(&'static str, Edit)> {
             ],
             Edit::Approve,
         ),
-        Step::Install | Step::Checks | Step::Releases => Vec::new(),
+        Step::Install
+        | Step::Checks
+        | Step::Releases
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => Vec::new(),
     }
 }
 
@@ -181,7 +207,11 @@ pub(super) fn chosen(step: Step, v: &Values) -> usize {
         Step::Review => when(v.review),
         Step::TryIt => when(v.try_it),
         Step::Approve => when(v.approve),
-        Step::Install | Step::Checks | Step::Releases => 0,
+        Step::Install
+        | Step::Checks
+        | Step::Releases
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => 0,
     }
 }
 
@@ -197,7 +227,11 @@ pub(super) fn step_differs(step: Step, a: &Values, b: &Values) -> bool {
                 || a.checklist.ticked != b.checklist.ticked
                 || a.checklist.size_over != b.checklist.size_over
         }
-        Step::Install | Step::Checks | Step::Releases => false,
+        Step::Install
+        | Step::Checks
+        | Step::Releases
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => false,
     }
 }
 
@@ -225,6 +259,9 @@ impl Screen {
             base: blank.clone(),
             saved: blank.clone(),
             draft: blank,
+            saved_steps: Vec::new(),
+            draft_steps: Vec::new(),
+            step_form: None,
             changed: 0,
             versions: 0,
             follows: false,
@@ -283,13 +320,14 @@ impl Screen {
                 self.template = document.template;
                 self.changed = document.changed_count();
                 self.base = Values::of(&base);
-                self.draft = if let Some(draft) = store.unsaved()
-                    && let Ok(values) = draft.values()
-                {
-                    values
-                } else {
-                    saved.clone()
-                };
+                let draft = store.unsaved().and_then(|draft| {
+                    draft
+                        .values()
+                        .map_or(None, |values| Some((values, draft.custom_steps)))
+                });
+                self.saved_steps = document.custom_steps;
+                (self.draft, self.draft_steps) =
+                    draft.unwrap_or_else(|| (saved.clone(), self.saved_steps.clone()));
                 self.saved = saved;
                 let event = match store.phase(at) {
                     docket_core::settings::Phase::Viewing => Event::SeeViewing,
@@ -314,12 +352,23 @@ impl Screen {
 
     pub(super) fn unsaved_count(&self) -> usize {
         differing(&self.saved, &self.draft)
+            + [StepPoint::BeforePullRequest, StepPoint::AfterMerge]
+                .into_iter()
+                .filter(|point| {
+                    !custom_steps::at(&self.saved_steps, *point)
+                        .eq(custom_steps::at(&self.draft_steps, *point))
+                })
+                .count()
     }
 
     /// Apply edits to the unsaved settings.
     pub(super) fn edit(&mut self, edits: &[Edit]) {
+        self.try_edit(edits);
+    }
+
+    fn try_edit(&mut self, edits: &[Edit]) -> bool {
         let Ok(next) = self.allow(Event::Edit) else {
-            return;
+            return false;
         };
         let result = self.store().and_then(|store| store.change(edits, now()));
         match result {
@@ -327,8 +376,18 @@ impl Screen {
                 debug_assert!(next.effects.contains(&Effect::Change));
                 self.error = None;
                 self.reload();
+                true
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => {
+                self.error = Some(error.to_string());
+                if edits
+                    .iter()
+                    .any(|edit| matches!(edit, Edit::CustomSteps { .. }))
+                {
+                    self.reload();
+                }
+                false
+            }
         }
     }
 
@@ -341,6 +400,10 @@ impl Screen {
 
     /// Put the template's own choice back for the selected step.
     pub(super) fn use_template(&mut self) {
+        if let Some(point) = self.step.custom_point() {
+            self.reset_custom_steps(point);
+            return;
+        }
         let n = chosen(self.step, &self.base);
         self.choose(n);
     }
@@ -387,6 +450,7 @@ impl Screen {
             Ok(_) => {
                 self.error = None;
                 self.why = None;
+                self.close_custom_step();
                 self.reload();
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -427,6 +491,7 @@ impl Screen {
             Ok(Saved::Written { .. }) => {
                 self.see_write(Event::Saved);
                 self.why = None;
+                self.close_custom_step();
                 self.error = None;
                 self.reload();
             }
@@ -451,6 +516,9 @@ impl Screen {
     }
 
     pub(super) fn select(&mut self, step: Step) {
+        if self.step != step {
+            self.close_custom_step();
+        }
         self.step = step;
         self.in_step = true;
     }
@@ -462,7 +530,8 @@ impl Screen {
         } else {
             i.saturating_sub(1)
         };
-        if let Some(step) = Step::ALL.get(j) {
+        if let Some(step) = Step::ALL.get(j).filter(|step| **step != self.step) {
+            self.close_custom_step();
             self.step = *step;
         }
     }
@@ -572,6 +641,22 @@ impl Shell {
     ) {
         let key = event.keystroke.key.as_str();
         let Some(screen) = &self.settings else { return };
+        if screen.state != State::Preview && screen.history.is_none() && screen.step_form.is_some()
+        {
+            match key {
+                "escape" => self.with_settings(cx, Screen::close_custom_step),
+                "enter" if crate::editor::focused_spot(window, cx).is_some() => {
+                    self.apply_custom_step(window, cx)
+                }
+                "tab" => crate::kit::tab_key(event, window, cx),
+                _ => return,
+            }
+            if key != "tab" {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+            return;
+        }
         // Typing a reason: only escape and enter belong to the screen.
         let typing = screen.state == State::Preview
             && screen
@@ -611,6 +696,14 @@ impl Shell {
                 self.with_settings(cx, |s| s.choose(n));
             }
             "u" => self.with_settings(cx, Screen::use_template),
+            "a" if screen.step.custom_point().is_some()
+                && !panel
+                && !history
+                && state != State::Preview =>
+            {
+                self.open_custom_step(None, window, cx)
+            }
+            "tab" => crate::kit::tab_key(event, window, cx),
             "d" => self.with_settings(cx, Screen::discard),
             "h" => self.with_settings(cx, Screen::show_history),
             "t" if !follows => self.toggle_type(&root, cx),

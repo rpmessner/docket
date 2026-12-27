@@ -1,0 +1,260 @@
+//! Draft-only editing of the custom steps at one point of the path.
+use super::{Event, Screen, Shell};
+use crate::editor::Editor;
+use docket_core::settings::{
+    Edit,
+    format::{CustomStep, StepPoint},
+};
+use gpui::{AppContext, Context, Entity, Window};
+
+mod flow {
+    docket_fsm::machine! {
+        states { Closed, Editing }
+        events { Open, Submit, Close }
+        effects { Show, Validate, Clear }
+        refusals { NotEditing }
+        transitions {
+            Closed | Editing + Open => Editing / [Show];
+            Editing + Submit => Editing / [Validate];
+            Editing + Close => Closed / [Clear];
+            Closed + Close => Closed;
+        }
+        refuse { Closed + Submit => NotEditing; }
+    }
+}
+
+pub(super) const LABELS: [&str; 3] = ["Name", "Command", "Time limit (seconds)"];
+pub(super) const ERRORS: [&str; 3] = [
+    "Enter a name.",
+    "Enter a command.",
+    "Enter a whole number greater than 0.",
+];
+
+#[derive(Clone)]
+pub(super) struct Form {
+    point: StepPoint,
+    pub(super) index: Option<usize>,
+    original: Vec<CustomStep>,
+    pub(super) text: [String; 3],
+    pub(super) touched: [bool; 3],
+    pub(super) fields: Option<[Entity<Editor>; 3]>,
+}
+
+impl Form {
+    fn open(point: StepPoint, index: Option<usize>, original: Vec<CustomStep>) -> Option<Self> {
+        let text = match index {
+            Some(i) => {
+                let s = original.get(i)?;
+                [
+                    s.name.clone(),
+                    s.command.clone(),
+                    s.limit_seconds.to_string(),
+                ]
+            }
+            None => [String::new(), String::new(), "300".into()],
+        };
+        Some(Self {
+            point,
+            index,
+            original,
+            text,
+            touched: [false; 3],
+            fields: None,
+        })
+    }
+
+    pub(super) fn validation(&self) -> Result<CustomStep, [bool; 3]> {
+        let [name, command, limit] = &self.text;
+        let limit_seconds = limit.trim().parse().unwrap_or_default();
+        let errors = [
+            name.trim().is_empty(),
+            command.trim().is_empty(),
+            limit_seconds == 0,
+        ];
+        if errors.into_iter().any(|bad| bad) {
+            return Err(errors);
+        }
+        Ok(CustomStep {
+            name: name.trim().to_owned(),
+            command: command.clone(),
+            point: self.point,
+            limit_seconds,
+        })
+    }
+
+    fn apply(&self) -> Result<Edit, [bool; 3]> {
+        let step = self.validation()?;
+        let mut to = self.original.clone();
+        if let Some(slot) = self.index.and_then(|i| to.get_mut(i)) {
+            *slot = step;
+        } else {
+            to.push(step);
+        }
+        Ok(Edit::CustomSteps {
+            point: self.point,
+            from: self.original.clone(),
+            to,
+        })
+    }
+}
+
+pub(super) fn at(steps: &[CustomStep], point: StepPoint) -> impl Iterator<Item = &CustomStep> {
+    steps.iter().filter(move |step| step.point == point)
+}
+
+impl Screen {
+    fn form_allows(&self, event: flow::Event, effect: flow::Effect) -> bool {
+        let state = if self.step_form.is_some() {
+            flow::State::Editing
+        } else {
+            flow::State::Closed
+        };
+        flow::step(state, event).is_ok_and(|next| next.effects.contains(&effect))
+    }
+
+    pub(super) fn close_custom_step(&mut self) {
+        if self.form_allows(flow::Event::Close, flow::Effect::Clear) {
+            self.step_form = None;
+        }
+    }
+
+    pub(super) fn custom_steps(&self, point: StepPoint) -> Vec<CustomStep> {
+        at(&self.draft_steps, point).cloned().collect()
+    }
+
+    pub(super) fn remove_custom_step(&mut self, index: usize) {
+        let Some(point) = self.step.custom_point() else {
+            return;
+        };
+        let from = self.custom_steps(point);
+        if index < from.len() {
+            let mut to = from.clone();
+            to.remove(index);
+            if self.try_edit(&[Edit::CustomSteps { point, from, to }]) {
+                self.close_custom_step();
+            }
+        }
+    }
+
+    pub(super) fn reset_custom_steps(&mut self, point: StepPoint) {
+        let from = self.custom_steps(point);
+        if self.try_edit(&[Edit::CustomSteps {
+            point,
+            from,
+            to: Vec::new(),
+        }]) {
+            self.close_custom_step();
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn open_custom_step(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(screen) = &mut self.settings else {
+            return;
+        };
+        let Some(point) = screen.step.custom_point() else {
+            return;
+        };
+        if screen.allow(Event::Edit).is_err()
+            || !screen.form_allows(flow::Event::Open, flow::Effect::Show)
+        {
+            return;
+        }
+        let Some(mut form) = Form::open(point, index, screen.custom_steps(point)) else {
+            return;
+        };
+        let theme = self
+            .model
+            .as_ref()
+            .map_or_else(crate::theme::Theme::default, |m| m.theme);
+        let fields = std::array::from_fn(|i| {
+            let text = form.text[i].clone();
+            let editor = cx.new(|cx| Editor::settings_field(theme, text, LABELS[i], cx));
+            cx.observe(&editor, move |shell, editor, cx| {
+                let Some(form) = shell.settings.as_mut().and_then(|s| s.step_form.as_mut()) else {
+                    return;
+                };
+                if !form
+                    .fields
+                    .as_ref()
+                    .is_some_and(|fields| fields[i] == editor)
+                {
+                    return;
+                }
+                let text = &editor.read(cx).text;
+                if form.text[i] != *text {
+                    form.text[i].clone_from(text);
+                    form.touched[i] = true;
+                    cx.notify();
+                }
+            })
+            .detach();
+            editor
+        });
+        fields[0].read(cx).focus.clone().focus(window, cx);
+        form.fields = Some(fields);
+        screen.in_step = true;
+        screen.step_form = Some(form);
+        cx.notify();
+    }
+
+    pub(super) fn apply_custom_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(screen) = &mut self.settings else {
+            return;
+        };
+        if !screen.form_allows(flow::Event::Submit, flow::Effect::Validate) {
+            return;
+        }
+        let Some(form) = &mut screen.step_form else {
+            return;
+        };
+        if let Some(fields) = &form.fields {
+            for (text, field) in form.text.iter_mut().zip(fields) {
+                text.clone_from(&field.read(cx).text);
+            }
+        }
+        match form.apply() {
+            Ok(edit) => {
+                if screen.try_edit(&[edit]) {
+                    screen.close_custom_step();
+                }
+            }
+            Err(errors) => {
+                form.touched.fill(true);
+                if let Some(fields) = &form.fields
+                    && let Some(i) = errors.iter().position(|bad| *bad)
+                {
+                    fields[i].read(cx).focus.clone().focus(window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_fields_are_named_without_losing_typed_text() {
+        let mut form = Form::open(StepPoint::BeforePullRequest, None, vec![]).unwrap();
+        form.text = [
+            "Build samples".into(),
+            "./scripts/build-samples".into(),
+            "0".into(),
+        ];
+        assert_eq!(form.validation(), Err([false, false, true]));
+        assert_eq!(form.text, ["Build samples", "./scripts/build-samples", "0"]);
+        form.text[2] = "300".into();
+        assert_eq!(form.validation().unwrap().limit_seconds, 300);
+        form.text = [" ".into(), "\t".into(), "1.5".into()];
+        assert_eq!(form.validation(), Err([true, true, true]));
+    }
+}

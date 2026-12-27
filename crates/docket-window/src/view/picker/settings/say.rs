@@ -42,7 +42,11 @@ fn option_label(step: Step, raw: &str) -> Option<&'static str> {
                     chosen(step, &probe)
                 })
         }
-        Step::Install | Step::Checks | Step::Releases => None,
+        Step::Install
+        | Step::Checks
+        | Step::Releases
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => None,
     }?;
     options(step).get(n).map(|(label, _)| *label)
 }
@@ -53,7 +57,12 @@ fn set_when(step: Step, values: &mut Values, when: When) {
         Step::Review => values.review = when,
         Step::TryIt => values.try_it = when,
         Step::Approve => values.approve = when,
-        Step::Go | Step::Install | Step::Checks | Step::Releases => {}
+        Step::Go
+        | Step::Install
+        | Step::Checks
+        | Step::Releases
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => {}
     }
 }
 

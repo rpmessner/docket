@@ -15,6 +15,14 @@ use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
+pub(crate) fn custom_step_limit(seconds: u32) -> String {
+    if seconds > 0 && seconds.is_multiple_of(60) {
+        format!("{} min", seconds / 60)
+    } else {
+        format!("{seconds} s")
+    }
+}
+
 const STALLED_TIP: &str = "Show stalled tickets";
 const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
