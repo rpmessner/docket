@@ -1,0 +1,1 @@
+docket-boo.1 review: pass. Shared decide() with case table and clocks; read-only command verified on 165 real tickets; Herdr-silent and no-write tests; scratch Board baseline saved; gate passed at d38d5287.

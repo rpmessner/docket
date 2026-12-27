@@ -275,6 +275,20 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "ticket-state",
+        "Read the state of every open ticket.",
+        "[--all-projects]",
+        "Reads this checkout's tickets, or all configured projects. Includes Backlog, where tickets have no state. Does not check pull requests, rank slots or write records.",
+        &[(
+            "--all-projects",
+            "",
+            "Read every configured project; works outside a checkout."
+        )],
+        ["ticket-state", "ticket-state --all-projects --json"],
+        "Observation time, Herdr availability and projects with ticket state, reason, cause, start time and age. Missing facts are null."
+    ),
+    command!(
+        Read,
         "stalled",
         "List Go tickets with no visible progress.",
         "",
