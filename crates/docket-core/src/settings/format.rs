@@ -114,7 +114,7 @@ pub struct Values {
     pub visual_skips_review: bool,
     pub try_it: When,
     pub approve: When,
-    #[serde(default = "legacy_install", skip_serializing_if = "installs_always")]
+    #[serde(default = "legacy_install")]
     pub install: When,
     pub checklist: ChecklistValue,
 }
@@ -122,10 +122,6 @@ pub struct Values {
 // Version 1 rule copies without this field predate the switch; install always ran.
 const fn legacy_install() -> When {
     When::Always
-}
-
-const fn installs_always(when: &When) -> bool {
-    matches!(when, When::Always)
 }
 
 const RISKS: [Risk; 5] = [

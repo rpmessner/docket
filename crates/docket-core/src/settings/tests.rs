@@ -663,7 +663,7 @@ fn a_rule_copy_without_install_keeps_installing() {
     assert_eq!(copy.values.settings().install, When::Always);
     assert_eq!(copy.values.settings().approve, When::Risky);
     let json = serde_json::to_value(copy).unwrap();
-    assert!(json["values"].get("install").is_none());
+    assert_eq!(json["values"]["install"], "always");
 }
 
 #[test]
