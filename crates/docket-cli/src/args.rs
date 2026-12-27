@@ -272,8 +272,9 @@ impl Args<'_> {
             | "settings history"
             | "settings preview"
             | "settings save"
-            | "settings discard" => self.words.is_empty(),
-            "ui send" => !self.words.is_empty(),
+            | "settings discard"
+            | "model-defaults show" => self.words.is_empty(),
+            "model-defaults set" | "ui send" => !self.words.is_empty(),
             "attach" => self.words.len() == 1 && !self.pictures.is_empty(),
             "pull check-body" => self.words.len() >= 4,
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,

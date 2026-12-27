@@ -32,6 +32,7 @@ pub mod remote;
 mod repository;
 pub mod rules;
 pub mod settings;
+pub use settings::model_defaults;
 pub mod slots;
 pub mod stalled;
 pub mod status;

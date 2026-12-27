@@ -128,6 +128,11 @@ const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot release ID"),
 ];
 
+const MODEL_DEFAULTS: &[(Job, &str)] = &[
+    (Job::Read, "model-defaults show --json"),
+    (Job::Write, "model-defaults set chats=automatic --owner"),
+];
+
 const INSTRUCTIONS: &[(Job, &str)] = &[
     (Job::Write, "instruction abandon ID --reason changed"),
     (Job::Read, "instruction list --json"),
@@ -152,6 +157,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
         .chain(SETTINGS)
+        .chain(MODEL_DEFAULTS)
         .chain(RULES)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
@@ -182,6 +188,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "slot"
                 | "registry"
                 | "settings"
+                | "model-defaults"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }
