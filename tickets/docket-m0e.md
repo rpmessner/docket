@@ -2,7 +2,7 @@
 id: docket-m0e
 title: "Long intro notes on step cards run off the card"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-27
+close_reason: "A long intro note on a step card wraps inside the card; merged in #628"
+stage: "end"
 ---
 
 ## For you
