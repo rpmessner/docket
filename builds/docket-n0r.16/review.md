@@ -1,1 +1,2 @@
 docket-n0r.16 review r2: pass. All eight captures have zero differing pixels from the picked pictures; Save and Use this read back risky/always; no installer runs. Gate passed at 133e6a0c.
+docket-n0r.16 review r3: pass. Conflict with settings history resolved by sharing saved-or-draft values; all eight captures pixel-identical to the pick at 5147a8d6/c71a656e; gate passed (one flaky collision-report test, passed on unchanged retry).
