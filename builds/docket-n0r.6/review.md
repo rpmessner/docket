@@ -1,0 +1,2 @@
+docket-n0r.6 review r2: pass. Captures match option A or differ only in real wording; restore, stale and template flows checked natively; gate passed at 1ab7fae3.
+docket-n0r.6 review r3 (coordinator): pass. Merged main 0d061683 (clean textual merge); added the missing Edit::Install arm and retain_override!(install) in settings/format.rs so an install override survives other edits, matching every other row. No window change; captures stand. Gate to run at publish.

@@ -94,6 +94,30 @@ fn yes_no(raw: &str) -> String {
     }
 }
 
+pub(super) fn setting_label(setting: &str) -> &str {
+    if let Some(step) = step_of(setting) {
+        return step_label(step);
+    }
+    match setting {
+        "design_pick" => "Design pick",
+        "visual_skips_review" => "Review for visual changes",
+        "checklist" => "Risk checklist",
+        "template" => "Template",
+        "custom_steps" => "Custom steps",
+        other => other,
+    }
+}
+
+pub(super) fn value_label(setting: &str, value: &str) -> String {
+    match setting {
+        "design_pick" => pick_label(value),
+        "visual_skips_review" => yes_no(value),
+        _ => step_of(setting)
+            .and_then(|step| option_label(step, value))
+            .map_or_else(|| value.to_owned(), str::to_owned),
+    }
+}
+
 /// "Step name: before → after", in the words of the screen.
 pub(super) fn line_words(line: &Line) -> String {
     let (before, after) = (line.before.as_str(), line.after.as_str());
