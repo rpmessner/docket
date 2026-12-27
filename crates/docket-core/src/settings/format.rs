@@ -71,6 +71,13 @@ pub const LATEST_TEMPLATE: u32 = 1;
 pub const fn template_at(template: Template, version: u32) -> Option<Settings> {
     match version {
         1 => Some(Settings::template(template)),
+        #[cfg(test)]
+        2 if matches!(template, Template::Production) => {
+            let mut settings = Settings::template(template);
+            settings.try_it = When::Risky;
+            settings.go = GoScope::EveryTicket;
+            Some(settings)
+        }
         _ => None,
     }
 }
@@ -246,6 +253,18 @@ impl Document {
             template_version: LATEST_TEMPLATE,
             changed: Changed::default(),
             custom_steps: Vec::new(),
+        }
+    }
+
+    /// Whether this project can preview moving to a newer shipped version of its template.
+    #[must_use]
+    pub const fn template_update_version(&self) -> Option<u32> {
+        if self.template_version < LATEST_TEMPLATE
+            && template_at(self.template, LATEST_TEMPLATE).is_some()
+        {
+            Some(LATEST_TEMPLATE)
+        } else {
+            None
         }
     }
 
@@ -519,7 +538,38 @@ impl Edit {
                 _ => changed.checklist = None,
             },
         }
+        // A template update can bring an inherited value up to an explicit override.
+        // An edit to a different setting must not quietly forget that override.
+        let explicit = document.changed.clone();
         document.normalize();
+        let changed = &mut document.changed;
+        let edited = match self {
+            Self::Go(_) => "go",
+            Self::DesignPick(_) => "design_pick",
+            Self::Design(_) => "design",
+            Self::Review(_) => "review",
+            Self::VisualSkipsReview(_) => "visual_skips_review",
+            Self::TryIt(_) => "try_it",
+            Self::Approve(_) => "approve",
+            Self::Ticks(_) | Self::SizeOver(_) => "checklist",
+            Self::Reset(key) => key,
+            Self::Template(_) => return Ok(()),
+        };
+        macro_rules! retain_override {
+            ($field:ident) => {
+                if edited != stringify!($field) {
+                    changed.$field = explicit.$field;
+                }
+            };
+        }
+        retain_override!(go);
+        retain_override!(design_pick);
+        retain_override!(design);
+        retain_override!(review);
+        retain_override!(visual_skips_review);
+        retain_override!(try_it);
+        retain_override!(approve);
+        retain_override!(checklist);
         Ok(())
     }
 }

@@ -2,8 +2,14 @@
 //! previewed and saved into an isolated settings store.
 use super::project_type::{click, open_settings, session, session_sized};
 use super::*;
-use docket_core::settings::Store;
-use std::path::{Path, PathBuf};
+use docket_core::{
+    rules::When,
+    settings::{Edit, Reading, Store},
+};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 /// The one project's store folder under the session's data dir, once anything was written.
 fn store_dir(root: &Path) -> Option<PathBuf> {
@@ -24,6 +30,29 @@ fn saved_versions(root: &Path) -> usize {
     Store::at(data, key)
         .and_then(|store| store.history())
         .map_or(0, |history| history.len())
+}
+
+#[test]
+fn history_takes_the_details_pane_and_restore_appends_only_after_save() {
+    let (mut s, _) = session(1600., "", None);
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Settings history");
+    assert!(s.visible("No saved versions yet."));
+    assert!(!s.visible("Choose Every ticket"));
+    click(&mut s, "Back to settings");
+    for choice in ["1", "3"] {
+        s.list_key(choice);
+        s.list_key("enter");
+        s.list_key("enter");
+    }
+    click(&mut s, "Settings history");
+    click(&mut s, "Preview restore version 1");
+    assert!(s.visible("Restore version 1"));
+    assert_eq!(saved_versions(s.dir.path()), 2);
+    click(&mut s, "Save restore");
+    assert_eq!(saved_versions(s.dir.path()), 3);
+    click(&mut s, "Settings history");
+    assert!(s.visible("Restores version 1"));
 }
 
 /// Open alpha's settings and walk down to the Approve step.
@@ -122,22 +151,108 @@ fn a_looser_choice_previews_as_looser_and_a_stricter_one_as_stricter() {
 }
 
 #[test]
-fn a_failed_save_says_so_and_keeps_the_edits() {
+fn an_overlapping_save_waits_for_a_choice_then_saves_the_fresh_preview() {
+    let (mut s, _) = session(1600., "", None);
+    approve_step(&mut s);
+    s.list_key("3");
+    s.list_key("enter");
+    s.list_key("enter");
+    s.list_key("2");
+    s.list_key("enter");
+    let local = store_dir(s.dir.path()).unwrap();
+    let project = local.file_name().unwrap().to_str().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let remote = Store::at(elsewhere.path(), project).unwrap();
+    let when = jiff::Timestamp::now();
+    for approve in [When::Never, When::Always] {
+        remote.change(&[Edit::Approve(approve)], when).unwrap();
+        remote.preview(when).unwrap();
+        remote.save(None, when).unwrap();
+    }
+    fs::copy(
+        elsewhere
+            .path()
+            .join("settings/projects")
+            .join(project)
+            .join("versions/2.json"),
+        local.join("versions/2.json"),
+    )
+    .unwrap();
+    s.list_key("enter");
+    assert!(s.visible("Settings changed elsewhere"));
+    assert_eq!(saved_versions(s.dir.path()), 2);
+    s.list_key("enter");
+    assert_eq!(saved_versions(s.dir.path()), 2);
+    click(&mut s, "Approve: Your edit");
+    assert!(!s.visible("Approve: Your edit"));
+    assert_eq!(saved_versions(s.dir.path()), 2);
+    click(&mut s, "Save settings");
+    let Reading::Readable {
+        version: 3,
+        document,
+    } = Store::at(&s.dir.path().join("data"), project)
+        .unwrap()
+        .read(when)
+    else {
+        panic!("expected a third version")
+    };
+    assert_eq!(document.values().unwrap().approve, When::Risky);
+}
+
+#[test]
+fn a_read_failure_during_save_keeps_edits_but_requires_a_new_preview() {
     let (mut s, _) = session(1600., "", None);
     let root = s.dir.path().to_owned();
     approve_step(&mut s);
     s.list_key("3");
     s.list_key("enter");
     let dir = store_dir(&root).expect("the draft lives in the store");
-    // A file where the versions folder belongs makes the write fail on any platform.
+    // A file where the versions folder belongs makes the read fail on any platform.
     let blocker = dir.join("versions");
     fs::File::create(&blocker).expect("block");
     click(&mut s, "Save settings");
+    assert!(s.visible("Everything needs your Approve"));
+    assert!(!s.visible("Choose Every ticket"));
+    assert!(!s.visible("Save settings"));
+    assert!(!s.visible("Discard changes"));
     fs::remove_file(&blocker).expect("unblock");
+    click(&mut s, "Try again");
     assert_eq!(saved_versions(&root), 0);
     // The edits are still there to preview again.
     assert!(s.visible("Preview and save"));
     assert!(s.visible("Discard changes"));
+}
+
+#[test]
+fn an_unreadable_current_version_leaves_only_readable_history_to_browse() {
+    let (mut s, _) = session(1600., "", None);
+    approve_step(&mut s);
+    for choice in ["3", "2"] {
+        s.list_key(choice);
+        s.list_key("enter");
+        s.list_key("enter");
+    }
+    let current = store_dir(s.dir.path()).unwrap().join("versions/2.json");
+    let healthy = fs::read(&current).unwrap();
+    fs::File::create(&current)
+        .unwrap()
+        .write_all(b"not json")
+        .unwrap();
+    click(&mut s, "Settings history");
+    assert!(s.visible("Using the last good copy"));
+    assert!(!s.visible("Preview restore version 1"));
+    assert!(!s.visible("No saved versions yet."));
+    click(&mut s, "Back to settings");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Go back to a version");
+    assert!(s.visible("Back to settings"));
+    fs::File::create(&current)
+        .unwrap()
+        .write_all(&healthy)
+        .unwrap();
+    click(&mut s, "Try again");
+    assert!(s.visible("Choose Only for risky changes"));
+    assert!(!s.visible("Save settings"));
 }
 
 #[test]
