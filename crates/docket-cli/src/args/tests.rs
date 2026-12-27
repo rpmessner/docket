@@ -114,6 +114,8 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings save --why trial --owner"),
     (Job::Write, "settings discard --owner"),
     (Job::Write, "settings restore 1 --owner"),
+    (Job::Write, "settings resolve approve mine --owner"),
+    (Job::Write, "settings template-update --owner"),
     (Job::Write, "settings rule-copy ID"),
 ];
 

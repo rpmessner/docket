@@ -846,7 +846,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<setting> <mine|elsewhere> --owner",
         "Updates the preview without saving. Until a choice is saved, the stricter rules apply to the overlap.",
         &[("--owner", "", "Required. Agents must not change settings.")],
-        ["settings resolve approve mine --owner"],
+        [
+            "settings resolve approve mine --owner",
+            "settings resolve approve elsewhere --owner --json"
+        ],
         "A new preview and any choices still needed."
     ),
     command!(
@@ -856,7 +859,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "--owner",
         "Keeps settings you set yourself. Nothing changes until settings save. Refused with unsaved edits or when no newer version is shipped.",
         &[("--owner", "", "Required. Agents must not change settings.")],
-        ["settings template-update --owner"],
+        [
+            "settings template-update --owner",
+            "settings template-update --owner --json"
+        ],
         "The affected project, settings that stay, and a preview of the update."
     ),
     command!(

@@ -273,6 +273,8 @@ mod tests {
             &["settings", "save"],
             &["settings", "discard"],
             &["settings", "restore", "1"],
+            &["settings", "resolve", "approve", "mine"],
+            &["settings", "template-update"],
         ] {
             assert!(s.refused(args).contains("--owner"), "{args:?}");
         }
@@ -290,6 +292,8 @@ mod tests {
             "settings save",
             "settings discard",
             "settings restore",
+            "settings resolve",
+            "settings template-update",
         ] {
             assert!(
                 guard.owner_commands.iter().any(|c| c == command),
