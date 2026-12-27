@@ -265,6 +265,38 @@ mod tests {
     }
 
     #[test]
+    fn install_can_be_turned_off_and_restored_from_history() {
+        let s = Scratch::new();
+        let shown = s.ok(&["settings", "show"]);
+        let install = shown.settings.iter().find(|row| row.setting == "install");
+        assert_eq!(install.map(|row| row.value.as_str()), Some("always"));
+
+        s.ok(&["settings", "change", "install=never", "--owner"]);
+        let preview = s.ok(&["settings", "preview", "--owner"]);
+        assert!(preview.stricter.is_empty());
+        assert_eq!(preview.looser.len(), 1);
+        assert_eq!(preview.looser[0].setting, "install");
+        assert_eq!(preview.looser[0].after, "never");
+        s.ok(&["settings", "save", "--owner"]);
+        let shown = s.ok(&["settings", "show"]);
+        let install = setting(&shown, "install");
+        assert_eq!(install.value, "never");
+        assert_eq!(install.template_value, "always");
+        assert!(install.changed);
+
+        s.save(&["install=template"]);
+        let shown = s.ok(&["settings", "show"]);
+        assert!(!setting(&shown, "install").changed);
+        s.ok(&["settings", "restore", "1", "--owner"]);
+        s.ok(&["settings", "save", "--owner"]);
+        assert_eq!(s.history()[2].restores, Some(1));
+        assert_eq!(
+            setting(&s.ok(&["settings", "show"]), "install").value,
+            "never"
+        );
+    }
+
+    #[test]
     fn every_command_that_changes_settings_is_owner_only_except_the_rule_copy() {
         let s = Scratch::new();
         for args in [
@@ -444,5 +476,6 @@ mod tests {
         assert!(out.status.success(), "{out:?}");
         let help = String::from_utf8(out.stdout).unwrap();
         assert!(help.contains("--owner") && help.contains("approve (always|risky|never)"));
+        assert!(help.contains("install (always|risky|never)"));
     }
 }

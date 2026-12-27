@@ -881,7 +881,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "settings change",
         "Stage changes to this project's settings (owner only).",
         "<setting=value>... --owner",
-        "Settings: go (every_ticket|epics|bugs_and_chores), design_pick (owner|agent), design, review, try_it, approve (always|risky|never), visual_skips_review (true|false), checklist (visual,hard_to_undo,named_folders,new_dependency,size or none), size_over (lines or none), template (production|personal|prototyping). A value of template puts the template's own value back. Changes stay unsaved until previewed and saved; discard drops them.",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design_pick (owner|agent), design, review, try_it, approve (always|risky|never), install (always|risky|never), visual_skips_review (true|false), checklist (visual,hard_to_undo,named_folders,new_dependency,size or none), size_over (lines or none), template (production|personal|prototyping). A value of template puts the template's own value back. Changes stay unsaved until previewed and saved; discard drops them.",
         &[("--owner", "", "Required. Agents must not change settings.")],
         [
             "settings change approve=risky --owner",

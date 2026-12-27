@@ -87,6 +87,7 @@ pub struct Settings {
     pub visual_skips_review: bool,
     pub try_it: When,
     pub approve: When,
+    pub install: When,
     pub checklist: Checklist,
 }
 
@@ -126,6 +127,7 @@ impl Settings {
             } else {
                 When::Never
             },
+            install: When::Always,
             checklist: Self::CHECKLIST,
         }
     }
@@ -186,6 +188,7 @@ impl Settings {
             visual_skips_review: self.visual_skips_review && other.visual_skips_review,
             try_it: self.try_it.stricter(other.try_it),
             approve,
+            install: self.install.stricter(other.install),
             checklist: Checklist {
                 ticked,
                 size_over: match (self.checklist.size_over, other.checklist.size_over) {
@@ -290,6 +293,7 @@ pub enum Stage {
     Publish,
     MergeApproval,
     Integrate,
+    Install,
     CloseOut,
 }
 
@@ -305,6 +309,7 @@ pub enum Setting {
     VisualReview,
     TryIt,
     Approve,
+    Install,
     /// Decision 9: kept when Approve is never.
     ProtectedAlways,
 }
@@ -483,6 +488,26 @@ fn risks(checklist: Checklist, ticket: Ticket, pull: Option<&Pull>, changes: boo
     found
 }
 
+/// Install runs after the merge: a missing change fact is unreadable, not a reason to skip.
+fn install_risks(checklist: Checklist, ticket: Ticket, pull: Option<&Pull>) -> Vec<Counted> {
+    fn after_merge<T>(fact: Fact<T>) -> Fact<T> {
+        match fact {
+            Fact::NotYet => Fact::Unreadable,
+            Fact::Unreadable | Fact::Known(_) => fact,
+        }
+    }
+
+    let pull = pull.copied().unwrap_or_default();
+    let finished = Pull {
+        one_way: after_merge(pull.one_way),
+        named_folders: after_merge(pull.named_folders),
+        new_dependency: after_merge(pull.new_dependency),
+        size: after_merge(pull.size),
+        ..pull
+    };
+    risks(checklist, ticket, Some(&finished), true)
+}
+
 /// A switchable stage: `when`, narrowed by the checklist when it is `Risky`.
 fn decide(setting: Setting, when: When, found: Vec<Counted>) -> (bool, Why) {
     let applies = match when {
@@ -647,6 +672,18 @@ pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answe
             decide(Setting::TryIt, settings.try_it, changes),
         )
     });
+    let install = switchable(
+        Stage::Install,
+        decide(
+            Setting::Install,
+            settings.install,
+            if settings.install == When::Risky {
+                install_risks(settings.checklist, ticket, pull)
+            } else {
+                Vec::new()
+            },
+        ),
+    );
     let approval = approval(settings, ticket, pull);
     let approve = StageAnswer {
         stage: Stage::MergeApproval,
@@ -671,6 +708,7 @@ pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answe
             fixed(Stage::Publish),
             approve,
             fixed(Stage::Integrate),
+            install,
             fixed(Stage::CloseOut),
         ],
         approval,

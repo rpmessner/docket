@@ -268,10 +268,20 @@ x-house:
         approval: RulesApproval,
     }
 
-    #[derive(serde::Deserialize)]
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct RulesStage {
         stage: String,
         applies: bool,
+        why: RulesWhy,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RulesWhy {
+        setting: String,
+        value: String,
+        risks: Vec<serde::de::IgnoredAny>,
     }
 
     #[derive(serde::Deserialize)]
@@ -314,6 +324,34 @@ x-house:
                 )
             );
             assert_eq!(answer.approval.owner_needed, kind == "production");
+        }
+    }
+
+    #[test]
+    fn repo_rules_reports_the_factory_install_rule_until_settings_activation() {
+        let dir = typed_setup("production");
+        let root = dir.path();
+        fs::create_dir_all(root.join("tickets")).unwrap();
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        for args in [
+            &["settings", "change", "install=never", "--owner"][..],
+            &["settings", "preview", "--owner"],
+            &["settings", "save", "--owner"],
+        ] {
+            let output = docket(root).args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        }
+        for kind in ["production", "personal", "prototyping"] {
+            project_type(root, kind);
+            let answer = rules(root).answer.unwrap();
+            let install = answer.stages.iter().find(|s| s.stage == "install").unwrap();
+            assert!(install.applies, "{kind}");
+            assert_eq!(install.why.setting, "install", "{kind}");
+            assert_eq!(install.why.value, "always", "{kind}");
+            assert!(install.why.risks.is_empty(), "{kind}");
         }
     }
 
