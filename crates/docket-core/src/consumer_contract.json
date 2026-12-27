@@ -38,6 +38,12 @@
     "capacity.launching[]": ["admission", "id", "ticket"],
     "capacity.launching[].admission": ["id"],
     "capacity.waiting[]": ["job", "ticket"],
+    "model-defaults show": ["next", "saved", "version"],
+    "model-defaults show.saved": ["builds", "chats", "coordinators"],
+    "model-defaults show.next": ["builds", "coordinators", "issue_chat", "owner_chat"],
+    "model-defaults show.next.*": ["model", "status"],
+    "model-defaults show.next.*.model": ["harness", "id", "label", "name"],
+    "model-defaults set": ["next", "saved", "version"],
     "question new": ["reused"],
     "question new flags": ["--one-ask"],
     "step create": ["id", "reused"],
@@ -63,5 +69,14 @@
     "stalled.tickets[]": ["accounted", "id"],
     "stalled.tickets[].accounted": ["kind", "reason", "root", "terminal", "why"],
     "stalled.unreported[]": ["id", "report"]
+  },
+  "commands": {
+    "instruction new": ["--actor", "--json", "--round", "--stop", "--terminal", "--text"],
+    "instruction outcome": ["--actor", "--evidence", "--json"],
+    "instruction stop": ["--actor", "--evidence", "--json"],
+    "instruction resume": ["--actor", "--json"],
+    "instruction status": ["--json"],
+    "instruction pending": ["--json"],
+    "instruction check": ["--json"]
   }
 }

@@ -57,6 +57,7 @@ fn preview_splits_by_direction() {
         (&["approve=risky"], "approve", Direction::Looser),
         (&["approve=never"], "approve", Direction::Looser),
         (&["try_it=risky"], "try_it", Direction::Looser),
+        (&["install=never"], "install", Direction::Looser),
         (&["design=never"], "design", Direction::Looser),
         (&["review=risky"], "review", Direction::Looser),
         (&["go=bugs_and_chores"], "go", Direction::Looser),
@@ -223,6 +224,7 @@ fn a_document_expresses_everything_rules_settings_holds() {
             "visual_skips_review=true",
             "try_it=never",
             "approve=risky",
+            "install=never",
             "checklist=visual,size",
             "size_over=300",
         ] {
@@ -239,6 +241,7 @@ fn a_document_expresses_everything_rules_settings_holds() {
             (now.design, now.review, now.try_it, now.approve),
             (When::Risky, When::Risky, When::Never, When::Risky)
         );
+        assert_eq!(now.install, When::Never);
         assert!(now.visual_skips_review);
         assert!(now.checklist.ticked.has(Risk::Visual) && now.checklist.ticked.has(Risk::Size));
         assert!(!now.checklist.ticked.has(Risk::HardToUndo));
@@ -252,16 +255,21 @@ fn a_docket_update_alone_changes_no_project() {
     // The frozen template tables of version 1. A document that recorded version 1 keeps
     // resolving to these, whatever newer tables docket ships.
     let frozen = [
-        (Template::Production, When::Always, When::Always),
-        (Template::Personal, When::Always, When::Never),
-        (Template::Prototyping, When::Never, When::Never),
+        ("production", When::Always, When::Always),
+        ("personal", When::Always, When::Never),
+        ("prototyping", When::Never, When::Never),
     ];
     for (template, review, approve) in frozen {
-        let s = Document::starting("scratch", template)
+        let bytes = format!(
+            r#"{{"format":1,"project":"scratch","template":"{template}","template_version":1,"changed":{{}}}}"#
+        );
+        let s = Document::parse(bytes.as_bytes())
+            .unwrap()
             .values()
             .unwrap()
             .settings();
         assert_eq!((s.review, s.approve), (review, approve), "{template:?}");
+        assert_eq!(s.install, When::Always, "{template:?}");
         assert_eq!(
             (s.go, s.design, s.try_it, s.design_pick),
             (
@@ -758,10 +766,36 @@ fn restore_refuses_unsaved_edits_an_unknown_version_and_the_current_one() {
 // --- rule copies ---
 
 #[test]
+fn a_rule_copy_without_install_keeps_installing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rule-copies/scratch/scratch-1.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    put(
+        path,
+        r#"{
+            "format": 1, "ticket": "scratch-1", "project": "scratch", "settings_version": 1,
+            "saved_at": "2026-12-25T12:00:00Z", "source": "saved",
+            "values": {"go": "epics", "design_pick": "owner", "design": "always",
+                       "review": "always", "visual_skips_review": false, "try_it": "always",
+                       "approve": "risky", "checklist": {"ticked": ["visual"]}}
+        }"#,
+    )
+    .unwrap();
+    let copy = store(dir.path())
+        .existing_copy("scratch-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(copy.values.settings().install, When::Always);
+    assert_eq!(copy.values.settings().approve, When::Risky);
+    let json = serde_json::to_value(copy).unwrap();
+    assert_eq!(json["values"]["install"], "always");
+}
+
+#[test]
 fn a_rule_copy_is_saved_once_from_the_stored_settings() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
-    save(&store, &["approve=risky"], None, noon());
+    save(&store, &["approve=risky", "install=risky"], None, noon());
     let Copied::Saved(copy) = store.rule_copy("scratch-1", noon()).unwrap() else {
         panic!()
     };
@@ -769,14 +803,15 @@ fn a_rule_copy_is_saved_once_from_the_stored_settings() {
         (
             copy.settings_version,
             copy.source.as_str(),
-            copy.values.approve
+            copy.values.approve,
+            copy.values.install,
         ),
-        (1, "saved", When::Risky)
+        (1, "saved", When::Risky, When::Risky)
     );
     let path = dir.path().join("rule-copies/scratch/scratch-1.json");
     assert!(path.is_file());
     // The settings change afterwards; the build keeps what it started with.
-    save(&store, &["approve=never"], None, noon());
+    save(&store, &["approve=never", "install=never"], None, noon());
     let Copied::Existing(again) = store
         .rule_copy("scratch-1", at("2026-12-25T13:00:00Z"))
         .unwrap()
@@ -788,8 +823,12 @@ fn a_rule_copy_is_saved_once_from_the_stored_settings() {
         panic!()
     };
     assert_eq!(
-        (other.settings_version, other.values.approve),
-        (2, When::Never)
+        (
+            other.settings_version,
+            other.values.approve,
+            other.values.install
+        ),
+        (2, When::Never, When::Never)
     );
     // Running builds are named by their copies, and never sit in a work folder.
     store.change(&[edit("review=never")], noon()).unwrap();

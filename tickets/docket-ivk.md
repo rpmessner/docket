@@ -2,7 +2,7 @@
 id: docket-ivk
 title: "Publish leaves gates.json out of the change documents, like loop.md and gate logs"
 type: chore
-status: in_progress
+status: closed
 priority: 4
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Publish leaves gates.json out of the change documents; merged in #622"
+stage: "end"
 ---
 
 ## For you

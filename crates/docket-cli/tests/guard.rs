@@ -80,6 +80,7 @@ mod tests {
                 "capacity set",
                 "check",
                 "go",
+                "model-defaults set",
                 "park",
                 "project-type",
                 "pull unpair",

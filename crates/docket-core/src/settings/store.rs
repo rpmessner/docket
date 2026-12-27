@@ -30,7 +30,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const SETTINGS: &str = "settings";
+pub(super) const SETTINGS: &str = "settings";
 const RULE_COPIES: &str = "rule-copies";
 const RELEASES: &str = "releases";
 const LOCAL: &str = "settings-local";

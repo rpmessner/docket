@@ -2,7 +2,7 @@
 id: docket-q9m.1
 title: "Asking the owner reuses an open matching ask, under the checkout lock"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-q9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "question new and step create reuse an open matching ask, with opt-in --one-ask; merged in #623"
+stage: "end"
 ---
 
 ## For you

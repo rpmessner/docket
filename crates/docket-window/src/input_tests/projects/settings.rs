@@ -79,6 +79,35 @@ fn the_gear_and_alt_s_both_open_the_screen_and_escape_leaves_it() {
 }
 
 #[test]
+fn model_defaults_opens_from_the_entry_above_the_projects_filter() {
+    let (mut s, _) = session(1600., "", None);
+    s.hit("Project picker");
+    s.draw();
+    assert!(s.bounds("Model defaults").bottom() < s.bounds("Projects filter").top());
+    click(&mut s, "Model defaults");
+    assert!(s.visible("‹ Back"));
+    assert!(!s.visible("Back from settings"));
+    assert!(!s.visible("Projects filter"));
+    click(&mut s, "‹ Back");
+    assert!(s.visible("Model defaults"));
+    assert!(s.visible("Projects filter"));
+}
+
+#[test]
+fn tab_and_enter_open_model_defaults_without_selecting_a_project() {
+    let (mut s, _) = session(1600., "", None);
+    s.hit("Project picker");
+    s.draw();
+    s.list_key("tab");
+    s.list_key("enter");
+    assert!(s.visible("‹ Back"));
+    assert!(!s.visible("Projects filter"));
+    s.list_key("escape");
+    assert!(s.visible("Model defaults"));
+    assert!(s.visible("Projects filter"));
+}
+
+#[test]
 fn discard_returns_to_viewing_and_writes_no_version() {
     let (mut s, _) = session(1600., "", None);
     let root = s.dir.path().to_owned();

@@ -222,7 +222,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check whether the live pull request may merge.",
         "<url>",
-        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, type_personal, type_prototyping, settings_allowed, records_only. Use a reason only if the merge guards accept it.\nRefusals: blocked, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
+        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, type_personal, type_prototyping, settings_allowed, records_only. Use a reason only if the merge guards accept it.\nRefusals: blocked, review_skipped, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
@@ -642,11 +642,11 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "instruction",
-        "Record and read typed build instructions.",
-        "abandon | list | outcome",
-        "An owner can confirm abandonment in Questions. Docket never retires the build.",
+        "Record and read build instructions.",
+        "new | outcome | stop | resume | status | pending | check | abandon | list",
+        "Ordinary and stop instructions are ticket notes; abandon needs the owner in Questions. Docket never retires the build.",
         &[],
-        ["instruction --help", "instruction list --json"],
+        ["instruction --help", "instruction pending --json"],
         "JSON instruction records."
     ),
     command!(
@@ -680,21 +680,124 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "instruction outcome",
         "Record that a typed instruction was handled.",
-        "ID --acceptance TOKEN --detail TEXT [--json]",
-        "Run in the main checkout. Record once, after verifying the result. This does not run the instruction.",
+        "ID --acceptance TOKEN --detail TEXT | TICKET ID seen|acting|paused|done --evidence TEXT [--actor NAME] [--json]",
+        "Run in the main checkout. With one word it records an abandon outcome once, after verifying the result. With TICKET ID STATUS it moves an ordinary instruction: seen then acting then done or paused; after paused only lookup evidence (starting 'lookup ') reconciles it. A done resume releases the stop hold. This does not run the instruction.",
         &[
             (
                 "--acceptance",
                 "TOKEN",
-                "Required. Copy acceptance from instruction list."
+                "Abandon. Copy acceptance from instruction list."
             ),
-            ("--detail", "TEXT", "Required. What the runner verified.")
+            ("--detail", "TEXT", "Abandon. What the runner verified."),
+            ("--evidence", "TEXT", "Ordinary. What was seen or done."),
+            (
+                "--actor",
+                "NAME",
+                "Ordinary. Author. Defaults to DOCKET_ACTOR, then user."
+            )
         ],
         [
             "instruction outcome --help",
-            "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json"
+            "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json",
+            "instruction outcome app-1 0123456789ab acting --evidence 'editing now'"
         ],
-        "One JSON instruction record with state handled."
+        "Abandon: one JSON instruction record with state handled. Ordinary: id, ticket, status, written and released."
+    ),
+    command!(
+        Write,
+        "instruction new",
+        "Record an ordinary or stop instruction as a ticket note.",
+        "TICKET --text TEXT [--stop --round N --terminal tID] [--actor NAME] [--json]",
+        "Run in the main checkout. The note is [instruction ID] TEXT, the form instruct.py writes. A stop adds its round and terminal.",
+        &[
+            ("--text", "TEXT", "Required. The instruction."),
+            ("--stop", "", "Record a stop instruction."),
+            ("--round", "N", "Stop. The build round."),
+            ("--terminal", "tID", "Stop. The build terminal."),
+            (
+                "--actor",
+                "NAME",
+                "Author. Defaults to DOCKET_ACTOR, then user."
+            )
+        ],
+        [
+            "instruction new app-1 --text 'use the new flag' --json",
+            "instruction new app-1 --stop --round 2 --terminal t12 --text 'stop now'"
+        ],
+        "A JSON object with the instruction id and ticket."
+    ),
+    command!(
+        Write,
+        "instruction stop",
+        "Move a stop instruction through its lifecycle.",
+        "TICKET ID acting|paused|done --evidence TEXT [--actor NAME] [--json]",
+        "Run in the main checkout. Records the transition only; the interrupt and the hold stay with the dispatcher. After a stop, only an explicit resume completes work.",
+        &[
+            ("--evidence", "TEXT", "Required. What was seen or done."),
+            (
+                "--actor",
+                "NAME",
+                "Author. Defaults to DOCKET_ACTOR, then user."
+            )
+        ],
+        [
+            "instruction stop app-1 0123456789ab acting --evidence 'interrupting t12'",
+            "instruction stop app-1 0123456789ab done --evidence 'interrupted t12'"
+        ],
+        "A JSON object with id, ticket, status, written and released."
+    ),
+    command!(
+        Write,
+        "instruction resume",
+        "Record the explicit resume that ends a stop.",
+        "TICKET [--actor NAME] [--json]",
+        "Run in the main checkout. Records an ordinary instruction 'resume TICKET'; mark it done with instruction outcome.",
+        &[(
+            "--actor",
+            "NAME",
+            "Author. Defaults to DOCKET_ACTOR, then user."
+        )],
+        [
+            "instruction resume app-1",
+            "instruction resume app-1 --json"
+        ],
+        "A JSON object with the instruction id and ticket."
+    ),
+    command!(
+        Read,
+        "instruction status",
+        "Read every ordinary and stop instruction on a ticket.",
+        "TICKET [--json]",
+        "Run in the main checkout. Rows come in note order; a stop shows whether it is still binding.",
+        &[],
+        [
+            "instruction status app-1",
+            "instruction status app-1 --json"
+        ],
+        "A JSON array of id, kind, status, round, terminal, order, created_order and binding."
+    ),
+    command!(
+        Read,
+        "instruction pending",
+        "Read every instruction not yet done on an open ticket.",
+        "[--json]",
+        "Run in the main checkout. Any unreadable ticket fails the whole read.",
+        &[],
+        ["instruction pending", "instruction pending --json"],
+        "A JSON array of id, ticket and kind."
+    ),
+    command!(
+        Read,
+        "instruction check",
+        "Refuse a submission while a stop is binding.",
+        "TICKET... [--json]",
+        "Run in the main checkout. Exits nonzero and names the stop.",
+        &[],
+        [
+            "instruction check app-1",
+            "instruction check app-1 app-2 --json"
+        ],
+        "ok, or the refusal."
     ),
     command!(
         Write,
@@ -745,6 +848,43 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "model-defaults",
+        "Show or set defaults for new sessions on this machine.",
+        "show | set",
+        "Applies across projects. Running sessions keep their current model.",
+        &[],
+        ["model-defaults show", "model-defaults show --json"],
+        "The saved choices for builds, coordinators and chats."
+    ),
+    command!(
+        Read,
+        "model-defaults show",
+        "Show the machine's saved model defaults.",
+        "",
+        "JSON also includes the model that would start next for each session kind.",
+        &[],
+        ["model-defaults show", "model-defaults show --json"],
+        "Saved choices and, in JSON, availability and next models."
+    ),
+    command!(
+        Write,
+        "model-defaults set",
+        "Set the machine's model defaults (owner only).",
+        "<builds=MODEL|coordinators=MODEL|chats=MODEL>... --owner",
+        "Uses provider/model for Pi, claude:model for Claude Code, agy:model for Antigravity, codex:model for Codex CLI, and automatic for separate owner and issue chat choices. Only models this machine can start for that kind may be selected. All changes are saved together.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not change model defaults."
+        )],
+        [
+            "model-defaults set chats=automatic --owner",
+            "model-defaults set builds=openai-codex/gpt-6.2-sol --owner --json"
+        ],
+        "The saved choices."
+    ),
+    command!(
+        Read,
         "settings",
         "Show, change, preview, save and restore this project's settings (owner only to change).",
         "show | history | change | preview | save | discard | restore | rule-copy",
@@ -778,7 +918,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "settings change",
         "Stage changes to this project's settings (owner only).",
         "<setting=value>... --owner",
-        "Settings: go (every_ticket|epics|bugs_and_chores), design_pick (owner|agent), design, review, try_it, approve (always|risky|never), visual_skips_review (true|false), checklist (visual,hard_to_undo,named_folders,new_dependency,size or none), size_over (lines or none), template (production|personal|prototyping). A value of template puts the template's own value back. Changes stay unsaved until previewed and saved; discard drops them.",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design_pick (owner|agent), design, review, try_it, approve (always|risky|never), install (always|risky|never), visual_skips_review (true|false), checklist (visual,hard_to_undo,named_folders,new_dependency,size or none), size_over (lines or none), template (production|personal|prototyping). A value of template puts the template's own value back. Changes stay unsaved until previewed and saved; discard drops them.",
         &[("--owner", "", "Required. Agents must not change settings.")],
         [
             "settings change approve=risky --owner",

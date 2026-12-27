@@ -46,6 +46,9 @@ pub enum Verdict {
     /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
     /// Reported with `blockers`; never approved.
     Blocked,
+    /// docket-n0r.14: review was skipped as not risky, but at this pull request docket's rules
+    /// say review applies. No approval overrides it; never approved.
+    ReviewSkipped,
     /// The target branch is managed outside Docket.
     ReleaseBranch,
     Missing,

@@ -109,6 +109,7 @@ struct Shell {
     repo: usize,
     scope: scope::Scope,
     picker: view::Picker,
+    model_defaults: Option<view::model_defaults::Page>,
     /// The open project settings screen, drawn in place of the board.
     settings: Option<view::SettingsScreen>,
     popup: menu::Popup,
@@ -303,6 +304,7 @@ impl Shell {
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
             picker,
+            model_defaults: None,
             settings: None,
             popup: menu::Popup::default(),
             divider,
