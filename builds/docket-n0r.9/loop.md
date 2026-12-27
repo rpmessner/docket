@@ -1,0 +1,22 @@
+# Loop: docket-n0r.9
+
+- Build name: docket-n0r.9-settings-sync
+- Tickets: docket-n0r.9
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.9-settings-sync
+- Branch: design/docket-n0r.9-settings-sync
+- Base SHA: 4ec87cbd106159d0ea6c55792b26993bea784f27
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-n0r.9/brief.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.9/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-26T00:14:56Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.9-settings-sync --branch design/docket-n0r.9-settings-sync", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:14:57Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.9-settings-sync --branch design/docket-n0r.9-settings-sync", "foreman": "t805"}
+- Design: Design round: mockups only
+- Launch: attempted
+- Terminal: t84v
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T00:15:07Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t84v", "foreman": "t805"}
+- Retiring design tip: 4ec87cbd106159d0ea6c55792b26993bea784f27

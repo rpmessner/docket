@@ -1,0 +1,17 @@
+{
+  "base": "a2926043433b275e51845c15c944a74f6bba78e7",
+  "base_source": "origin",
+  "tip": "2cb571110f1ecfec2687e22f2800a557e490a8dd",
+  "gates": [
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh",
+      "exit": 0,
+      "time": "2026-12-22T16:19:24.995011+00:00"
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-22T16:28:01.363469+00:00"
+    }
+  ]
+}

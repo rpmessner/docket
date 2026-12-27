@@ -1,0 +1,23 @@
+# Loop: docket-n0r.14
+
+- Build name: docket-n0r.14-review-skip
+- Tickets: docket-n0r.14
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.14-review-skip
+- Branch: feat/docket-n0r.14-review-skip
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-n0r.14/brief.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.14/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.14.json
+- Stage log: {"at": "2026-12-26T21:36:16Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.14-review-skip --branch feat/docket-n0r.14-review-skip", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:36:16Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.14-review-skip --branch feat/docket-n0r.14-review-skip", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t89s
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T21:36:36Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t89s", "foreman": "t805"}

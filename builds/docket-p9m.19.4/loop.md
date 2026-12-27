@@ -1,0 +1,29 @@
+# Loop: docket-p9m.19.4
+
+- Build name: scoreweek
+- Tickets: docket-p9m.19.4
+- Worktree: ~/dev/utils/docket-p9m.19.4
+- Branch: feat/docket-p9m.19.4-score-week
+- Base SHA: 40833877aa09603d4933ec455ff2bb578aa23583
+- Coordinator: t4d6
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-p9m.19.4/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.19.4/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-20T21:05:23Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name scoreweek --branch feat/docket-p9m.19.4-score-week", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T21:05:24Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name scoreweek --branch feat/docket-p9m.19.4-score-week", "foreman": "t4d6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4sm
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T21:05:34Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4sm", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T21:25:13Z", "kind": "check", "check": "gate", "head": "b275214717da42a4cb635d9729d709ed05abc1a3", "result": "pass", "stage": "build", "foreman": "t4sx", "evidence": "builds/docket-p9m.19.4/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-p9m.19.4/report.md at 2026-12-20T21:26:42Z
+- Stage log: {"at": "2026-12-20T21:26:43Z", "kind": "check", "check": "gate", "head": "3ae2077b2be48cc927262019220353f0a83e271a", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-p9m.19.4/gates.json", "tested": "b275214717da42a4cb635d9729d709ed05abc1a3"}
+- Stage log: {"at": "2026-12-20T21:26:43Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 3ae2077b2be48cc927262019220353f0a83e271a", "foreman": "t4d6", "head": "3ae2077b2be48cc927262019220353f0a83e271a"}
+- Stage log: {"at": "2026-12-20T21:26:44Z", "kind": "check", "check": "review", "head": "3ae2077b2be48cc927262019220353f0a83e271a", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-p9m.19.4/pr.md"}
+- Stage log: {"at": "2026-12-20T21:26:44Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 3ae2077b2be48cc927262019220353f0a83e271a", "foreman": "t4d6", "head": "3ae2077b2be48cc927262019220353f0a83e271a"}
+- Stage log: {"at": "2026-12-20T21:26:50Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/470 at 3ae2077b2be48cc927262019220353f0a83e271a", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:00:15Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/470 at 3ae2077b2be48cc927262019220353f0a83e271a", "foreman": "t4d6"}

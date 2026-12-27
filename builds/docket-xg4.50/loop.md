@@ -1,0 +1,23 @@
+# Loop: docket-xg4.50
+
+- Build name: docket-xg4.50-pill-design
+- Tickets: docket-xg4.50
+- Worktree: ~/dev/utils/docket-worktrees/docket-xg4.50-pill-design
+- Branch: design/docket-xg4.50-footer-pill
+- Base SHA: 12579cc532342c47ba0bf1d88511fe48c7b8ae18
+- Coordinator: t5cg
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-xg4.50/brief.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.50/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-24T01:59:47Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.50-pill-design --branch design/docket-xg4.50-footer-pill", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T01:59:47Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.50-pill-design --branch design/docket-xg4.50-footer-pill", "foreman": "t5cg"}
+- Design: Design round: mockups only
+- Launch: attempted
+- Terminal: t7r7
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-24T02:00:23Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t7r7", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-24T15:20:15Z", "kind": "stage", "from": "design", "to": "end", "graph": "allowed", "reason": "Closed as fixed by reinstall; no design question needed", "evidence": "step docket-s-a9d4b16a93ca8e1b done, no pill reported", "foreman": "t5cg"}

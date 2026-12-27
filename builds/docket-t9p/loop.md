@@ -1,0 +1,36 @@
+# Loop: docket-t9p
+
+- Build name: docket-t9p-blocks-label
+- Tickets: docket-t9p
+- Worktree: ~/dev/utils/docket-worktrees/docket-t9p-blocks-label
+- Branch: fix/docket-t9p-blocks-label
+- Base SHA: 4ec87cbd106159d0ea6c55792b26993bea784f27
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-t9p/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-t9p/report-r2.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-25T23:50:12Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-t9p-blocks-label --branch design/docket-t9p-blocks-label", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T23:50:12Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-t9p-blocks-label --branch design/docket-t9p-blocks-label", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T23:50:22Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t84r", "foreman": "t805"}
+- Design: docket-t9p docket-q-bc1bca40da463329 3c03017755fb5ccf8e77c54d0f5ab0eae496bb5a5b758ec8302dc8b44787fdf7 B: label on the title line (mockup)
+- Launch: attempted
+- Terminal: t84x
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T00:18:16Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t84x", "foreman": "t805", "gate": "design-question"}
+- Stage log: {"at": "2026-12-26T00:35:48Z", "kind": "check", "check": "gate", "head": "982819fbc587005eaa506c278049dd38d2d1a7d6", "result": "pass", "stage": "build", "foreman": "t852", "evidence": "builds/docket-t9p/gates.json"}
+- Stage log: {"at": "2026-12-26T00:36:31Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 982819fbc587005eaa506c278049dd38d2d1a7d6", "foreman": "t805", "head": "982819fbc587005eaa506c278049dd38d2d1a7d6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-t9p/report-r2.md at 2026-12-26T00:43:51Z
+- Stage log: {"at": "2026-12-26T00:53:28Z", "kind": "check", "check": "gate", "head": "0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-t9p/gates.json"}
+- Stage log: {"at": "2026-12-26T00:53:28Z", "kind": "check", "check": "review", "head": "0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-t9p/pr.md"}
+- Stage log: {"at": "2026-12-26T00:53:28Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:53:28Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T00:53:39Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/611 at 0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/611", "head": "0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "target": "main", "base": "3137f7a43d11e120811bc2b7128f4f3a3aa1d393"}}
+- Stage log: {"at": "2026-12-26T01:18:07Z", "kind": "check", "check": "gate", "head": "0e232832af40019214797e43080a7b5f13deaad6", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-t9p/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/611", "head": "0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "status": "started"}
+- Stage log: {"at": "2026-12-26T01:18:15Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/611 at 0aedbe1ee4a0c1f3fd1300242e5e7e09cc448b47", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T01:18:34Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/611", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T01:18:37Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #611: Graph card shows 'unblocks N' whole on the title line", "foreman": "t805"}

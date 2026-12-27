@@ -1,0 +1,37 @@
+# Loop: docket-nwi.61
+
+- Build name: docket-nwi.61-dead-agent
+- Tickets: docket-nwi.61
+- Worktree: ~/dev/utils/docket-worktrees/docket-nwi.61-dead-agent
+- Branch: fix/docket-nwi.61-dead-agent
+- Base SHA: d44c67202d60fee5dc895f059992eed7f761973c
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-nwi.61/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.61/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-25T05:14:52Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.61-dead-agent --branch fix/docket-nwi.61-dead-agent", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T05:14:53Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.61-dead-agent --branch fix/docket-nwi.61-dead-agent", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t810
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-25T05:22:39Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t810", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T05:27:30Z", "kind": "check", "check": "gate", "head": "b42165738a9c9127145b01aa77c949aca9f0cbcc", "result": "fail", "stage": "build", "foreman": "t814", "evidence": "builds/docket-nwi.61/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-25T05:32:02Z", "kind": "check", "check": "gate", "head": "6f919e130d8606bc0178e7644a5022aacbcebac6", "result": "fail", "stage": "build", "foreman": "t816", "evidence": "builds/docket-nwi.61/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-25T05:33:27Z", "kind": "check", "check": "gate", "head": "95480482dbc9e41227cdc77816be87620f8e26c4", "result": "fail", "stage": "build", "foreman": "t819", "evidence": "builds/docket-nwi.61/gate-fail-3.log"}
+- Stage log: {"at": "2026-12-25T05:46:18Z", "kind": "check", "check": "gate", "head": "68e715e258507127f9adea240b00ec0b84b834d4", "result": "pass", "stage": "build", "foreman": "t81b", "evidence": "builds/docket-nwi.61/gates.json"}
+- Stage log: {"at": "2026-12-25T05:47:26Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 68e715e258507127f9adea240b00ec0b84b834d4", "foreman": "t805", "head": "68e715e258507127f9adea240b00ec0b84b834d4"}
+- Stage log: {"at": "2026-12-25T05:47:26Z", "kind": "event", "event": "needs-coordinator", "stage": "review", "foreman": "t805", "reason": "Report accepted; stopping the build session before publish", "evidence": "builds/docket-nwi.61/review.md"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.61/report.md at 2026-12-25T05:47:38Z
+- Stage log: {"at": "2026-12-25T05:47:40Z", "kind": "check", "check": "gate", "head": "09e382b11821bca7509cb26f66b5a6c565a35fec", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-nwi.61/gates.json", "tested": "68e715e258507127f9adea240b00ec0b84b834d4"}
+- Stage log: {"at": "2026-12-25T05:47:40Z", "kind": "check", "check": "review", "head": "09e382b11821bca7509cb26f66b5a6c565a35fec", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-nwi.61/pr.md"}
+- Stage log: {"at": "2026-12-25T05:47:40Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 09e382b11821bca7509cb26f66b5a6c565a35fec", "foreman": "t805", "head": "09e382b11821bca7509cb26f66b5a6c565a35fec"}
+- Stage log: {"at": "2026-12-25T05:47:47Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/597 at 09e382b11821bca7509cb26f66b5a6c565a35fec", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/597", "head": "09e382b11821bca7509cb26f66b5a6c565a35fec", "target": "main", "base": "d44c67202d60fee5dc895f059992eed7f761973c"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/597", "head": "09e382b11821bca7509cb26f66b5a6c565a35fec", "status": "started"}
+- Stage log: {"at": "2026-12-25T05:50:18Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/597 at 09e382b11821bca7509cb26f66b5a6c565a35fec", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T05:50:43Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/597", "foreman": "t805"}
+- Stage log: {"at": "2026-12-25T05:50:49Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #597 (1ddeb1ae): a build whose agent died and left a bare shell reads as Dead, stops counting as running and frees its slot; the stalled list names it.", "foreman": "t805"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 25.016666666666666, "model_switches": 0}
