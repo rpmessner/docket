@@ -65,21 +65,24 @@ impl Form {
 
     pub(super) fn validation(&self) -> Result<CustomStep, [bool; 3]> {
         let [name, command, limit] = &self.text;
-        let limit_seconds = limit.trim().parse().unwrap_or_default();
+        let limit_seconds = match limit.trim().parse() {
+            Ok(seconds) if seconds > 0 => Some(seconds),
+            Ok(_) | Err(_) => None,
+        };
         let errors = [
             name.trim().is_empty(),
             command.trim().is_empty(),
-            limit_seconds == 0,
+            limit_seconds.is_none(),
         ];
-        if errors.into_iter().any(|bad| bad) {
-            return Err(errors);
+        match limit_seconds {
+            Some(limit_seconds) if !errors.into_iter().any(|bad| bad) => Ok(CustomStep {
+                name: name.trim().to_owned(),
+                command: command.clone(),
+                point: self.point,
+                limit_seconds,
+            }),
+            Some(_) | None => Err(errors),
         }
-        Ok(CustomStep {
-            name: name.trim().to_owned(),
-            command: command.clone(),
-            point: self.point,
-            limit_seconds,
-        })
     }
 
     fn apply(&self) -> Result<Edit, [bool; 3]> {
@@ -173,24 +176,27 @@ impl Shell {
             .model
             .as_ref()
             .map_or_else(crate::theme::Theme::default, |m| m.theme);
-        let fields = std::array::from_fn(|i| {
-            let text = form.text[i].clone();
-            let editor = cx.new(|cx| Editor::settings_field(theme, text, LABELS[i], cx));
+        let [name, command, limit] = form.text.clone();
+        let fields = [
+            (0, LABELS[0], name),
+            (1, LABELS[1], command),
+            (2, LABELS[2], limit),
+        ]
+        .map(|(i, label, text)| {
+            let editor = cx.new(|cx| Editor::settings_field(theme, text, label, cx));
             cx.observe(&editor, move |shell, editor, cx| {
                 let Some(form) = shell.settings.as_mut().and_then(|s| s.step_form.as_mut()) else {
                     return;
                 };
-                if !form
-                    .fields
-                    .as_ref()
-                    .is_some_and(|fields| fields[i] == editor)
-                {
+                if form.fields.as_ref().and_then(|fields| fields.get(i)) != Some(&editor) {
                     return;
                 }
                 let text = &editor.read(cx).text;
-                if form.text[i] != *text {
-                    form.text[i].clone_from(text);
-                    form.touched[i] = true;
+                if let Some((previous, touched)) = form.text.get_mut(i).zip(form.touched.get_mut(i))
+                    && *previous != *text
+                {
+                    previous.clone_from(text);
+                    *touched = true;
                     cx.notify();
                 }
             })
@@ -228,9 +234,9 @@ impl Shell {
             Err(errors) => {
                 form.touched.fill(true);
                 if let Some(fields) = &form.fields
-                    && let Some(i) = errors.iter().position(|bad| *bad)
+                    && let Some((_, field)) = errors.into_iter().zip(fields).find(|(bad, _)| *bad)
                 {
-                    fields[i].read(cx).focus.clone().focus(window, cx);
+                    field.read(cx).focus.clone().focus(window, cx);
                 }
             }
         }

@@ -172,18 +172,39 @@ fn step_lines(before: &[CustomStep], after: &[CustomStep]) -> Vec<Line> {
             }
         })
         .collect();
+    let named: Vec<_> = changed
+        .into_iter()
+        .map(|step| {
+            let old = unmatched
+                .iter()
+                .position(|old| old.name == step.name)
+                .map(|i| unmatched.remove(i));
+            (step, old)
+        })
+        .collect();
     let mut found = Vec::new();
-    for step in changed {
-        let old = unmatched
-            .iter()
-            .position(|old| old.name == step.name)
-            .map(|i| unmatched.remove(i));
-        found.push(line(
-            &format!("step {}", step.name),
-            &old.map_or_else(|| "none".to_owned(), step_word),
-            &step_word(step),
-            old.is_none(),
-        ));
+    for (step, old) in named {
+        let old = old.or_else(|| {
+            unmatched
+                .iter()
+                .position(|old| old.point == step.point)
+                .map(|i| unmatched.remove(i))
+        });
+        if let Some(old) = old.filter(|old| old.name != step.name) {
+            found.push(line(
+                &format!("step {}", old.name),
+                &format!("{}: {}", old.name, step_word(old)),
+                &format!("{}: {}", step.name, step_word(step)),
+                false,
+            ));
+        } else {
+            found.push(line(
+                &format!("step {}", step.name),
+                &old.map_or_else(|| "none".to_owned(), step_word),
+                &step_word(step),
+                old.is_none(),
+            ));
+        }
     }
     for old in unmatched {
         found.push(line(

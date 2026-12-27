@@ -56,7 +56,14 @@ impl Step {
         match self {
             Self::BeforePullRequest => Some(StepPoint::BeforePullRequest),
             Self::AfterMergeSteps => Some(StepPoint::AfterMerge),
-            _ => None,
+            Self::Go
+            | Self::Design
+            | Self::Review
+            | Self::TryIt
+            | Self::Approve
+            | Self::Install
+            | Self::Checks
+            | Self::Releases => None,
         }
     }
 
@@ -351,14 +358,14 @@ impl Screen {
     }
 
     pub(super) fn unsaved_count(&self) -> usize {
-        differing(&self.saved, &self.draft)
-            + [StepPoint::BeforePullRequest, StepPoint::AfterMerge]
-                .into_iter()
-                .filter(|point| {
-                    !custom_steps::at(&self.saved_steps, *point)
-                        .eq(custom_steps::at(&self.draft_steps, *point))
-                })
-                .count()
+        let steps = [StepPoint::BeforePullRequest, StepPoint::AfterMerge]
+            .into_iter()
+            .filter(|point| {
+                !custom_steps::at(&self.saved_steps, *point)
+                    .eq(custom_steps::at(&self.draft_steps, *point))
+            })
+            .count();
+        differing(&self.saved, &self.draft).saturating_add(steps)
     }
 
     /// Apply edits to the unsaved settings.
@@ -646,7 +653,7 @@ impl Shell {
             match key {
                 "escape" => self.with_settings(cx, Screen::close_custom_step),
                 "enter" if crate::editor::focused_spot(window, cx).is_some() => {
-                    self.apply_custom_step(window, cx)
+                    self.apply_custom_step(window, cx);
                 }
                 "tab" => crate::kit::tab_key(event, window, cx),
                 _ => return,
@@ -701,7 +708,7 @@ impl Shell {
                 && !history
                 && state != State::Preview =>
             {
-                self.open_custom_step(None, window, cx)
+                self.open_custom_step(None, window, cx);
             }
             "tab" => crate::kit::tab_key(event, window, cx),
             "d" => self.with_settings(cx, Screen::discard),

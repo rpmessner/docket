@@ -15,7 +15,7 @@ pub(super) struct Sections {
     children: Vec<String>,
     pub documents: Vec<String>,
     question: bool,
-    step_results: Vec<docket_core::doc::StepResult>,
+    step_results: Option<io::Result<Vec<docket_core::doc::StepResult>>>,
     blocks: Option<Vec<markdown::Block>>,
     document_path: Option<std::path::PathBuf>,
     listing_failed: bool,
@@ -91,11 +91,9 @@ impl Sections {
             ),
             documents,
             question,
-            step_results: if document.is_none() {
-                docket_core::doc::read_step_results(&repo.root, &ticket.id).unwrap_or_default()
-            } else {
-                Vec::new()
-            },
+            step_results: document
+                .is_none()
+                .then(|| docket_core::doc::read_step_results(&repo.root, &ticket.id)),
             blocks,
             document_path,
             listing_failed,
@@ -585,8 +583,10 @@ impl Shell {
                 dates.push_str(date);
             }
             body = body.child(div().text_xs().text_color(rgb(t.muted)).child(text(dates)));
-            if !self.drawer.step_results.is_empty() {
-                body = body.child(custom_steps::results(t, &self.drawer.step_results));
+            if let Some(Ok(results)) = &self.drawer.step_results
+                && !results.is_empty()
+            {
+                body = body.child(custom_steps::results(t, results));
             }
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));

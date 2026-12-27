@@ -203,11 +203,14 @@ fn a_custom_step_is_previewed_before_it_is_saved() {
             .unwrap(),
         Phase::Unsaved,
     );
-    assert_eq!(store.unsaved().unwrap().custom_steps, [build.clone()]);
+    assert_eq!(
+        store.unsaved().unwrap().custom_steps.as_slice(),
+        std::slice::from_ref(&build)
+    );
     let Reading::Readable { document, .. } = store.read(noon()) else {
         panic!("expected readable settings");
     };
-    assert!(document.custom_steps.is_empty());
+    assert_eq!(document.custom_steps.len(), 0);
     let shown = store.preview(noon()).unwrap();
     assert_eq!(shown.preview.stricter.len(), 1);
     assert!(
@@ -306,6 +309,20 @@ fn removing_the_only_new_step_clears_the_unneeded_draft() {
 }
 
 #[test]
+fn the_preview_counts_editing_a_step_name_as_a_change_to_that_step() {
+    let mut before = document(&[]);
+    before
+        .custom_steps
+        .push(step("make samples", StepPoint::BeforePullRequest, 300));
+    let mut after = before.clone();
+    after.custom_steps[0].name = "Build changed samples".into();
+    let shown = preview(&before, &after).unwrap();
+    assert_eq!(shown.stricter.len(), 0);
+    assert_eq!(shown.looser.len(), 1);
+    assert!(shown.looser[0].after.contains("Build changed samples"));
+}
+
+#[test]
 fn the_preview_counts_an_added_step_even_if_another_step_has_the_same_name() {
     let point = StepPoint::BeforePullRequest;
     let build = step("make samples", point, 300);
@@ -315,7 +332,7 @@ fn the_preview_counts_an_added_step_even_if_another_step_has_the_same_name() {
     after.custom_steps.push(build);
     let shown = preview(&before, &after).unwrap();
     assert_eq!(shown.stricter.len(), 1);
-    assert!(shown.looser.is_empty());
+    assert_eq!(shown.looser.len(), 0);
 }
 
 // --- the stored format ---

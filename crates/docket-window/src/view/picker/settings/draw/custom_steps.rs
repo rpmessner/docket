@@ -167,7 +167,7 @@ fn step_row(t: Theme, step: &CustomStep, index: usize, editing: bool, cx: &Conte
                 )
                 .map(crate::hit!(format!("Remove custom step {n}")))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    s.with_settings(cx, |s| s.remove_custom_step(index))
+                    s.with_settings(cx, |s| s.remove_custom_step(index));
                 })),
             )
         })
@@ -185,19 +185,23 @@ fn editor(t: Theme, form: &Form, cx: &Context<Shell>) -> Div {
             } else {
                 "Add a step"
             }));
-    for (i, label) in LABELS.into_iter().enumerate() {
-        let bad = errors[i] && form.touched[i];
+    let fields = LABELS.into_iter().zip(ERRORS).zip(&form.text);
+    for (i, ((label, message), text)) in fields.enumerate() {
+        let bad = errors.get(i) == Some(&true) && form.touched.get(i) == Some(&true);
         let field = div()
             .rounded_sm()
             .bg(rgb(t.background))
             .border_1()
             .border_color(rgb(if bad { t.colors[2] } else { t.control_border() }))
             .when_some(
-                form.fields.as_ref().map(|fields| fields[i].clone()),
-                |d, field| d.child(field),
+                form.fields
+                    .as_ref()
+                    .and_then(|fields| fields.get(i))
+                    .cloned(),
+                ParentElement::child,
             )
             .when(form.fields.is_none(), |d| {
-                d.px_2().py_1().child(form.text[i].clone())
+                d.px_2().py_1().child(text.clone())
             });
         let field = stack()
             .gap_1()
@@ -214,8 +218,8 @@ fn editor(t: Theme, form: &Form, cx: &Context<Shell>) -> Div {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(t.colors[2]))
-                    .map(crate::hit!(ERRORS[i]))
-                    .child(ERRORS[i]),
+                    .map(crate::hit!(message))
+                    .child(message),
             )
         }));
     }

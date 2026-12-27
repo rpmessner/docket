@@ -611,7 +611,7 @@ impl Render for Editor {
                 .aria_label(label)
                 .map(crate::hit!(format!("Custom step field {label}")))
                 .into_any_element(),
-            _ => field.into_any_element(),
+            Mode::Multiline | Mode::Search | Mode::Reason => field.into_any_element(),
         }
     }
 }
