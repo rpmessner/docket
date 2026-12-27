@@ -233,6 +233,20 @@ pub(crate) fn sent_back(
 mod tests {
     #[test]
     fn ready_json_keeps_the_fields_dispatch_reads() {
+        // Only sometimes emitted; `ready_json_declares_every_field_it_can_emit` covers them.
+        const SOMETIMES: [&str; 11] = [
+            "foreign_blockers",
+            "go",
+            "go_from",
+            "held_by",
+            "kind",
+            "provenance",
+            "pulls_checked",
+            "send_back",
+            "stage",
+            "started_by",
+            "unreadable_hold",
+        ];
         let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
         let mut ticket = docket_core::parse(text).unwrap();
         ticket.labels.push("wayfinder:map".into());
@@ -257,7 +271,45 @@ mod tests {
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
         for key in contract.launcher_fields.get("ready --go").unwrap() {
+            if SOMETIMES.contains(&key.as_str()) {
+                continue;
+            }
             assert!(row.contains_key(key), "ready --go no longer reports {key}");
+        }
+    }
+
+    /// docket-n0r.12: every key a `ready --go` row can carry is declared for the launcher.
+    #[test]
+    fn ready_json_declares_every_field_it_can_emit() {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let ticket = docket_core::parse(text).unwrap();
+        let hold = serde_json::from_str(
+            r#"{"reason":"Waiting","waits_on":"owner","by":"test","at":"","approved_at":""}"#,
+        )
+        .unwrap();
+        let verdict = docket_core::slots::collision::CollisionVerdict::Clear;
+        let bytes = serde_json::to_vec(&super::Ready {
+            ticket: &ticket,
+            stale_claim: true,
+            pickup: Some(docket_core::pickup::Pickup::Held),
+            why: Some(super::Why::Design("missing")),
+            held_by: Some(&verdict),
+            hold: Some(&hold),
+            unreadable_hold: true,
+            pulls_checked: Some(true),
+            send_back: Some(super::SendBack {
+                question: "q-1",
+                reviewed: "builds/x/report.md",
+            }),
+        })
+        .unwrap();
+        let row: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
+            serde_json::from_slice(&bytes).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
+        let declared = contract.launcher_fields.get("ready --go").unwrap();
+        for key in row.keys() {
+            assert!(declared.contains(key), "ready --go emits undeclared {key}");
         }
     }
 
