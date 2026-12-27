@@ -1,11 +1,14 @@
 //! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
 //! and a bar for what to do with unsaved edits.
 use super::{
-    RISKS, SIZE_LIMITS, Screen, Step, chosen, examples::examples, machine::State, options,
-    step_differs, template_name,
+    RISKS, SIZE_LIMITS, Screen, Step, SyncWork, chosen, examples::examples, machine::State,
+    options, step_differs, template_name,
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
-use docket_core::{rules::Risk, settings::Direction};
+use docket_core::{
+    rules::Risk,
+    settings::{Choice, Direction, Disagreement, SyncStatus},
+};
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
 fn pill(t: Theme, text: &str, hue: u32) -> Div {
@@ -179,6 +182,7 @@ impl Shell {
             .w_full()
             .bg(rgb(t.background))
             .child(Self::settings_header(t, &s, wide, cx))
+            .children(Self::settings_sync_banner(t, &s, cx))
             .children(
                 (!s.follows)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
@@ -233,6 +237,7 @@ impl Shell {
                         div()
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .text_ellipsis()
                             .child(format!("Settings · {}", s.name)),
                     )
                     .child(
@@ -244,17 +249,12 @@ impl Shell {
                     ),
             )
             .child(div().flex_1())
-            .child(muted(
-                t,
-                match (wide, s.versions > 0) {
-                    (true, true) => {
-                        "The coordinator runs builds here \u{b7} Saved here. Not on your other machines yet."
-                    }
-                    (true, false) => "The coordinator runs builds here",
-                    (false, true) => "Saved here. Not on your other machines yet.",
-                    (false, false) => "",
-                },
-            ))
+            .when(wide, |d| {
+                d.child(muted(t, "The coordinator runs builds here"))
+            })
+            .when(s.unreadable.is_none(), |d| {
+                d.child(Self::settings_sync_badge(t, &s.sync))
+            })
             .child(
                 kit::secondary(
                     t,
@@ -266,6 +266,199 @@ impl Shell {
                 .map(crate::hit!("Settings history"))
                 .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::show_history))),
             )
+    }
+
+    fn settings_sync_badge(t: Theme, status: &SyncStatus) -> Div {
+        let (label, color) = match status {
+            SyncStatus::Synced => ("Synced".into(), t.colors[1]),
+            SyncStatus::Disagree { settings, .. } => {
+                let count = settings.len();
+                let name = if count == 1 { "setting" } else { "settings" };
+                (format!("{count} {name} to decide"), t.needs_you)
+            }
+            SyncStatus::LocalOnly
+            | SyncStatus::NoRepository
+            | SyncStatus::Pending
+            | SyncStatus::Offline
+            | SyncStatus::SyncFailed => ("Saved here only".into(), t.colors[0]),
+        };
+        row()
+            .flex_none()
+            .gap_1p5()
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+            .child(label)
+    }
+
+    fn settings_sync_banner(
+        t: Theme,
+        s: &Screen,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if s.unreadable.is_some() {
+            return None;
+        }
+        let (title, detail, hue, retry) = match &s.sync {
+            SyncStatus::Synced => return None,
+            SyncStatus::LocalOnly => (
+                "Settings stay on this machine",
+                "This project is registered on this machine only.",
+                t.colors[0],
+                false,
+            ),
+            SyncStatus::NoRepository => (
+                "Settings stay on this machine",
+                "Follow the private repository setup step to sync settings to your other machines.",
+                t.colors[0],
+                false,
+            ),
+            SyncStatus::Pending => (
+                "Saved here. Not on your other machines yet.",
+                "Try again to send these settings to your other machines.",
+                t.colors[0],
+                true,
+            ),
+            SyncStatus::Offline => (
+                "Saved here. Not on your other machines yet.",
+                "Try again when this machine is back online.",
+                t.colors[0],
+                true,
+            ),
+            SyncStatus::SyncFailed => (
+                "Couldn't reach your other machines",
+                "Saved here; they'll sync when this works again.",
+                t.colors[0],
+                true,
+            ),
+            SyncStatus::Disagree { .. } => (
+                "Two machines changed the same settings",
+                "The stricter value applies until you choose which to keep.",
+                t.needs_you,
+                false,
+            ),
+        };
+        let action = if s.sync_job.is_some() {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        let mut banner = stack()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_l_2()
+            .border_color(rgb(hue))
+            .rounded_md()
+            .bg(rgb(t.wash(hue, 13)))
+            .child(
+                row()
+                    .gap_3()
+                    .child(
+                        stack()
+                            .min_w_0()
+                            .flex_1()
+                            .gap_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(muted(t, detail)),
+                    )
+                    .when(retry, |d| {
+                        d.child(
+                            kit::secondary(t, "settings-sync-retry", "Try again".into(), action)
+                                .map(crate::hit!("Retry settings sync"))
+                                .on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.run_settings_sync(SyncWork::Publish, cx);
+                                })),
+                        )
+                    }),
+            );
+        if let SyncStatus::Disagree { version, settings } = &s.sync {
+            for question in settings {
+                banner = banner.child(Self::settings_sync_question(
+                    t, question, *version, action, cx,
+                ));
+            }
+        }
+        Some(
+            div()
+                .id("settings-sync-banner")
+                .mx_4()
+                .mt_3()
+                .flex_none()
+                .max_h(px(226.))
+                .overflow_y_scroll()
+                .child(banner),
+        )
+    }
+
+    fn settings_sync_question(
+        t: Theme,
+        question: &Disagreement,
+        version: u32,
+        action: kit::State,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let buttons = [
+            (&question.first_machine, Choice::First),
+            (&question.second_machine, Choice::Second),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(side, (machine, choice))| {
+            let key = question.key.clone();
+            kit::secondary(
+                t,
+                (
+                    gpui::SharedString::from(format!("settings-keep-{key}")),
+                    side,
+                ),
+                format!("Keep {machine}'s"),
+                action,
+            )
+            .map(crate::hit!(format!(
+                "Keep {machine}'s {} setting",
+                question.setting
+            )))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.run_settings_sync(
+                    SyncWork::Answer {
+                        version,
+                        key: key.clone(),
+                        choice,
+                    },
+                    cx,
+                );
+            }))
+        });
+        row()
+            .flex_wrap()
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(t.border))
+            .pt_2()
+            .child(
+                stack()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .gap_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(question.setting.clone()),
+                    )
+                    .child(muted(
+                        t,
+                        format!(
+                            "{}: {} · {}: {} · Applies now: {}",
+                            question.first_machine,
+                            question.first_value,
+                            question.second_machine,
+                            question.second_value,
+                            question.applies
+                        ),
+                    )),
+            )
+            .children(buttons)
     }
 
     fn steps_list(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
@@ -548,7 +741,7 @@ impl Shell {
     }
 
     fn what_will_happen(t: Theme, s: &Screen, short: bool) -> Div {
-        let all = examples(&s.saved, &s.draft);
+        let all = examples(&s.saved_rules, &s.draft_rules);
         let hidden = if short {
             all.len().saturating_sub(1)
         } else {
@@ -764,7 +957,11 @@ impl Shell {
                     .child(div().child("Saving writes exactly what is shown above."))
                     .child(div().flex_1())
                     .child(Self::keep_button(t, s.state == State::Saving, cx))
-                    .child(Self::save_button(t, s.state == State::Saving, cx));
+                    .child(Self::save_button(
+                        t,
+                        s.state == State::Saving || s.sync_job.is_some(),
+                        cx,
+                    ));
             }
             State::Loading | State::Viewing | State::CantRead => {
                 bar = bar

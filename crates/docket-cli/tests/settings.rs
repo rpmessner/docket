@@ -273,6 +273,16 @@ mod tests {
             &["settings", "save"],
             &["settings", "discard"],
             &["settings", "restore", "1"],
+            &[
+                "settings",
+                "connect",
+                "ssh://git@example.test/private",
+                "studio",
+            ],
+            &["settings", "sync"],
+            &["settings", "resolve", "1", "approve", "first"],
+            &["settings", "local", "approve=always"],
+            &["settings", "local", "--save"],
         ] {
             assert!(s.refused(args).contains("--owner"), "{args:?}");
         }
@@ -290,13 +300,22 @@ mod tests {
             "settings save",
             "settings discard",
             "settings restore",
+            "settings connect",
+            "settings sync",
+            "settings resolve",
+            "settings local",
         ] {
             assert!(
                 guard.owner_commands.iter().any(|c| c == command),
                 "{command} is marked owner-only"
             );
         }
-        for command in ["settings rule-copy", "settings show", "settings history"] {
+        for command in [
+            "settings rule-copy",
+            "settings show",
+            "settings history",
+            "settings sync-status",
+        ] {
             assert!(!guard.owner_commands.iter().any(|c| c == command));
         }
     }

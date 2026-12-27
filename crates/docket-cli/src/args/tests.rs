@@ -115,6 +115,14 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings discard --owner"),
     (Job::Write, "settings restore 1 --owner"),
     (Job::Write, "settings rule-copy ID"),
+    (
+        Job::Write,
+        "settings connect ssh://git@example.test/private studio --owner",
+    ),
+    (Job::Write, "settings sync --owner"),
+    (Job::Read, "settings sync-status"),
+    (Job::Write, "settings resolve 2 approve first --owner"),
+    (Job::Write, "settings local approve=always --owner"),
 ];
 
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];

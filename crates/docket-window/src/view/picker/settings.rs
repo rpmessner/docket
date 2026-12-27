@@ -5,12 +5,16 @@
 use super::{Shell, model, project_type::Types};
 use docket_core::{
     rules::{DesignPick, GoScope, Risk, Template, When},
-    settings::{Edit, Entry, Reading, Saved, Shown, Store, Values, format::ChecklistValue},
+    settings::{
+        Choice, Edit, Entry, Reading, Saved, Shown, Store, SyncStatus, Values,
+        format::ChecklistValue,
+    },
 };
 use gpui::{AppContext, Context, KeyDownEvent, Window};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 mod draw;
@@ -62,6 +66,9 @@ pub(crate) struct Screen {
     pub(super) name: String,
     key: String,
     data: PathBuf,
+    checkout_and_registry: Option<(PathBuf, PathBuf)>,
+    pub(super) sync: SyncStatus,
+    pub(super) sync_job: Option<Arc<()>>,
     pub(super) state: State,
     pub(super) step: Step,
     /// Narrow window: the step's pane is showing instead of the list.
@@ -71,6 +78,8 @@ pub(crate) struct Screen {
     pub(super) base: Values,
     pub(super) saved: Values,
     pub(super) draft: Values,
+    pub(super) saved_rules: Values,
+    pub(super) draft_rules: Values,
     pub(super) changed: usize,
     pub(super) versions: u32,
     pub(super) follows: bool,
@@ -217,13 +226,19 @@ impl Screen {
             name: model::name(root),
             key: key.clone().unwrap_or_default(),
             data: model.data_dir.clone().unwrap_or_default(),
+            checkout_and_registry: super::project_type::main_of(model, root)
+                .zip(model.registry_dir.clone()),
+            sync: SyncStatus::LocalOnly,
+            sync_job: None,
             state: State::Loading,
             step: Step::Go,
             in_step: false,
             template: Template::Production,
             base: blank.clone(),
             saved: blank.clone(),
-            draft: blank,
+            draft: blank.clone(),
+            saved_rules: blank.clone(),
+            draft_rules: blank,
             changed: 0,
             versions: 0,
             follows: false,
@@ -257,7 +272,14 @@ impl Screen {
     }
 
     fn store(&self) -> Result<Store, docket_core::settings::Error> {
-        Store::at(&self.data, &self.key)
+        let store = Store::at(&self.data, &self.key)?;
+        Ok(
+            if let Some((main, registry)) = &self.checkout_and_registry {
+                store.for_checkout(main, registry)
+            } else {
+                store
+            },
+        )
     }
 
     /// Reads the project's settings again and shows what the store says is happening.
@@ -269,6 +291,7 @@ impl Screen {
         };
         let at = now();
         self.follows = store.follows();
+        self.sync = store.sync_status();
         self.preview = None;
         match store.read(at) {
             Reading::Readable { version, document } => {
@@ -282,12 +305,21 @@ impl Screen {
                 self.template = document.template;
                 self.changed = document.changed_count();
                 self.base = Values::of(&base);
-                self.draft = if let Some(draft) = store.unsaved()
-                    && let Ok(values) = draft.values()
-                {
-                    values
-                } else {
-                    saved.clone()
+                let draft = store.unsaved();
+                self.draft = match draft.as_ref().map(docket_core::settings::Document::values) {
+                    Some(Ok(values)) => values,
+                    Some(Err(_)) | None => saved.clone(),
+                };
+                self.saved_rules = match store.example_values(&document, version) {
+                    Ok(values) => values,
+                    Err(_why) => blank(),
+                };
+                self.draft_rules = match &draft {
+                    Some(draft) => match store.example_values(draft, version) {
+                        Ok(values) => values,
+                        Err(_why) => blank(),
+                    },
+                    None => self.saved_rules.clone(),
                 };
                 self.saved = saved;
                 let event = match store.phase(at) {
@@ -416,18 +448,22 @@ impl Screen {
     }
 
     /// Write exactly what the preview shows. A failed write keeps the edits.
-    pub(super) fn save(&mut self, why: Option<&str>) {
+    pub(super) fn save(&mut self, why: Option<&str>) -> bool {
         let Ok(next) = self.allow(Event::Save) else {
-            return;
+            return false;
         };
+        if self.sync_job.is_some() {
+            return false;
+        }
         debug_assert!(next.effects.contains(&Effect::Write));
         self.state = next.to;
-        match self.store().and_then(|store| store.save(why, now())) {
+        match self.store().and_then(|store| store.save_local(why, now())) {
             Ok(Saved::Written { .. }) => {
                 self.see_write(Event::Saved);
                 self.why = None;
                 self.error = None;
                 self.reload();
+                true
             }
             Ok(Saved::Changed(shown)) => {
                 self.see_write(Event::Stale);
@@ -435,10 +471,12 @@ impl Screen {
                 self.preview = Some(shown);
                 self.error =
                     Some("These settings changed since the preview. Check it again.".into());
+                false
             }
             Err(error) => {
                 self.see_write(Event::SaveFailed);
                 self.error = Some(error.to_string());
+                false
             }
         }
     }
@@ -495,12 +533,75 @@ fn blank() -> Values {
     }
 }
 
+enum SyncWork {
+    Publish,
+    Answer {
+        version: u32,
+        key: String,
+        choice: Choice,
+    },
+}
+
 impl Shell {
+    fn run_settings_sync(&mut self, work: SyncWork, cx: &mut Context<Self>) {
+        let Some(screen) = &mut self.settings else {
+            return;
+        };
+        if screen.sync_job.is_some()
+            || matches!(
+                screen.sync,
+                SyncStatus::LocalOnly | SyncStatus::NoRepository
+            )
+        {
+            return;
+        }
+        let Ok(store) = screen.store() else {
+            return;
+        };
+        let job = Arc::new(());
+        screen.sync_job = Some(Arc::clone(&job));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    match work {
+                        SyncWork::Publish => Ok(store.sync(now())),
+                        SyncWork::Answer {
+                            version,
+                            key,
+                            choice,
+                        } => store.resolve_sync(version, &key, choice, now()),
+                    }
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                let Some(screen) = &mut shell.settings else {
+                    return;
+                };
+                if !screen
+                    .sync_job
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &job))
+                {
+                    return;
+                }
+                screen.sync_job = None;
+                screen.reload();
+                if let Err(error) = result {
+                    screen.error = Some(error.to_string());
+                }
+                cx.notify();
+            }));
+        })
+        .detach();
+    }
+
     /// The gear: opens the project's settings screen.
     pub(super) fn open_settings(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.picker.menu = None;
         if let Some(model) = &self.model {
             self.settings = Some(Screen::open(model, root));
+            self.run_settings_sync(SyncWork::Publish, cx);
         }
         cx.notify();
     }
@@ -551,7 +652,14 @@ impl Shell {
             .and_then(|s| s.why.as_ref())
             .map(|e| e.read(cx).text.trim().to_owned())
             .filter(|text| !text.is_empty());
-        self.with_settings(cx, |s| s.save(why.as_deref()));
+        if self
+            .settings
+            .as_mut()
+            .is_some_and(|screen| screen.save(why.as_deref()))
+        {
+            self.run_settings_sync(SyncWork::Publish, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn with_settings(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Screen)) {

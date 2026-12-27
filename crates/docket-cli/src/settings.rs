@@ -5,7 +5,8 @@ use crate::{CliError, args::Args, output, usage};
 use docket_core::{
     Repository,
     settings::{
-        Copied, Edit, Effective, Error, Phase, Reading, Saved, Shown, Store, Values,
+        Choice, Copied, Edit, Effective, Error, Phase, Reading, Saved, Shown, Store, SyncStatus,
+        Values,
         format::{Document, KEYS, words as w},
     },
 };
@@ -22,7 +23,9 @@ fn store(root: &Path) -> Result<Store, CliError> {
     let dir = docket_platform::registry_dir()
         .ok_or_else(|| usage("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
     let project = docket_core::project_type::key(&main, &dir)?;
-    Store::open(&project).map_err(refusal)
+    Ok(Store::open(&project)
+        .map_err(refusal)?
+        .for_checkout(&main, &dir))
 }
 
 fn refusal(error: Error) -> CliError {
@@ -350,6 +353,7 @@ struct SavedView {
     version: u8,
     saved: bool,
     saved_version: u32,
+    sync: SyncStatus,
 }
 
 #[derive(Serialize)]
@@ -466,8 +470,13 @@ fn save(store: &Store, args: &Args<'_>, now: Timestamp) -> Result<ExitCode, CliE
                 version: 1,
                 saved: true,
                 saved_version: version,
+                sync: store.sync_status(),
             };
-            said(&format!("Saved version {version}"), &view, args.json)?;
+            said(
+                &format!("Saved version {version}\n{}", status_text(&view.sync)),
+                &view,
+                args.json,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Saved::Changed(shown) => {
@@ -477,19 +486,114 @@ fn save(store: &Store, args: &Args<'_>, now: Timestamp) -> Result<ExitCode, CliE
     }
 }
 
+fn status_text(status: &SyncStatus) -> String {
+    match status {
+        SyncStatus::LocalOnly => "Saved here only. This project is registered on this machine only.".into(),
+        SyncStatus::NoRepository => "Saved here only. Create the private settings repository and run docket settings connect.".into(),
+        SyncStatus::Pending => "Saved here. Not on your other machines yet. Run docket settings sync --owner.".into(),
+        SyncStatus::Offline => "Saved here only. Try sync again when this machine is back online.".into(),
+        SyncStatus::SyncFailed => "Couldn't reach your other machines. Saved here; try sync again.".into(),
+        SyncStatus::Synced => "Synced".into(),
+        SyncStatus::Disagree { version, settings } => {
+            let count = settings.len();
+            let name = if count == 1 { "setting" } else { "settings" };
+            let mut lines = vec![format!("{count} {name} to decide (version {version})")];
+            lines.extend(settings.iter().map(|d| format!("  {} ({}): first, {} = {}; second, {} = {}; applies now: {}", d.setting, d.key, d.first_machine, d.first_value, d.second_machine, d.second_value, d.applies)));
+            lines.push("Run docket settings resolve VERSION SETTING first|second --owner.".into());
+            lines.join("\n")
+        }
+    }
+}
+
+fn sync_status(store: &Store, json: bool, now: Timestamp) -> Result<(), CliError> {
+    #[derive(Serialize)]
+    struct StatusView {
+        version: u8,
+        sync: SyncStatus,
+        last_good: Option<LastGoodView>,
+    }
+    let status = store.sync_status();
+    let last_good = match store.cached_merge_reading(now) {
+        Reading::Unreadable {
+            last_good: Some(good),
+            ..
+        } => Some(LastGoodView {
+            version: good.version,
+            made_at: good.made_at,
+            age_seconds: good.age_seconds,
+        }),
+        Reading::Readable { .. }
+        | Reading::Unreadable {
+            last_good: None, ..
+        } => None,
+    };
+    let text = status_text(&status);
+    let text = if let Some(good) = &last_good {
+        format!(
+            "{text}\nLast good copy: version {}, {} old.",
+            good.version,
+            span(good.age_seconds)
+        )
+    } else {
+        text
+    };
+    said(
+        &text,
+        &StatusView {
+            version: 1,
+            sync: status,
+            last_good,
+        },
+        json,
+    )
+}
+
+fn local(store: &Store, args: &Args<'_>, now: Timestamp) -> Result<(), CliError> {
+    if args.options.contains_key("--save") {
+        store.save_machine_exceptions(now).map_err(refusal)?;
+    } else if !args.words.is_empty() {
+        let preview = store
+            .preview_machine_exceptions(&args.words, now)
+            .map_err(refusal)?;
+        let lines = |lines: &[docket_core::settings::Line]| {
+            lines.iter().map(line_text).collect::<Vec<_>>().join("\n")
+        };
+        return said(
+            &format!(
+                "Machine only\nStricter: starts now\n{}\nLooser: later builds\n{}\nSave with docket settings local --save --owner.",
+                lines(&preview.stricter),
+                lines(&preview.looser)
+            ),
+            &preview,
+            args.json,
+        );
+    }
+    let values = store.machine_exceptions().map_err(refusal)?;
+    let text = if values.is_empty() {
+        "No machine exceptions.".into()
+    } else {
+        values
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    said(&text, &values, args.json)
+}
+
 pub(super) fn run(root: &Path, args: &Args<'_>) -> Result<ExitCode, CliError> {
     let now = Timestamp::now();
     let json = args.json;
     let path = args.cmd.path;
     if path == "settings" {
         return Err(usage(
-            "choose one of: show, history, change, preview, save, discard, restore, rule-copy",
+            "choose one of: show, history, change, preview, save, discard, restore, rule-copy, connect, sync, sync-status, resolve, local",
         )
         .into());
     }
     let mutating = !matches!(
         path,
-        "settings show" | "settings history" | "settings rule-copy"
+        "settings show" | "settings history" | "settings rule-copy" | "settings sync-status"
     );
     if mutating {
         owner(args)?;
@@ -517,6 +621,44 @@ pub(super) fn run(root: &Path, args: &Args<'_>) -> Result<ExitCode, CliError> {
             print_preview(&shown, false, false, json)?;
         }
         ("settings rule-copy", [ticket]) => rule_copy(&store, ticket, json, now)?,
+        ("settings connect", [url, machine]) => {
+            store.configure_sync(url, machine).map_err(refusal)?;
+            said(
+                "Connection saved. Run docket settings sync --owner from a shared project.",
+                &true,
+                json,
+            )?;
+        }
+        ("settings sync", []) => {
+            let status = store.sync(now);
+            sync_status(&store, json, now)?;
+            if matches!(
+                status,
+                SyncStatus::Offline | SyncStatus::SyncFailed | SyncStatus::NoRepository
+            ) {
+                return Ok(ExitCode::from(1));
+            }
+        }
+        ("settings sync-status", []) => sync_status(&store, json, now)?,
+        ("settings resolve", [version, key, choice]) => {
+            let version = version
+                .parse()
+                .map_err(|_error| usage("Use the version from settings sync-status."))?;
+            let choice = match *choice {
+                "first" => Choice::First,
+                "second" => Choice::Second,
+                _ => {
+                    return Err(
+                        usage("Choose first or second as shown by settings sync-status.").into(),
+                    );
+                }
+            };
+            let _status = store
+                .resolve_sync(version, key, choice, now)
+                .map_err(refusal)?;
+            sync_status(&store, json, now)?;
+        }
+        ("settings local", _) => local(&store, args, now)?,
         _ => return Err(usage("wrong number of arguments").into()),
     }
     Ok(ExitCode::SUCCESS)
