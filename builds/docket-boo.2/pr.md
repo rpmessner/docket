@@ -37,6 +37,10 @@ No app preview, database, or walkthrough for this CLI-only slice. In a terminal 
 
 The historical read-only filename scan `find ~/dev/utils/skills/.git/docket/approvals/rpmessner/skills/{386,396,397,398} -maxdepth 2 -type f | sort` was refused with `BLOCKED: docket-owner.py: Only the docket window writes approvals. The owner approves on docket's Pull requests tab.` I did not retry it. The coordinator supplied the source facts for the fixture instead.
 
+### Joined with blocked causes (#641)
+
+A ticket waiting for your Approve on a pull request now groups under that pull request in the blocked causes, with its project and URL, as Waiting for you. A ticket that depends on approved but unmerged work groups under the ticket it needs, which shows as Finishing up. No new GitHub read: the CLI test's fake forge saw exactly one listing. `docket stalled --json` is still byte-identical.
+
 ## Merge Danger
 
 **Door:** two-way
