@@ -5614,6 +5614,7 @@ fn window_unpark_sends_notice_once_and_skips_already_active() {
     s.draw();
     s.app.run_until_parked();
     assert_eq!(messages(), "");
+    s.hover_row("alpha");
     assert!(s.visible("Bring back alpha"));
 
     s.hit("Bring back alpha");
@@ -5626,6 +5627,7 @@ fn window_unpark_sends_notice_once_and_skips_already_active() {
     s.hit("Park alpha");
     s.draw();
     s.app.run_until_parked();
+    s.hover_row("alpha");
     assert!(s.visible("Bring back alpha"));
     let external = docket_core::coordinator::parking::change(
         &path,
@@ -5663,6 +5665,7 @@ fn window_unpark_succeeds_and_sends_nothing_when_herdr_unavailable() {
 
     s.hit("Project picker");
     s.draw();
+    s.hover_row("alpha");
     assert!(s.visible("Bring back alpha"));
     s.hit("Bring back alpha");
     s.draw();

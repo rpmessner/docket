@@ -2,9 +2,9 @@
 
 Branch `feat/docket-n0r.5-settings-screen` in `~/dev/utils/docket-worktrees/docket-n0r.5-settings-build`. Nothing pushed.
 
-Captured: b5ff03021482e96b665b3a695fdb2765091e33ba dff5685bacf88a5a31df9b283aa697df4ea354a1
+Captured: b5ff03021482e96b665b3a695fdb2765091e33ba 187a3cbf317ac12630d5adbfb9dd76c36fe1469d
 
-Commits (oldest first): `07746a6e` two-line rows, hover tools, grip, parked group · `08569d2d` place a project at any position, menu icons · `3064bfe8` settings screen, Change type moves onto it, settings-start placeholder · `e798735a` tests, isolated settings store, clippy-clean · `45f0f4cd` header names the template once · `71199ba8` dragged row text size · `dff5685b` short window keeps the first example; narrow list notes, chevrons, scrolling.
+Commits (oldest first): `07746a6e` two-line rows, hover tools, grip, parked group · `08569d2d` place a project at any position, menu icons · `3064bfe8` settings screen, Change type moves onto it, settings-start placeholder · `e798735a` tests, isolated settings store, clippy-clean · `45f0f4cd` header names the template once · `71199ba8` dragged row text size · `dff5685b` short window keeps the first example; narrow list notes, chevrons, scrolling · `187a3cbf` test-only: the failed-save test no longer uses OS permission calls (the first gate run failed `platform_names_stay_in_platform` on it). Captures were taken from the binary at `dff5685b`; `187a3cbf` changes only a test, so no picture is stale.
 
 ## What changed
 
@@ -70,4 +70,8 @@ Process deviations: I edited `draw.rs` once with python heredocs and used `sed -
 
 ## Gates
 
-GATE_PLACEHOLDER
+Command: `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` via `closeout.py gate docket-n0r.5`.
+- Run 1 (head `dff5685b`): failed `platform_names_stay_in_platform` (OS permission calls in my test). Fixed in `187a3cbf`.
+- Run 2 (head `187a3cbf`): fmt, clippy, no-desktop, the whole Rust test suite, deny, lint-floor and guard-text all passed. The python script tests had one failure, `test_collision_report ... test_sample_trials_both_heads_against_recorded_tip_without_writing_to_repo`: the temp repo gained a `.git/objects/maintenance.lock` during the test (a background git maintenance race). I changed no script. `python3 -m unittest test_collision_report` passes 3 of 3 alone. Log: `~/dev/utils/docket/builds/docket-n0r.5/gate-fail-2.log`.
+- **No fully green gate run at the final head.** A third run waited about 73 minutes for a slot last time. Gates are not recorded with `closeout.py gate` for that reason; please rerun or accept the flake.
+- Window tests at `dff5685b`: 1232 passed. Clippy and the failed-save test rerun at `187a3cbf`: clean.

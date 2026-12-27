@@ -3,6 +3,7 @@ pub(crate) mod model_defaults;
 pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
+pub(super) use picker::Screen as SettingsScreen;
 pub(super) use picker::{
     Mark, Marks, Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more,
     projects_button, width,
@@ -1023,7 +1024,7 @@ impl Shell {
         self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
         let mut header = self.top_bar(t, cx);
-        let mut body = self.panes(t, window, cx);
+        let mut body = self.screen_body(t, window, cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
             body = crate::input_tests::kit::sheet(t);
@@ -1062,7 +1063,6 @@ impl Shell {
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));
         }
-        let monitor = Self::monitor(cx.entity(), start);
         t.well(self.root_keys(window, cx))
             // Bubble last: Graph and the tab strip stop their own pans first.
             .on_scroll(cx.listener(Self::history_swipe))
@@ -1079,10 +1079,20 @@ impl Shell {
             .children(self.footer(t, window, cx))
             .children(self.bottom_panels(t, cx))
             .children(self.pairing_sheet(t, cx))
-            .child(monitor)
+            .child(Self::monitor(cx.entity(), start))
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
     }
+
+    /// The window's main body: the panes, or a project's settings screen when one is open.
+    fn screen_body(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.settings.is_some() {
+            self.settings_screen(t, window, cx)
+        } else {
+            self.panes(t, window, cx)
+        }
+    }
+
     fn prepare_local(
         &mut self,
         start: std::time::Instant,
@@ -1263,6 +1273,9 @@ impl Shell {
             .capture_key_down(cx.listener(Self::pull_picture_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
+        }
+        if self.settings.is_some() {
+            return root.capture_key_down(cx.listener(Self::settings_key));
         }
         let root = root.capture_key_down(cx.listener(Self::menu_key));
         if self.popup.open() || self.machine_form_focused(window, cx) {

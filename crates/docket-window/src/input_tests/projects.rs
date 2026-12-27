@@ -3,6 +3,7 @@ use crate::pulls::tests::{SAMPLE, stub};
 
 mod order;
 mod project_type;
+mod settings;
 
 fn projects(width: f32, total: usize) -> Session {
     let mut s = Session::sized(width, 689.);
@@ -488,6 +489,7 @@ fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
         s.draw();
         s.hit("Park alpha");
         s.draw();
+        s.hover_row("alpha");
         assert!(s.visible("Parked") && s.visible("Bring back alpha"));
         assert!(
             !s.visible("alpha")

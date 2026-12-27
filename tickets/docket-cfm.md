@@ -2,7 +2,7 @@
 id: docket-cfm
 title: "Three tests fail under heavy machine load"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-26
+close_reason: "Three load-sensitive tests now wait on conditions, and gate-lock inspection finds an orphaned holder on btrfs via fdinfo lock ids; merged in #620"
+stage: "end"
 ---
 
 ## For you

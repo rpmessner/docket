@@ -61,8 +61,12 @@ pub(super) struct Wording {
 
 // Core has already resolved direct marks, nearest epic and Backlog precedence.
 pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
+    decision_wording(ticket.decision())
+}
+
+pub(super) fn decision_wording(decision: &docket_core::Decision) -> Wording {
     use docket_core::{Approval, Decision};
-    match ticket.decision() {
+    match decision {
         Decision::Go(Approval::Own { .. }) => Wording {
             label: Some("Approved".into()),
             action: "Remove Go",
@@ -71,7 +75,7 @@ pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
             label: Some(format!("Approved via {go_from}")),
             action: "Approve separately",
         },
-        // A settings start shows what a ticket with no Go shows today; docket-n0r.5 owns the screen.
+        // A settings start is not a Go: no label, so nothing reads it as approved.
         Decision::Go(Approval::Settings { .. })
         | Decision::Undecided
         | Decision::Backlog { .. } => Wording {

@@ -65,12 +65,22 @@ pub(super) struct Types {
     open: Option<Open>,
 }
 
-fn main_of(model: &model::Model, root: &Path) -> Option<PathBuf> {
+pub(super) fn main_of(model: &model::Model, root: &Path) -> Option<PathBuf> {
     let recorded = model.roots.get(root).unwrap_or(&root.to_path_buf()).clone();
     let Ok(main) = recorded.canonicalize() else {
         return None;
     };
     Some(main)
+}
+
+/// The name a project's settings and type setting are stored under, if it has one.
+pub(super) fn settings_key(model: &model::Model, root: &Path) -> Option<String> {
+    let dir = model.registry_dir.as_deref()?;
+    let main = main_of(model, root)?;
+    let Ok(key) = docket_core::project_type::key(&main, dir) else {
+        return None;
+    };
+    Some(key)
 }
 
 impl Types {
@@ -91,9 +101,30 @@ impl Types {
         }
     }
 
-    /// A panel is open, so the list needs room for it.
-    pub(super) fn is_open(&self) -> bool {
-        self.open.is_some()
+    /// The type's name as the owner reads it, for a project that has no saved settings.
+    pub(super) fn type_name(&self, root: &Path) -> Option<String> {
+        match self.shown(root)? {
+            Shown::Known { kind, .. } => Some(kind.name.clone()),
+            Shown::Unknown(_) => None,
+        }
+    }
+
+    /// Whether the change-type panel is showing for this project.
+    pub(super) fn is_open(&self, root: &Path) -> bool {
+        self.state(root) != State::Closed
+    }
+
+    /// The type in force, as the settings screen's read-only "Starts from" row says it.
+    pub(super) fn label(&self, root: &Path) -> String {
+        match shown_label(self, root) {
+            Some((text, _)) => format!("Starts from {text}"),
+            None => "Starts from an unknown type".to_owned(),
+        }
+    }
+
+    /// Whether a type can be changed here: the project is in the settings.
+    pub(super) fn can_change(&self, root: &Path) -> bool {
+        self.shown(root).is_some()
     }
 
     fn kind(&self, key: &str) -> Option<&MergeType> {
@@ -229,7 +260,7 @@ impl Shell {
     }
 
     fn type_state(&mut self) -> Option<&mut Types> {
-        self.picker.menu.as_mut().map(|menu| &mut menu.types)
+        self.settings.as_mut().map(|screen| &mut screen.types)
     }
 
     fn run_type_effects(&mut self, root: &Path, next: Step, cx: &mut Context<Self>) {
@@ -243,18 +274,16 @@ impl Shell {
     fn write_type(&mut self, root: &Path, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
         let Some(to) = self
-            .picker
-            .menu
+            .settings
             .as_ref()
-            .and_then(|menu| menu.types.open.as_ref()?.to.clone())
+            .and_then(|screen| screen.types.open.as_ref()?.to.clone())
         else {
             return;
         };
         let offered = self
-            .picker
-            .menu
+            .settings
             .as_ref()
-            .map_or_else(Vec::new, |menu| menu.types.offered.clone());
+            .map_or_else(Vec::new, |screen| screen.types.offered.clone());
         let result = match (model.registry_dir.as_deref(), main_of(model, root)) {
             (Some(dir), Some(main)) => docket_core::project_type::set(&main, &to, &offered, dir)
                 .map(|_| docket_core::project_type::current(&main, dir)),
@@ -283,14 +312,6 @@ impl Shell {
     }
 }
 
-/// The row, with its panel (if any) directly under it.
-pub(super) fn beneath(line: Div, panel: Option<Div>) -> Div {
-    match panel {
-        Some(panel) => stack().child(line).child(panel),
-        None => line,
-    }
-}
-
 fn radio(t: Theme, on: bool) -> Div {
     div()
         .flex_none()
@@ -312,40 +333,6 @@ fn shown_label(types: &Types, root: &Path) -> Option<(String, bool)> {
         Shown::Known { kind, .. } => (kind.name.clone(), false),
         Shown::Unknown(_) => ("Unknown type".to_owned(), true),
     })
-}
-
-/// The button beside Park: the type in force, or "Unknown type" as a warning.
-pub(super) fn button(
-    t: Theme,
-    i: usize,
-    root: &Path,
-    types: &Types,
-    cx: &Context<Shell>,
-) -> Option<gpui::Stateful<Div>> {
-    let (label, bad) = shown_label(types, root)?;
-    let open = types.state(root) != State::Closed;
-    let root = root.to_path_buf();
-    Some(
-        kit::control(
-            t,
-            ("type", i),
-            label,
-            kit::Kind::Menu,
-            if bad { t.needs_you } else { t.accent },
-            open.into(),
-        )
-        .px_2()
-        .gap_1()
-        .w(px(128.))
-        .justify_between()
-        .when(bad, |d| d.text_color(rgb(t.needs_you)))
-        .map(crate::hit!(format!(
-            "Type {}: {}",
-            model::name(&root),
-            shown_label(types, &root).map_or_else(String::new, |(text, _)| text)
-        )))
-        .on_click(cx.listener(move |s, _, _, cx| s.toggle_type(&root, cx))),
-    )
 }
 
 /// The panel under the row: the choices, or the confirmation after one.

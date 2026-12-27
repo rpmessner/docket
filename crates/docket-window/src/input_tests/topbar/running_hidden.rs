@@ -137,7 +137,7 @@ fn save_order(s: &mut Session) {
 }
 
 #[test]
-fn the_running_list_has_places_arrows_and_type_buttons_for_every_unparked_project() {
+fn the_running_list_has_row_tools_for_every_unparked_project() {
     let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
     save_order(&mut s);
     s.hit("Projects · 2 running");
@@ -150,35 +150,16 @@ fn the_running_list_has_places_arrows_and_type_buttons_for_every_unparked_projec
         OVERFLOW_PROJECT,
     ];
     for name in names {
-        assert!(
-            (1..=5).any(|n| s.visible(&format!("Place {n} {name}"))),
-            "{name} place"
-        );
-        // The first can't go up and the last can't go down: those arrows are disabled.
-        if name != "herald" {
-            assert!(s.visible(&format!("Move up {name}")), "{name} up");
-        }
-        if name != "dotcraft" {
-            assert!(s.visible(&format!("Move down {name}")), "{name} down");
-        }
+        s.hover_row(name);
+        assert!(s.visible(&format!("Reorder {name}")), "{name} grip");
+        assert!(s.visible(&format!("Settings {name}")), "{name} settings");
         assert!(s.visible(&format!("Park {name}")), "{name} park");
         assert!(s.visible(&format!("Pin {name}")), "{name} pin");
     }
-    // One row: the running label sits left of the controls.
+    // One row: the running label sits left of the tools.
+    s.hover_row(OVERFLOW_PROJECT);
     let label = s.bounds("2 running");
-    assert!(label.right() <= s.bounds(&format!("Move up {OVERFLOW_PROJECT}")).left());
-    // Moving the hidden project up renumbers it.
-    let place = |s: &mut Session| {
-        (1..=5)
-            .find(|n| s.visible(&format!("Place {n} {OVERFLOW_PROJECT}")))
-            .unwrap()
-    };
-    let before = place(&mut s);
-    assert_eq!(before, 3, "hidden project sits at its saved place");
-    s.hit(&format!("Move up {OVERFLOW_PROJECT}"));
-    s.draw();
-    assert_eq!(place(&mut s), 2);
-    assert!(s.visible("2 running"), "the label follows the project");
+    assert!(label.right() <= s.bounds(&format!("Settings {OVERFLOW_PROJECT}")).left());
 }
 
 #[test]
@@ -244,7 +225,8 @@ fn projects_without_a_tab_because_they_are_unranked_count_too() {
     s.hit("Projects · 2 running");
     s.draw();
     assert!(s.visible("Choose zeta-garage"));
-    assert!(s.visible("Move up zeta-garage"));
+    s.hover_row("zeta-garage");
+    assert!(s.visible("Reorder zeta-garage"));
     assert!(s.visible("2 running"));
 }
 

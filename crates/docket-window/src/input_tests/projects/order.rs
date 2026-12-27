@@ -63,17 +63,35 @@ fn assert_rows(s: &mut Session, names: &[&str]) {
     }
 }
 
-fn assert_places(s: &mut Session, names: &[&str]) {
-    for (index, name) in (1..).zip(names) {
-        let place = s.bounds(&format!("Place {index} {name}"));
-        let text = s.bounds(&format!("project text {name}"));
-        assert!(place.right() <= text.left());
-        assert!(text.contains(&point(text.center().x, place.center().y)));
+fn saved_order(s: &Session) -> Vec<std::path::PathBuf> {
+    Limits::read(&s.dir.path().join("config.toml"))
+        .unwrap()
+        .order
+}
+
+fn paths(s: &Session, names: &[&str]) -> Vec<std::path::PathBuf> {
+    names.iter().map(|name| s.dir.path().join(name)).collect()
+}
+
+/// Hold a row by its grip and let go over another row, as a hand does.
+fn drag(s: &mut Session, from: &str, onto: &str) {
+    s.hover_row(from);
+    let grip = s.bounds(&format!("Reorder {from}")).center();
+    s.press(grip.x.into(), grip.y.into());
+    let target = s.bounds(&format!("Choose {onto}")).center();
+    for _ in 0..2 {
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: target,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+        s.draw();
     }
+    s.release(target.x.into(), target.y.into());
 }
 
 #[test]
-fn numbered_rows_move_and_save_before_the_menu_closes() {
+fn alt_arrows_move_the_active_row_and_save_before_the_menu_closes() {
     let mut s = open(
         1198.,
         &["cedar", "birch", "atlas"],
@@ -82,27 +100,77 @@ fn numbered_rows_move_and_save_before_the_menu_closes() {
     );
     assert_eq!(next_go_projects(&s), ["atlas", "birch", "cedar"]);
     assert_rows(&mut s, &["atlas", "birch", "cedar"]);
-    assert_places(&mut s, &["atlas", "birch", "cedar"]);
-    let up = s.bounds("Move up birch");
-    let down = s.bounds("Move down birch");
-    assert!(up.right() < down.left() && down.right() < s.bounds("Park birch").left());
-    capture(&mut s, "order-numbered");
     let path = s.dir.path().join("config.toml");
     Limits::set_global(&path, Some(4)).unwrap();
-    s.hit("Move up birch");
-    s.draw();
+    s.list_key("down");
+    s.list_key("down");
+    s.list_key("alt-up");
     assert_rows(&mut s, &["birch", "atlas", "cedar"]);
-    assert_places(&mut s, &["birch", "atlas", "cedar"]);
-    let limits = Limits::read(&path).unwrap();
     assert_eq!(
-        limits.order,
-        ["birch", "lagoon", "atlas", "cedar"].map(|name| s.dir.path().join(name))
+        saved_order(&s),
+        paths(&s, &["birch", "lagoon", "atlas", "cedar"])
     );
-    assert_eq!(limits.global, Some(4));
+    assert_eq!(Limits::read(&path).unwrap().global, Some(4));
     assert_eq!(next_go_projects(&s), ["birch", "atlas", "cedar"]);
-    s.hit("Move down birch");
-    s.draw();
+    s.list_key("alt-down");
     assert_rows(&mut s, &["atlas", "birch", "cedar"]);
+}
+
+#[test]
+fn first_and_last_rows_stay_in_place_on_the_keys_that_cannot_move_them() {
+    let mut s = open(1198., &["atlas", "birch"], &["atlas", "birch"], &["lagoon"]);
+    let before = saved_order(&s);
+    s.list_key("down");
+    s.list_key("alt-up");
+    assert_rows(&mut s, &["atlas", "birch"]);
+    s.list_key("down");
+    s.list_key("alt-down");
+    assert_rows(&mut s, &["atlas", "birch"]);
+    assert_eq!(saved_order(&s), before);
+}
+
+#[test]
+fn a_dragged_row_writes_the_order_the_keys_wrote() {
+    let names = ["atlas", "birch", "cedar"];
+    let mut keyed = open(1198., &names, &names, &[]);
+    keyed.list_key("down");
+    keyed.list_key("down");
+    keyed.list_key("down");
+    keyed.list_key("alt-up");
+    let mut dragged = open(1198., &names, &names, &[]);
+    drag(&mut dragged, "cedar", "birch");
+    assert_rows(&mut dragged, &["atlas", "cedar", "birch"]);
+    assert_eq!(
+        saved_order(&dragged),
+        paths(&dragged, &["atlas", "cedar", "birch"])
+    );
+    assert_eq!(
+        saved_order(&keyed),
+        paths(&keyed, &["atlas", "cedar", "birch"])
+    );
+}
+
+#[test]
+fn dropping_a_row_on_itself_writes_nothing() {
+    let names = ["atlas", "birch", "cedar"];
+    let mut s = open(1198., &names, &names, &[]);
+    let before = saved_order(&s);
+    drag(&mut s, "birch", "birch");
+    assert_rows(&mut s, &names);
+    assert_eq!(saved_order(&s), before);
+}
+
+#[test]
+fn unlisted_rows_follow_the_listed_ones_until_moved() {
+    let mut s = open(
+        1198.,
+        &["aurora", "atlas", "birch", "cedar"],
+        &["atlas", "birch", "cedar"],
+        &["lagoon"],
+    );
+    assert_rows(&mut s, &["atlas", "birch", "cedar", "aurora"]);
+    drag(&mut s, "aurora", "cedar");
+    assert_rows(&mut s, &["atlas", "birch", "aurora", "cedar"]);
 }
 
 fn next_go_projects(s: &Session) -> Vec<String> {
@@ -137,41 +205,6 @@ fn next_go_projects(s: &Session) -> Vec<String> {
 }
 
 #[test]
-fn first_and_last_arrows_stay_in_place_but_do_not_move() {
-    let mut s = open(1198., &["atlas", "birch"], &["atlas", "birch"], &["lagoon"]);
-    for (enabled, disabled) in [
-        ("Move down atlas", "Move up atlas"),
-        ("Move up birch", "Move down birch"),
-    ] {
-        assert!(s.visible(enabled));
-        assert!(!s.visible(disabled));
-        s.hit(&format!("Disabled {disabled}"));
-        s.draw();
-        assert_rows(&mut s, &["atlas", "birch"]);
-    }
-    capture(&mut s, "order-first-last");
-}
-
-#[test]
-fn unlisted_rows_follow_places_without_numbers_until_moved() {
-    let mut s = open(
-        1198.,
-        &["aurora", "atlas", "birch", "cedar"],
-        &["atlas", "birch", "cedar"],
-        &["lagoon"],
-    );
-    assert_rows(&mut s, &["atlas", "birch", "cedar", "aurora"]);
-    assert_places(&mut s, &["atlas", "birch", "cedar"]);
-    assert!(!s.visible("Place 4 aurora"));
-    assert!(s.visible("Move up aurora"));
-    capture(&mut s, "order-unlisted");
-    s.hit("Move up aurora");
-    s.draw();
-    assert_rows(&mut s, &["atlas", "birch", "aurora", "cedar"]);
-    assert_places(&mut s, &["atlas", "birch", "aurora", "cedar"]);
-}
-
-#[test]
 fn failed_save_stays_under_the_attempted_row_and_can_be_retried() {
     let mut s = open(
         1198.,
@@ -183,8 +216,9 @@ fn failed_save_stays_under_the_attempted_row_and_can_be_retried() {
     let original = s.dir.path().join("original.toml");
     fs::rename(&config, &original).unwrap();
     fs::create_dir(&config).unwrap();
-    s.hit("Move up birch");
-    s.draw();
+    s.list_key("down");
+    s.list_key("down");
+    s.list_key("alt-up");
     assert_rows(&mut s, &["atlas", "birch", "cedar"]);
     let message = "Project order not saved: the config path is a folder. Try again.";
     let error = s.bounds(message);
@@ -193,10 +227,9 @@ fn failed_save_stays_under_the_attempted_row_and_can_be_retried() {
     capture(&mut s, "order-error");
     fs::remove_dir(&config).unwrap();
     fs::rename(original, config).unwrap();
-    s.hit("Move up birch");
-    s.draw();
+    s.list_key("alt-up");
     assert!(!s.visible(message));
-    assert_places(&mut s, &["birch", "atlas", "cedar"]);
+    assert_rows(&mut s, &["birch", "atlas", "cedar"]);
 }
 
 #[test]
@@ -207,15 +240,13 @@ fn a_filtered_unlisted_move_keeps_its_unmoved_neighbor_unlisted() {
         s.draw();
     }
     assert!(!s.visible("Choose birch"));
-    s.hit("Move up cedar");
-    s.draw();
-    assert!(s.visible("Place 2 cedar"));
+    // A filtered list has no place to drop on or arrow through, so it does not reorder.
+    assert!(!s.visible("Reorder cedar"));
     s.list_key("escape");
     s.draw();
     s.hit("Project picker");
     s.draw();
-    assert_rows(&mut s, &["atlas", "cedar", "birch"]);
-    assert!(!s.visible("Place 3 birch"));
+    assert_rows(&mut s, &["atlas", "birch", "cedar"]);
 }
 
 #[test]
@@ -229,8 +260,9 @@ fn a_stale_move_does_not_replace_a_newer_order() {
     let path = s.dir.path().join("config.toml");
     let newer = ["atlas", "cedar", "lagoon", "birch"].map(|name| s.dir.path().join(name));
     Limits::set_order(&path, &newer).unwrap();
-    s.hit("Move up birch");
-    s.draw();
+    s.list_key("down");
+    s.list_key("down");
+    s.list_key("alt-up");
     assert!(
         s.visible("Project order not saved: the order changed since it was loaded. Try again.")
     );
@@ -238,33 +270,7 @@ fn a_stale_move_does_not_replace_a_newer_order() {
 }
 
 #[test]
-fn long_project_name_stays_clear_of_all_controls_at_minimum_width() {
-    let name = "a-very-long-project-name-that-will-not-fit-on-one-line-at-minimum-width";
-    let mut s = open(520., &["atlas", name], &[name, "atlas"], &[]);
-    assert_places(&mut s, &[name, "atlas"]);
-    for (left, right) in [
-        (
-            format!("project text {name}"),
-            format!("Disabled Move up {name}"),
-        ),
-        (
-            format!("Disabled Move up {name}"),
-            format!("Move down {name}"),
-        ),
-        (format!("Move down {name}"), format!("Park {name}")),
-        (format!("Park {name}"), format!("Pin {name}")),
-    ] {
-        assert!(
-            s.bounds(&left).right() <= s.bounds(&right).left(),
-            "{left} overlaps {right}"
-        );
-    }
-    assert!(s.bounds(&format!("Pin {name}")).right() < px(520.));
-    capture(&mut s, "order-long-name-520");
-}
-
-#[test]
-fn watch_only_projects_follow_build_projects_without_move_controls() {
+fn watch_only_projects_and_parked_rows_have_no_grip() {
     let mut s = open_with_watch(
         1198.,
         &["birch", "cedar"],
@@ -273,25 +279,24 @@ fn watch_only_projects_follow_build_projects_without_move_controls() {
         &["atlas"],
     );
     assert_rows(&mut s, &["birch", "cedar", "atlas", "lagoon"]);
-    assert!(s.visible("Disabled Move down cedar"));
-    assert!(!s.visible("Place 3 atlas"));
-    assert!(!s.visible("Move up atlas") && !s.visible("Disabled Move up atlas"));
-    assert!(!s.visible("Move down atlas") && !s.visible("Disabled Move down atlas"));
+    for name in ["atlas", "lagoon"] {
+        s.hover_row(name);
+        assert!(!s.visible(&format!("Reorder {name}")), "{name}");
+    }
+    s.hover_row("cedar");
+    assert!(s.visible("Reorder cedar"));
+    s.hover_row("atlas");
     assert!(s.visible("Park atlas") && s.visible("Pin atlas"));
 }
 
 #[test]
-fn single_project_has_a_place_but_parked_group_only_has_bring_back() {
+fn a_single_project_has_a_grip_and_the_parked_group_only_has_bring_back() {
     let mut s = open(520., &["atlas"], &[], &["birch"]);
-    assert_places(&mut s, &["atlas"]);
-    for name in ["atlas", "birch"] {
-        for direction in ["up", "down"] {
-            assert!(!s.visible(&format!("Move {direction} {name}")));
-            assert!(!s.visible(&format!("Disabled Move {direction} {name}")));
-        }
-    }
+    s.hover_row("atlas");
     assert!(s.visible("Park atlas") && s.visible("Pin atlas"));
-    assert!(s.visible("Parked") && s.visible("Bring back birch"));
-    assert!(!s.visible("Place 2 birch") && !s.visible("Pin birch"));
+    assert!(s.visible("Parked"));
+    s.hover_row("birch");
+    assert!(s.visible("Bring back birch"));
+    assert!(!s.visible("Pin birch") && !s.visible("Reorder birch"));
     capture(&mut s, "order-single-parked-520");
 }
