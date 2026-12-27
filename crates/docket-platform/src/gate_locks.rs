@@ -181,6 +181,44 @@ mod model {
         entries
     }
 
+    /// Locks that `/proc/<pid>/fdinfo/<fd>` lists for one open file (`lock:` lines).
+    ///
+    /// These carry the same `major:minor:inode` the kernel prints in `/proc/locks`. A `stat` of the
+    /// fd can disagree with it (a btrfs subvolume reports an anonymous device number there), so the
+    /// fd scan matches on these ids as well.
+    pub(super) fn parse_fdinfo_locks(text: &str) -> BTreeSet<LockId> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("lock:"))
+            .flat_map(parse_proc_locks)
+            .map(|entry| entry.lock)
+            .collect()
+    }
+
+    /// Live processes (other than `exclude_pids`) with an open fd on one of the `missing` locks.
+    /// `fd_locks` returns every lock id a process's open fds refer to.
+    pub(super) fn find_orphan_fd_holders(
+        missing: &BTreeSet<LockId>,
+        exclude_pids: &BTreeSet<u32>,
+        procs: &BTreeMap<u32, ProcInfo>,
+        fd_locks: &dyn Fn(u32) -> BTreeSet<LockId>,
+    ) -> BTreeMap<LockId, Vec<u32>> {
+        let mut out = BTreeMap::<LockId, Vec<u32>>::new();
+        if missing.is_empty() {
+            return out;
+        }
+        for &pid in procs.keys() {
+            if exclude_pids.contains(&pid) {
+                continue;
+            }
+            for id in fd_locks(pid) {
+                if missing.contains(&id) {
+                    out.entry(id).or_default().push(pid);
+                }
+            }
+        }
+        out
+    }
+
     fn parse_dev_ino(token: &str) -> Option<LockId> {
         let mut parts = token.split(':');
         let Ok(major) = u32::from_str_radix(parts.next()?, 16) else {
@@ -692,8 +730,9 @@ mod linux {
     use super::{
         GateActivity,
         model::{
-            LockEntry, LockId, ProcInfo, analyze, classify_git_root, parse_auxv_clktck,
-            parse_btime, parse_cmdline, parse_proc_locks, parse_proc_stat,
+            LockEntry, LockId, ProcInfo, analyze, classify_git_root, find_orphan_fd_holders,
+            parse_auxv_clktck, parse_btime, parse_cmdline, parse_fdinfo_locks, parse_proc_locks,
+            parse_proc_stat,
         },
     };
     use std::{
@@ -723,52 +762,43 @@ mod linux {
         }
     }
 
+    /// Lock ids for one open fd: the file's own `stat` id, plus every lock `fdinfo` lists for it.
+    /// `/proc/locks` prints the superblock's device, which `stat` doesn't always report (btrfs).
+    fn fd_lock_ids(pid: u32, fd: &std::ffi::OsStr) -> BTreeSet<LockId> {
+        let mut out = BTreeSet::new();
+        if let Ok(meta) = fs::metadata(Path::new(&format!("/proc/{pid}/fd")).join(fd)) {
+            out.insert(lock_id_from_meta(&meta));
+        }
+        if let Ok(info) = fs::read_to_string(Path::new(&format!("/proc/{pid}/fdinfo")).join(fd)) {
+            out.extend(parse_fdinfo_locks(&info));
+        }
+        out
+    }
+
     fn read_gate_lock_fds(pid: u32) -> BTreeSet<LockId> {
         let mut out = BTreeSet::new();
         let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
             return out;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(target) = fs::read_link(&path) else {
+            let Ok(target) = fs::read_link(entry.path()) else {
                 continue;
             };
             if target.file_name().and_then(|n| n.to_str()) != Some("gate.lock") {
                 continue;
             }
-            if let Ok(meta) = fs::metadata(&path) {
-                out.insert(lock_id_from_meta(&meta));
-            }
+            out.extend(fd_lock_ids(pid, &entry.file_name()));
         }
         out
     }
 
-    fn find_orphan_fd_holders(
-        missing: &BTreeSet<LockId>,
-        exclude_pids: &BTreeSet<u32>,
-        procs: &BTreeMap<u32, ProcInfo>,
-    ) -> BTreeMap<LockId, Vec<u32>> {
-        let mut out = BTreeMap::<LockId, Vec<u32>>::new();
-        if missing.is_empty() {
+    fn read_all_fd_lock_ids(pid: u32) -> BTreeSet<LockId> {
+        let mut out = BTreeSet::new();
+        let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
             return out;
-        }
-        for &pid in procs.keys() {
-            if exclude_pids.contains(&pid) {
-                continue;
-            }
-            let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let Ok(meta) = fs::metadata(entry.path()) else {
-                    continue;
-                };
-                let id = lock_id_from_meta(&meta);
-                if missing.contains(&id) {
-                    out.entry(id).or_default().push(pid);
-                    break;
-                }
-            }
+        };
+        for entry in entries.flatten() {
+            out.extend(fd_lock_ids(pid, &entry.file_name()));
         }
         out
     }
@@ -836,7 +866,8 @@ mod linux {
         // Only scan `/proc/*/fd` across all processes if a waited lock's recorded holder
         // PID already exited (for example an orphaned grandchild keeping the fd open).
         let (missing_locks, waiter_pids) = missing_holder_locks(&locks, &procs);
-        let orphan_fd_holders = find_orphan_fd_holders(&missing_locks, &waiter_pids, &procs);
+        let orphan_fd_holders =
+            find_orphan_fd_holders(&missing_locks, &waiter_pids, &procs, &read_all_fd_lock_ids);
 
         analyze(
             root_pids,
@@ -874,8 +905,9 @@ mod tests {
     use super::{
         GateKind, inspect,
         model::{
-            LockEntry, LockId, ProcInfo, RepoKind, analyze, format_command, is_gate_command_argv,
-            parse_auxv_clktck, parse_btime, parse_cmdline, parse_proc_locks, parse_proc_stat,
+            LockEntry, LockId, ProcInfo, RepoKind, analyze, find_orphan_fd_holders, format_command,
+            is_gate_command_argv, parse_auxv_clktck, parse_btime, parse_cmdline,
+            parse_fdinfo_locks, parse_proc_locks, parse_proc_stat,
         },
     };
     use std::{
@@ -1120,6 +1152,72 @@ mod tests {
         );
     }
 
+    fn fake_proc(pid: u32) -> (u32, ProcInfo) {
+        (
+            pid,
+            ProcInfo {
+                pid,
+                parent_pid: 1,
+                start_ticks: 1_000,
+                argv: vec!["sleep".into(), "30".into()],
+                comm: "sleep".into(),
+                cwd: None,
+                gate_lock_fds: BTreeSet::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn fdinfo_lock_lines_use_the_proc_locks_device_format() {
+        let text = "pos:\t0\nflags:\t0100000\nmnt_id:\t35\nino:\t86946583\n\
+                    lock:\t1: FLOCK  ADVISORY  WRITE 3470846 00:20:86946583 0 EOF\n";
+        assert_eq!(
+            parse_fdinfo_locks(text),
+            BTreeSet::from([LockId {
+                major: 0,
+                minor: 0x20,
+                ino: 86_946_583
+            }])
+        );
+        assert!(parse_fdinfo_locks("pos:\t0\nino:\t5\n").is_empty());
+    }
+
+    #[test]
+    fn orphan_scan_finds_the_live_process_when_the_recorded_holder_is_gone() {
+        // Recorded holder 199 exited; live pid 200 keeps the fd; 300 is the waiter.
+        let lock = LockId {
+            major: 0,
+            minor: 0x20,
+            ino: 7,
+        };
+        let procs = BTreeMap::from([fake_proc(200), fake_proc(300)]);
+        let fd_locks = |pid: u32| match pid {
+            // What fdinfo reports for the inherited fd, and the unrelated id that `stat` gave.
+            200 => BTreeSet::from([
+                lock,
+                LockId {
+                    major: 0,
+                    minor: 0x34,
+                    ino: 7,
+                },
+            ]),
+            300 => BTreeSet::from([lock]),
+            _ => BTreeSet::new(),
+        };
+        let found = find_orphan_fd_holders(
+            &BTreeSet::from([lock]),
+            &BTreeSet::from([300]),
+            &procs,
+            &fd_locks,
+        );
+        assert_eq!(found, BTreeMap::from([(lock, vec![200])]));
+        // Nothing missing means no scan at all.
+        assert!(
+            find_orphan_fd_holders(&BTreeSet::new(), &BTreeSet::new(), &procs, &fd_locks)
+                .is_empty()
+        );
+    }
+
     #[test]
     fn format_command_truncates_and_sanitizes_control_characters() {
         let long = vec!["cmd".into(), "a".repeat(200)];
@@ -1207,46 +1305,83 @@ mod tests {
         assert_eq!(hold.holder.worktree.as_deref(), Some(holder_wt.as_path()));
     }
 
+    /// A scratch dir on `/var/tmp` when it exists: the publish gate runs there, and on btrfs a
+    /// file's `stat` device differs from the one `/proc/locks` prints.
+    #[cfg(target_os = "linux")]
+    fn scratch_dir() -> tempfile::TempDir {
+        tempfile::tempdir_in("/var/tmp")
+            .or_else(|_unavailable| tempfile::tempdir())
+            .unwrap()
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn live_gate_script_without_lock_file_reports_running_gate() {
-        use std::{fs, io::Write, process::Command, thread, time::Duration};
+        use std::{
+            fs,
+            io::Write,
+            process::Command,
+            thread,
+            time::{Duration, Instant},
+        };
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch_dir();
         let scripts = dir.path().join("scripts");
         fs::create_dir(&scripts).unwrap();
         let gate = scripts.join("gate.sh");
-        writeln!(fs::File::create(&gate).unwrap(), "#!/bin/sh\nsleep 5\n").unwrap();
+        let sleep_pid_file = dir.path().join("sleep.pid");
+        // The script records the pid of the sleep it is running, so the test can wait for it.
+        writeln!(
+            fs::File::create(&gate).unwrap(),
+            "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+            sleep_pid_file.display()
+        )
+        .unwrap();
 
         let mut child = Command::new("bash")
             .arg("scripts/gate.sh")
             .current_dir(dir.path())
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
 
-        let result = inspect(&[child.id()]);
+        let polling_since = Instant::now();
+        let mut sleep_pid = None;
+        let result = loop {
+            if sleep_pid.is_none()
+                && let Ok(text) = fs::read_to_string(&sleep_pid_file)
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                sleep_pid = Some(pid);
+            }
+            let seen = inspect(&[child.id()]);
+            let holder_is_sleep = sleep_pid.is_some_and(|pid| {
+                seen.get(&child.id())
+                    .is_some_and(|obs| obs.holder.pid == pid)
+            });
+            if holder_is_sleep || polling_since.elapsed() >= Duration::from_secs(20) {
+                break seen;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let report = format!(
+            "inspect for gate.sh {} returned {:?}; sleep pid {sleep_pid:?}",
+            child.id(),
+            result.get(&child.id()),
+        );
 
         drop(child.kill());
         drop(child.wait());
-        if let Some(obs) = result.get(&child.id()) {
-            drop(
-                Command::new("kill")
-                    .arg(obs.holder.pid.to_string())
-                    .status(),
-            );
+        if let Some(pid) = sleep_pid {
+            drop(Command::new("kill").arg(pid.to_string()).status());
         }
 
-        let obs = result
-            .get(&child.id())
-            .expect("gate.sh without flock should report running gate");
-        assert_eq!(obs.kind, GateKind::RunningGate);
-        assert!(
-            obs.holder.command.contains("sleep 5"),
-            "unexpected command: {}",
-            obs.holder.command
-        );
-        assert_eq!(obs.holder.worktree.as_deref(), Some(dir.path()));
+        let obs = result.get(&child.id()).unwrap_or_else(|| {
+            panic!("gate.sh without flock should report running gate: {report}")
+        });
+        assert_eq!(obs.kind, GateKind::RunningGate, "{report}");
+        assert_eq!(Some(obs.holder.pid), sleep_pid, "{report}");
+        assert!(obs.holder.command.contains("sleep 30"), "{report}");
+        assert_eq!(obs.holder.worktree.as_deref(), Some(dir.path()), "{report}");
     }
 
     #[cfg(target_os = "linux")]
@@ -1260,7 +1395,7 @@ mod tests {
             time::{Duration, Instant},
         };
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch_dir();
         let lock = dir.path().join("gate.lock");
         let holder_wt = dir.path().join("orphan-wt");
         fs::create_dir(&holder_wt).unwrap();
