@@ -33,6 +33,8 @@ Install, then open the Projects menu: rows show two lines, and hovering one show
 - **Before:** the Projects menu had up/down buttons, a type dropdown, and Park and Pin buttons on each row; there was no settings screen.
 - **After:** window tests for the menu, drag, settings view model, plain-word preview, Why? saved with the version, Template / Use this, the size list and the "Was:" examples (all `projects::settings` tests pass). Captures from the real window in a private headless Sway with made-up projects; settings states are under the table. `scripts/gate.sh` passed at the pinned head.
 
+Captured: b5ff03021482e96b665b3a695fdb2765091e33ba ea642d7fa6bc9f157a2d7038e3422876c5576f15
+
 Differences from the mockups: the preview shows plain lines with a left bar, not shaded blocks; the header is two lines, with Back and Change type; in a 520 px high window the options card shows only its first row.
 
 ## Merge Danger
