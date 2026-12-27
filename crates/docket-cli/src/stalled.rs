@@ -20,7 +20,6 @@ use docket_platform::checkout;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{self, Write},
     path::Path,
     time::Duration,
 };
@@ -74,6 +73,7 @@ pub(super) struct PullIndex {
     pub mentions: BTreeMap<String, u64>,
     pub roster: Option<PullRoster>,
     branches: Option<BTreeSet<String>>,
+    pub listed: Vec<u8>,
 }
 
 pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
@@ -146,6 +146,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
         mentions: reviews,
         roster,
         branches,
+        listed: bytes,
     })
 }
 
@@ -255,67 +256,15 @@ impl Report<'_> {
             ..Self::default()
         }
     }
-
-    fn human(&self, mut out: impl Write) -> io::Result<()> {
-        for note in &self.skipped {
-            writeln!(out, "{note}")?;
-        }
-        let mut groups = BTreeMap::new();
-        let mut count = 0_usize;
-        for row in &self.tickets {
-            if let Some((root, why)) = row.accounted.problem(row.id) {
-                groups.entry(root).or_insert_with(Vec::new).push((row, why));
-                count = count.saturating_add(1);
-            }
-        }
-        for (root, mut group) in groups {
-            group.sort_by_key(|(row, _)| row.id != root);
-            let grouped = group.len() > 1;
-            if grouped && group.first().is_some_and(|(row, _)| row.id != root) {
-                writeln!(out, "Blocked by {root}:")?;
-            }
-            for (row, why) in group {
-                let indent = if grouped && row.id != root { "  " } else { "" };
-                writeln!(out, "{indent}{} {} — {why}", row.id, row.title)?;
-            }
-        }
-        if let Some(summary) = self.project_grant_lapses {
-            let noun = if summary.count == 1 {
-                "grant"
-            } else {
-                "grants"
-            };
-            writeln!(
-                out,
-                "{} {noun} ran out unused in this project",
-                summary.count
-            )?;
-            if let Some(reason) = &summary.launch_failure_reason {
-                writeln!(out, "Launcher refused: {reason}")?;
-            }
-        }
-        for row in &self.tickets {
-            if row.unreadable_hold {
-                writeln!(
-                    out,
-                    "{} {} — held: {}",
-                    row.id,
-                    row.title,
-                    docket_core::pickup::HOLD_UNREADABLE
-                )?;
-            }
-            if let Some(send_back) = &row.send_back {
-                send_back.human(&mut out, &format!("{}: ", row.id))?;
-            }
-        }
-        writeln!(out, "{count} stalled")
-    }
 }
 
 pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
     let config = Config::read()?;
+    if !json {
+        return crate::ticket_state::stalled(repo, &config, scope);
+    }
     if config.is_parked(&repo.root) {
-        return show(&Report::parked(), json);
+        return output::json(&Report::parked()).map_err(CliError::Stdout);
     }
     let mut skipped = Vec::new();
     let holds = repo.observed_holds(&config.repos);
@@ -337,6 +286,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             mentions: BTreeMap::new(),
             roster: None,
             branches: None,
+            listed: Vec::new(),
         }
     });
     let pull_skip = skipped.first().copied();
@@ -379,36 +329,26 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         Err(_unreadable) => (BTreeMap::new(), GrantLapses::default()),
     };
     let prefix = repo.prefix().unwrap_or_default();
-    let (states, board, slot_waits) = if json {
-        let (states, mut board) = board::observe(
-            repo,
-            &main,
-            &evidence,
-            live.as_ref(),
-            (pulls.branches.as_ref(), pull_skip),
-            &owns,
-            &slots,
-        )?;
-        board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
-        (states, board, slot_waits(repo, &slots, &owns))
-    } else {
-        (
-            docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
-            Board::default(),
-            Vec::new(),
-        )
-    };
+    let (states, mut board) = board::observe(
+        repo,
+        &main,
+        &evidence,
+        live.as_ref(),
+        (pulls.branches.as_ref(), pull_skip),
+        &owns,
+        &slots,
+    )?;
+    board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
+    let slot_waits = slot_waits(repo, &slots, &owns);
     let tickets = ticket_rows(repo, states, &owns, &questions, live.as_ref(), &lapses);
-    show(
-        &Report {
-            board,
-            tickets,
-            project_grant_lapses: lapses.project(prefix),
-            skipped,
-            slot_waits,
-        },
-        json,
-    )
+    output::json(&Report {
+        board,
+        tickets,
+        project_grant_lapses: lapses.project(prefix),
+        skipped,
+        slot_waits,
+    })
+    .map_err(CliError::Stdout)
 }
 
 fn ticket_rows<'a>(
@@ -447,15 +387,6 @@ fn ticket_rows<'a>(
             })
         })
         .collect()
-}
-
-fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
-    if json {
-        output::json(report)
-    } else {
-        report.human(io::stdout().lock())
-    }
-    .map_err(CliError::Stdout)
 }
 
 #[cfg(test)]
@@ -554,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn gate_stalled_build_surfaces_in_needs_attention_and_human_report_even_when_pulls_skipped() {
+    fn gate_stalled_build_surfaces_in_needs_attention_even_when_pulls_skipped() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let repo = write_repo(root);
@@ -618,15 +549,6 @@ mod tests {
         assert_eq!(holder.worktree.as_deref(), Some("/tmp/holder-wt"));
         assert_eq!(json.tickets[0].id, "test-1");
         assert_eq!(json.tickets[0].accounted.kind, "gate_stalled");
-
-        let mut human = Vec::new();
-        report.human(&mut human).unwrap();
-        let text = String::from_utf8(human).unwrap();
-        assert!(text.contains("test-1"), "{text}");
-        assert!(text.contains("77777"), "{text}");
-        assert!(text.contains("sleep 30"), "{text}");
-        assert!(text.contains("/tmp/holder-wt"), "{text}");
-        assert!(text.contains("1 stalled"), "{text}");
     }
 
     #[cfg(target_os = "linux")]

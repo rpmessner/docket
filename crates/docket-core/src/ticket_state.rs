@@ -23,6 +23,7 @@ pub enum Cause<'a> {
     Owner,
     Question { id: &'a str },
     Step { id: &'a str },
+    Pull { url: &'a str },
     Ticket { id: &'a str },
     Date { at: Timestamp },
     Other,
@@ -103,12 +104,63 @@ pub enum TicketRecord<'a> {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pull<'a> {
+    #[default]
+    None,
+    Waiting {
+        url: &'a str,
+    },
+    Blocked {
+        ticket: &'a str,
+    },
+    Ready {
+        clock: MergeClock,
+        conflict: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeClock {
+    Owner(Timestamp),
+    Exempt(Option<Timestamp>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Slot {
+    #[default]
+    None,
+    Granted {
+        at: Option<Timestamp>,
+    },
+    Lapsed {
+        at: Timestamp,
+    },
+    Queued {
+        place: usize,
+        continues: bool,
+    },
+}
+
+/// Sort On deck starting first, then by machine-wide place, then unranked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Deck {
+    Starting,
+    Queued { place: usize },
+    Unranked,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Facts<'a> {
     pub ticket: TicketRecord<'a>,
     pub unreadable: Option<Unreadable>,
     pub herdr: Herdr,
     pub wait: Option<Wait<'a>>,
+    pub pull: Pull<'a>,
+    /// Freeze the merge clock if this is the last answer before a forge outage.
+    pub pull_as_of: Option<Timestamp>,
+    pub slot: Slot,
     pub stage: Option<Stage>,
     pub stage_at: Option<Timestamp>,
     pub round: Option<u64>,
@@ -128,6 +180,10 @@ pub struct Answer<'a> {
     pub cause: Option<Cause<'a>>,
     pub started_at: Option<Timestamp>,
     pub round: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflict: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck: Option<Deck>,
 }
 
 // A refresh can miss intermediate events. The ordered guards interpret the
@@ -226,6 +282,8 @@ struct Match<'a> {
     cause: Option<Cause<'a>>,
     since: Option<Timestamp>,
     round: Option<u64>,
+    conflict: bool,
+    deck: Option<Deck>,
 }
 
 impl<'a> Match<'a> {
@@ -236,6 +294,15 @@ impl<'a> Match<'a> {
             cause: None,
             since,
             round: None,
+            conflict: false,
+            deck: None,
+        }
+    }
+
+    const fn deck(reason: &'static str, since: Option<Timestamp>, deck: Deck) -> Self {
+        Self {
+            deck: Some(deck),
+            ..Self::new(Event::Ready, Some(reason), since)
         }
     }
 
@@ -251,6 +318,7 @@ struct Read<'a, 'f> {
     facts: &'f Facts<'a>,
     turn: Option<Turn>,
     check: Option<Check>,
+    now: Timestamp,
     /// Stop live-dependent clocks at the last successful observation, or do
     /// not evaluate them at all if Herdr has never answered.
     as_of: Option<Timestamp>,
@@ -264,7 +332,9 @@ const RULES: &[Guard] = &[
     working,
     recorded_wait,
     failed,
-    // 7–11: merge evidence and the slot line are a separate slice.
+    merge_dependency,
+    merge_ready,
+    slotted,
     ended,
     finishing,
     unapproved,
@@ -282,12 +352,13 @@ pub fn decide<'a>(facts: &Facts<'a>, now: Timestamp) -> Answer<'a> {
         facts,
         turn: build.map(|b| b.turn),
         check: build.and_then(|b| b.check),
+        now,
         as_of,
     };
     let found = RULES
         .iter()
         .find_map(|guard| guard(&read))
-        .unwrap_or_else(|| Match::new(Event::Ready, Some("Not in line yet"), None));
+        .unwrap_or_else(|| Match::deck("Not in line yet", None, Deck::Unranked));
     let next = match observed::step(observed::State::Backlog, found.event) {
         Ok(next) => next.to,
         Err(never) => match never {},
@@ -308,6 +379,8 @@ pub fn decide<'a>(facts: &Facts<'a>, now: Timestamp) -> Answer<'a> {
         cause: found.cause,
         started_at: found.since,
         round: found.round,
+        conflict: found.conflict,
+        deck: found.deck,
     }
 }
 
@@ -362,7 +435,16 @@ fn working<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
 }
 
 fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
-    r.facts.wait.map(Match::wait)
+    r.facts.wait.map(Match::wait).or_else(|| {
+        let Pull::Waiting { url } = r.facts.pull else {
+            return None;
+        };
+        Some(Match::wait(Wait {
+            explanation: "Review the pull request",
+            cause: Cause::Pull { url },
+            since: None,
+        }))
+    })
 }
 
 fn failed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
@@ -384,6 +466,60 @@ fn failed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
         Turn::Working | Turn::Ended => return None,
     };
     Some(Match::new(Event::Stalled, Some(reason), None))
+}
+
+fn merge_dependency<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let Pull::Blocked { ticket } = r.facts.pull else {
+        return None;
+    };
+    Some(Match::wait(Wait {
+        explanation: "Waiting for another ticket to merge",
+        cause: Cause::Ticket { id: ticket },
+        since: None,
+    }))
+}
+
+fn merge_ready<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let Pull::Ready { clock, conflict } = r.facts.pull else {
+        return None;
+    };
+    let (reason, since) = match clock {
+        MergeClock::Owner(at) => ("Approved", Some(at)),
+        MergeClock::Exempt(at) => ("Ready to merge", at),
+    };
+    let as_of = r.facts.pull_as_of.map_or(r.now, |at| at.min(r.now));
+    let stale =
+        elapsed(Some(as_of), since).is_some_and(|age| age >= jiff::SignedDuration::from_hours(2));
+    let event = if stale {
+        Event::Stalled
+    } else {
+        Event::Handoff
+    };
+    Some(Match {
+        conflict,
+        ..Match::new(event, Some(reason), since)
+    })
+}
+
+fn slotted<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    Some(match r.facts.slot {
+        Slot::None => return None,
+        Slot::Granted { at } => Match::deck("Starting", at, Deck::Starting),
+        Slot::Lapsed { at } => Match::new(
+            Event::Stalled,
+            Some("Got a slot but didn't start"),
+            Some(at),
+        ),
+        Slot::Queued { place, continues } => Match::deck(
+            if continues {
+                "Continues a build"
+            } else {
+                "Waiting for a slot"
+            },
+            None,
+            Deck::Queued { place },
+        ),
+    })
 }
 
 fn ended<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
@@ -460,10 +596,9 @@ fn claim<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
         return None;
     }
     let stale = elapsed(r.as_of, at).is_some_and(|age| age >= jiff::SignedDuration::from_mins(30));
-    let (event, reason) = if stale {
-        (Event::Stalled, "Claimed, nothing running")
+    Some(if stale {
+        Match::new(Event::Stalled, Some("Claimed, nothing running"), at)
     } else {
-        (Event::Ready, "Starting")
-    };
-    Some(Match::new(event, Some(reason), at))
+        Match::deck("Starting", at, Deck::Starting)
+    })
 }
