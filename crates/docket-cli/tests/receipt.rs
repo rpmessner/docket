@@ -318,6 +318,45 @@ x-house:
     }
 
     #[test]
+    fn repo_rules_reports_the_factory_install_rule_until_settings_activation() {
+        let dir = typed_setup("production");
+        let root = dir.path();
+        fs::create_dir_all(root.join("tickets")).unwrap();
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        for args in [
+            &["settings", "change", "install=never", "--owner"][..],
+            &["settings", "preview", "--owner"],
+            &["settings", "save", "--owner"],
+        ] {
+            let output = docket(root).args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        }
+        for kind in ["production", "personal", "prototyping"] {
+            project_type(root, kind);
+            let output = docket(root)
+                .args(["repo", "rules", "demo-1", "--json"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let rows = report["answer"]["stages"].as_array().unwrap();
+            let install = rows.iter().find(|row| row["stage"] == "install");
+            assert_eq!(
+                install,
+                Some(&serde_json::json!({
+                    "stage": "install",
+                    "applies": true,
+                    "why": {"setting": "install", "value": "always", "risks": []},
+                })),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
     fn repo_rules_has_no_answer_when_the_type_cannot_be_read() {
         let dir = typed_setup("prototyping");
         let root = dir.path();

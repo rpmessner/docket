@@ -114,7 +114,18 @@ pub struct Values {
     pub visual_skips_review: bool,
     pub try_it: When,
     pub approve: When,
+    #[serde(default = "legacy_install", skip_serializing_if = "installs_always")]
+    pub install: When,
     pub checklist: ChecklistValue,
+}
+
+// Version 1 rule copies without this field predate the switch; install always ran.
+const fn legacy_install() -> When {
+    When::Always
+}
+
+const fn installs_always(when: &When) -> bool {
+    matches!(when, When::Always)
 }
 
 const RISKS: [Risk; 5] = [
@@ -136,6 +147,7 @@ impl Values {
             visual_skips_review: settings.visual_skips_review,
             try_it: settings.try_it,
             approve: settings.approve,
+            install: settings.install,
             checklist: ChecklistValue {
                 ticked: RISKS
                     .into_iter()
@@ -156,6 +168,7 @@ impl Values {
             visual_skips_review: self.visual_skips_review,
             try_it: self.try_it,
             approve: self.approve,
+            install: self.install,
             checklist: Checklist {
                 ticked: self
                     .checklist
@@ -186,6 +199,8 @@ pub struct Changed {
     pub try_it: Option<When>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approve: Option<When>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<When>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checklist: Option<ChecklistValue>,
 }
@@ -308,6 +323,7 @@ impl Document {
             .unwrap_or(values.visual_skips_review);
         values.try_it = changed.try_it.unwrap_or(values.try_it);
         values.approve = changed.approve.unwrap_or(values.approve);
+        values.install = changed.install.unwrap_or(values.install);
         if let Some(checklist) = &changed.checklist {
             values.checklist = checklist.clone();
         }
@@ -341,6 +357,9 @@ impl Document {
         if same(changed.approve, &base.approve) {
             changed.approve = None;
         }
+        if same(changed.install, &base.install) {
+            changed.install = None;
+        }
         if changed.checklist.as_ref() == Some(&base.checklist) {
             changed.checklist = None;
         }
@@ -358,6 +377,7 @@ impl Document {
             c.visual_skips_review.is_some(),
             c.try_it.is_some(),
             c.approve.is_some(),
+            c.install.is_some(),
             c.checklist.is_some(),
         ]
         .into_iter()
@@ -380,6 +400,7 @@ pub enum Edit {
     VisualSkipsReview(bool),
     TryIt(When),
     Approve(When),
+    Install(When),
     /// The ticked items, replacing the list.
     Ticks(BTreeSet<Risk>),
     SizeOver(Option<u64>),
@@ -389,7 +410,7 @@ pub enum Edit {
 }
 
 /// The setting names an edit can use.
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 11] = [
     "go",
     "design_pick",
     "design",
@@ -397,6 +418,7 @@ pub const KEYS: [&str; 10] = [
     "visual_skips_review",
     "try_it",
     "approve",
+    "install",
     "checklist",
     "size_over",
     "template",
@@ -457,6 +479,7 @@ impl Edit {
             }),
             "try_it" => Self::TryIt(when()?),
             "approve" => Self::Approve(when()?),
+            "install" => Self::Install(when()?),
             "checklist" => Self::Ticks(if value == "none" {
                 BTreeSet::new()
             } else {
@@ -491,6 +514,7 @@ impl Edit {
             Self::VisualSkipsReview(v) => changed.visual_skips_review = Some(*v),
             Self::TryIt(v) => changed.try_it = Some(*v),
             Self::Approve(v) => changed.approve = Some(*v),
+            Self::Install(v) => changed.install = Some(*v),
             Self::Ticks(ticked) => {
                 changed.checklist = Some(ChecklistValue {
                     ticked: ticked.clone(),
@@ -515,6 +539,7 @@ impl Edit {
                 "visual_skips_review" => changed.visual_skips_review = None,
                 "try_it" => changed.try_it = None,
                 "approve" => changed.approve = None,
+                "install" => changed.install = None,
                 // `parse` never resets the template itself: it names the template to use.
                 _ => changed.checklist = None,
             },

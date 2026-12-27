@@ -103,6 +103,7 @@ const fn stage_name(stage: Stage) -> &'static str {
         Stage::Publish => "publish",
         Stage::MergeApproval => "merge-approval",
         Stage::Integrate => "integrate",
+        Stage::Install => "install",
         Stage::CloseOut => "close-out",
     }
 }
