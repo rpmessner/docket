@@ -2,7 +2,7 @@
 id: docket-q9m.2
 title: "Ordinary instructions are docket records, with outcome, stop and resume"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-q9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Ordinary instructions are docket records with outcome, stop and resume; merged in #626"
+stage: "end"
 ---
 
 ## For you
