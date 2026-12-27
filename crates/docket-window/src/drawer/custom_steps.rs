@@ -49,7 +49,16 @@ fn result(t: Theme, step: &StepResult) -> Div {
         StepOutcome::Passed => (
             "Passed",
             t.colors[1],
-            "The command finished successfully.".into(),
+            step.elapsed.map_or_else(
+                || "The command finished successfully.".into(),
+                |elapsed| {
+                    if elapsed.as_secs() == 0 {
+                        "Finished in under 1 s.".into()
+                    } else {
+                        format!("Finished in {:.0} s.", elapsed.as_secs_f64())
+                    }
+                },
+            ),
         ),
         StepOutcome::Failed(code) => (
             "Failed",

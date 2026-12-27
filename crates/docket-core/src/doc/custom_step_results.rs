@@ -5,6 +5,7 @@ use std::{
     cmp::Reverse,
     io::{self, ErrorKind},
     path::Path,
+    time::Duration,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct StepResult {
     pub name: String,
     pub point: StepPoint,
     pub outcome: Outcome,
+    pub elapsed: Option<Duration>,
     pub earlier_attempt: bool,
 }
 
@@ -36,19 +38,37 @@ struct Entry {
     point: StepPoint,
     status: String,
     time: jiff::Timestamp,
+    ended: Option<jiff::Timestamp>,
+    seconds: Option<f64>,
+    timed_out: Option<bool>,
+    limit_seconds: Option<u32>,
 }
 
-fn outcome(status: &str) -> Option<Outcome> {
-    if status == "ok" {
-        Some(Outcome::Passed)
-    } else if let Some(code) = status.strip_prefix("exit ") {
-        code.parse()
-            .map_or(None, |code| Some(Outcome::Failed(code)))
-    } else {
-        let seconds = status.strip_prefix("timeout after ")?.strip_suffix('s')?;
-        seconds
-            .parse()
-            .map_or(None, |seconds| Some(Outcome::TimedOut(seconds)))
+impl Entry {
+    fn elapsed(&self) -> Option<Duration> {
+        let Ok(elapsed) = Duration::try_from_secs_f64(self.seconds?) else {
+            return None;
+        };
+        Some(elapsed)
+    }
+
+    fn outcome(&self) -> Option<Outcome> {
+        if let (Some(true), Some(limit @ 1..)) = (self.timed_out, self.limit_seconds) {
+            Some(Outcome::TimedOut(limit))
+        } else if self.status == "ok" {
+            Some(Outcome::Passed)
+        } else if let Some(code) = self.status.strip_prefix("exit ") {
+            code.parse()
+                .map_or(None, |code| Some(Outcome::Failed(code)))
+        } else {
+            let seconds = self
+                .status
+                .strip_prefix("timeout after ")?
+                .strip_suffix('s')?;
+            seconds
+                .parse()
+                .map_or(None, |seconds| Some(Outcome::TimedOut(seconds)))
+        }
     }
 }
 
@@ -95,15 +115,16 @@ pub fn read_step_results(root: &Path, id: &str) -> io::Result<Vec<StepResult>> {
                         format!("wrong result point in {path}"),
                     ));
                 }
-                let outcome = outcome(&entry.status).ok_or_else(|| {
+                let outcome = entry.outcome().ok_or_else(|| {
                     io::Error::new(
                         ErrorKind::InvalidData,
                         format!("unknown result status in {path}"),
                     )
                 })?;
                 results.push((
-                    entry.time,
+                    entry.ended.unwrap_or(entry.time),
                     StepResult {
+                        elapsed: entry.elapsed(),
                         name: entry.name,
                         point,
                         outcome,
@@ -121,6 +142,32 @@ pub fn read_step_results(root: &Path, id: &str) -> io::Result<Vec<StepResult>> {
 mod tests {
     use super::*;
     use std::{fs, io::Write as _};
+
+    #[test]
+    fn timed_receipts_keep_elapsed_time_for_current_and_earlier_attempts() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("builds/test-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join("steps-before_pull_request.json"))
+            .unwrap()
+            .write_all(br#"{
+                "point":"before_pull_request",
+                "steps":[{"name":"Build samples","point":"before_pull_request","status":"ok","time":"2026-12-26T15:03:00Z","ended":"2026-12-26T15:03:42.25Z","seconds":42.25,"timed_out":false,"limit_seconds":300}],
+                "earlier_attempts":[[{"name":"Build samples","point":"before_pull_request","status":"timeout after 1s","time":"2026-12-26T15:02:00Z","ended":"2026-12-26T15:02:01Z","seconds":1,"timed_out":true,"limit_seconds":1}]]
+            }"#)
+            .unwrap();
+        let results = read_step_results(root.path(), "test-1").unwrap();
+        assert_eq!(
+            results
+                .iter()
+                .map(|result| (result.elapsed, result.earlier_attempt))
+                .collect::<Vec<_>>(),
+            [
+                (Some(Duration::from_millis(42_250)), false),
+                (Some(Duration::from_secs(1)), true),
+            ]
+        );
+    }
 
     #[test]
     fn receipts_show_the_latest_results_and_label_an_earlier_attempt() {
@@ -155,18 +202,21 @@ mod tests {
                     name: "Install".into(),
                     point: StepPoint::AfterMerge,
                     outcome: Outcome::TimedOut(300),
+                    elapsed: None,
                     earlier_attempt: false
                 },
                 StepResult {
                     name: "Build samples".into(),
                     point: StepPoint::BeforePullRequest,
                     outcome: Outcome::Passed,
+                    elapsed: None,
                     earlier_attempt: false
                 },
                 StepResult {
                     name: "Build samples".into(),
                     point: StepPoint::BeforePullRequest,
                     outcome: Outcome::Failed(1),
+                    elapsed: None,
                     earlier_attempt: true
                 },
             ]
