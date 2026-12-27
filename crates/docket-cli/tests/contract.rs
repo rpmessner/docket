@@ -100,6 +100,14 @@ mod tests {
             };
             check(&path, &json(root, args));
         }
+        std::fs::write(
+            root.join("tickets/test-1.md"),
+            include_bytes!("../../docket-core/tests/fixtures/complete.ticket"),
+        )
+        .unwrap();
+        let ready: Vec<_> = json(root, &["ready", "--json"]);
+        assert_eq!(ready.len(), 1);
+        check("ready", &ready[0]);
     }
 
     fn init(root: &Path) {
