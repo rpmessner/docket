@@ -24,6 +24,7 @@ mod settings;
 mod slots;
 mod stalled;
 mod steps;
+mod ticket_state;
 mod ui;
 mod wait_report;
 mod work_branch;
@@ -115,7 +116,10 @@ fn require_config() -> io::Result<()> {
 /// reach the window skip the probe: a second request is not a free check.
 /// Review routing runs offline; the foreground inbox owns its whole terminal.
 fn warns_about_window(path: &str) -> bool {
-    !matches!(path, "ui" | "inbox" | "repo review-routing" | "contract") && !path.starts_with("ui ")
+    !matches!(
+        path,
+        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state"
+    ) && !path.starts_with("ui ")
 }
 
 fn needs_window(args: &Args<'_>) -> bool {
@@ -335,6 +339,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         // Reads the machine's history only, so it works outside any repository.
         Job::Read if args.cmd.path == "capacity report" => {
             return wait_report::read(args.json).map(|()| ExitCode::SUCCESS);
+        }
+        Job::Read if args.cmd.path == "ticket-state" => {
+            ticket_state::run(args.options.contains_key("--all-projects"), json)?;
         }
         Job::Read => read(&args)?,
     }
