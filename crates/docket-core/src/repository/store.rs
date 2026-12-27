@@ -117,7 +117,7 @@ impl Repository {
 
     // Receipt writes touch only the common store. They must wait for other
     // writers rather than fail the checkout lock after a successful paste.
-    fn with_common_store_lock<T>(
+    pub(crate) fn with_common_store_lock<T>(
         root: &Path,
         action: impl FnOnce(&Path) -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
