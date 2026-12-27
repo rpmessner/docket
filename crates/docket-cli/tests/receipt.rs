@@ -935,6 +935,97 @@ x-house:
         assert_eq!(show(root, true).reason, "missing");
     }
 
+    fn risky_skip() -> String {
+        "- Stage log: {\"kind\":\"event\",\"event\":\"skipped\",\"skipped\":\"review\",\"setting\":\"review\",\"value\":\"risky\"}\n".to_owned()
+    }
+
+    fn skipped_review_log(extra: &str) -> String {
+        stage("build", "publish", HEAD)
+            + &risky_skip()
+            + &check("gate", HEAD, "pass", "publish")
+            + extra
+    }
+
+    // docket-n0r.14: review skipped as not risky, then review applies at the pull request.
+    // Matches skills' sk-04s.10 (`closeout.py approved`): the owner's Approve does not override it.
+    #[test]
+    fn a_review_skipped_as_risky_refuses_when_review_applies_at_the_pull_request() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        loop_text(root, &skipped_review_log(""));
+        refused(root, true, "missing");
+        // The owner's Approve at the pinned head does not override it.
+        receipt(&root.join(".git"), HEAD, HEAD);
+        refused(root, true, "review_skipped");
+    }
+
+    #[test]
+    fn a_review_that_ran_or_does_not_apply_still_merges() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        receipt(&root.join(".git"), HEAD, HEAD);
+        // A review pass at the head settles the skip.
+        loop_text(
+            root,
+            &skipped_review_log(&check("review", HEAD, "pass", "try-it")),
+        );
+        assert_eq!(show(root, true).reason, "owner_approved");
+        // A pass at some other head does not.
+        let other = "d".repeat(40);
+        loop_text(
+            root,
+            &skipped_review_log(&check("review", &other, "pass", "try-it")),
+        );
+        refused(root, true, "review_skipped");
+        // No skip on record, or a skip for another value: nothing to recheck.
+        loop_text(
+            root,
+            &(stage("build", "publish", HEAD) + &check("gate", HEAD, "pass", "publish")),
+        );
+        assert_eq!(show(root, true).reason, "owner_approved");
+        loop_text(
+            root,
+            &skipped_review_log("").replace("\"risky\"", "\"never\""),
+        );
+        assert_eq!(show(root, true).reason, "owner_approved");
+        // Review does not apply under prototyping, so the skip stands.
+        let proto = typed_setup("prototyping");
+        let root = proto.path();
+        // A visual change always gets review, so mark the ticket as not visual.
+        put(
+            &root.join("tickets/demo-1.md"),
+            &(ticket("demo-1", "open", "") + "\n## Visual change\n\nNo\n"),
+        );
+        receipt(&root.join(".git"), HEAD, HEAD);
+        loop_text(root, &skipped_review_log(""));
+        assert_eq!(show(root, true).reason, "owner_approved");
+    }
+
+    #[test]
+    fn an_unreadable_stage_log_or_rules_answer_refuses_a_review_skip() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        receipt(&root.join(".git"), HEAD, HEAD);
+        loop_text(root, &(skipped_review_log("") + "- Stage log: {not json\n"));
+        refused(root, true, "review_skipped");
+        // Rules that cannot be read: the project's type is not one the factory knows.
+        loop_text(root, &skipped_review_log(""));
+        project_type(root, "unknown");
+        refused(root, true, "review_skipped");
+    }
+
     #[test]
     fn typed_approval_still_waits_for_the_build_tickets_blockers() {
         let dir = typed_setup("personal");

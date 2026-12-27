@@ -433,7 +433,7 @@ impl Stages {
 }
 
 /// A local loop overrides its cached copies. A symlink or unreadable file is not an absence.
-fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
+pub(super) fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
     let mut path = main.join("builds");
     for part in [id, "loop.md"] {
         match path.symlink_metadata() {
@@ -453,7 +453,7 @@ fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
     }
 }
 
-fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
+pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
     let stem = format!("refs/remotes/origin/chore/{id}-records");
     let refs = git(
         main,
