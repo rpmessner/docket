@@ -27,6 +27,8 @@ Open `harbor-maps-followed-never.png` and `ferry-notes-followed-always.png` in t
 
 ## Evidence
 
+Captured: 5147a8d6492cb21d91028c12e933b669b0d3845c f58b03156c29b32571903766e3157516bec86a9f
+
 - Red: `cargo test -p docket-cli --no-default-features --locked --test receipt a_followed_project_merges_by_its_settings` failed at `repo rules must switch with pull show`. The focused core test failed because a Try it difference allowed confirmation. The window input test failed because **Compare before and after** was missing. Logs: `/var/tmp/docket-n0r.10-move-projects/{cli-red2,core-red3,window-red}.log`.
 - Green: 64 CLI receipt tests, 7 move storage tests, and 55 project window tests. The scratch replay checks plain and protected changes, a missing gate, and visual and nonvisual stages for Production, Personal, Prototyping, and an unreadable type. It also drops the old registry's protected folder list after the move and checks that both CLI readers still honor the imported folders. The tests exercised a failed marker write, a stale preview, an offline project, an already-running build, and a restore from before the move.
 - Captures: `~/dev/utils/docket-worktrees/docket-n0r.10-move-projects/builds/docket-n0r.10/evidence/manifest.json` maps all six changes to twelve 1200 px PNGs, captured at the base and head above. The private Sway replay verified that compare writes no marker, confirm writes one marker, and **Return to type** removes it. `/var/tmp/docket-n0r.10-move-projects/capture-final.log` records the replay.
@@ -51,7 +53,6 @@ After merging the settings history (#631), a move and a Return to type both appe
 
 **Not verified:** the owner's own run on a real project and ticket (acceptance 11 end to end), for after merge. Foreman's runner on the unreadable-type fallback is unchecked.
 
-Captured: 5147a8d6492cb21d91028c12e933b669b0d3845c f58b03156c29b32571903766e3157516bec86a9f
 
 ## Merge Danger
 
