@@ -918,7 +918,8 @@ esac
         assert_eq!(out.status.code(), Some(2));
         assert_eq!(out.status, plain.status);
         assert_eq!(out.stderr, plain.stderr);
-        let refusal: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let refusal: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(refusal["code"], "owner_only");
         assert_eq!(repo.ok(&["show", &id]).header.status, State::Open);
         assert_eq!(

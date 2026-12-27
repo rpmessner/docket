@@ -70,14 +70,13 @@ mod tests {
     /// remain in the inventory while someone removes it from a serializer.
     #[test]
     fn cli_reads_keep_their_consumer_fields() {
-        use serde_json::Value;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         init(root);
         let contract: Contract = json(root, &["contract", "--json"]);
-        let check = |path: &str, record: &Value| {
+        let check = |path: &str, record: &BTreeMap<String, Option<IgnoredAny>>| {
             for key in &contract.launcher_fields[path] {
-                assert!(record.get(key).is_some(), "{path} lost {key}: {record}");
+                assert!(record.contains_key(key), "{path} lost {key}: {record:?}");
             }
         };
         for args in [
@@ -158,17 +157,17 @@ mod tests {
             let coded = run(root, &explicit);
             assert_eq!(coded.status, plain.status);
             assert_eq!(coded.stderr, plain.stderr);
-            let json: serde_json::Value = serde_json::from_slice(&coded.stdout)
+            let reply: BTreeMap<String, String> = serde_json::from_slice(&coded.stdout)
                 .unwrap_or_else(|error| panic!("{args:?}: {error}: {coded:?}"));
-            let message = json["message"].as_str().unwrap();
-            assert!(message.contains(text), "{json}");
-            assert_eq!(json, serde_json::json!({"code": code, "message": message}));
+            assert_eq!(reply.len(), 2, "{reply:?}");
+            assert_eq!(reply["code"], code);
+            assert!(reply["message"].contains(text), "{reply:?}");
         }
         let outside = tempfile::tempdir().unwrap();
         let failed = run(outside.path(), &["show", "test-missing", "--json"]);
         assert_eq!(failed.status.code(), Some(2));
-        let json: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
-        assert_eq!(json["code"], "docket_failed");
+        let reply: BTreeMap<String, String> = serde_json::from_slice(&failed.stdout).unwrap();
+        assert_eq!(reply["code"], "docket_failed");
     }
 
     const READY: &[&str] = &["ready", "--go", "--json"];

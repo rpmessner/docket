@@ -147,9 +147,7 @@ fn options<'a>(
     let mut result = Args {
         cmd,
         explicit_json: json,
-        json: json
-            || (!matches!(cmd.job, Job::Documents | Job::Window | Job::Inbox)
-                && !io::stdout().is_terminal()),
+        json: false,
         words: Vec::new(),
         options: BTreeMap::new(),
         pictures: vec![],
@@ -161,10 +159,7 @@ fn options<'a>(
     while let Some(arg) = tail.next() {
         match arg {
             "--help" => return Ok(Request::Help(current)),
-            "--json" => {
-                result.explicit_json = true;
-                result.json = true;
-            }
+            "--json" => result.explicit_json = true,
             "--" if cmd.job == Job::Write => {
                 result.words.extend(tail);
                 break;
@@ -246,11 +241,19 @@ fn options<'a>(
             _ => result.words.push(arg),
         }
     }
-    result.validate().map_err(|e| help::error(current, &e))?;
-    Ok(Request::Run(result))
+    result.finish()
 }
 
-impl Args<'_> {
+impl<'a> Args<'a> {
+    fn finish(mut self) -> io::Result<Request<'a>> {
+        self.json = self.explicit_json
+            || (!matches!(self.cmd.job, Job::Documents | Job::Window | Job::Inbox)
+                && !io::stdout().is_terminal());
+        self.validate()
+            .map_err(|e| help::error(Some(self.cmd), &e))?;
+        Ok(Request::Run(self))
+    }
+
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
             "repo add"

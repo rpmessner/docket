@@ -248,27 +248,36 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
                     docket_core::coordinator::Route::NotConfigured
                 )?;
             }
-            return result.map_err(|e| match e {
-                CliError::Stdout(_) | CliError::Refused { .. } => e,
-                _ if needs_setup
-                    && env::current_dir().is_ok_and(|cwd| {
-                        Repository::discover(&cwd).is_ok_and(|root| {
-                            root.join("tickets").is_dir() && !root.join("docket.toml").exists()
-                        })
-                    }) =>
-                {
-                    refusal(RefusalCode::DocketFailed, "run docket init --adopt").into()
-                }
-                CliError::Io(_) | CliError::Repository(_) => e
-                    .refusal_code()
-                    .error(io::ErrorKind::InvalidInput, help::diagnostic(Some(cmd), &e))
-                    .into(),
-            });
+            return result.map_err(|error| command_error(cmd, needs_setup, error));
         }
     }
     .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
+fn command_error(cmd: &catalog::Command, needs_setup: bool, error: CliError) -> CliError {
+    match error {
+        CliError::Stdout(_) | CliError::Refused { .. } => error,
+        CliError::Io(_) | CliError::Repository(_) => {
+            if needs_setup
+                && env::current_dir().is_ok_and(|cwd| {
+                    Repository::discover(&cwd).is_ok_and(|root| {
+                        root.join("tickets").is_dir() && !root.join("docket.toml").exists()
+                    })
+                })
+            {
+                return refusal(RefusalCode::DocketFailed, "run docket init --adopt").into();
+            }
+            error
+                .refusal_code()
+                .error(
+                    io::ErrorKind::InvalidInput,
+                    help::diagnostic(Some(cmd), &error),
+                )
+                .into()
+        }
+    }
+}
+
 /// After a command that can give Go or change ticket text, score what is due
 /// for an opted-in project. Go has already succeeded; scoring never fails it.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
