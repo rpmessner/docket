@@ -1,3 +1,4 @@
+mod blocked;
 mod pulls;
 mod slot_line;
 
@@ -64,6 +65,7 @@ struct Report<'a> {
     slot_history_error: Option<String>,
     slot_order: &'static str,
     projects: Vec<Project<'a>>,
+    blocked: blocked::Lane<'a>,
 }
 
 struct Records {
@@ -190,86 +192,106 @@ impl Records {
         }
     }
 
-    fn recorded_wait(&self, ticket: &Ticket) -> Option<Wait<'_>> {
-        let hold = self.holds.get(&ticket.id);
-        let question = self.questions.iter().find(|q| {
-            q.header.status == docket_core::question::State::Open
-                && q.header.ticket.as_ref() == Some(&ticket.id)
-        });
-        let step = self.steps.iter().find(|s| {
+    fn pull_holds(&self) -> BTreeSet<&str> {
+        self.holds
+            .values()
+            .filter(|hold| matches!(hold.kind(), Some(HoldKind::Pull)))
+            .map(|hold| hold.waits_on.as_str())
+            .collect()
+    }
+
+    fn recorded_wait<'a>(&'a self, ticket: &'a Ticket) -> Option<Wait<'a>> {
+        self.hold_wait(ticket)
+            .or_else(|| self.ask_waits(ticket).next())
+    }
+
+    fn hold_wait(&self, ticket: &Ticket) -> Option<Wait<'_>> {
+        let hold = self.holds.get(&ticket.id)?;
+        let target = hold.waits_on.as_str();
+        let cause = match hold.kind()? {
+            HoldKind::Ticket => Cause::Ticket { id: target },
+            HoldKind::Until(at) => Cause::Date { at },
+            HoldKind::Ask if target.contains("-q-") => Cause::Question { id: target },
+            HoldKind::Ask => Cause::Step { id: target },
+            HoldKind::Owner | HoldKind::Instruction => Cause::Owner,
+            HoldKind::Pull => return None,
+            HoldKind::Condition(_) | HoldKind::Rescope | HoldKind::ParkedRepo(_) => Cause::Other,
+        };
+        Some(Wait {
+            explanation: hold.instruction(),
+            cause,
+            since: hold.at.parse().into_iter().next(),
+        })
+    }
+
+    fn ask_waits<'a>(&'a self, ticket: &'a Ticket) -> impl Iterator<Item = Wait<'a>> {
+        let steps = self.steps.iter().filter(|s| {
             s.state == docket_core::steps::State::Open && s.ticket.as_ref() == Some(&ticket.id)
         });
-        if let Some(hold) = hold.filter(|h| !matches!(h.kind(), Some(HoldKind::Pull))) {
-            let target = hold.waits_on.as_str();
-            let cause = match hold.kind() {
-                Some(HoldKind::Ticket) => Cause::Ticket { id: target },
-                Some(HoldKind::Until(at)) => Cause::Date { at },
-                Some(HoldKind::Ask) if target.contains("-q-") => Cause::Question { id: target },
-                Some(HoldKind::Ask) => Cause::Step { id: target },
-                Some(HoldKind::Owner | HoldKind::Instruction) => Cause::Owner,
-                _ => Cause::Other,
-            };
-            return Some(Wait {
-                explanation: hold.instruction(),
-                cause,
-                since: hold.at.parse().into_iter().next(),
-            });
-        }
-        if let Some(step) = step {
-            return Some(Wait {
+        let mut questions = self
+            .questions
+            .iter()
+            .filter(|q| {
+                q.header.status == docket_core::question::State::Open
+                    && q.header.ticket.as_ref() == Some(&ticket.id)
+            })
+            .peekable();
+        let set_aside = if questions.peek().is_none() {
+            self.questions.iter().find(|q| {
+                q.header.kind == Kind::Design
+                    && q.header.ticket.as_ref() == Some(&ticket.id)
+                    && q.header.status == docket_core::question::State::SetAside
+                    && !self
+                        .questions
+                        .iter()
+                        .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id))
+            })
+        } else {
+            None
+        };
+        steps
+            .map(|step| Wait {
                 explanation: &step.instruction,
                 cause: Cause::Step { id: &step.id },
                 since: step.created.parse().into_iter().next(),
-            });
-        }
-        question
-            .or_else(|| {
-                self.questions.iter().find(|q| {
-                    q.header.kind == Kind::Design
-                        && q.header.ticket.as_ref() == Some(&ticket.id)
-                        && q.header.status == docket_core::question::State::SetAside
-                        && !self
-                            .questions
-                            .iter()
-                            .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id))
-                })
             })
-            .map(question_wait)
+            .chain(questions.chain(set_aside).map(question_wait))
     }
 
-    fn blocker<'a>(
-        &self,
+    fn blockers<'a>(
+        &'a self,
         ticket: &'a Ticket,
         slot: &'a Slots<'a>,
-        live: &BTreeMap<String, Build>,
-    ) -> Option<Wait<'a>> {
-        if let Some(id) = ticket
+        live: &'a BTreeMap<String, Build>,
+    ) -> impl Iterator<Item = Wait<'a>> {
+        let dependencies = ticket
             .blocked_by
             .iter()
-            .find(|id| !self.repo.blocker_closed(ticket, id))
-        {
-            return Some(Wait {
+            .filter(|id| !self.repo.blocker_closed(ticket, id));
+        let collisions = slot.collisions.get(ticket.id.as_str()).and_then(|verdict| {
+            if let CollisionVerdict::ExactOverlap { blockers, .. } = verdict {
+                Some(blockers)
+            } else {
+                None
+            }
+        });
+        dependencies
+            .map(|id| Wait {
                 explanation: "Waiting for another ticket",
                 cause: Cause::Ticket { id },
                 since: None,
-            });
-        }
-        let CollisionVerdict::ExactOverlap { blockers, .. } =
-            slot.collisions.get(ticket.id.as_str())?
-        else {
-            return None;
-        };
-        let blocker = blockers.iter().find(|b| {
-            live.get(&b.source)
-                .is_some_and(|build| build.turn == Turn::Working)
-        })?;
-        Some(Wait {
-            explanation: "Same files as a running build",
-            cause: Cause::Ticket {
-                id: &blocker.source,
-            },
-            since: None,
-        })
+            })
+            .chain(collisions.into_iter().flatten().filter_map(|blocker| {
+                live.get(&blocker.source)
+                    .is_some_and(|build| build.turn == Turn::Working)
+                    .then_some(Wait {
+                        explanation: "Same files as a running build",
+                        cause: Cause::Ticket {
+                            id: &blocker.source,
+                        },
+                        since: None,
+                    })
+            }))
     }
 
     fn rows<'a>(
@@ -335,7 +357,7 @@ impl Records {
                             .labels
                             .iter()
                             .any(|label| label == "wayfinder:research"),
-                    blocker: self.blocker(ticket, slots, live),
+                    blocker: self.blockers(ticket, slots, live).next(),
                     test_running: false,
                     pull,
                     pull_as_of,
@@ -513,7 +535,7 @@ pub(super) fn run(all: bool, json: bool) -> Result<(), CliError> {
     } else {
         vec![Repository::main_checkout(&env::current_dir()?)?]
     };
-    report(&config, &selected, |report, _| {
+    report(&config, &selected, json, |report, _| {
         if json {
             output::json(report)
         } else {
@@ -532,7 +554,7 @@ pub(super) fn stalled(
         return writeln!(io::stdout().lock(), "0 stuck").map_err(CliError::Stdout);
     }
     let main = Repository::main_checkout(&repo.root)?;
-    report(config, &[main], |report, snapshot| {
+    report(config, &[main], false, |report, snapshot| {
         let owns = output::queue_filter(repo, scope, snapshot)?;
         human_stalled(report, &owns, io::stdout().lock()).map_err(CliError::Stdout)
     })
@@ -567,23 +589,49 @@ fn start_order(
     .next()
 }
 
-fn report(
+fn read_records(
     config: &Config,
     selected: &[PathBuf],
-    render: impl FnOnce(&Report<'_>, Option<&Snapshot>) -> Result<(), CliError>,
-) -> Result<(), CliError> {
-    let roots = roots(config);
-    let records: Vec<_> = selected
+    with_blocked: bool,
+) -> (Vec<PathBuf>, Vec<Result<Records, CliError>>) {
+    let mut roots = roots(config);
+    if with_blocked {
+        for root in selected {
+            if !roots.contains(root) {
+                roots.push(root.clone());
+            }
+        }
+    }
+    let paths: Vec<_> = selected
+        .iter()
+        .chain(
+            roots
+                .iter()
+                .filter(|path| with_blocked && !selected.contains(path)),
+        )
+        .cloned()
+        .collect();
+    let records = paths
         .iter()
         .map(|path| Records::read(path, &roots))
         .collect();
+    (paths, records)
+}
+
+fn report(
+    config: &Config,
+    selected: &[PathBuf],
+    with_blocked: bool,
+    render: impl FnOnce(&Report<'_>, Option<&Snapshot>) -> Result<(), CliError>,
+) -> Result<(), CliError> {
+    let (paths, records) = read_records(config, selected, with_blocked);
     let limits = Limits::read(&docket_platform::window_config()?)?;
     let mut fetch: BTreeSet<_> = records.iter().flatten().map(|r| r.main.clone()).collect();
     if limits.global.is_some() {
-        fetch.extend(roots);
+        fetch.extend(roots(config));
     }
     let indexes = pulls::indexes(&fetch);
-    let mut readers: Vec<_> = selected.iter().map(|_| pulls::Reader::default()).collect();
+    let mut readers: Vec<_> = records.iter().map(|_| pulls::Reader::default()).collect();
     let github: Vec<_> = records
         .iter()
         .zip(&mut readers)
@@ -591,16 +639,10 @@ fn report(
             let at = Timestamp::now();
             reader.refresh(at, || {
                 let r = records.as_ref().map_err(|_project_unreadable| ())?;
-                let holds = r
-                    .holds
-                    .values()
-                    .filter(|hold| matches!(hold.kind(), Some(HoldKind::Pull)))
-                    .map(|hold| hold.waits_on.as_str())
-                    .collect();
                 indexes
                     .get(&r.main)
                     .ok_or(())?
-                    .observations(config, &r.main, &holds)
+                    .observations(config, &r.main, &r.pull_holds())
             })
         })
         .collect();
@@ -637,7 +679,7 @@ fn report(
         .iter()
         .map(|r| r.as_ref().err().map(ToString::to_string))
         .collect();
-    let projects = selected
+    let mut projects: Vec<_> = paths
         .iter()
         .zip(&records)
         .zip(&errors)
@@ -655,6 +697,12 @@ fn report(
             }
         })
         .collect();
+    let blocked = if with_blocked {
+        blocked::read(&projects, &records, selected, &slots, &live, now)
+    } else {
+        blocked::Lane::default()
+    };
+    projects.truncate(selected.len());
     let report = Report {
         observed_at: now,
         herdr: Observation {
@@ -669,6 +717,7 @@ fn report(
         slot_history_error,
         slot_order,
         projects,
+        blocked,
     };
     render(&report, snapshot.as_ref())
 }
