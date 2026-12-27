@@ -35,7 +35,9 @@ fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
     if !reference.starts_with("refs/remotes/origin/") {
         return None;
     }
-    let text = blob(skills, reference, "factory/factory.yaml").ok()??;
+    let Ok(Some(text)) = blob(skills, reference, "factory/factory.yaml") else {
+        return None;
+    };
     let Ok(mut docs) = YamlLoader::load_from_str(&text) else {
         return None;
     };
