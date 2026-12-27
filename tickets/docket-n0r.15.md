@@ -54,3 +54,4 @@ The defaults settled in skills sk-0kq.4 are the starting values, with the owner'
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
 - 2026-12-26 user: Report r2 reviewed: page, command, fallback and guard all good; final gate passed at 269fce3d. The entry row sits on today's Projects menu, while the owner picked it on the new menu (docket-n0r.5, reviewed, not merged). Plan: after docket-n0r.5 merges, one fix round moves the entry onto the new menu and recaptures entry-1600, then publish. Skills sk-04s.15 reads docket model-defaults show --json as relayed (shape confirmed in report-r2).
+- 2026-12-26 user: Coordinator: tip-merge's conflict round (consumer_contract.json, mechanical) counted as fix round 2 and stepped the build up to Astra automatically. Not a returning problem; any further round goes with --model openai-codex/gpt-6.2-sol.
