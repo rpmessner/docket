@@ -1,0 +1,41 @@
+# Loop: docket-nwi.40
+
+- Build name: docket-nwi.40-abandon
+- Tickets: docket-nwi.40
+- Worktree: ~/dev/utils/docket-nwi.40-abandon-instruction
+- Branch: feat/docket-nwi.40-abandon-instruction
+- Base SHA: 55b1b39a69c76835d2183edd9acc6d1a406de80d
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-nwi.40/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.40/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T20:40:16Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.40-abandon-instruction --branch feat/docket-nwi.40-abandon-instruction", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T20:40:16Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.40-abandon-instruction --branch feat/docket-nwi.40-abandon-instruction", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t5y4
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T20:41:52Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5y4 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T20:41:52Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5y4", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T20:41:52Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5cg", "reason": "hc refused the 33-character build name before any terminal existed; shortened Build name to docket-nwi.40-abandon, cleared the attempted marker after confirming no terminal carries the ticket label, and started again", "evidence": "hc ls --all --label ticket=docket-nwi.40: no terminals"}
+- Stage log: {"at": "2026-12-21T23:26:50Z", "kind": "check", "check": "gate", "head": "a83f617a3725e38686913a8d06d5cc8d228d1f10", "result": "fail", "stage": "build", "foreman": "t638", "evidence": "builds/docket-nwi.40/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T23:27:45Z", "kind": "check", "check": "gate", "head": "da37443a75184c1ef23fb4e249cefba1a1f76467", "result": "fail", "stage": "build", "foreman": "t641", "evidence": "builds/docket-nwi.40/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-21T23:39:02Z", "kind": "check", "check": "gate", "head": "687a3e7f257efee2760b1fc9e47d59bf1200f02d", "result": "fail", "stage": "build", "foreman": "t642", "evidence": "builds/docket-nwi.40/gate-fail-3.log"}
+- Stage log: {"at": "2026-12-22T00:01:19Z", "kind": "check", "check": "gate", "head": "568a38d696bd83e0c38cc7dfdefaf4bbd966055d", "result": "pass", "stage": "build", "foreman": "t64b", "evidence": "builds/docket-nwi.40/gates.json"}
+- Stage log: {"at": "2026-12-22T23:28:02Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 568a38d696bd83e0c38cc7dfdefaf4bbd966055d", "foreman": "t5cg", "head": "568a38d696bd83e0c38cc7dfdefaf4bbd966055d"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.40/report.md at 2026-12-23T03:37:33Z
+- Stage log: {"at": "2026-12-23T03:58:10Z", "kind": "check", "check": "gate", "head": "91556823fb957d3929810e203eadbc631cc959e2", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.40/gates.json"}
+- Stage log: {"at": "2026-12-23T03:58:10Z", "kind": "check", "check": "review", "head": "91556823fb957d3929810e203eadbc631cc959e2", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-nwi.40/pr.md"}
+- Stage log: {"at": "2026-12-23T03:58:10Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 91556823fb957d3929810e203eadbc631cc959e2", "foreman": "t5cg", "head": "91556823fb957d3929810e203eadbc631cc959e2"}
+- Stage log: {"at": "2026-12-23T03:58:16Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/527 at 91556823fb957d3929810e203eadbc631cc959e2", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/527", "head": "91556823fb957d3929810e203eadbc631cc959e2", "target": "main", "base": "f5253bee96b7af87649e5cc374c44ee4f3b332cc"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/527", "head": "91556823fb957d3929810e203eadbc631cc959e2", "status": "started"}
+- Stage log: {"at": "2026-12-23T03:58:29Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/527 at 91556823fb957d3929810e203eadbc631cc959e2", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T03:58:45Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/527", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T03:58:53Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #527: abandoning a build goes through an owner confirmation, recorded with the build's identity, that a runner can trust", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 1876.3, "model_switches": 0}

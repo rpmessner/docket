@@ -1,0 +1,39 @@
+# Loop: docket-e7x.5
+
+- Build name: docket-e7x.5-local-pics
+- Tickets: docket-e7x.5
+- Worktree: ~/dev/utils/docket-e7x.5-local-pics
+- Branch: feat/docket-e7x.5-local-pics
+- Base SHA: 29730edbf4c0191cd17c404208c147a63857b16d
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-e7x.5/brief.md
+- Report: ~/dev/utils/docket/builds/docket-e7x.5/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T23:48:30Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-e7x.5-local-pics --branch feat/docket-e7x.5-local-pics", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T23:48:31Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-e7x.5-local-pics --branch feat/docket-e7x.5-local-pics", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t64k
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T23:48:57Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t64k anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T23:48:57Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t64k", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:06:47Z", "kind": "check", "check": "gate", "head": "3b5eb3d8610576d4290ed33067a561686e8365cf", "result": "fail", "stage": "build", "foreman": "t662", "evidence": "builds/docket-e7x.5/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-22T00:10:22Z", "kind": "check", "check": "gate", "head": "38de89f5600fd8e63490a18029f140e04b1b61c4", "result": "fail", "stage": "build", "foreman": "t66c", "evidence": "builds/docket-e7x.5/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-22T20:57:26Z", "kind": "event", "event": "needs-coordinator", "stage": "build", "foreman": "t5cg", "reason": "Build paused 16h awaiting a merge-main round after a gate failure that was main's own (forge_boundary); coordinator sent the instruction at 16:05", "evidence": "t64k screen: Awaiting coordinator instruction; builds/docket-e7x.5/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-22T21:22:42Z", "kind": "check", "check": "gate", "head": "f5050519ed71f06843f2fe2bb0fc5ac8f9515a19", "result": "pass", "stage": "build", "foreman": "t6n8", "evidence": "builds/docket-e7x.5/gates.json"}
+- Stage log: {"at": "2026-12-22T21:23:51Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD f5050519ed71f06843f2fe2bb0fc5ac8f9515a19", "foreman": "t5cg", "head": "f5050519ed71f06843f2fe2bb0fc5ac8f9515a19"}
+- Reviewed: ~/dev/utils/docket/builds/docket-e7x.5/report.md at 2026-12-23T00:59:33Z
+- Stage log: {"at": "2026-12-23T06:44:44Z", "kind": "check", "check": "gate", "head": "1f8d44d098cfab0627188bba0a853b33d1ab2417", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-e7x.5/gates.json"}
+- Stage log: {"at": "2026-12-23T06:44:44Z", "kind": "check", "check": "review", "head": "1f8d44d098cfab0627188bba0a853b33d1ab2417", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-e7x.5/pr.md"}
+- Stage log: {"at": "2026-12-23T06:44:44Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1f8d44d098cfab0627188bba0a853b33d1ab2417", "foreman": "t5cg", "head": "1f8d44d098cfab0627188bba0a853b33d1ab2417"}
+- Stage log: {"at": "2026-12-23T06:45:12Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/539 at 1f8d44d098cfab0627188bba0a853b33d1ab2417", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/539", "head": "1f8d44d098cfab0627188bba0a853b33d1ab2417", "target": "main", "base": "679b574191c8939b34a607dca786712578865c73"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/539", "head": "1f8d44d098cfab0627188bba0a853b33d1ab2417", "status": "started"}
+- Stage log: {"at": "2026-12-23T14:58:26Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/539 at 1f8d44d098cfab0627188bba0a853b33d1ab2417", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:05:01Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/539", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:05:08Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #539 as e12b2cbd12afd04eed3416b0f75d028b1688228b", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 1855.7833333333333, "model_switches": 0}

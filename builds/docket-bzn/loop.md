@@ -1,0 +1,47 @@
+# Loop: docket-bzn
+
+- Build name: mergetypes
+- Tickets: docket-bzn
+- Worktree: ~/dev/utils/mergetypes
+- Branch: feat/docket-bzn-merge-types
+- Base SHA: 9a9b2936e13323bff2473dfffc73ebc953d900e8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T21:04:10Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mergetypes --branch feat/docket-bzn-merge-types", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:04:10Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mergetypes --branch feat/docket-bzn-merge-types", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T21:37:14Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t31m", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-bzn/report.md at 2026-12-19T22:09:24Z
+- Stage log: {"at": "2026-12-19T22:09:35Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8c9310d53c5fb7f360edc32274bf4aa210129d25", "foreman": "t2j6", "head": "8c9310d53c5fb7f360edc32274bf4aa210129d25"}
+- Stage log: {"at": "2026-12-19T22:09:35Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8c9310d53c5fb7f360edc32274bf4aa210129d25", "foreman": "t2j6", "head": "8c9310d53c5fb7f360edc32274bf4aa210129d25"}
+- Stage log: {"at": "2026-12-20T01:30:00Z", "kind": "stage", "from": "publish", "to": "correct", "graph": "off-graph", "reason": "#423 sent back: conflicts with the work branch; needs a conflict round", "evidence": "docket pull sent-back https://github.com/rpmessner/docket/pull/423", "foreman": "t2j6"}
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-bzn/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-bzn/report-r2.md
+- Fix rounds: 1
+- Round HEAD: b57d811f59c76976ff00bd42e4f93d689600698d
+- Previous terminal: t31m
+- Launch: attempted
+- Terminal: t3gk
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T02:00:54Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-bzn/brief-r2.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T02:00:55Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-bzn/brief-r2.md", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-bzn/report-r2.md at 2026-12-20T02:36:47Z
+- Stage log: {"at": "2026-12-20T03:06:40Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8780234a5166d450bc90076aa72a168d54f611d4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T03:06:40Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8780234a5166d450bc90076aa72a168d54f611d4", "foreman": "t2j6", "head": "8780234a5166d450bc90076aa72a168d54f611d4"}
+- Stage log: {"at": "2026-12-20T04:02:44Z", "kind": "check", "check": "gate", "head": "70538ae15786223b70cb9e38f0f173df0c205652", "result": "pass", "stage": "publish", "foreman": "t2j6", "evidence": "builds/docket-bzn/gates.json"}
+- Stage log: {"at": "2026-12-20T04:02:50Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/423 at 70538ae15786223b70cb9e38f0f173df0c205652", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T04:03:08Z", "kind": "check", "check": "gate", "head": "04da1dad840df7c3fb12dc9b7587f27ae0c91817", "result": "pass", "stage": "merge-approval", "foreman": "t2j6", "evidence": "builds/docket-bzn/gates.json", "tested": "70538ae15786223b70cb9e38f0f173df0c205652"}
+- Stage log: {"at": "2026-12-20T04:03:08Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 04da1dad840df7c3fb12dc9b7587f27ae0c91817", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T04:03:08Z", "kind": "check", "check": "review", "head": "04da1dad840df7c3fb12dc9b7587f27ae0c91817", "result": "pass", "stage": "review", "foreman": "t2j6", "evidence": "builds/docket-bzn/pr.md"}
+- Stage log: {"at": "2026-12-20T04:03:08Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 04da1dad840df7c3fb12dc9b7587f27ae0c91817", "foreman": "t2j6", "head": "04da1dad840df7c3fb12dc9b7587f27ae0c91817"}
+- Stage log: {"at": "2026-12-20T04:03:13Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/423 at 04da1dad840df7c3fb12dc9b7587f27ae0c91817", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:52:41Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/423 at 04da1dad840df7c3fb12dc9b7587f27ae0c91817", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:53:02Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/423", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:53:08Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 423.", "foreman": "t2j6"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 1, "minutes_to_publish": 32.35, "model_switches": 0}

@@ -1,0 +1,24 @@
+{
+  "base": "3abd2c9bd2920d79f2aa452cbf8727119356c74b",
+  "base_source": "local_tracking_ref",
+  "tip": "c31dc959ad387ca57f3b1bc823193e4825a1c939",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T17:34:05.204584+00:00"
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-20T17:34:05.308766+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-p9m.16/brief.md",
+    "builds/docket-p9m.16/pr.md",
+    "builds/docket-p9m.16/report.md",
+    "tickets/docket-p9m.16.md"
+  ],
+  "tested": "82c2cfa1cb04aa4377a949b10b575038d84fb762"
+}

@@ -183,6 +183,7 @@ impl Shell {
             holds: model.holds.get(&repo.root),
             pulls: self.pulls.ticket_reviews(&repo.root),
             pulls_unknown: self.pulls.read_failed(&repo.root),
+            foreign_asks: &[],
         })
     }
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
