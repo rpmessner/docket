@@ -165,6 +165,16 @@ fn json_question(question: &Question) -> JsonQuestion<'_> {
         JsonQuestion::Ticket { question, pull: () }
     }
 }
+/// A filing: `reused` says the open record already covered the ask.
+fn display_filed(q: &Question, json: bool, reused: bool) -> Result<(), CliError> {
+    if json {
+        return output::json_filed(&json_question(q), reused).map_err(CliError::Stdout);
+    }
+    if reused {
+        output::reuse_note(&q.header.id).map_err(CliError::Stdout)?;
+    }
+    render(q, false).map_err(CliError::Stdout)
+}
 fn render(q: &Question, json: bool) -> io::Result<()> {
     if json {
         return output::json(&json_question(q));

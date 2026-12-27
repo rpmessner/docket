@@ -255,7 +255,7 @@ pub struct Evidence<'a> {
     /// The pull request read failed, so `pulls` is unknown rather than empty.
     pub pulls_unknown: bool,
     /// Open owner steps and questions in the repos that Backlog blockers live in.
-    pub foreign_asks: &'a [ForeignAsk],
+    pub foreign_asks: std::borrow::Cow<'a, [ForeignAsk]>,
 }
 
 /// An open owner ask read from the repo of a blocker, not this one.
@@ -268,18 +268,22 @@ pub struct ForeignAsk {
     pub evidence: Vec<String>,
 }
 
+/// The repos that hold an unclosed blocker of an approved ticket here.
+#[must_use]
+pub fn foreign_ask_roots(repo: &Repository) -> BTreeSet<std::path::PathBuf> {
+    repo.approved_work()
+        .flat_map(|t| t.foreign_blockers.values())
+        .filter(|edge| edge.status.is_some_and(|s| s != Status::Closed))
+        .filter_map(|edge| edge.repo.clone())
+        .collect()
+}
+
 /// Read the open asks of every repo that holds a Backlog blocker of an approved
 /// ticket here. An unreadable repo adds none, so its blocker stays stalled.
 #[must_use]
 pub fn foreign_asks(repo: &Repository) -> Vec<ForeignAsk> {
-    let roots: BTreeSet<_> = repo
-        .approved_work()
-        .flat_map(|t| t.foreign_blockers.values())
-        .filter(|edge| edge.status.is_some_and(|s| s != Status::Closed))
-        .filter_map(|edge| edge.repo.clone())
-        .collect();
     let mut asks = Vec::new();
-    for root in roots {
+    for root in foreign_ask_roots(repo) {
         let Ok(main) = Repository::main_checkout(&root) else {
             continue;
         };
@@ -317,12 +321,37 @@ impl ForeignAsk {
     /// The ask names the root or one of its ancestor epics.
     fn names(&self, root: &str, edge: &crate::ForeignBlocker) -> bool {
         edge.repo.as_deref() == Some(self.repo.as_path())
-            && std::iter::once(root)
-                .chain(edge.lineage.iter().map(String::as_str))
-                .any(|id| {
-                    self.ticket.as_deref() == Some(id) || self.evidence.iter().any(|e| e == id)
-                })
+            && self.names_any(std::iter::once(root).chain(edge.lineage.iter().map(String::as_str)))
     }
+
+    fn names_any<'i>(&self, mut ids: impl Iterator<Item = &'i str>) -> bool {
+        ids.any(|id| self.ticket.as_deref() == Some(id) || self.evidence.iter().any(|e| e == id))
+    }
+}
+
+/// The open asks already read for this repo, as the same kind of ask.
+fn local_asks(repo: &Repository, evidence: &Evidence<'_>) -> Vec<ForeignAsk> {
+    let questions = evidence
+        .questions
+        .iter()
+        .filter(|q| q.header.status == crate::question::State::Open)
+        .map(|q| ForeignAsk {
+            repo: repo.root.clone(),
+            id: q.header.id.clone(),
+            ticket: q.header.ticket.clone(),
+            evidence: q.evidence.clone(),
+        });
+    let steps = evidence
+        .steps
+        .iter()
+        .filter(|s| s.state == steps::State::Open)
+        .map(|s| ForeignAsk {
+            repo: repo.root.clone(),
+            id: s.id.clone(),
+            ticket: s.ticket.clone(),
+            evidence: s.evidence.clone(),
+        });
+    questions.chain(steps).collect()
 }
 
 // Only a rescope has no wait target.
@@ -523,6 +552,7 @@ fn waiting(
     known: &BTreeMap<String, Accounted>,
     terminals_unknown: bool,
     foreign_asks: &[ForeignAsk],
+    local_asks: &[ForeignAsk],
 ) -> Accounted {
     use Accounted::{Asked, BlockedBy, Building, Held, InReview, Stalled};
     let mut first = None;
@@ -567,10 +597,17 @@ fn waiting(
                 .or_else(|| ticket.foreign_blockers.get(id)?.decision.as_ref())
             {
                 Some(Decision::Backlog { .. }) => {
-                    let ask = ticket
-                        .foreign_blockers
-                        .get(id)
-                        .and_then(|edge| foreign_asks.iter().find(|a| a.names(id, edge)));
+                    let ask = if let Some(edge) = ticket.foreign_blockers.get(id) {
+                        foreign_asks.iter().find(|a| a.names(id, edge))
+                    } else {
+                        let lineage = repo.lineage(id);
+                        local_asks.iter().find(|a| {
+                            a.names_any(
+                                std::iter::once(id.as_str())
+                                    .chain(lineage.iter().map(String::as_str)),
+                            )
+                        })
+                    };
                     match ask {
                         Some(ask) => format!("waiting for {}", ask.id),
                         None => return stalled(format!("blocked by {id}, which is in Backlog")),
@@ -740,6 +777,7 @@ pub fn account_slotted(
                 })
             })
     };
+    let local_asks = local_asks(repo, evidence);
     let mut known = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
@@ -759,7 +797,8 @@ pub fn account_slotted(
                     ticket,
                     &known,
                     evidence.terminals.is_none(),
-                    evidence.foreign_asks,
+                    &evidence.foreign_asks,
+                    &local_asks,
                 ),
             );
         } else if let Some(value) = early(ticket) {

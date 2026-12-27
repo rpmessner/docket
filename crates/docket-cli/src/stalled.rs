@@ -53,6 +53,23 @@ pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     pull_index(root).map(|index| index.mentions)
 }
 
+/// The open pull request that reviews `ticket`, read the way `docket stalled`
+/// reads it (one forge listing). `Ok(None)` is no such pull request, or no
+/// forge remote to ask. `Err` is a forge read that failed.
+pub(super) fn open_review(ticket: &str) -> Result<Option<String>, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let root = Repository::discover(&cwd).map_err(|e| e.to_string())?;
+    let root = root.as_path();
+    let Some(remote) = Repository::code_remote(root) else {
+        return Ok(None);
+    };
+    let Some(repo) = remote.repo() else {
+        return Ok(None);
+    };
+    let index = pull_index(root).ok_or_else(|| "Pull request read skipped.".to_owned())?;
+    Ok(index.mentions.get(ticket).map(|number| repo.pull(*number)))
+}
+
 pub(super) struct PullIndex {
     pub mentions: BTreeMap<String, u64>,
     pub roster: Option<PullRoster>,
@@ -350,7 +367,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         holds: Some(&holds),
         pulls: pulls.mentions,
         pulls_unknown,
-        foreign_asks: &foreign_asks,
+        foreign_asks: foreign_asks.into(),
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
     let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
