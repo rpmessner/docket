@@ -6,10 +6,7 @@ use docket_core::{
     rules::When,
     settings::{Edit, Reading, Store},
 };
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// The one project's store folder under the session's data dir, once anything was written.
 fn store_dir(root: &Path) -> Option<PathBuf> {
