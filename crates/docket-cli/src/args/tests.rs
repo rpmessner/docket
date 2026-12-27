@@ -115,6 +115,9 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings discard --owner"),
     (Job::Write, "settings restore 1 --owner"),
     (Job::Write, "settings rule-copy ID"),
+    (Job::Read, "ticket-rules show ID"),
+    (Job::Write, "ticket-rules set ID review=always"),
+    (Job::Write, "ticket-rules clear ID review --owner"),
 ];
 
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
@@ -176,6 +179,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "slot"
                 | "registry"
                 | "settings"
+                | "ticket-rules"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

@@ -859,7 +859,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "show | set | clear",
         "Only projects that follow project settings use ticket exceptions.",
         &[],
-        ["ticket-rules show docket-1"],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules set docket-1 review=always"
+        ],
         "The ticket and its saved exceptions."
     ),
     command!(
@@ -869,7 +872,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<ticket>",
         "Shows each saved rule, its direction and who set it.",
         &[],
-        ["ticket-rules show docket-1 --json"],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules show docket-1 --json"
+        ],
         "The ticket and its saved exceptions."
     ),
     command!(
@@ -896,7 +902,10 @@ pub(crate) static COMMANDS: &[Command] = &[
             "",
             "Required. Agents must not clear ticket rules."
         )],
-        ["ticket-rules clear docket-1 approve --owner"],
+        [
+            "ticket-rules clear docket-1 approve --owner",
+            "ticket-rules clear docket-1 review --owner --json"
+        ],
         "The ticket and its remaining exceptions."
     ),
     command!(
