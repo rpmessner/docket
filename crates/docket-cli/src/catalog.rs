@@ -748,7 +748,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "show | set",
         "Applies across projects. Running sessions keep their current model.",
         &[],
-        ["model-defaults show"],
+        ["model-defaults show", "model-defaults show --json"],
         "The saved choices for builds, coordinators and chats."
     ),
     command!(
@@ -758,7 +758,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "",
         "JSON also includes the model that would start next for each session kind.",
         &[],
-        ["model-defaults show --json"],
+        ["model-defaults show", "model-defaults show --json"],
         "Saved choices and, in JSON, availability and next models."
     ),
     command!(
@@ -772,7 +772,10 @@ pub(crate) static COMMANDS: &[Command] = &[
             "",
             "Required. Agents must not change model defaults."
         )],
-        ["model-defaults set chats=automatic --owner"],
+        [
+            "model-defaults set chats=automatic --owner",
+            "model-defaults set builds=openai-codex/gpt-6.2-sol --owner --json"
+        ],
         "The saved choices."
     ),
     command!(

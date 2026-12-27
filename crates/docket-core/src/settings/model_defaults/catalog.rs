@@ -140,7 +140,7 @@ impl Catalog {
                     .then(|| format!("{provider}/{model}"))
             }));
         }
-        if executable("claude") {
+        if docket_platform::checkout::installed_command("claude").is_some() {
             listed.extend(CLAUDE.map(str::to_owned));
         }
         let guard = if let Ok(file) = skills.canonicalize() {
@@ -188,7 +188,7 @@ impl Catalog {
                 Some(order)
             })
             .unwrap_or_else(|| BUILD_FALLBACK.map(str::to_owned).to_vec());
-        let limited = dispatch_limits(&home);
+        let limited = dispatch_limits();
         listed.retain(|id| valid_choice(Kind::Builds, id));
         Self::new(listed, limited, order)
     }
@@ -281,10 +281,10 @@ struct Mark {
     until: Option<jiff::Timestamp>,
 }
 
-fn dispatch_limits(home: &Path) -> BTreeSet<String> {
-    let dir = std::env::var_os("XDG_STATE_HOME")
-        .filter(|p| !p.is_empty())
-        .map_or_else(|| home.join(".local/state"), Into::into);
+fn dispatch_limits() -> BTreeSet<String> {
+    let Some(dir) = docket_platform::state_home() else {
+        return BTreeSet::new();
+    };
     let path = dir.join("dispatch/limited.json");
     let now = jiff::Timestamp::now();
     if let Ok(bytes) = fs::read(path)
@@ -299,24 +299,8 @@ fn dispatch_limits(home: &Path) -> BTreeSet<String> {
     BTreeSet::new()
 }
 
-fn executable(name: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
-            .any(|dir| {
-                dir.join(name)
-                    .metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-    })
-}
-
 fn probe(home: &Path, name: &str, args: &[&str]) -> Option<String> {
-    if !executable(name) {
-        return None;
-    }
-    let mut command = Command::new(name);
+    let mut command = Command::new(docket_platform::checkout::installed_command(name)?);
     command.args(args);
     let Ok(output) =
         docket_platform::checkout::run(home, None, Duration::from_secs(6), 2_097_152, command)
