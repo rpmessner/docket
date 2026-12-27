@@ -103,10 +103,21 @@ mod tests {
     fn a_checkpoint_plus_the_tail_reads_the_same_as_reading_from_scratch() {
         let lines = sample();
         let (dir, history) = history_of(&lines[..5]);
-        let cold = summary::read(dir.path(), &history.path(), u64::MAX).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(history.path())
+            .unwrap();
+        file.write_all(&vec![
+            b' ';
+            usize::try_from(summary::REWRITE_AFTER).unwrap()
+        ])
+        .unwrap();
+        file.write_all(b"\n").unwrap();
+        drop(file);
+        let cold = history.read_replay_passive().unwrap();
         assert!(
             !dir.path().join(summary::FILE).exists(),
-            "below the threshold"
+            "read-only replay cannot create a checkpoint even above the rewrite threshold"
         );
         let saved = summary::read(dir.path(), &history.path(), 0).unwrap();
         assert_eq!(saved, cold);
@@ -119,7 +130,7 @@ mod tests {
             .unwrap()
             .write_all(br#"{"at":"1970-01-01T00:00:00Z","event":"wai"#)
             .unwrap();
-        let warm = summary::read(dir.path(), &history.path(), u64::MAX).unwrap();
+        let warm = history.read_replay_passive().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         fs::copy(history.path(), scratch.path().join("wait-history.jsonl")).unwrap();
         let fresh = History::new(scratch.path()).read_replay().unwrap();

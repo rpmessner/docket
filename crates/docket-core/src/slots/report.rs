@@ -29,6 +29,30 @@ pub struct Report {
     /// One row per project and job kind with at least one sample, sorted.
     pub rows: Vec<Row>,
     pub idle: Idle,
+    /// Totals sorted by project, present when requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<ProjectRow>>,
+}
+
+/// Report selection. Omitted bounds leave that end of the history open.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Selection {
+    /// Inclusive lower bound on the end of each sample.
+    pub since: Option<Timestamp>,
+    /// Exclusive upper bound on the end of each sample.
+    pub until: Option<Timestamp>,
+    /// Include totals pooling all job kinds per project.
+    pub by_project: bool,
+}
+
+/// One project, pooling samples across job kinds.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct ProjectRow {
+    pub project: String,
+    pub slot_wait: Option<Stat>,
+    pub go_to_start: Option<Stat>,
+    /// First qualifying start per ticket: both Go and start fall in range.
+    pub first_go_to_start: Option<Stat>,
 }
 
 /// One project and job kind.
@@ -88,10 +112,21 @@ fn secs_between(earlier: Timestamp, later: Timestamp) -> i64 {
     later.duration_since(earlier).as_secs().max(0)
 }
 
-/// Read the whole history. Lines must be in file order, which is time order.
+/// Read the whole history in file order.
 #[must_use]
 pub fn report(history: &[WaitLine]) -> Report {
-    let mut samples: BTreeMap<(String, JobKind), Samples> = BTreeMap::new();
+    report_with(history, Selection::default())
+}
+
+/// Replay in file order. Durations keep their original start times, but only
+/// grants and starts in `[since, until)` produce samples. Idle intervals
+/// between observations are clipped to the selected window.
+#[must_use]
+pub fn report_with(history: &[WaitLine], selection: Selection) -> Report {
+    let mut samples: BTreeMap<(&str, JobKind), Samples> = BTreeMap::new();
+    let mut projects: Option<BTreeMap<&str, ProjectSamples>> =
+        selection.by_project.then(BTreeMap::new);
+    let mut first = BTreeSet::new();
     // Ticket → when it began waiting for a slot.
     let mut waiting: BTreeMap<&str, Timestamp> = BTreeMap::new();
     let mut occupied: BTreeSet<&str> = BTreeSet::new();
@@ -103,19 +138,19 @@ pub fn report(history: &[WaitLine]) -> Report {
         if line.event == Event::Collision {
             continue;
         }
-        if let Some(previous) = clock {
-            let secs = secs_between(previous, line.at);
-            if !waiting.is_empty() {
-                match total {
-                    None => idle.unmeasured_secs = idle.unmeasured_secs.saturating_add(secs),
-                    Some(total) if occupied.len() < total => {
-                        idle.idle_secs = idle.idle_secs.saturating_add(secs);
-                    }
-                    Some(_) => {}
-                }
-            }
+        let observed = selection.until.map_or(line.at, |end| end.min(line.at));
+        if let Some(previous) = clock.filter(|_| !waiting.is_empty()) {
+            let from = selection
+                .since
+                .map_or(previous, |start| start.max(previous));
+            idle.record(secs_between(from, observed), total, occupied.len());
         }
-        clock = Some(line.at);
+        clock = Some(observed);
+        if selection.until.is_some_and(|end| line.at >= end) {
+            continue;
+        }
+        let in_window = selection.since.is_none_or(|start| line.at >= start);
+        let project = line.project.as_str();
         let ticket = line.ticket.as_str();
         match line.event {
             Event::Startable | Event::Waiting => {
@@ -126,9 +161,11 @@ pub fn report(history: &[WaitLine]) -> Report {
                 waiting.entry(ticket).or_insert(line.at);
             }
             Event::Granted => {
-                if let Some(since) = waiting.remove(ticket) {
+                if let Some(since) = waiting.remove(ticket)
+                    && in_window
+                {
                     samples
-                        .entry((line.project.clone(), line.job))
+                        .entry((project, line.job))
                         .or_default()
                         .waits
                         .push(secs_between(since, line.at));
@@ -143,12 +180,20 @@ pub fn report(history: &[WaitLine]) -> Report {
                 if line.ungranted || line.continued {
                     occupied.insert(ticket);
                 }
-                if let Some(go_at) = line.go_at.filter(|_| !line.continued) {
+                if let Some(go_at) = line.go_at.filter(|_| in_window && !line.continued) {
+                    let secs = secs_between(go_at, line.at);
                     samples
-                        .entry((line.project.clone(), line.job))
+                        .entry((project, line.job))
                         .or_default()
                         .starts
-                        .push(secs_between(go_at, line.at));
+                        .push(secs);
+                    if let Some(projects) = &mut projects
+                        && selection.since.is_none_or(|start| go_at >= start)
+                        && go_at <= line.at
+                        && first.insert((project, ticket))
+                    {
+                        projects.entry(project).or_default().first_starts.push(secs);
+                    }
                 }
             }
             Event::Freed => {
@@ -165,16 +210,61 @@ pub fn report(history: &[WaitLine]) -> Report {
         }
     }
 
+    summarize(samples, projects, idle)
+}
+
+fn summarize<'a>(
+    samples: BTreeMap<(&'a str, JobKind), Samples>,
+    mut projects: Option<BTreeMap<&'a str, ProjectSamples>>,
+    idle: Idle,
+) -> Report {
     let rows = samples
         .into_iter()
-        .map(|((project, job), samples)| Row {
-            project,
-            job,
-            slot_wait: stat(samples.waits),
-            go_to_start: stat(samples.starts),
+        .map(|((project, job), samples)| {
+            if let Some(projects) = &mut projects {
+                let pooled = &mut projects.entry(project).or_default().pooled;
+                pooled.waits.extend_from_slice(&samples.waits);
+                pooled.starts.extend_from_slice(&samples.starts);
+            }
+            Row {
+                project: project.to_owned(),
+                job,
+                slot_wait: stat(samples.waits),
+                go_to_start: stat(samples.starts),
+            }
         })
         .collect();
-    Report { rows, idle }
+    Report {
+        rows,
+        idle,
+        projects: projects.map(|projects| {
+            projects
+                .into_iter()
+                .map(|(project, samples)| ProjectRow {
+                    project: project.to_owned(),
+                    slot_wait: stat(samples.pooled.waits),
+                    go_to_start: stat(samples.pooled.starts),
+                    first_go_to_start: stat(samples.first_starts),
+                })
+                .collect()
+        }),
+    }
+}
+
+#[derive(Default)]
+struct ProjectSamples {
+    pooled: Samples,
+    first_starts: Vec<i64>,
+}
+
+impl Idle {
+    fn record(&mut self, secs: i64, total: Option<usize>, occupied: usize) {
+        match total {
+            None => self.unmeasured_secs = self.unmeasured_secs.saturating_add(secs),
+            Some(total) if occupied < total => self.idle_secs = self.idle_secs.saturating_add(secs),
+            Some(_) => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -311,6 +401,105 @@ mod tests {
                 unmeasured_secs: 240,
             }
         );
+    }
+
+    #[test]
+    fn a_window_matches_the_live_week_projection_on_a_fixture() {
+        use JobKind::{New, Resume};
+        let history = [
+            line(0, Event::Waiting, "docket", "docket-x", New),
+            granted(1, "docket", "docket-x", New, 2),
+            line(2, Event::Waiting, "docket", "docket-a", New),
+            line(3, Event::Waiting, "skills", "skills-b", New),
+            started(3, "docket", "docket-x", New, 0),
+            granted(4, "skills", "skills-b", New, 2),
+            line(5, Event::Freed, "docket", "docket-x", New),
+            granted(6, "docket", "docket-a", New, 2),
+            started(7, "docket", "docket-a", New, 4),
+            WaitLine {
+                ungranted: true,
+                ..started(8, "docket", "docket-x", New, 0)
+            },
+            line(8, Event::Freed, "docket", "docket-x", New),
+            line(8, Event::Freed, "docket", "docket-a", New),
+            line(9, Event::Waiting, "docket", "docket-a", Resume),
+            granted(10, "docket", "docket-a", Resume, 2),
+            started(11, "docket", "docket-a", Resume, 4),
+            started(12, "skills", "skills-b", New, 1),
+            line(13, Event::Waiting, "docket", "docket-c", New),
+            line(14, Event::Freed, "skills", "skills-b", New),
+            granted(16, "docket", "docket-c", New, 2),
+            started(17, "docket", "docket-c", New, 13),
+        ];
+        let bounded = report_with(
+            &history,
+            Selection {
+                since: Some(at(4)),
+                until: Some(at(16)),
+                by_project: true,
+            },
+        );
+        let measure = |count, median_secs, p90_secs| {
+            Some(Stat {
+                count,
+                median_secs,
+                p90_secs,
+            })
+        };
+        assert_eq!(
+            bounded.rows,
+            [
+                Row {
+                    project: "docket".into(),
+                    job: New,
+                    slot_wait: measure(1, 240, 240),
+                    go_to_start: measure(2, 330, 480),
+                },
+                Row {
+                    project: "docket".into(),
+                    job: Resume,
+                    slot_wait: measure(1, 60, 60),
+                    go_to_start: measure(1, 420, 420),
+                },
+                Row {
+                    project: "skills".into(),
+                    job: New,
+                    slot_wait: measure(1, 60, 60),
+                    go_to_start: measure(1, 660, 660),
+                },
+            ]
+        );
+        assert_eq!(
+            bounded.projects.unwrap(),
+            [
+                ProjectRow {
+                    project: "docket".into(),
+                    slot_wait: measure(2, 150, 240),
+                    go_to_start: measure(3, 420, 480),
+                    first_go_to_start: measure(1, 180, 180),
+                },
+                ProjectRow {
+                    project: "skills".into(),
+                    slot_wait: measure(1, 60, 60),
+                    go_to_start: measure(1, 660, 660),
+                    first_go_to_start: None,
+                },
+            ]
+        );
+        assert_eq!(bounded.idle.idle_secs, 240);
+        assert_eq!(bounded.idle.unmeasured_secs, 0);
+    }
+
+    #[test]
+    fn default_selection_keeps_the_whole_history_and_legacy_json() {
+        let history = fixture();
+        let default = report_with(&history, Selection::default());
+        assert_eq!(default, report(&history));
+        let json = serde_json::to_value(default).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 2);
+        assert_eq!(json["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(json["idle"]["idle_secs"], 420);
+        assert_eq!(json["idle"]["unmeasured_secs"], 240);
     }
 
     #[test]

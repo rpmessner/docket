@@ -411,6 +411,27 @@ pub fn map_work(ticket: &crate::Ticket) -> bool {
         .any(|label| MAP_LABELS.contains(&label.as_str()))
 }
 
+/// The nearest map, including the ticket itself when it is labelled `wayfinder:map`.
+#[must_use]
+pub fn map_epic<'a>(repo: &'a crate::Repository, ticket: &'a crate::Ticket) -> Option<&'a str> {
+    if ticket.labels.iter().any(|label| label == "wayfinder:map") {
+        return Some(&ticket.id);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut parent = ticket.parent.as_deref();
+    while let Some(id) = parent {
+        if !seen.insert(id) {
+            return None;
+        }
+        let ancestor = repo.get(id)?;
+        if ancestor.labels.iter().any(|label| label == "wayfinder:map") {
+            return Some(&ancestor.id);
+        }
+        parent = ancestor.parent.as_deref();
+    }
+    None
+}
+
 /// The stage a ticket sits at once its pull request is published and waits to merge.
 const PULL_OPEN_STAGE: &str = "merge-approval";
 

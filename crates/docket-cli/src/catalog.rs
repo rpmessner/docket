@@ -321,11 +321,30 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "capacity report",
         "Report slot waits and idle time from the wait history.",
-        "",
-        "Read only the machine's wait history, so it works after close and outside a repository. Measures: slot wait is from waiting for a slot to its grant; Go to start is from the ticket's Go time to its start; idle minutes are minutes with a free slot while some job was waiting, using the total on the latest granted line. Minutes before any granted line records a total are unmeasured, not idle. Median is the middle value (mean of the two middle values when even); p90 is nearest rank. Groups by project and job kind; idle is machine-wide.",
-        &[],
-        ["capacity report", "capacity report --json"],
-        "Per project and job kind: wait count, median and p90; Go to start count, median and p90, in seconds in JSON. Machine-wide idle and unmeasured seconds."
+        "[--since <time>] [--until <time>] [--by-project]",
+        "Read the machine's wait history without writing to it. With no time bounds, report the whole history. A wait counts at its grant and Go to start counts at its start; their durations can begin before --since. Idle is machine-wide time with a free slot and work waiting, clipped to the window between recorded observations. Time before any grant records a total is unmeasured. Median is the middle value (mean of the two middle values when even); p90 is nearest rank.",
+        &[
+            (
+                "--since",
+                "TIME",
+                "Inclusive start, as an RFC 3339 timestamp."
+            ),
+            (
+                "--until",
+                "TIME",
+                "Exclusive end, as an RFC 3339 timestamp."
+            ),
+            (
+                "--by-project",
+                "",
+                "Also pool samples across each project's job kinds. Show the first qualifying start per ticket, with both Go and start in range."
+            ),
+        ],
+        [
+            "capacity report",
+            "capacity report --since 2026-12-20T16:01:42Z --until 2026-12-27T16:01:42Z --by-project --json"
+        ],
+        "Wait and Go to start count, median and p90 by project and job kind; machine-wide idle and unmeasured time. With --by-project, also project totals and first-start statistics. JSON gives whole seconds."
     ),
     command!(
         Read,
@@ -994,6 +1013,32 @@ pub(crate) static COMMANDS: &[Command] = &[
             "settings restore 2 --owner --json"
         ],
         "The preview of going back."
+    ),
+    command!(
+        Write,
+        "settings resolve",
+        "Choose which value to keep after settings changed elsewhere (owner only).",
+        "<setting> <mine|elsewhere> --owner",
+        "Updates the preview without saving. Until a choice is saved, the stricter rules apply to the overlap.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings resolve approve mine --owner",
+            "settings resolve approve elsewhere --owner --json"
+        ],
+        "A new preview and any choices still needed."
+    ),
+    command!(
+        Write,
+        "settings template-update",
+        "Preview moving to a newer version of this project's template (owner only).",
+        "--owner",
+        "Keeps settings you set yourself. Nothing changes until settings save. Refused with unsaved edits or when no newer version is shipped.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings template-update --owner",
+            "settings template-update --owner --json"
+        ],
+        "The affected project, settings that stay, and a preview of the update."
     ),
     command!(
         Write,
