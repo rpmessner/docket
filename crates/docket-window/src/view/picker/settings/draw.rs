@@ -161,7 +161,14 @@ impl Shell {
         let short = self.size.height < px(640.);
         let show_list = wide || !s.in_step;
         let show_pane = wide || s.in_step;
-        let mut main = row().min_h_0().items_start().gap_4().p_4();
+        let compact = short && !matches!(s.sync, SyncStatus::Synced);
+        let mut main = row()
+            .min_h_0()
+            .items_start()
+            .gap_4()
+            .px_4()
+            .when(compact, Styled::py_1)
+            .when(!compact, Styled::py_4);
         if short {
             // Columns take the height left over and clip what does not fit, so the
             // first example under the options stays on screen.
@@ -182,7 +189,7 @@ impl Shell {
             .w_full()
             .bg(rgb(t.background))
             .child(Self::settings_header(t, &s, wide, cx))
-            .children(Self::settings_sync_banner(t, &s, cx))
+            .children(Self::settings_sync_banner(t, &s, short && wide, cx))
             .children(
                 (!s.follows)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
@@ -294,6 +301,7 @@ impl Shell {
     fn settings_sync_banner(
         t: Theme,
         s: &Screen,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         if s.unreadable.is_some() {
@@ -343,10 +351,16 @@ impl Shell {
         } else {
             kit::State::Rest
         };
+        let copy = if compact {
+            row().gap_2()
+        } else {
+            stack().gap_0()
+        };
         let mut banner = stack()
             .gap_2()
             .px_3()
-            .py_2()
+            .when(compact, Styled::py_0p5)
+            .when(!compact, Styled::py_2)
             .border_l_2()
             .border_color(rgb(hue))
             .rounded_md()
@@ -355,10 +369,8 @@ impl Shell {
                 row()
                     .gap_3()
                     .child(
-                        stack()
-                            .min_w_0()
+                        copy.min_w_0()
                             .flex_1()
-                            .gap_0()
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(muted(t, detail)),
                     )
@@ -383,9 +395,10 @@ impl Shell {
             div()
                 .id("settings-sync-banner")
                 .mx_4()
-                .mt_3()
+                .when(compact, Styled::mt_1)
+                .when(!compact, Styled::mt_3)
                 .flex_none()
-                .max_h(px(226.))
+                .max_h(if compact { px(112.) } else { px(226.) })
                 .overflow_y_scroll()
                 .child(banner),
         )
@@ -517,7 +530,13 @@ impl Shell {
     }
 
     fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
-        let mut col = stack().gap_3().flex_1().min_w_0().max_w(px(820.));
+        let compact = short && !matches!(s.sync, SyncStatus::Synced);
+        let mut col = stack()
+            .flex_1()
+            .min_w_0()
+            .max_w(px(820.))
+            .when(compact, Styled::gap_2)
+            .when(!compact, Styled::gap_3);
         if short {
             col = col.min_h_0();
         }
@@ -561,12 +580,16 @@ impl Shell {
         if s.state == State::Loading {
             return col.child(muted(t, "Loading settings\u{2026}"));
         }
+        let pane = Self::step_pane(t, s, compact, cx);
         col = col.child(if short {
-            Self::step_pane(t, s, cx).min_h_0().overflow_hidden()
+            pane.min_h_0()
+                .id("settings-short-options")
+                .overflow_y_scroll()
+                .into_any_element()
         } else {
             // The column scrolls, so the pane keeps its height instead of shrinking under the
             // examples below it.
-            Self::step_pane(t, s, cx).flex_none()
+            pane.flex_none().into_any_element()
         });
         if s.step.editable() {
             col = col.child(Self::what_will_happen(t, s, short).flex_none());
@@ -574,10 +597,11 @@ impl Shell {
         col
     }
 
-    fn step_pane(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+    fn step_pane(t: Theme, s: &Screen, compact: bool, cx: &mut Context<Self>) -> Div {
         let step = s.step;
         let mut pane = card(t)
-            .gap_3()
+            .when(compact, Styled::gap_1)
+            .when(!compact, Styled::gap_3)
             .child(
                 div()
                     .text_size(px(16.))
