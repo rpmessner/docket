@@ -432,6 +432,13 @@ impl History {
         summary::read(&self.dir, &self.path(), summary::REWRITE_AFTER)
     }
 
+    /// Read replay lines without writing a derived checkpoint.
+    /// # Errors
+    /// Fails on the same reads as [`Self::read_replay`].
+    pub fn read_replay_only(&self) -> io::Result<Vec<WaitLine>> {
+        summary::read_only(&self.dir, &self.path())
+    }
+
     /// Append `lines` in one write. A previous write cut short keeps its own
     /// line: a missing final newline is written first.
     /// # Errors
