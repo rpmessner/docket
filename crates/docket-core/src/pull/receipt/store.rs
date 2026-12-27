@@ -610,7 +610,7 @@ impl<'a> Store<'a> {
             Ok(Some(copy)) => Some(copy.values.settings()),
             Ok(None) | Err(_) => None,
         };
-        let current = match follows.settings.read(jiff::Timestamp::now()).effective() {
+        let current = match follows.settings.effective(jiff::Timestamp::now()) {
             Some(
                 crate::settings::store::Effective::Current(values)
                 | crate::settings::store::Effective::LastGood { values, .. },
