@@ -458,7 +458,8 @@ fn broken_chain_fails_closed_on_replay() {
 fn successor_blocks_previous_pick_even_after_withdrawal() {
     let repo = setup();
     let id = create(&repo, &proposal());
-    refused(&repo, &proposal());
+    // The same open ask is reused, not filed twice.
+    assert_eq!(create(&repo, &proposal()), id);
     let mut next = proposal();
     next.extend(["--supersedes".into(), id.clone()]);
     refused(&repo, &next);

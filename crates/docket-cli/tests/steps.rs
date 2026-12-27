@@ -320,7 +320,7 @@ esac
         released(root, &id, &question);
     }
     #[test]
-    fn list_marks_an_existing_duplicate_without_migrating_it() {
+    fn a_step_filed_over_an_owner_hold_replaces_it() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         setup(root);
@@ -340,6 +340,7 @@ esac
         ]);
         let list = || String::from_utf8(run(&["hold", "--list"])).unwrap();
         assert!(!list().contains("other_open_ask"));
+        // Filing an ask replaces the hold, so no duplicate can arise through the CLI.
         let step = serde_json::from_slice::<Item>(&run(&[
             "step",
             "create",
@@ -350,19 +351,9 @@ esac
             &id,
         ]))
         .unwrap();
-        let marked = list();
-        assert!(marked.contains("other_open_ask") && marked.contains(&step.id));
-        assert_eq!(
-            serde_json::from_slice::<Vec<Item>>(&run(&["step", "list"]))
-                .unwrap()
-                .len(),
-            2
-        );
-        run(&["release", &id]);
-        linked(root, &id, &step.id, "Connect display", 1);
-        assert!(!list().contains("other_open_ask"));
+        assert_eq!(list(), "{}\n");
         run(&["step", "withdraw", &step.id]);
-        released(root, &id, &step.id);
+        assert_eq!(list(), "{}\n");
     }
     #[test]
     fn blocked_ticket_and_owner_flag_boundaries() {
@@ -749,6 +740,8 @@ esac
             "Run backup",
             "--copy",
             "/mnt/backup",
+            "--machine",
+            "work_mac",
         ]);
         assert_eq!(s.state, "open");
         call("t7", &["step", "withdraw", &s.id], false);
@@ -817,5 +810,373 @@ esac
         assert_eq!(sent.lines().count(), 4);
         assert!(!sent.contains("private"));
         assert!(sent.contains("docket step show"));
+    }
+
+    #[derive(Deserialize)]
+    struct Filed {
+        id: String,
+        #[serde(default)]
+        reused: bool,
+    }
+    fn two_tickets(root: &std::path::Path) -> (String, String) {
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let new = || {
+            serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
+                .unwrap()
+                .id
+        };
+        (new(), new())
+    }
+    fn file_step(root: &std::path::Path, ticket: &str, text: &str) -> std::process::Output {
+        invoke_output(
+            root,
+            "t42",
+            &[
+                "step", "create", text, "--ticket", ticket, "--then", "Verify",
+            ],
+        )
+    }
+    fn filed(out: &std::process::Output) -> Filed {
+        assert!(
+            out.status.success(),
+            "{}",
+            std::str::from_utf8(&out.stderr).unwrap()
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+    fn file_question(root: &std::path::Path, ticket: &str, title: &str) -> std::process::Output {
+        invoke_output(
+            root,
+            "t42",
+            &[
+                "question",
+                "new",
+                "--ticket",
+                ticket,
+                "--title",
+                title,
+                "--kind",
+                "text",
+                "--ask",
+                "Which one?",
+                "--evidence",
+                "none",
+                "--recommendation",
+                "a",
+            ],
+        )
+    }
+
+    #[test]
+    fn the_same_step_ask_is_reused_and_a_different_one_files_a_new_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, b) = two_tickets(root);
+        let first = filed(&file_step(root, &a, "Check the display"));
+        assert!(!first.reused);
+        let again = filed(&file_step(root, &a, "  Check the display "));
+        assert!(again.reused);
+        assert_eq!(again.id, first.id);
+        let rows: Vec<Item> =
+            serde_json::from_slice(&invoke(root, "t42", &["step", "list"], true)).unwrap();
+        assert_eq!(rows.len(), 1);
+        // A different ask on the same ticket files a new record.
+        let cable = filed(&file_step(root, &a, "Check the cable"));
+        assert!(!cable.reused);
+        assert_ne!(cable.id, first.id);
+        // The first ask is still matched by its own text.
+        assert_eq!(
+            filed(&file_step(root, &a, "Check the display")).id,
+            first.id
+        );
+        // Another ticket is its own ask.
+        let other = filed(&file_step(root, &b, "Check the display"));
+        assert!(!other.reused);
+        assert_ne!(other.id, first.id);
+        let rows: Vec<Item> =
+            serde_json::from_slice(&invoke(root, "t42", &["step", "list"], true)).unwrap();
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn the_same_question_is_reused_by_kind_title_and_ask() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, _) = two_tickets(root);
+        let first = filed(&file_question(root, &a, "Pick one"));
+        assert!(!first.reused);
+        let same = filed(&file_question(root, &a, " Pick one "));
+        assert!(same.reused);
+        assert_eq!(same.id, first.id);
+        // A different title on the same ticket files a new question.
+        let other = filed(&file_question(root, &a, "Other"));
+        assert!(!other.reused);
+        assert_ne!(other.id, first.id);
+    }
+
+    fn one_step(root: &std::path::Path, ticket: &str, text: &str) -> std::process::Output {
+        invoke_output(
+            root,
+            "t42",
+            &[
+                "step",
+                "create",
+                text,
+                "--ticket",
+                ticket,
+                "--then",
+                "Verify",
+                "--one-ask",
+            ],
+        )
+    }
+    fn one_question(root: &std::path::Path, ticket: &str, title: &str) -> std::process::Output {
+        invoke_output(
+            root,
+            "t42",
+            &[
+                "question",
+                "new",
+                "--one-ask",
+                "--ticket",
+                ticket,
+                "--title",
+                title,
+                "--kind",
+                "text",
+                "--ask",
+                "Which one?",
+                "--evidence",
+                "none",
+                "--recommendation",
+                "a",
+            ],
+        )
+    }
+    fn refusal(out: &std::process::Output, code: i32, message: &str) {
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert_eq!(std::str::from_utf8(&out.stderr).unwrap(), message);
+        assert_eq!(out.stdout, b"");
+    }
+    #[derive(Deserialize)]
+    struct Listed {}
+    fn open_asks(root: &std::path::Path) -> usize {
+        let steps: Vec<Listed> =
+            serde_json::from_slice(&invoke(root, "t42", &["step", "list"], true)).unwrap();
+        // `question ls` lists the open questions.
+        let questions: Vec<Listed> =
+            serde_json::from_slice(&invoke(root, "t42", &["question", "ls"], true)).unwrap();
+        steps.len().saturating_add(questions.len())
+    }
+    #[derive(Deserialize)]
+    struct Said {
+        pull: String,
+        reused: bool,
+    }
+
+    #[test]
+    fn one_ask_refuses_a_different_open_ask_and_reuses_the_same_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, b) = two_tickets(root);
+        let step = filed(&one_step(root, &a, "Check the display"));
+        assert!(!step.reused);
+        let again = filed(&one_step(root, &a, "Check the display"));
+        assert!(again.reused && again.id == step.id);
+        let other = format!(
+            "refused: {a} already has open step {}; withdraw it with `docket step withdraw {}`, \
+             then file one ask that covers both\n",
+            step.id, step.id
+        );
+        // A different step, and a question, are refused while the step is open.
+        refusal(&one_step(root, &a, "Check the cable"), 2, &other);
+        refusal(&one_question(root, &a, "Pick one"), 2, &other);
+        assert_eq!(open_asks(root), 1);
+        // Another ticket has its own ask.
+        assert!(!filed(&one_step(root, &b, "Check the cable")).reused);
+        // Without the flag a different ask still files alongside.
+        assert!(!filed(&file_step(root, &a, "Check the cable")).reused);
+        assert_eq!(open_asks(root), 3);
+    }
+
+    #[test]
+    fn one_ask_refuses_a_different_open_question_and_reuses_the_same_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, _) = two_tickets(root);
+        let first = filed(&one_question(root, &a, "Pick one"));
+        assert!(!first.reused);
+        let same = filed(&one_question(root, &a, "Pick one"));
+        assert!(same.reused && same.id == first.id);
+        let other = format!(
+            "refused: {a} already has open question {}; withdraw it with \
+             `docket question withdraw {}`, then file one ask that covers both\n",
+            first.id, first.id
+        );
+        refusal(&one_question(root, &a, "Other"), 2, &other);
+        refusal(&one_step(root, &a, "Check the cable"), 2, &other);
+        assert_eq!(open_asks(root), 1);
+        assert!(!filed(&file_question(root, &a, "Other")).reused);
+    }
+
+    fn with_open_pull(root: &std::path::Path, body: &str) {
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/demo/alpha.git"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!("#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\n{body}\n"),
+            0o700,
+        );
+    }
+
+    #[test]
+    fn one_ask_treats_an_open_pull_request_as_the_ask() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, b) = two_tickets(root);
+        let listing = format!(
+            r#"echo '[{{"number":7,"body":"Tickets: {a}.","files":[],"title":"Rebuild","headRefName":"feat/other","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}}]'"#
+        );
+        with_open_pull(root, &listing);
+        for out in [
+            one_step(root, &a, "Check the display"),
+            one_question(root, &a, "Pick one"),
+        ] {
+            assert!(out.status.success(), "{out:?}");
+            let said: Said = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(said.pull, "https://github.com/demo/alpha/pull/7");
+            assert!(said.reused);
+        }
+        assert_eq!(open_asks(root), 0, "the pull request is the ask");
+        // Without the flag the ask files as before.
+        assert!(!filed(&file_step(root, &a, "Check the display")).reused);
+        // A ticket no pull request names files normally, and then holds the ask.
+        assert!(!filed(&one_step(root, &b, "Check the display")).reused);
+    }
+
+    #[test]
+    fn one_ask_is_refused_when_the_pull_request_read_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, _) = two_tickets(root);
+        with_open_pull(root, "echo 'not json'");
+        refusal(
+            &one_step(root, &a, "Check the display"),
+            1,
+            "refused: Pull request read skipped.\n",
+        );
+        refusal(
+            &one_question(root, &a, "Pick one"),
+            1,
+            "refused: Pull request read skipped.\n",
+        );
+        assert_eq!(open_asks(root), 0);
+        // Without the flag nothing reads the forge.
+        assert!(!filed(&file_step(root, &a, "Check the display")).reused);
+    }
+
+    #[test]
+    fn two_processes_filing_the_same_ask_make_one_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, _) = two_tickets(root);
+        let outs: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..4)
+                .map(|_| s.spawn(|| file_step(root, &a, "Check the display")))
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        let all: Vec<Filed> = outs.iter().map(filed).collect();
+        assert_eq!(all.iter().filter(|f| !f.reused).count(), 1);
+        assert!(all.iter().all(|f| f.id == all[0].id));
+        let rows: Vec<Item> =
+            serde_json::from_slice(&invoke(root, "t42", &["step", "list"], true)).unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn a_new_ask_replaces_the_owner_hold() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, b) = two_tickets(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        for ticket in [&a, &b] {
+            run(&["go", ticket, "--owner"]);
+            run(&[
+                "hold",
+                ticket,
+                "--waits-on",
+                "owner",
+                "--reason",
+                "Try the display",
+            ]);
+        }
+        let first = filed(&file_step(root, &a, "Check the display"));
+        assert!(!first.reused);
+        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
+        assert!(!holds.contains_key(&a) && holds.contains_key(&b));
+        // The same for a question.
+        assert!(!filed(&file_question(root, &b, "Pick")).reused);
+        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
+        assert!(holds.is_empty());
+    }
+
+    #[test]
+    fn copy_and_run_steps_need_a_named_machine() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (a, _) = two_tickets(root);
+        let expected = "for --copy or --run add --machine <name>, for example --machine work_mac";
+        for extra in [
+            vec!["--copy", "make test"],
+            vec!["--action", "Run it", "--run", "make test", "--expect", "ok"],
+            vec!["--copy", "make test", "--machine", "  "],
+        ] {
+            let mut args = vec![
+                "step",
+                "create",
+                "Run the checks",
+                "--ticket",
+                &a,
+                "--then",
+                "Verify",
+            ];
+            args.extend(extra);
+            let message = String::from_utf8(invoke(root, "t42", &args, false)).unwrap();
+            assert!(message.contains(expected), "{message}");
+        }
+        let ok = invoke_output(
+            root,
+            "t42",
+            &[
+                "step",
+                "create",
+                "Run the checks",
+                "--ticket",
+                &a,
+                "--then",
+                "Verify",
+                "--copy",
+                "make test",
+                "--machine",
+                "work_mac",
+            ],
+        );
+        assert!(!filed(&ok).reused);
     }
 }
