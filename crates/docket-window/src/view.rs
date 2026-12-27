@@ -3,6 +3,7 @@ pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
 pub(super) use picker::Screen as SettingsScreen;
+pub(super) use picker::ticket_rule_words;
 pub(super) use picker::{
     Mark, Marks, Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more,
     projects_button, width,

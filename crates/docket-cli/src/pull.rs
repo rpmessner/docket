@@ -484,7 +484,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 out,
                 "{url}: Allowed without owner approval for {}: {}",
                 verdict.head.as_deref().unwrap_or_default(),
-                message(reason)
+                allowance_message(reason, verdict.why.as_ref())
             )?;
             write_why(&mut out, verdict.why.as_ref())?;
             Ok(())
@@ -784,13 +784,39 @@ fn is_approved(reason: Verdict) -> bool {
     )
 }
 
+fn allowance_message(reason: Verdict, why: Option<&docket_core::rules::Why>) -> &'static str {
+    if why.is_some_and(|why| why.ticket_exception.is_some()) {
+        "a ticket rule allows it at this head"
+    } else {
+        message(reason)
+    }
+}
+
 /// The rule behind a followed project's answer, one line under the verdict.
 fn write_why(out: &mut impl Write, why: Option<&docket_core::rules::Why>) -> io::Result<()> {
     let Some(why) = why else {
         return Ok(());
     };
     let risks: Vec<String> = why.risks.iter().map(|r| format!("{:?}", r.risk)).collect();
-    write!(out, "  Approve is set to {}", why.value)?;
+    if let Some(exception) = why.ticket_exception {
+        use docket_core::rules::exception::{Actor, Field};
+        let actor = match exception.by {
+            Actor::Agent => "an agent",
+            Actor::Owner => "the owner",
+        };
+        let rule = if exception.choice.field() == Field::Review {
+            "Review"
+        } else {
+            "Approve"
+        };
+        write!(
+            out,
+            "  {rule} is set to {} by a ticket exception from {actor}",
+            why.value
+        )?;
+    } else {
+        write!(out, "  Approve is set to {}", why.value)?;
+    }
     if !risks.is_empty() {
         write!(out, "; checked: {}", risks.join(", "))?;
     }

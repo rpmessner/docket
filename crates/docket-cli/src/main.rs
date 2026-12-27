@@ -24,6 +24,7 @@ mod settings;
 mod slots;
 mod stalled;
 mod steps;
+mod ticket_rules;
 mod ui;
 mod wait_report;
 mod work_branch;
@@ -258,6 +259,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Read | Job::Write if args.cmd.path.starts_with("settings") => {
             return settings::run(&write::checkout(&args, input)?, &args);
+        }
+        Job::Read | Job::Write if args.cmd.path.starts_with("ticket-rules ") => {
+            return ticket_rules::run(&checkout()?, &args);
         }
         Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,

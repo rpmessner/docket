@@ -862,7 +862,7 @@ def stage_line(**fields):
     return '- Stage log: ' + json.dumps(dict(fields, head=HEAD)) + '\n'
 
 
-def followed_repo(home, env, name, approve):
+def followed_repo(home, env, name, approve, copy_approve='never'):
     # docket-n0r.3: a project whose marker says it follows its settings. The build's rule copy and the
     # saved settings decide; nothing here is an owner receipt.
     skills = home / 'skills'
@@ -894,11 +894,12 @@ def followed_repo(home, env, name, approve):
     def owner(*args):
         run(['docket', *args, '--owner'], cwd=repo, env=case_env, capture_output=True)
 
-    owner('settings', 'change', 'approve=never')
-    owner('settings', 'preview')
-    owner('settings', 'save', '--why', 'trial')
+    if copy_approve != 'always':
+        owner('settings', 'change', f'approve={copy_approve}')
+        owner('settings', 'preview')
+        owner('settings', 'save', '--why', 'trial')
     run(['docket', 'settings', 'rule-copy', 'test-1'], cwd=repo, env=case_env, capture_output=True)
-    if approve != 'never':
+    if approve != copy_approve:
         owner('settings', 'change', f'approve={approve}')
         owner('settings', 'preview')
         owner('settings', 'save', '--why', 'tighten')
@@ -927,6 +928,24 @@ def followed_cases(home, env):
         result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
                                 env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
         if result.returncode != 0 or json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        cases.append((repo, MERGE, reason == 'settings_allowed'))
+    # The exception changes a build whose copy and project both still require Approve.
+    for name, door, file, reason in [
+        ('followed-ticket-exception', 'two-way', 'src/app.rs', 'settings_allowed'),
+        ('followed-ticket-one-way', 'one-way', 'src/app.rs', 'missing'),
+        ('followed-ticket-protected', 'two-way', 'factory/guard.py', 'missing'),
+    ]:
+        repo, live = followed_repo(home, env, name, 'always', copy_approve='always')
+        case_env = dict(env, XDG_CONFIG_HOME=str(repo / '.config'))
+        run(['docket', 'ticket-rules', 'set', 'test-1', 'approve=never', '--owner'], cwd=repo,
+            env=case_env, capture_output=True)
+        (repo / 'live').write_text(json.dumps(dict(live, body=f'## Merge Danger\n\n**Door:** {door}')))
+        (repo / 'pages/1.json').write_text(json.dumps([dict(filename=file, previous_filename=None)]))
+        result = run(['docket', 'pull', 'show', A, '--json'], cwd=repo, env=case_env, capture_output=True)
+        expected = dict(version=1, pull=A, head=HEAD, approved=reason == 'settings_allowed',
+                        approved_at=None, reason=reason)
+        if json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected}, got {result}')
         cases.append((repo, MERGE, reason == 'settings_allowed'))
     # The settings answer belongs to the pinned head only: a different pin, --auto and a bare merge refuse.

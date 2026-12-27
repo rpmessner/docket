@@ -7,6 +7,8 @@
 //! (decision 8), so it can never loosen a rule.
 use serde::{Deserialize, Serialize};
 
+pub mod exception;
+
 /// The starting settings docket ships. Today's three project types are these three templates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -355,6 +357,8 @@ pub struct Why {
     /// The setting's value in words: "always", "risky", "never", "visual only", ...
     pub value: &'static str,
     pub risks: Vec<Counted>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket_exception: Option<exception::Exception>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -501,6 +505,7 @@ fn decide(setting: Setting, when: When, found: Vec<Counted>) -> (bool, Why) {
             setting,
             value: word(when),
             risks,
+            ticket_exception: None,
         },
     )
 }
@@ -513,6 +518,7 @@ fn fixed(stage: Stage) -> StageAnswer {
             setting: Setting::Fixed,
             value: "always",
             risks: Vec::new(),
+            ticket_exception: None,
         },
     }
 }
@@ -525,6 +531,7 @@ fn visual_only(ticket: Ticket, stage: Stage, setting: Setting) -> Option<StageAn
             setting,
             value: "visual only",
             risks: Vec::new(),
+            ticket_exception: None,
         },
     })
 }
@@ -556,11 +563,17 @@ fn start(settings: &Settings, ticket: Ticket) -> (Start, Why) {
             setting: Setting::Go,
             value,
             risks: Vec::new(),
+            ticket_exception: None,
         },
     )
 }
 
-fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> ApprovalAnswer {
+fn approval(
+    settings: &Settings,
+    ticket: Ticket,
+    pull: Option<&Pull>,
+    keep_protections: bool,
+) -> ApprovalAnswer {
     let found = risks(settings.checklist, ticket, pull, true);
     let mut because = Vec::new();
     if settings.approve == When::Always {
@@ -568,6 +581,7 @@ fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Approva
             setting: Setting::Approve,
             value: "always",
             risks: Vec::new(),
+            ticket_exception: None,
         });
     }
     if settings.approve == When::Risky && !found.is_empty() {
@@ -575,6 +589,7 @@ fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Approva
             setting: Setting::Approve,
             value: "risky",
             risks: found,
+            ticket_exception: None,
         });
     }
     // Decision 9: with Approve on never, a one-way change and a change to protected folders
@@ -588,11 +603,15 @@ fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Approva
         .filter_map(|(risk, fact)| flag(fact).map(|hit| Counted { risk, hit }))
         .collect::<Vec<_>>()
     });
-    if settings.approve == When::Never && !always.is_empty() {
+    if (settings.approve == When::Never || keep_protections)
+        && because.is_empty()
+        && !always.is_empty()
+    {
         because.push(Why {
             setting: Setting::ProtectedAlways,
             value: "always",
             risks: always,
+            ticket_exception: None,
         });
     }
     let review_needed = settings.review != When::Never;
@@ -615,6 +634,62 @@ fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Approva
 /// What applies to `ticket` under `settings`, and for a pull request, what it needs to merge.
 #[must_use]
 pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answer {
+    answer_with_exceptions(settings, ticket, pull, &[])
+}
+
+/// What applies after considering the ticket's exceptions. For running builds `settings`
+/// must be the stricter of the build's copy and today's project settings.
+#[must_use]
+pub fn answer_with_exceptions(
+    settings: &Settings,
+    ticket: Ticket,
+    pull: Option<&Pull>,
+    exceptions: &[exception::Exception],
+) -> Answer {
+    let mut effective = exception::effective(*settings, exceptions);
+    if ticket.visual && !effective.visual_skips_review && effective.review == When::Never {
+        effective.review = settings.review;
+    }
+    let keep_protections = exceptions.iter().any(|change| {
+        use exception::{Actor, Choice};
+        let field = change.choice.field();
+        change.by == Actor::Owner
+            && change.direction == crate::settings::Direction::Looser
+            && matches!(change.choice, Choice::Approve(_) | Choice::Review(_))
+            && field.value(*settings) != field.value(effective)
+    });
+    let mut answer = evaluate(&effective, ticket, pull, keep_protections);
+    for change in exceptions {
+        use exception::Field;
+        let field = change.choice.field();
+        if field.value(*settings) == field.value(effective) {
+            continue;
+        }
+        let setting = match field {
+            Field::Go => Setting::Go,
+            Field::Design => Setting::Design,
+            Field::Review => Setting::Review,
+            Field::TryIt => Setting::TryIt,
+            Field::Approve => Setting::Approve,
+        };
+        for why in std::iter::once(&mut answer.start_why)
+            .chain(answer.stages.iter_mut().map(|stage| &mut stage.why))
+            .chain(&mut answer.approval.because)
+        {
+            if why.setting == setting && why.value != "visual only" {
+                why.ticket_exception = Some(*change);
+            }
+        }
+    }
+    answer
+}
+
+fn evaluate(
+    settings: &Settings,
+    ticket: Ticket,
+    pull: Option<&Pull>,
+    keep_protections: bool,
+) -> Answer {
     let (start, start_why) = start(settings, ticket);
     let ticket_only = risks(settings.checklist, ticket, pull, false);
     let changes = risks(settings.checklist, ticket, pull, true);
@@ -633,6 +708,7 @@ pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answe
                 setting: Setting::VisualReview,
                 value: "always",
                 risks: Vec::new(),
+                ticket_exception: None,
             },
         }
     } else {
@@ -647,7 +723,7 @@ pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answe
             decide(Setting::TryIt, settings.try_it, changes),
         )
     });
-    let approval = approval(settings, ticket, pull);
+    let approval = approval(settings, ticket, pull, keep_protections);
     let approve = StageAnswer {
         stage: Stage::MergeApproval,
         applies: approval.owner_needed,
@@ -655,6 +731,7 @@ pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answe
             setting: Setting::Approve,
             value: word(settings.approve),
             risks: Vec::new(),
+            ticket_exception: None,
         }),
     };
     Answer {

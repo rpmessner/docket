@@ -618,6 +618,9 @@ impl<'a> Store<'a> {
             None => None,
         };
         let combined = copy?.stricter(current?);
+        let Ok(exceptions) = follows.settings.ticket_rules(id) else {
+            return None;
+        };
         // The changed files and the protected folders are judged under the combined settings.
         let changes = changes();
         let (one_way, named_folders) = follows
@@ -634,7 +637,7 @@ impl<'a> Store<'a> {
             gate: self.gate_requirement(head, stages.as_ref()).evidence(),
             review: self.review_requirement(head, stages.as_ref()).evidence(),
         };
-        merge_settings::answer(copy, current, ticket, &pull)
+        merge_settings::answer(copy, current, ticket, &pull, exceptions.entries())
     }
 
     /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
@@ -652,6 +655,7 @@ impl<'a> Store<'a> {
             Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
                 allowance,
                 why: answer.why,
+                ticket_rules: answer.ticket_rules,
             })),
             None => Err(reason),
         }
