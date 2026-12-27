@@ -89,6 +89,21 @@ fn concurrent_saves_to_different_settings_reach_both_machines() {
 }
 
 #[test]
+fn an_install_change_survives_another_machines_review_change() {
+    let pair = Pair::new();
+    save(&pair.a, "approve=risky");
+    assert_eq!(pair.b.sync(now()), SyncStatus::Synced);
+    save_here(&pair.b, "review=never");
+    save(&pair.a, "install=never");
+    assert_eq!(pair.b.sync(now()), SyncStatus::Synced);
+    assert_eq!(pair.a.sync(now()), SyncStatus::Synced);
+    for store in [&pair.a, &pair.b] {
+        assert_eq!(values(store).install, When::Never);
+        assert_eq!(values(store).review, When::Never);
+    }
+}
+
+#[test]
 fn a_concurrent_change_cannot_replace_the_stricter_value() {
     let pair = Pair::new();
     save(&pair.a, "approve=risky");

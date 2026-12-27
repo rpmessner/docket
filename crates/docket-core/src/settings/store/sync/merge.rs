@@ -62,13 +62,14 @@ enum Field {
     VisualSkipsReview,
     TryIt,
     Approve,
+    Install,
     Risk(Risk),
     SizeOver,
     Steps,
 }
 
 impl Field {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Template,
         Self::Go,
         Self::DesignPick,
@@ -77,6 +78,7 @@ impl Field {
         Self::VisualSkipsReview,
         Self::TryIt,
         Self::Approve,
+        Self::Install,
         Self::Risk(Risk::Visual),
         Self::Risk(Risk::HardToUndo),
         Self::Risk(Risk::NamedFolders),
@@ -96,6 +98,7 @@ impl Field {
             Self::VisualSkipsReview => "visual_skips_review",
             Self::TryIt => "try_it",
             Self::Approve => "approve",
+            Self::Install => "install",
             Self::Risk(risk) => words::risk(risk),
             Self::SizeOver => "size_over",
             Self::Steps => "custom_steps",
@@ -112,6 +115,7 @@ impl Field {
             Self::VisualSkipsReview => "Visual approval skips review",
             Self::TryIt => "Try it",
             Self::Approve => "Approve",
+            Self::Install => "Install",
             Self::SizeOver => "Change size limit",
             Self::Risk(Risk::Visual) => "Visual changes are risky",
             Self::Risk(Risk::HardToUndo) => "Hard-to-undo changes are risky",
@@ -139,6 +143,7 @@ impl Field {
             Self::VisualSkipsReview => Value::Toggle(values.visual_skips_review),
             Self::TryIt => Value::When(values.try_it),
             Self::Approve => Value::When(values.approve),
+            Self::Install => Value::When(values.install),
             Self::Risk(risk) => Value::Toggle(values.checklist.ticked.contains(&risk)),
             Self::SizeOver => Value::Size(values.checklist.size_over),
             Self::Steps => Value::Steps(document.custom_steps.clone()),
@@ -161,6 +166,7 @@ impl Field {
             (Self::VisualSkipsReview, Value::Toggle(v)) => Edit::VisualSkipsReview(*v),
             (Self::TryIt, Value::When(v)) => Edit::TryIt(*v),
             (Self::Approve, Value::When(v)) => Edit::Approve(*v),
+            (Self::Install, Value::When(v)) => Edit::Install(*v),
             (Self::SizeOver, Value::Size(v)) => Edit::SizeOver(*v),
             (Self::Risk(risk), Value::Toggle(v)) => {
                 let mut ticked = values(document)?.checklist.ticked;

@@ -1,0 +1,1 @@
+docket-n0r.14 review: pass. review_skipped verdict after all allows, fails closed, reviewed-head rule matches skills reviewed_head (sk-04s.10 branch read); verify-merge cases added; three gates passed at 39d47993. Publish waits for docket-cfm.

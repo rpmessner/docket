@@ -686,6 +686,59 @@ impl<'a> Store<'a> {
         answer.allowance.is_none().then_some(answer.why)
     }
 
+    /// docket-n0r.14: true when this pull request may not merge because review was skipped as
+    /// not risky (the build's stage log) and docket's rules now say review applies here.
+    /// No approval overrides it. `facts` reads the pull request as `repo rules --pull` does,
+    /// `None` when it cannot be read. Anything unreadable on the way refuses; a branch that
+    /// names no ticket, or a build with no skip on record, does not.
+    #[must_use]
+    pub fn review_skipped(
+        &self,
+        head: PullHead<'_>,
+        facts: impl FnOnce() -> Option<crate::rules::Pull>,
+    ) -> bool {
+        use crate::rules::{self, Evidence, Fact, Stage};
+        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head.branch)
+        else {
+            return false;
+        };
+        let Some(id) = ticket.file_stem().and_then(|id| id.to_str()) else {
+            return false;
+        };
+        let Some(main) = ticket.parent().and_then(Path::parent) else {
+            return false;
+        };
+        match super::super::review_skip::read(main, id, head.oid) {
+            super::super::review_skip::Skip::Settled => return false,
+            super::super::review_skip::Skip::Unreadable => return true,
+            super::super::review_skip::Skip::Open => {}
+        }
+        let Some((_, settings)) = project_settings(&self.checkout) else {
+            return true;
+        };
+        let Ok(repository) = Repository::load(main) else {
+            return true;
+        };
+        let Some(ticket) = repository.get(id) else {
+            return true;
+        };
+        let ticket = rules::Ticket::read(&repository, ticket);
+        let pull = facts().unwrap_or(rules::Pull {
+            one_way: Fact::Unreadable,
+            named_folders: Fact::Unreadable,
+            new_dependency: Fact::Unreadable,
+            size: Fact::Unreadable,
+            gate: Evidence::Unreadable,
+            review: Evidence::Unreadable,
+        });
+        let answer = rules::answer(&settings, ticket, Some(&pull));
+        let mut review = answer.stages.iter().filter(|s| s.stage == Stage::Review);
+        match (review.next(), review.next()) {
+            (Some(row), None) => row.applies,
+            _ => true,
+        }
+    }
+
     fn typed_approval<'b>(
         &self,
         head: PullHead<'_>,

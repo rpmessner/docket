@@ -27,6 +27,7 @@ pub(crate) struct Picker {
     pub(crate) wrapped: bool,
     pub(crate) machine_focus: Option<gpui::FocusHandle>,
     pub(crate) project_focus: Option<gpui::FocusHandle>,
+    model_defaults_focus: Option<gpui::FocusHandle>,
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
@@ -100,6 +101,8 @@ impl Picker {
         self.machine_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.project_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.model_defaults_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
     }
     pub(crate) fn dismiss(&mut self) {
@@ -256,6 +259,9 @@ impl Shell {
     pub(super) fn picker_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.history_key(e, w, cx);
         cx.stop_propagation();
+        if self.machine_entry_key(e, w, cx) {
+            return;
+        }
 
         let Some(model) = &self.model else { return };
         let Some(menu) = self.picker.menu.as_ref() else {
@@ -326,6 +332,35 @@ impl Shell {
         }
         cx.notify();
     }
+    fn machine_entry_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(entry) = &self.picker.model_defaults_focus else {
+            return false;
+        };
+        let desk = self.desk_focus.as_ref();
+        let focused = entry.is_focused(w);
+        match e.keystroke.key.as_str() {
+            "tab" => {
+                if let Some(next) = if focused { desk } else { Some(entry) } {
+                    next.focus(w, cx);
+                }
+            }
+            "enter" | "space" if focused => self.open_model_defaults(w, cx),
+            _ => {
+                if let Some(desk) = desk.filter(|_| focused) {
+                    desk.focus(w, cx);
+                }
+                return false;
+            }
+        }
+        w.prevent_default();
+        true
+    }
+
     pub(super) fn project_counts(&self, i: usize) -> [usize; 4] {
         if self
             .model
@@ -573,6 +608,27 @@ impl Shell {
         }
         Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
+    fn model_defaults_entry(&self, t: Theme, cx: &Context<Self>) -> Div {
+        row()
+            .px_2()
+            .gap_3()
+            .justify_between()
+            .child(div().text_color(rgb(t.muted)).child("This machine"))
+            .child(
+                kit::secondary(
+                    t,
+                    "project-menu-model-defaults",
+                    "Model defaults".into(),
+                    kit::State::Rest,
+                )
+                .when_some(
+                    self.picker.model_defaults_focus.as_ref(),
+                    InteractiveElement::track_focus,
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.open_model_defaults(w, cx))),
+            )
+    }
+
     fn picker_overlay(
         &self,
         list: gpui::Stateful<Div>,
@@ -596,12 +652,14 @@ impl Shell {
                     .saturating_sub(u32::from(top))
                     .saturating_sub(12),
             ))
+            .child(self.model_defaults_entry(t, cx))
             .child(
                 div()
                     .p_2()
                     .rounded_md()
                     .bg(rgb(t.background))
                     .truncate()
+                    .map(crate::hit!("Projects filter"))
                     .child(if menu.query.is_empty() {
                         format!("Type to filter projects ({total})")
                     } else {

@@ -67,7 +67,7 @@ struct Row {
     changed: bool,
 }
 
-fn words(values: &Values) -> [(&'static str, String); 9] {
+fn words(values: &Values) -> [(&'static str, String); 10] {
     let text = |word: &str| word.to_owned();
     [
         ("go", text(w::go(values.go))),
@@ -80,6 +80,7 @@ fn words(values: &Values) -> [(&'static str, String); 9] {
         ),
         ("try_it", text(w::when(values.try_it))),
         ("approve", text(w::when(values.approve))),
+        ("install", text(w::when(values.install))),
         (
             "checklist",
             values

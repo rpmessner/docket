@@ -6,6 +6,7 @@
 //! consulted by a merge, a stage or `rules::answer`.
 pub mod flow;
 pub mod format;
+pub mod model_defaults;
 pub mod preview;
 pub mod store;
 

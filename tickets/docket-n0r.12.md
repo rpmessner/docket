@@ -2,7 +2,7 @@
 id: docket-n0r.12
 title: "docket contract declares started_by in launcher_fields for ready --go"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "docket contract declares started_by and every ready --go field; merged in #621"
+stage: "end"
 ---
 
 ## For you

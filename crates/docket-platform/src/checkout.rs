@@ -2,12 +2,35 @@
 use std::{
     ffi::OsStr,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+
+/// Find an executable on the installed tools' PATH, ignoring directories relative to the checkout.
+#[must_use]
+pub fn installed_command(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable(candidate))
+}
+
+pub(crate) fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{Access, AtFlags, CWD, accessat};
+        accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    true
+}
 
 #[cfg(any(test, target_os = "macos"))]
 fn mac_command(program: &str, inherited: Option<&OsStr>, brew: [&Path; 2]) -> Command {
