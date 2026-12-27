@@ -2,7 +2,7 @@
 id: docket-n0r.9
 title: "Settings reach your other machines"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.2","docket-n0r.5"]
@@ -13,7 +13,7 @@ labels: ["design"]
 created: 2026-12-25
 closed: null
 close_reason: null
-stage: "design"
+stage: "review"
 ---
 
 ## For you
