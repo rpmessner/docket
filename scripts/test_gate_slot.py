@@ -52,14 +52,20 @@ class Admission(unittest.TestCase):
         before = gate_slot.cpu_times((PROC_FIXTURE / "stat").read_text())
         after = gate_slot.cpu_times((PROC_FIXTURE / "stat-nice").read_text())
         idle = gate_slot.idle_cores(before, after, 16)
-        self.assertEqual(idle, 4)
+        self.assertEqual(idle, 3)
         self.assertFalse(gate_slot.usable(1, 0.0, 16, idle=idle))
 
+    def test_four_idle_cores_allow_a_second_lane_despite_high_load(self):
+        self.assertTrue(gate_slot.usable(1, 20.9, 16, idle=4))
 
     def test_a_just_opened_lane_reserves_unseen_cpu_before_the_next_opens(self):
-        self.assertFalse(gate_slot.usable(2, 0.0, 16, idle=8, recent=1))
-        self.assertTrue(gate_slot.usable(2, 0.0, 16, idle=8, recent=0))
-        self.assertTrue(gate_slot.usable(2, 0.0, 16, idle=12, recent=1))
+        self.assertTrue(gate_slot.usable(2, 20.9, 16, idle=5, recent=0))
+        self.assertFalse(gate_slot.usable(2, 20.9, 16, idle=5, recent=1))
+        self.assertTrue(gate_slot.usable(2, 20.9, 16, idle=7, recent=1))
+
+    def test_extra_lanes_leave_one_idle_core_after_reservations(self):
+        self.assertFalse(gate_slot.usable(1, 0.0, 16, idle=3.99))
+        self.assertFalse(gate_slot.usable(2, 0.0, 16, idle=6.99, recent=1))
 
 
 class Acquire(unittest.TestCase):
@@ -89,7 +95,7 @@ class Acquire(unittest.TestCase):
         os.utime(held.fileno(), ns=(8 * second, 8 * second))
         with (patch.object(gate_slot.time, "time_ns", return_value=10 * second),
               patch.object(gate_slot, "read_proc", side_effect=lambda path: (
-                  path.with_name("stat-after") if path.name == "stat" else path).read_text())):
+                  path.with_name("stat-four") if path.name == "stat" else path).read_text())):
             with held:
                 extra, _ = gate_slot.measured_headroom(
                     self.folder, PROC_FIXTURE, 16, previous, 2 * second)

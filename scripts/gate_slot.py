@@ -24,8 +24,11 @@ from pathlib import Path
 
 POLL_SECONDS = 2
 NANOSECONDS = 1_000_000_000
-CPUS_PER_GATE = 5
+CPUS_PER_DEFAULT_SLOT = 5
 DEFAULT_MAX_SLOTS = 3
+# Standard gate runs set CARGO_BUILD_JOBS and RUST_TEST_THREADS to three.
+GATE_CPU_RESERVE = 3
+SPARE_CPU_CORES = 1
 MEMORY_STALL_PERCENT = 1.0
 MIN_MEMORY_AVAILABLE_PERCENT = 10
 PROC = Path("/proc")
@@ -38,7 +41,7 @@ def slot_count(cpus, override=None):
         if count < 1:
             raise ValueError("DOCKET_GATE_SLOTS must be at least 1")
         return count
-    return min(DEFAULT_MAX_SLOTS, max(1, cpus // CPUS_PER_GATE))
+    return min(DEFAULT_MAX_SLOTS, max(1, cpus // CPUS_PER_DEFAULT_SLOT))
 
 
 def usable(slot, load, cpus, *, idle=None, memory_ok=True, recent=0):
@@ -46,7 +49,7 @@ def usable(slot, load, cpus, *, idle=None, memory_ok=True, recent=0):
         return True
     if idle is None:
         return load < cpus
-    return memory_ok and idle >= CPUS_PER_GATE * (1 + recent)
+    return memory_ok and idle >= GATE_CPU_RESERVE * (1 + recent) + SPARE_CPU_CORES
 
 
 def read_proc(path):
@@ -131,7 +134,7 @@ def measured_headroom(folder, proc, cpus, previous, poll_ns):
     after = cpu_times(read_proc(proc / "stat"))
     recent_sample = 0 < now_ns - before_ns <= 3 * poll_ns
     idle = idle_cores(before, after, cpus) if recent_sample else 0.0
-    if idle < CPUS_PER_GATE:
+    if not usable(1, None, cpus, idle=idle):
         return False, (after, now_ns)
 
     psi = read_proc(proc / "pressure/memory")
