@@ -13,6 +13,7 @@ pub use format::{Document, Edit, Values};
 pub use preview::{Direction, Line, Preview, preview};
 pub use store::{
     Copied, Effective, Entry, Error, Phase, Reading, RuleCopy, Saved, Shown, Store, guarded_paths,
+    sync::{Choice, Disagreement, SyncStatus},
 };
 
 #[cfg(test)]

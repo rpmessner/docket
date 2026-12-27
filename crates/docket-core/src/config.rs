@@ -154,6 +154,25 @@ fn is_project(repo: &Registration, main: &Path) -> bool {
     })
 }
 
+/// Local-only projects (defined only in `projects.local.toml`) must not be published.
+pub(crate) fn shared_settings_project(main: &Path, dir: &Path, key: &str) -> bool {
+    let Ok(main) = main.canonicalize() else {
+        return false;
+    };
+    let Ok(Some(shared)) = read::<Registry>(&dir.join(REGISTRY_FILES[0])) else {
+        return false;
+    };
+    let Ok(Some(repos)) = registry(Some(dir)) else {
+        return false;
+    };
+    shared.repos.iter().filter(|repo| repo.key == key).count() == 1
+        && repos
+            .iter()
+            .filter(|repo| is_project(repo, &main))
+            .map(|repo| repo.key.as_str())
+            .eq([key])
+}
+
 pub(crate) struct ProjectMergeSettings {
     /// The registry key, which names the project's settings on this machine.
     pub key: String,
@@ -204,6 +223,22 @@ fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<Projec
 mod merge_settings_tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn only_shared_registry_keys_can_send_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let shared = temp.path().join("shared");
+        let local = temp.path().join("local");
+        fs::create_dir(&shared).unwrap();
+        fs::create_dir(&local).unwrap();
+        let mut file = fs::File::create(temp.path().join("projects.toml")).unwrap();
+        writeln!(file, "[[repos]]\nkey = 'shared'").unwrap();
+        let mut file = fs::File::create(temp.path().join("projects.local.toml")).unwrap();
+        writeln!(file, "[[repos]]\nkey = 'shared'\npath = {shared:?}\n[[repos]]\nkey = 'local'\npath = {local:?}").unwrap();
+        assert!(shared_settings_project(&shared, temp.path(), "shared"));
+        assert!(!shared_settings_project(&local, temp.path(), "local"));
+        assert!(!shared_settings_project(&local, temp.path(), "shared"));
+    }
 
     #[test]
     fn readable_type_is_independent_of_the_protected_paths_setting() {

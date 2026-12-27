@@ -9,9 +9,12 @@
 //!     last-good.json      the newest copy known to be readable, with when it was made
 //!     draft.json          unsaved edits (the target document and the version they started from)
 //!     preview.json        the last preview: the exact document a save will write
+//!     machine-exceptions*.json  this machine's exceptions and their preview, never synced
+//!     sync-{point,status}.json   local checkpoint and last transport observation
+//! <data>/settings/sync/   private repository connection, lock and bare Git cache
 //! <data>/rule-copies/<project>/<ticket>.json   a build's rules, saved once at its start
 //! <data>/releases/                              reserved: release records (a later part)
-//! <config>/settings-local/                      reserved: this machine's exceptions
+//! <config>/settings-local/                      reserved guarded location
 //! ```
 use super::{
     flow::{self, Effect, Event, Refused, State},
@@ -27,6 +30,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
+
+pub mod sync;
 
 const SETTINGS: &str = "settings";
 const RULE_COPIES: &str = "rule-copies";
@@ -106,6 +111,8 @@ struct VersionFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restores: Option<u32>,
     document: Document,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sync: Option<sync::Checkpoint>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -293,6 +300,8 @@ pub struct Store {
     project: String,
     dir: PathBuf,
     copies: PathBuf,
+    sync_home: PathBuf,
+    shared: bool,
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
@@ -356,6 +365,8 @@ impl Store {
             project: project.to_owned(),
             dir: data.join(SETTINGS).join("projects").join(project),
             copies: data.join(RULE_COPIES).join(project),
+            sync_home: data.join(SETTINGS).join("sync"),
+            shared: false,
         })
     }
 
@@ -443,7 +454,7 @@ impl Store {
         if file.format != FORMAT {
             return None;
         }
-        let Ok(document) = file.document.check() else {
+        let Ok(document) = self.document_of(file.number, &file.document) else {
             return None;
         };
         Some(LastGood {
@@ -661,6 +672,18 @@ impl Store {
     /// # Errors
     /// Refused without a preview or while settings can't be read; a failed write keeps the edits.
     pub fn save(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
+        let result = self.save_local(why, now)?;
+        if matches!(result, Saved::Written { .. }) {
+            let _status = self.sync(now);
+        }
+        Ok(result)
+    }
+
+    /// Save locally, leaving publication to the caller's background sync.
+    /// # Errors
+    /// The same local save errors as [`Self::save`].
+    pub fn save_local(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
+        let _lock = self.sync_lock()?;
         let reading = self.read(now);
         let (Reading::Readable { version, document }, Some(file), Some(draft)) =
             (&reading, self.stored_preview(), self.draft())
@@ -682,7 +705,25 @@ impl Store {
             ));
         }
         let number = version.saturating_add(1);
-        let written = self.write_version(number, &file, why, now);
+        let sync = if self.shared && *version != 0 {
+            let previous = self.version_file(*version).map_err(Error::Unreadable)?;
+            Some(self.checkpoint_for_save(&previous, &file.document)?)
+        } else {
+            None
+        };
+        let written = self.write_version(VersionFile {
+            format: FORMAT,
+            number,
+            at: now.to_string(),
+            by: "owner".to_owned(),
+            why: why
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned),
+            restores: file.restores,
+            document: file.document,
+            sync,
+        });
         if let Err(error) = written {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 // Another save won the race between the read and the write.
@@ -702,38 +743,15 @@ impl Store {
         Ok(Saved::Written { version: number })
     }
 
-    fn write_version(
-        &self,
-        number: u32,
-        file: &PreviewFile,
-        why: Option<&str>,
-        now: Timestamp,
-    ) -> io::Result<()> {
-        let at = now.to_string();
-        let document = file.document.clone();
-        write_json(
-            &self.version_path(number),
-            &VersionFile {
-                format: FORMAT,
-                number,
-                at: at.clone(),
-                by: "owner".to_owned(),
-                why: why
-                    .map(str::trim)
-                    .filter(|w| !w.is_empty())
-                    .map(str::to_owned),
-                restores: file.restores,
-                document: document.clone(),
-            },
-            false,
-        )?;
+    fn write_version(&self, file: VersionFile) -> io::Result<()> {
+        write_json(&self.version_path(file.number), &file, false)?;
         write_json(
             &self.dir.join("last-good.json"),
             &LastGoodFile {
                 format: FORMAT,
-                number,
-                at,
-                document,
+                number: file.number,
+                at: file.at,
+                document: file.document,
             },
             true,
         )
@@ -844,7 +862,7 @@ impl Store {
                 )));
             }
         }
-        let (version, document, source) = match self.read(now) {
+        let (version, document, source) = match self.read_for_rules(now) {
             Reading::Readable {
                 version: 0,
                 document,

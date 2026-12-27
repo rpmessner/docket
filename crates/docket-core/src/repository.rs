@@ -204,7 +204,12 @@ impl Repository {
         if !store.follows() {
             return false;
         }
-        let read = store.read(jiff::Timestamp::now());
+        let store = if let Some(dir) = docket_platform::registry_dir() {
+            store.for_checkout(&main, &dir)
+        } else {
+            store
+        };
+        let read = store.read_for_rules(jiff::Timestamp::now());
         let settings = match read.effective() {
             Some(
                 crate::settings::Effective::Current(values)
