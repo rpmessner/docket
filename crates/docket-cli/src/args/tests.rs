@@ -11,8 +11,6 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "pull check-body pr.md BASE HEAD app-1"),
         (Read, "pull sent-back"),
         (Read, "coordinator"),
-        (Read, "ticket-state"),
-        (Read, "ticket-state --all-projects --json"),
         (Read, "stalled"),
         (Read, "branch"),
         (Read, "capacity"),
@@ -139,6 +137,11 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
     ),
 ];
 
+const TICKET_STATE: &[(Job, &str)] = &[
+    (Job::Read, "ticket-state"),
+    (Job::Read, "ticket-state --all-projects --json"),
+];
+
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
@@ -147,6 +150,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SLOTS)
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
+        .chain(TICKET_STATE)
         .chain(SETTINGS)
         .chain(RULES)
     {
