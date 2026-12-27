@@ -2,7 +2,9 @@
 //! window share it.
 use std::{env, fs::OpenOptions, io, os::unix::fs::OpenOptionsExt, path::PathBuf};
 
-pub(crate) fn state_home() -> Option<PathBuf> {
+/// Host state folder before any application's subdirectory is appended.
+#[must_use]
+pub fn state_home() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

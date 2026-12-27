@@ -116,6 +116,7 @@ pub(super) fn differing(a: &Values, b: &Values) -> usize {
         a.visual_skips_review != b.visual_skips_review,
         a.try_it != b.try_it,
         a.approve != b.approve,
+        a.install != b.install,
         a.checklist.ticked != b.checklist.ticked,
         a.checklist.size_over != b.checklist.size_over,
     ]
@@ -489,6 +490,7 @@ fn blank() -> Values {
         visual_skips_review: false,
         try_it: When::Always,
         approve: When::Always,
+        install: When::Always,
         checklist: ChecklistValue {
             ticked: BTreeSet::new(),
             size_over: None,

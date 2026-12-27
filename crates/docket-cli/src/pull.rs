@@ -287,16 +287,22 @@ pub(super) fn rule_facts(url: &str) -> Result<docket_core::rules::Pull, Verdict>
     if live.state != "OPEN" {
         return Err(Verdict::Closed);
     }
+    Ok(facts_of(&store, &live, fields))
+}
+
+fn facts_of(store: &Store<'_>, live: &Live, fields: &str) -> docket_core::rules::Pull {
     let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
     let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-    let evaluation = store.merge_evaluation(
-        head,
-        || live_check(&store, &live),
-        || read_live_base_tip(&store, head.base),
-        rollup,
-        || read_changes(&store, &live.url, fields, &live),
-    );
-    Ok(evaluation.typed.facts())
+    store
+        .merge_evaluation(
+            head,
+            || live_check(store, live),
+            || read_live_base_tip(store, head.base),
+            rollup,
+            || read_changes(store, &live.url, fields, live),
+        )
+        .typed
+        .facts()
 }
 
 /// Read the verdict without the ordinary CLI lookup's finish notices or hold cleanup.
@@ -363,7 +369,15 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     let mut blockers = None;
     let mut why = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
-        "OPEN" => match open_verdict(&store, &live, fields) {
+        "OPEN" => match open_verdict(&store, &live, fields).and_then(|allowed| {
+            // docket-n0r.14: review skipped as not risky, now risky here. No approval overrides.
+            let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+            if store.review_skipped(head, || Some(facts_of(&store, &live, fields))) {
+                Err(Refused::Verdict(Verdict::ReviewSkipped))
+            } else {
+                Ok(allowed)
+            }
+        }) {
             Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
             Ok(Allowed::Carried { head, at }) => {
                 (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
@@ -521,6 +535,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::Blocked
+                | Verdict::ReviewSkipped
                 | Verdict::ReleaseBranch
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
@@ -836,6 +851,9 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
         Verdict::Blocked => "the pull request's ticket waits on an open ticket",
+        Verdict::ReviewSkipped => {
+            "review was skipped as not risky, but it applies at this pull request: run review first"
+        }
         Verdict::Closed => "pull request is not open",
         Verdict::Unconfigured => "no configured checkout for this pull request",
         Verdict::Unavailable => "could not read the checkout, live head or approval record",

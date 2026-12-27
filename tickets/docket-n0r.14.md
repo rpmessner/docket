@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-26
 closed: null
 close_reason: null
-stage: "build"
+stage: "publish"
 ---
 
 ## For you
@@ -39,3 +39,6 @@ Merge policy: one-way for anything merged under the wrong verdict. Covered by ve
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-26 user: Reviewed (pass). Publish waits for docket-cfm (flaky gate_locks test fix); publish gates: gate.sh, verify-merge unittest, verify-merge.py.

@@ -598,6 +598,89 @@ fn review_and_try_it_can_be_limited_to_risky_changes() {
 }
 
 #[test]
+fn install_serializes_after_integrate_and_uses_post_merge_risks() {
+    let changed = Pull {
+        new_dependency: Fact::Known(true),
+        ..clear()
+    };
+    for (when, pull, applies, value, hits) in [
+        (When::Never, None, false, "never", &[][..]),
+        (When::Risky, Some(&clear()), false, "risky", &[]),
+        (
+            When::Risky,
+            Some(&changed),
+            true,
+            "risky",
+            &[("new_dependency", "matched")],
+        ),
+        (
+            When::Risky,
+            None,
+            true,
+            "risky",
+            &[
+                ("hard_to_undo", "unreadable"),
+                ("named_folders", "unreadable"),
+                ("new_dependency", "unreadable"),
+            ],
+        ),
+        (When::Always, None, true, "always", &[]),
+    ] {
+        let settings = Settings {
+            install: when,
+            ..base()
+        };
+        let json = serde_json::to_value(answer(&settings, PLAIN, pull)).unwrap();
+        let mut after_integrate = json["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip_while(|row| row["stage"] != "integrate")
+            .skip(1);
+        let row = after_integrate.next().unwrap();
+        assert_eq!(row["stage"], "install");
+        assert_eq!(row["applies"], applies);
+        assert_eq!(row["why"]["setting"], "install");
+        assert_eq!(row["why"]["value"], value);
+        let risks: Vec<_> = row["why"]["risks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| (hit["risk"].as_str().unwrap(), hit["hit"].as_str().unwrap()))
+            .collect();
+        assert_eq!(risks, hits);
+        assert_eq!(after_integrate.next().unwrap()["stage"], "close-out");
+    }
+}
+
+#[test]
+fn missing_pull_facts_only_count_for_checked_install_risks() {
+    let settings = Settings {
+        install: When::Risky,
+        try_it: When::Risky,
+        checklist: Checklist {
+            ticked: Ticks::NONE.with(Risk::Size),
+            size_over: Some(20),
+        },
+        ..base()
+    };
+    let unknown = answer(&settings, VISUAL, Some(&Pull::default()));
+    assert!(unknown.applies(Stage::Install));
+    assert!(!unknown.applies(Stage::TryIt));
+    assert!(!answer(&settings, VISUAL, Some(&clear())).applies(Stage::Install));
+
+    let ticket_only = Settings {
+        checklist: Checklist {
+            ticked: Ticks::NONE.with(Risk::Visual),
+            size_over: None,
+        },
+        ..settings
+    };
+    assert!(answer(&ticket_only, VISUAL, None).applies(Stage::Install));
+    assert!(!answer(&ticket_only, PLAIN, None).applies(Stage::Install));
+}
+
+#[test]
 fn the_fixed_stages_always_run() {
     let off = Settings {
         design: When::Never,

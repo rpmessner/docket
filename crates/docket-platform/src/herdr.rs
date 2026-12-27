@@ -1,4 +1,5 @@
 //! Dock launches and non-login SSH shells may lack the per-user Herdr links.
+use crate::checkout::is_executable;
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -56,19 +57,6 @@ pub fn resolve_launcher(program: &Path, search_path: &OsStr) -> Option<PathBuf> 
         return None;
     };
     Some(resolved)
-}
-
-fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        use rustix::fs::{Access, AtFlags, CWD, accessat};
-        accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    true
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

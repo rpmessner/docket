@@ -144,6 +144,22 @@ pub(super) fn line_words(line: &Line) -> String {
             };
             format!("{}: {item} {now}", step_label(Step::Approve))
         }
+        "install" => {
+            fn label(raw: &str) -> &str {
+                match raw {
+                    "always" => "Always",
+                    "risky" => "Only for risky changes",
+                    "never" => "Never",
+                    other => other,
+                }
+            }
+            format!(
+                "{}: {} \u{2192} {}",
+                step_label(Step::Install),
+                label(before),
+                label(after)
+            )
+        }
         "size_over" => {
             let lines = |raw: &str| {
                 if raw == "none" {
@@ -187,6 +203,18 @@ mod tests {
         assert_eq!(
             line_words(&line("go", "every_ticket", "epics")),
             "Starting work (Go): Every ticket \u{2192} Epics cover their tickets"
+        );
+    }
+
+    #[test]
+    fn install_preview_uses_plain_words_without_an_install_control() {
+        assert_eq!(
+            line_words(&line("install", "always", "risky")),
+            "Install: Always \u{2192} Only for risky changes"
+        );
+        assert_eq!(
+            line_words(&line("install", "risky", "never")),
+            "Install: Only for risky changes \u{2192} Never"
         );
     }
 

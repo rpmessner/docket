@@ -110,6 +110,7 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
         ("review", before.review, after.review),
         ("try_it", before.try_it, after.try_it),
         ("approve", before.approve, after.approve),
+        ("install", before.install, after.install),
     ] {
         if was != now {
             found.push(line(

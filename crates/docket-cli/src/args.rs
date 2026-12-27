@@ -221,7 +221,7 @@ fn options<'a>(
                     result.step_fields.push((key, value));
                 } else if key == "--picture" {
                     result.pictures.push(value);
-                } else if key == "--evidence" {
+                } else if key == "--evidence" && !cmd.path.starts_with("instruction ") {
                     result.step_evidence.push(value.to_owned());
                 } else if result
                     .options
@@ -272,8 +272,9 @@ impl Args<'_> {
             | "settings history"
             | "settings preview"
             | "settings save"
-            | "settings discard" => self.words.is_empty(),
-            "ui send" => !self.words.is_empty(),
+            | "settings discard"
+            | "model-defaults show" => self.words.is_empty(),
+            "model-defaults set" | "ui send" => !self.words.is_empty(),
             "attach" => self.words.len() == 1 && !self.pictures.is_empty(),
             "pull check-body" => self.words.len() >= 4,
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,

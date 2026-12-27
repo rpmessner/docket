@@ -862,7 +862,7 @@ def stage_line(**fields):
     return '- Stage log: ' + json.dumps(dict(fields, head=HEAD)) + '\n'
 
 
-def followed_repo(home, env, name, approve, copy_approve='never'):
+def followed_repo(home, env, name, approve, *, skipped=False, copy_approve='never'):
     # docket-n0r.3: a project whose marker says it follows its settings. The build's rule copy and the
     # saved settings decide; nothing here is an owner receipt.
     skills = home / 'skills'
@@ -884,6 +884,9 @@ def followed_repo(home, env, name, approve, copy_approve='never'):
               stage_line(kind='stage', **{'from': 'review', 'to': 'publish'}, graph='allowed'),
               stage_line(kind='check', check='gate', result='pass', stage='publish', evidence='builds/test-1/pr.md'),
               stage_line(kind='check', check='review', result='pass', stage='try-it', evidence='builds/test-1/pr.md')]
+    if skipped:
+        # docket-n0r.14: review was skipped as risky and never ran at the head.
+        checks[-1] = stage_line(kind='event', event='skipped', skipped='review', value='risky')
     loop.write_text('# Build loop\n\n- Tickets: test-1\n- Branch: feat/test-1-work\n' + ''.join(checks))
     config = repo / '.config/docket'
     config.mkdir(parents=True)
@@ -948,6 +951,23 @@ def followed_cases(home, env):
         if json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected}, got {result}')
         cases.append((repo, MERGE, reason == 'settings_allowed'))
+    # docket-n0r.14: review skipped as risky refuses a pull request where review applies, and the owner's
+    # Approve at the pinned head does not override it (skills sk-04s.10 checks before the pull lookup). The
+    # same owner receipt with a review that ran is the control.
+    for name, skipped, reason in [('followed-review-ran', False, 'owner_approved'),
+                                  ('followed-review-skipped', True, 'review_skipped')]:
+        repo, live = followed_repo(home, env, name, 'always', skipped=skipped)
+        receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
+        file = repo / '.git/docket/approvals/example/project/42' / f'{HEAD}.json'
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(receipt))
+        expected = dict(version=1, pull=A, head=HEAD, approved=reason == 'owner_approved',
+                        approved_at=AT if reason == 'owner_approved' else None, reason=reason)
+        result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                                env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+        if json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        cases.append((repo, MERGE, reason == 'owner_approved'))
     # The settings answer belongs to the pinned head only: a different pin, --auto and a bare merge refuse.
     allowed = home / 'followed-allowed'
     for command in (MERGE.replace(HEAD, other), MERGE + ' --auto', MERGE.split(' --')[0]):

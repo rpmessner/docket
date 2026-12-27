@@ -2,7 +2,7 @@
 id: docket-n0r.13
 title: "Install can be turned off or limited to risky changes, and repo rules answers it"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-26
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you

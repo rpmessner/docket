@@ -30,7 +30,7 @@ mod desktop;
 #[cfg(feature = "client")]
 mod journal_open;
 #[cfg(feature = "client")]
-pub use journal_open::{journal_dir, journal_options};
+pub use journal_open::{journal_dir, journal_options, state_home};
 #[cfg(feature = "window")]
 pub mod graph_input;
 #[cfg(feature = "client")]
