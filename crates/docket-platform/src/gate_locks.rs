@@ -1254,7 +1254,8 @@ mod tests {
     fn live_orphaned_holder_is_resolved_via_proc_fd() {
         use std::{
             fs,
-            process::Command,
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
             thread,
             time::{Duration, Instant},
         };
@@ -1264,12 +1265,20 @@ mod tests {
         let holder_wt = dir.path().join("orphan-wt");
         fs::create_dir(&holder_wt).unwrap();
 
+        // The orphan prints its own pid, so the test can assert on identity, not command text.
         let mut starter = Command::new("flock")
             .arg(&lock)
-            .args(["sh", "-c", "sleep 30 &"])
+            .args(["sh", "-c", "sleep 30 & echo $!"])
             .current_dir(&holder_wt)
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        // The sleep inherits the pipe, so read one line instead of waiting for EOF.
+        let mut line = String::new();
+        BufReader::new(starter.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let sleep_pid: u32 = line.trim().parse().unwrap();
         assert!(starter.wait().unwrap().success());
 
         let mut waiter = Command::new("flock")
@@ -1286,28 +1295,41 @@ mod tests {
             // The holder may still show as the `sh` that is forking the sleep.
             let holder_is_sleep = seen
                 .get(&waiter.id())
-                .is_some_and(|wait| wait.holder.command.contains("sleep 30"));
+                .is_some_and(|wait| wait.holder.pid == sleep_pid);
             if holder_is_sleep || polling_since.elapsed() >= Duration::from_secs(20) {
                 break seen;
             }
             thread::sleep(Duration::from_millis(10));
         };
+        let proc_comm = |pid: u32| {
+            fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_else(|_| "<gone>".into())
+        };
+        let report = format!(
+            "inspect for waiter {} returned {:?}; sleep pid {sleep_pid} comm {:?}; \
+             holder comm {:?}",
+            waiter.id(),
+            result.get(&waiter.id()),
+            proc_comm(sleep_pid).trim(),
+            result
+                .get(&waiter.id())
+                .map(|wait| proc_comm(wait.holder.pid).trim().to_owned()),
+        );
 
         drop(waiter.kill());
         drop(waiter.wait());
-        if let Some(wait) = result.get(&waiter.id()) {
-            drop(
-                Command::new("kill")
-                    .arg(wait.holder.pid.to_string())
-                    .status(),
-            );
-        }
+        // Kill the orphan by the pid it reported, whether or not `inspect` found it.
+        drop(Command::new("kill").arg(sleep_pid.to_string()).status());
 
         let wait = result
             .get(&waiter.id())
-            .expect("waiter should find orphaned holder");
-        assert_eq!(wait.kind, GateKind::BlockedOnLock);
-        assert!(wait.holder.command.contains("sleep 30"));
-        assert_eq!(wait.holder.worktree.as_deref(), Some(holder_wt.as_path()));
+            .unwrap_or_else(|| panic!("waiter should find orphaned holder: {report}"));
+        assert_eq!(wait.kind, GateKind::BlockedOnLock, "{report}");
+        assert_eq!(wait.holder.pid, sleep_pid, "{report}");
+        assert!(wait.holder.command.contains("sleep 30"), "{report}");
+        assert_eq!(
+            wait.holder.worktree.as_deref(),
+            Some(holder_wt.as_path()),
+            "{report}"
+        );
     }
 }
