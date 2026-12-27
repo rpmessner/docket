@@ -16,6 +16,7 @@ pub mod factory;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
+pub mod instruction;
 pub mod issue_chat;
 pub mod jev;
 mod layout;

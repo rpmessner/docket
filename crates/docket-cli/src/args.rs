@@ -221,7 +221,7 @@ fn options<'a>(
                     result.step_fields.push((key, value));
                 } else if key == "--picture" {
                     result.pictures.push(value);
-                } else if key == "--evidence" {
+                } else if key == "--evidence" && !cmd.path.starts_with("instruction ") {
                     result.step_evidence.push(value.to_owned());
                 } else if result
                     .options

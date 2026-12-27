@@ -63,5 +63,14 @@
     "stalled.tickets[]": ["accounted", "id"],
     "stalled.tickets[].accounted": ["kind", "reason", "root", "terminal", "why"],
     "stalled.unreported[]": ["id", "report"]
+  },
+  "commands": {
+    "instruction new": ["--actor", "--json", "--round", "--stop", "--terminal", "--text"],
+    "instruction outcome": ["--actor", "--evidence", "--json"],
+    "instruction stop": ["--actor", "--evidence", "--json"],
+    "instruction resume": ["--actor", "--json"],
+    "instruction status": ["--json"],
+    "instruction pending": ["--json"],
+    "instruction check": ["--json"]
   }
 }
