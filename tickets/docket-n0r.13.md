@@ -2,7 +2,7 @@
 id: docket-n0r.13
 title: "Install can be turned off or limited to risky changes, and repo rules answers it"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Install setting (always|risky|never) and an install row in repo rules; merged in #629. Follow-up: the settings screen's Install row."
+stage: "end"
 ---
 
 ## For you
