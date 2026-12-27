@@ -290,6 +290,10 @@ x-house:
     }
 
     fn rules(root: &Path) -> Rules {
+        rules_with(root, &[])
+    }
+
+    fn rules_with(root: &Path, extra: &[&str]) -> Rules {
         let ticket_file = root.join("tickets/demo-1.md");
         if !ticket_file.exists() {
             fs::create_dir_all(root.join("tickets")).unwrap();
@@ -297,6 +301,7 @@ x-house:
         }
         let output = docket(root)
             .args(["repo", "rules", "demo-1", "--json"])
+            .args(extra)
             .output()
             .expect("rules");
         assert!(output.status.success(), "{output:?}");
@@ -890,7 +895,7 @@ x-house:
         fs::create_dir_all(root.join("tickets")).unwrap();
         put(
             &root.join("tickets/demo-1.md"),
-            "---\nid: demo-1\ntitle: \"Work\"\ntype: bug\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\n## Visual change\n\nNo\n",
+            "---\nid: demo-1\ntitle: \"Work\"\ntype: bug\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\n## Visual change\n\nYes\n",
         );
         loop_text(
             root,
@@ -907,7 +912,7 @@ x-house:
                 .expect("settings");
             assert!(output.status.success(), "{args:?}: {output:?}");
         };
-        owner(&["settings", "change", "approve=never"]);
+        owner(&["settings", "change", "approve=never", "try_it=never"]);
         owner(&["settings", "preview"]);
         owner(&["settings", "save", "--why", "trial"]);
         let copy = docket(root)
@@ -916,13 +921,25 @@ x-house:
             .expect("rule-copy");
         assert!(copy.status.success(), "{copy:?}");
 
+        let owner_needed = || rules(root).answer.unwrap().approval.owner_needed;
         // No marker: today's rules, exactly.
+        assert!(owner_needed());
         assert_eq!(show(root, true).reason, "missing");
         // The marker is presence only; docket-n0r.10 writes `follows\n`.
         put(
             &root.join("docket/settings/projects/app/follows"),
             "follows\n",
         );
+        assert!(!owner_needed(), "repo rules must switch with pull show");
+        let trial = rules(root)
+            .answer
+            .unwrap()
+            .stages
+            .into_iter()
+            .find(|s| s.stage == "try-it")
+            .unwrap();
+        assert!(!trial.applies);
+        assert_eq!(trial.why.value, "never");
         let decision = show(root, true);
         assert_eq!(decision.reason, "settings_allowed");
         assert!(decision.approved);
@@ -933,6 +950,119 @@ x-house:
         owner(&["settings", "preview"]);
         owner(&["settings", "save", "--why", "tighten"]);
         assert_eq!(show(root, true).reason, "missing");
+    }
+
+    fn move_pull_cases(root: &Path, kind: &str, production: bool, moved: bool, log: &str) {
+        for changed in ["src/app.rs", "schema/table.txt"] {
+            put(
+                &root.join("files.json"),
+                &format!(r#"[{{"filename":"{changed}"}}]"#),
+            );
+            let allowed = !production && changed == "src/app.rs";
+            let verdict = show(root, true);
+            assert_eq!(
+                verdict.approved, allowed,
+                "{kind}: {changed}, moved={moved}: {verdict:?}"
+            );
+            if allowed && moved {
+                assert_eq!(verdict.reason, "settings_allowed");
+            } else if !allowed {
+                assert_eq!(verdict.reason, "missing");
+            }
+        }
+        loop_text(root, &stage("build", "publish", HEAD));
+        put(&root.join("files.json"), r#"[{"filename":"src/app.rs"}]"#);
+        assert_eq!(show(root, true).reason, "missing", "gate missing ({kind})");
+        loop_text(root, log);
+    }
+
+    #[test]
+    fn a_move_preserves_type_stage_and_pull_answers() {
+        for (kind, production) in [
+            ("'production'", true),
+            ("'personal'", false),
+            ("'prototyping'", false),
+            ("37", true),
+        ] {
+            let dir = typed_setup("production");
+            let root = dir.path().canonicalize().unwrap();
+            let data = root.join("docket");
+            let checkout = &root;
+            put(
+                &data.join("projects.toml"),
+                &format!(
+                    "[[repos]]\nkey = 'app'\npath = {root:?}\ntype = {kind}\nprotected_paths = ['schema/']\n"
+                ),
+            );
+            let log = stage("build", "review", HEAD)
+                + &stage("review", "publish", HEAD)
+                + &check("gate", HEAD, "pass", "publish")
+                + &check("review", HEAD, "pass", "try-it");
+            loop_text(checkout, &log);
+            let write_ticket = |visual: &str| {
+                put(
+                    &root.join("tickets/demo-1.md"),
+                    &format!(
+                        "{}\n## Visual change\n\n{visual}\n",
+                        ticket("demo-1", "open", "")
+                    ),
+                );
+            };
+            write_ticket("No");
+            move_pull_cases(checkout, kind, production, false, &log);
+            let stages = |visual| {
+                write_ticket(visual);
+                rules(checkout).answer.map(|answer| {
+                    answer
+                        .stages
+                        .into_iter()
+                        .filter(|s| s.applies)
+                        .map(|s| s.stage)
+                        .collect::<Vec<_>>()
+                })
+            };
+            let before = [stages("No"), stages("Yes")];
+            let project = docket_core::settings::store::migration::Project::at(
+                &data,
+                &data,
+                checkout,
+                &[root.join("skills")],
+            );
+            let now = jiff::Timestamp::now();
+            project
+                .confirm(&project.compare(now).unwrap(), now)
+                .unwrap();
+            let after = [stages("No"), stages("Yes")];
+            for (old, new) in before.into_iter().zip(after) {
+                if kind == "37" {
+                    assert!(old.is_none());
+                    assert!(new.unwrap().iter().any(|stage| stage == "review"));
+                } else {
+                    assert_eq!(old, new, "{kind}");
+                }
+            }
+            // The imported paths still apply even if they are no longer in the old registry.
+            put(
+                &data.join("projects.toml"),
+                &format!("[[repos]]\nkey = 'app'\npath = {root:?}\ntype = {kind}\n"),
+            );
+            write_ticket("No");
+            move_pull_cases(checkout, kind, production, true, &log);
+            if !production {
+                put(
+                    &root.join("files.json"),
+                    r#"[{"filename":"schema/table.txt"}]"#,
+                );
+                let approval = rules_with(checkout, &["--pull", URL])
+                    .answer
+                    .unwrap()
+                    .approval;
+                assert!(
+                    approval.owner_needed,
+                    "repo rules sees the imported folders ({kind})"
+                );
+            }
+        }
     }
 
     fn risky_skip() -> String {

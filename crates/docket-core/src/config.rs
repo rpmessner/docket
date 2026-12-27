@@ -157,7 +157,7 @@ fn is_project(repo: &Registration, main: &Path) -> bool {
 pub(crate) struct ProjectMergeSettings {
     /// The registry key, which names the project's settings on this machine.
     pub key: String,
-    pub kind: String,
+    pub kind: Option<String>,
     pub protected: Option<Vec<String>>,
 }
 
@@ -166,19 +166,37 @@ pub(crate) fn project_merge_settings(main: &Path) -> Option<ProjectMergeSettings
     read_project_merge_settings(main, docket_platform::registry_dir().as_deref())
 }
 
-fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<ProjectMergeSettings> {
-    let Ok(Some(repos)) = registry(dir) else {
+pub(crate) fn registered_project_keys(
+    dir: &Path,
+) -> Result<std::collections::BTreeSet<String>, RepositoryError> {
+    Ok(registry(Some(dir))?
+        .unwrap_or_default()
+        .into_iter()
+        // A temporarily offline checkout still has to be moved explicitly.
+        .filter(|repo| repo.path.as_ref().is_some_and(|path| path.is_absolute()))
+        .map(|repo| repo.key)
+        .collect())
+}
+
+pub(crate) fn read_project_merge_settings(
+    main: &Path,
+    dir: Option<&Path>,
+) -> Option<ProjectMergeSettings> {
+    let Ok(Some(mut repos)) = registry(dir) else {
         return None;
     };
-    let mut matches = repos.into_iter().filter(|repo| is_project(repo, main));
-    let repo = matches.next()?;
-    if matches.next().is_some() {
+    let index = repos.iter().position(|repo| is_project(repo, main))?;
+    let repo = repos.swap_remove(index);
+    if repos
+        .iter()
+        .any(|other| other.key == repo.key || is_project(other, main))
+    {
         return None;
     }
     let kind = match repo.project_type {
-        None => "production".to_owned(),
-        Some(toml::Value::String(kind)) => kind,
-        Some(_) => return None,
+        None => Some("production".to_owned()),
+        Some(toml::Value::String(kind)) => Some(kind),
+        Some(_) => None,
     };
     let protected = match repo.protected_paths {
         None => Some(Vec::new()),
@@ -221,13 +239,13 @@ mod merge_settings_tests {
 
         assert!(read().is_none());
         write(&entry);
-        assert_eq!(read().unwrap().kind, "production");
+        assert_eq!(read().unwrap().kind.as_deref(), Some("production"));
         write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
         let settings = read().unwrap();
-        assert_eq!(settings.kind, "personal");
+        assert_eq!(settings.kind.as_deref(), Some("personal"));
         assert!(settings.protected.is_none());
         write(&format!("{entry}type = 1\n"));
-        assert!(read().is_none());
+        assert!(read().unwrap().kind.is_none());
         write("not valid TOML");
         assert!(read().is_none());
     }

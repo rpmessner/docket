@@ -28,14 +28,16 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub mod migration;
+
 pub(super) const SETTINGS: &str = "settings";
 const RULE_COPIES: &str = "rule-copies";
 const RELEASES: &str = "releases";
 const LOCAL: &str = "settings-local";
 
-/// Said with every preview: no project reads these settings yet.
+/// Said on previews for projects that still use a type.
 pub const NOT_FOLLOWED: &str =
-    "No project follows these settings yet, so no pull request or build changes behaviour.";
+    "This project still uses its type, so saving these settings does not change how it works.";
 
 /// Every settings path, absolute: the settings store, rule copies, release records and this
 /// machine's exceptions. Everything at or under each is protected from agents.
@@ -484,6 +486,13 @@ impl Store {
         }
     }
 
+    pub(crate) fn effective_document(&self, now: Timestamp) -> Option<Document> {
+        match self.read(now) {
+            Reading::Readable { document, .. } => Some(document),
+            Reading::Unreadable { last_good, .. } => Some(last_good?.document),
+        }
+    }
+
     fn draft(&self) -> Option<DraftFile> {
         match read_json::<DraftFile>(&self.dir.join("draft.json")) {
             Ok(Some(draft)) if draft.format == FORMAT => Some(draft),
@@ -548,6 +557,7 @@ impl Store {
     /// # Errors
     /// Refused while settings can't be read; invalid edits; a failed write.
     pub fn change(&self, edits: &[Edit], now: Timestamp) -> Result<Phase, Error> {
+        let _lock = migration::lock(&self.dir)?;
         let reading = self.read(now);
         let effects = self.run(&reading, Event::Change)?;
         let Reading::Readable { version, document } = &reading else {
@@ -587,6 +597,7 @@ impl Store {
     /// # Errors
     /// A failed removal.
     pub fn discard(&self, now: Timestamp) -> Result<Phase, Error> {
+        let _lock = migration::lock(&self.dir)?;
         let reading = self.read(now);
         let effects = self.run(&reading, Event::Discard)?;
         self.drop_edits(effects)?;
@@ -606,9 +617,15 @@ impl Store {
             })
             .collect();
         running_builds.sort_unstable();
+        let enforced = self.follows();
         Effects {
-            enforced: false,
-            note: NOT_FOLLOWED.to_owned(),
+            enforced,
+            note: if enforced {
+                "This project uses its saved settings."
+            } else {
+                NOT_FOLLOWED
+            }
+            .to_owned(),
             running_builds,
             open_pull_requests: Vec::new(),
         }
@@ -647,6 +664,7 @@ impl Store {
     /// # Errors
     /// Refused with nothing to preview or while settings can't be read.
     pub fn preview(&self, now: Timestamp) -> Result<Shown, Error> {
+        let _lock = migration::lock(&self.dir)?;
         let reading = self.read(now);
         self.run(&reading, Event::Preview)?;
         let (Reading::Readable { version, document }, Some(draft)) = (&reading, self.draft())
@@ -661,6 +679,7 @@ impl Store {
     /// # Errors
     /// Refused without a preview or while settings can't be read; a failed write keeps the edits.
     pub fn save(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
+        let _lock = migration::lock(&self.dir)?;
         let reading = self.read(now);
         let (Reading::Readable { version, document }, Some(file), Some(draft)) =
             (&reading, self.stored_preview(), self.draft())
@@ -682,7 +701,7 @@ impl Store {
             ));
         }
         let number = version.saturating_add(1);
-        let written = self.write_version(number, &file, why, now);
+        let written = self.write_version(number, &file.document, file.restores, why, now);
         if let Err(error) = written {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 // Another save won the race between the read and the write.
@@ -705,12 +724,12 @@ impl Store {
     fn write_version(
         &self,
         number: u32,
-        file: &PreviewFile,
+        document: &Document,
+        restores: Option<u32>,
         why: Option<&str>,
         now: Timestamp,
     ) -> io::Result<()> {
         let at = now.to_string();
-        let document = file.document.clone();
         write_json(
             &self.version_path(number),
             &VersionFile {
@@ -722,18 +741,22 @@ impl Store {
                     .map(str::trim)
                     .filter(|w| !w.is_empty())
                     .map(str::to_owned),
-                restores: file.restores,
+                restores,
                 document: document.clone(),
             },
             false,
         )?;
+        self.write_last_good(number, document, at)
+    }
+
+    fn write_last_good(&self, number: u32, document: &Document, at: String) -> io::Result<()> {
         write_json(
             &self.dir.join("last-good.json"),
             &LastGoodFile {
                 format: FORMAT,
                 number,
                 at,
-                document,
+                document: document.clone(),
             },
             true,
         )
@@ -745,15 +768,19 @@ impl Store {
     /// Refused while settings can't be read or with unsaved edits; an unknown or unreadable
     /// version; a version that is already the current one.
     pub fn restore(&self, number: u32, now: Timestamp) -> Result<Shown, Error> {
+        let _lock = migration::lock(&self.dir)?;
         let reading = self.read(now);
         let effects = self.run(&reading, Event::Restore)?;
         let Reading::Readable { version, document } = &reading else {
             return Err(Error::Refused(Refused::CantRead));
         };
-        let old = self
+        let mut old = self
             .version_file(number)
             .and_then(|file| self.document_of(number, &file.document))
             .map_err(Error::Invalid)?;
+        // The move imports protected folders independently of settings edits. Restoring an
+        // earlier edit must not discard that import when the old document predates the move.
+        old.protected_paths.clone_from(&document.protected_paths);
         if &old == document {
             return Err(Error::Invalid(format!(
                 "Version {number} has the same settings as the current version {version}."
@@ -792,21 +819,25 @@ impl Store {
     /// Where the build's rule copy is (or would be) kept.
     #[must_use]
     pub fn copy_path(&self, ticket: &str) -> PathBuf {
-        self.copies.join(format!("{ticket}.json"))
+        match migration::cutover_path(self, ticket) {
+            Ok(Some(path)) => path,
+            Ok(None) | Err(_) => self.copies.join(format!("{ticket}.json")),
+        }
     }
 
     /// The marker that says this project's merges follow its settings: the file `follows` in
-    /// the project's settings folder, which the guard already protects. Only its presence
-    /// counts; docket-n0r.10 writes `follows\n` when the owner switches the project over.
+    /// the project's settings folder, which the guard already protects. It is published last,
+    /// after storing the imported document and the copies for builds already underway.
     #[must_use]
     pub fn follows_path(&self) -> PathBuf {
         self.dir.join("follows")
     }
 
-    /// Whether this project's merges follow its settings. Without the marker nothing changes.
+    /// Whether this project uses settings. After the last move, new projects also use settings
+    /// and start from Production.
     #[must_use]
     pub fn follows(&self) -> bool {
-        self.follows_path().is_file()
+        self.follows_path().is_file() || migration::finished(self)
     }
 
     /// The build's rule copy if it has one. Unlike `rule_copy` this never creates one, so a
@@ -819,7 +850,12 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        read_json::<RuleCopy>(&self.copy_path(ticket))
+        if let Some(path) = migration::cutover_path(self, ticket)? {
+            return read_json::<RuleCopy>(&path)?.map(Some).ok_or_else(|| {
+                Error::Unreadable("this build's pre-move rules are missing".to_owned())
+            });
+        }
+        read_json::<RuleCopy>(&self.copies.join(format!("{ticket}.json")))
             .map_err(|e| Error::Unreadable(format!("this build's rule copy can't be read: {e}")))
     }
 
@@ -834,16 +870,11 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        let path = self.copy_path(ticket);
-        match read_json::<RuleCopy>(&path) {
-            Ok(Some(copy)) => return Ok(Copied::Existing(copy)),
-            Ok(None) => {}
-            Err(e) => {
-                return Err(Error::Unreadable(format!(
-                    "this build's rule copy exists and can't be read: {e}"
-                )));
-            }
+        let _lock = migration::lock(&self.dir)?;
+        if let Some(copy) = self.existing_copy(ticket)? {
+            return Ok(Copied::Existing(copy));
         }
+        let path = self.copy_path(ticket);
         let (version, document, source) = match self.read(now) {
             Reading::Readable {
                 version: 0,

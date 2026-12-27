@@ -902,7 +902,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "settings",
         "Show, change, preview, save and restore this project's settings (owner only to change).",
         "show | history | change | preview | save | discard | restore | rule-copy",
-        "Settings start from a template and record only what differs. A change is staged, previewed (stricter now, looser for builds that start later) and then saved as a new version with who, when and why. Settings live on this machine only, under docket's data folder, which agents cannot write. No project follows them yet: nothing here changes how a project behaves today.",
+        "Settings start from a template and record only what differs. A change is staged, previewed (stricter now, looser for builds that start later) and then saved as a new version with who, when and why. Settings live on this machine only, under docket's data folder, which agents cannot write. Saving does not change how a project behaves until it follows settings.",
         &[],
         ["settings show", "settings history --json"],
         "The project's settings, or the state of its edits."

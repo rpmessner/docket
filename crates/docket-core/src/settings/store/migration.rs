@@ -1,0 +1,432 @@
+//! Preview and commit the switch from a factory type to a project settings document.
+use super::{Error, Reading, RuleCopy, Store, read_json, write_json};
+use crate::{
+    Repository, Status, config,
+    pull::{
+        merge_types::{FactoryPolicy, valid_paths},
+        receipt::skills_checkout,
+    },
+    rules::{Settings, Template, When},
+    settings::{Document, Values, format::FORMAT},
+};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+/// Registry and store for one main checkout. Commands always reread both.
+#[derive(Clone, Debug)]
+pub struct Project {
+    data: PathBuf,
+    registry: PathBuf,
+    main: PathBuf,
+    repos: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overview {
+    UsesType { template: Template, fallback: bool },
+    MayReturn { remaining: usize },
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handler {
+    Runner,
+    Coordinator,
+}
+
+/// The complete comparison, including settings that the two displayed example tickets do
+/// not exercise. Confirmation also checks that this exact preview is still current.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    pub before: Settings,
+    pub after: Settings,
+    pub template: Template,
+    pub fallback: bool,
+    pub before_paths: Vec<String>,
+    pub after_paths: Vec<String>,
+    pub before_handler: Handler,
+    pub after_handler: Handler,
+    pub differences: Vec<&'static str>,
+    key: String,
+    legacy_kind: Option<String>,
+    original: Document,
+    proposed: Document,
+    version: u32,
+}
+
+impl Comparison {
+    #[must_use]
+    pub fn can_confirm(&self) -> bool {
+        self.before == self.after
+            && self.before_paths == self.after_paths
+            && self.before_handler == self.after_handler
+            && self.differences.is_empty()
+    }
+}
+
+fn invalid(text: impl Into<String>) -> Error {
+    Error::Invalid(text.into())
+}
+
+fn template_of(kind: Option<&str>) -> (Template, bool) {
+    match kind {
+        Some("production") => (Template::Production, false),
+        Some("personal") => (Template::Personal, false),
+        Some("prototyping") => (Template::Prototyping, false),
+        _ => (Template::Production, true),
+    }
+}
+
+impl Project {
+    #[must_use]
+    pub fn at(data: &Path, registry: &Path, main: &Path, repos: &[PathBuf]) -> Self {
+        Self {
+            data: data.into(),
+            registry: registry.into(),
+            main: main.into(),
+            repos: repos.into(),
+        }
+    }
+
+    fn registration(&self) -> Result<config::ProjectMergeSettings, Error> {
+        config::read_project_merge_settings(&self.main, Some(&self.registry))
+            .ok_or_else(|| invalid("This project's registration could not be read."))
+    }
+
+    fn remaining(&self) -> Result<usize, Error> {
+        let keys =
+            config::registered_project_keys(&self.registry).map_err(|e| invalid(e.to_string()))?;
+        keys.into_iter().try_fold(0_usize, |count, key| {
+            let store = Store::at(&self.data, &key)?;
+            Ok(count.saturating_add(usize::from(!store.follows())))
+        })
+    }
+
+    /// Which move controls the project has now.
+    /// # Errors
+    /// Unreadable or ambiguous project registry.
+    pub fn overview(&self) -> Result<Overview, Error> {
+        let registration = self.registration()?;
+        let store = Store::at(&self.data, &registration.key)?;
+        if !store.follows() {
+            let (template, fallback) = template_of(registration.kind.as_deref());
+            return Ok(Overview::UsesType { template, fallback });
+        }
+        match self.remaining()? {
+            0 => Ok(Overview::Finished),
+            remaining => Ok(Overview::MayReturn { remaining }),
+        }
+    }
+
+    /// Which build handler can use the active source's rules.
+    /// # Errors
+    /// The project or its active settings cannot be read.
+    pub fn handler(&self, now: Timestamp) -> Result<Handler, Error> {
+        let registration = self.registration()?;
+        let store = Store::at(&self.data, &registration.key)?;
+        if template_of(registration.kind.as_deref()).1 {
+            return Ok(Handler::Coordinator);
+        }
+        if !store.follows() {
+            return Ok(Handler::Runner);
+        }
+        let doc = store
+            .effective_document(now)
+            .ok_or_else(|| invalid("The project's settings could not be read."))?;
+        Ok(if doc.changed_count() > 0 || !doc.custom_steps.is_empty() {
+            Handler::Coordinator
+        } else {
+            Handler::Runner
+        })
+    }
+
+    /// Read the old rules and the settings that would replace them, without writing anything.
+    /// # Errors
+    /// Refuses a moved project or an unreadable comparison.
+    pub fn compare(&self, now: Timestamp) -> Result<Comparison, Error> {
+        let registration = self.registration()?;
+        let store = Store::at(&self.data, &registration.key)?;
+        if store.follows() {
+            return Err(invalid("This project already uses settings."));
+        }
+        let (template, fallback) = template_of(registration.kind.as_deref());
+        let legacy_kind = registration.kind;
+        let before_paths = registration
+            .protected
+            .filter(|p| valid_paths(p))
+            .ok_or_else(|| invalid("The old type's protected folders could not be read."))?;
+        let factory = skills_checkout(&self.repos);
+        let existing = legacy_kind
+            .as_deref()
+            .and_then(|kind| FactoryPolicy::load(factory.as_deref()?, kind, before_paths.clone()));
+        let before = if let Some(policy) = existing {
+            if fallback {
+                return Err(invalid(
+                    "This factory type does not have a settings template.",
+                ));
+            }
+            let mut rules = policy.settings();
+            if template == Template::Production {
+                // The legacy merge evaluator does not grant a type-based bypass for production.
+                rules.approve = When::Always;
+            }
+            rules
+        } else if template == Template::Production {
+            Settings::template(Template::Production)
+        } else {
+            return Err(invalid(
+                "The old type's rules could not be read from the factory.",
+            ));
+        };
+        let (version, original) = match store.read(now) {
+            Reading::Readable { version, document } => (version, document),
+            Reading::Unreadable { reason, .. } => return Err(Error::Unreadable(reason)),
+        };
+        let mut proposed = original.clone();
+        if proposed.template != template {
+            proposed.template = template;
+            proposed.template_version = super::super::format::LATEST_TEMPLATE;
+        }
+        let after_paths = proposed
+            .protected_paths
+            .get_or_insert_with(|| before_paths.clone())
+            .clone();
+        proposed.normalize();
+        let after = proposed
+            .values()
+            .map_err(|e| invalid(e.to_string()))?
+            .settings();
+        let before_handler = if fallback {
+            Handler::Coordinator
+        } else {
+            Handler::Runner
+        };
+        let after_handler = if before_handler == Handler::Coordinator
+            || after != proposed.base().map_err(|e| invalid(e.to_string()))?
+            || !proposed.custom_steps.is_empty()
+        {
+            Handler::Coordinator
+        } else {
+            Handler::Runner
+        };
+        let mut differences = changed_rules(before, after);
+        differences.extend(
+            [
+                (!proposed.custom_steps.is_empty()).then_some("Custom steps"),
+                (before_paths != after_paths).then_some("Extra protected folders"),
+                (before_handler != after_handler).then_some("Who runs builds"),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        Ok(Comparison {
+            before,
+            after,
+            template,
+            fallback,
+            before_paths,
+            after_paths,
+            before_handler,
+            after_handler,
+            differences,
+            key: registration.key,
+            legacy_kind,
+            original,
+            proposed,
+            version,
+        })
+    }
+
+    /// Install the compared document and copies before publishing the `follows` marker.
+    /// A failed or stale confirmation leaves the old rules selected.
+    /// # Errors
+    /// Refuses a difference, a changed preview or a failed write.
+    pub fn confirm(&self, shown: &Comparison, now: Timestamp) -> Result<(), Error> {
+        let _migration = lock(&self.data.join(super::SETTINGS))?;
+        let store = Store::at(&self.data, &shown.key)?;
+        let _settings = lock(&store.dir)?;
+        let current = self.compare(now)?;
+        if !current.can_confirm() || &current != shown {
+            return Err(invalid(
+                "The comparison changed. Compare again before moving.",
+            ));
+        }
+        if store.unsaved().is_some() {
+            return Err(invalid(
+                "Save or discard the unsaved changes before moving.",
+            ));
+        }
+        let last = self.remaining()? == 1;
+        let tickets = self.builds(&store)?;
+        let version = if current.original == current.proposed && current.version != 0 {
+            store.write_last_good(current.version, &current.proposed, now.to_string())?;
+            current.version
+        } else {
+            let number = current
+                .version
+                .checked_add(1)
+                .ok_or_else(|| invalid("Too many versions"))?;
+            store.write_version(
+                number,
+                &current.proposed,
+                None,
+                Some("Moved from project type"),
+                now,
+            )?;
+            number
+        };
+        for ticket in &tickets {
+            let copy = RuleCopy {
+                format: FORMAT,
+                ticket: ticket.clone(),
+                project: store.project.clone(),
+                settings_version: version,
+                saved_at: now.to_string(),
+                source: "before_move".to_owned(),
+                values: Values::of(&current.before),
+                custom_steps: Vec::new(),
+            };
+            write_json(&before_move_path(&store, version, ticket), &copy, true)?;
+        }
+        write_json(
+            &store.dir.join("cutover.json"),
+            &Cutover { tickets, version },
+            true,
+        )?;
+        if last {
+            // This latch does not take effect until the last project's marker is published.
+            write_json(
+                &self.data.join(super::SETTINGS).join("last-move.json"),
+                &store.project,
+                true,
+            )?;
+        }
+        let mut marker = tempfile::NamedTempFile::new_in(&store.dir)?;
+        marker.write_all(b"follows\n")?;
+        marker.as_file().sync_all()?;
+        marker
+            .persist_noclobber(store.follows_path())
+            .map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    /// Return this project alone to type, while at least one project is still on type.
+    /// # Errors
+    /// Refuses after the last move, on unreadable registration or on a failed write.
+    pub fn return_to_type(&self) -> Result<(), Error> {
+        let _migration = lock(&self.data.join(super::SETTINGS))?;
+        let registration = self.registration()?;
+        let store = Store::at(&self.data, &registration.key)?;
+        let _settings = lock(&store.dir)?;
+        if !store.follows_path().is_file() || self.remaining()? == 0 {
+            return Err(invalid(
+                "You can return to type only while another project still uses its type.",
+            ));
+        }
+        fs::remove_file(store.follows_path())?;
+        Ok(())
+    }
+
+    fn builds(&self, store: &Store) -> Result<BTreeSet<String>, Error> {
+        let repository = Repository::load(&self.main).map_err(|e| invalid(e.to_string()))?;
+        let mut tickets = BTreeSet::new();
+        for folder in [self.main.join("builds"), store.copies.clone()] {
+            let entries = match fs::read_dir(folder) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            for entry in entries {
+                let path = entry?.path();
+                let id = if path.is_dir() && path.join("loop.md").try_exists()? {
+                    path.file_name()
+                } else if path.extension().is_some_and(|ext| ext == "json") {
+                    path.file_stem()
+                } else {
+                    None
+                };
+                if let Some(id) = id.and_then(std::ffi::OsStr::to_str)
+                    && repository
+                        .get(id)
+                        .is_some_and(|ticket| ticket.status() != Status::Closed)
+                {
+                    tickets.insert(id.to_owned());
+                }
+            }
+        }
+        Ok(tickets)
+    }
+}
+
+fn changed_rules(a: Settings, b: Settings) -> Vec<&'static str> {
+    [
+        (a.go != b.go, "Starting work (Go)"),
+        (a.design_pick != b.design_pick, "Who picks a design"),
+        (a.design != b.design, "Design"),
+        (a.review != b.review, "Review"),
+        (
+            a.visual_skips_review != b.visual_skips_review,
+            "Review on visual changes",
+        ),
+        (a.try_it != b.try_it, "Try it"),
+        (a.approve != b.approve, "Approve"),
+        (a.install != b.install, "Install"),
+        (a.checklist != b.checklist, "Risk checklist"),
+    ]
+    .into_iter()
+    .filter_map(|(differs, label)| differs.then_some(label))
+    .collect()
+}
+
+#[derive(Serialize, Deserialize)]
+struct Cutover {
+    tickets: BTreeSet<String>,
+    version: u32,
+}
+
+pub(super) fn lock(dir: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(dir)?;
+    let lock = fs::File::open(dir)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+pub(super) fn finished(store: &Store) -> bool {
+    let Some(projects) = store.dir.parent() else {
+        return false;
+    };
+    let Some(settings) = projects.parent() else {
+        return false;
+    };
+    let Ok(Some(last)) = read_json::<String>(&settings.join("last-move.json")) else {
+        return false;
+    };
+    super::name_ok(&last) && projects.join(last).join("follows").is_file()
+}
+
+fn before_move_path(store: &Store, version: u32, ticket: &str) -> PathBuf {
+    store
+        .copies
+        .join("before-move")
+        .join(version.to_string())
+        .join(format!("{ticket}.json"))
+}
+
+pub(super) fn cutover_path(store: &Store, ticket: &str) -> io::Result<Option<PathBuf>> {
+    if !store.follows_path().is_file() {
+        return Ok(None);
+    }
+    let copy = read_json::<Cutover>(&store.dir.join("cutover.json"))?;
+    Ok(copy
+        .filter(|copy| copy.tickets.contains(ticket))
+        .map(|copy| before_move_path(store, copy.version, ticket)))
+}
+
+#[cfg(test)]
+mod tests;

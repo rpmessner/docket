@@ -24,7 +24,7 @@ pub(super) struct Policy {
 }
 
 #[derive(Debug)]
-pub(super) struct FactoryPolicy {
+pub(crate) struct FactoryPolicy {
     policy: Policy,
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn factory_types(skills: &Path) -> Option<Vec<MergeType>> {
 }
 
 impl FactoryPolicy {
-    pub(super) fn load(skills: &Path, kind: &str, mut protected: Vec<String>) -> Option<Self> {
+    pub(crate) fn load(skills: &Path, kind: &str, protected: Vec<String>) -> Option<Self> {
         let doc = factory_doc(skills)?;
         let config = &doc["x-house"]["merge-types"];
         let rule = &config["types"][kind];
@@ -142,30 +142,13 @@ impl FactoryPolicy {
             return None;
         }
         let settings = Settings::from_factory_type(owner_approve, rule["review"].as_bool()?);
-        for path in config["protectedPaths"].as_vec()? {
-            protected.push(path.as_str()?.to_owned());
-        }
-        protected
-            .iter()
-            .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
-            .then_some(Self {
-                policy: Policy {
-                    settings,
-                    protected,
-                },
-            })
+        Some(Self {
+            policy: Policy::with_shared_paths(config, settings, protected)?,
+        })
     }
 
-    pub(super) const fn settings(&self) -> Settings {
+    pub(crate) const fn settings(&self) -> Settings {
         self.policy.settings
-    }
-
-    /// The same protected folders, judged under the project's own settings.
-    pub(super) fn under(&self, settings: Settings) -> Policy {
-        Policy {
-            settings,
-            protected: self.policy.protected.clone(),
-        }
     }
 
     pub(super) fn into_typed(self) -> Option<Policy> {
@@ -178,6 +161,29 @@ impl FactoryPolicy {
 }
 
 impl Policy {
+    pub(super) fn followed(
+        skills: &Path,
+        settings: Settings,
+        protected: Vec<String>,
+    ) -> Option<Self> {
+        let doc = factory_doc(skills)?;
+        Self::with_shared_paths(&doc["x-house"]["merge-types"], settings, protected)
+    }
+
+    fn with_shared_paths(
+        config: &yaml_rust2::Yaml,
+        settings: Settings,
+        mut protected: Vec<String>,
+    ) -> Option<Self> {
+        for path in config["protectedPaths"].as_vec()? {
+            protected.push(path.as_str()?.to_owned());
+        }
+        valid_paths(&protected).then_some(Self {
+            settings,
+            protected,
+        })
+    }
+
     pub(super) fn needs_review(&self) -> bool {
         rules::answer(&self.settings, Ticket::default(), None).applies(Stage::Review)
     }
@@ -227,6 +233,12 @@ impl Policy {
                     .is_some_and(|suffix| suffix.starts_with('/'))
         })
     }
+}
+
+pub(crate) fn valid_paths(paths: &[String]) -> bool {
+    paths
+        .iter()
+        .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
 }
 
 fn path_valid(path: &str) -> bool {

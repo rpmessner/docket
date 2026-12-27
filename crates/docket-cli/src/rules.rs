@@ -73,7 +73,7 @@ pub(super) fn run(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
             ),
         },
     };
-    let settings = project_settings(&root);
+    let settings = project_settings(&root, id);
     let answer = settings
         .as_ref()
         .map(|(_, settings)| rules::answer(settings, ticket, pull.as_ref()));
