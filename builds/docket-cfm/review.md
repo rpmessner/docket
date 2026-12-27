@@ -1,1 +1,1 @@
-docket-cfm review: pass. Condition waits replace sleeps in three tests; product deadline unchanged outside cfg(test); 0/100 under load; gates passed at 3517c5aa.
+docket-cfm review r3: pass. Root cause btrfs stat dev vs /proc/locks dev; fdinfo lock ids fix; unit tests at seam; 5 gates passed at 6f8b481c. cfg(test) mermaid deadline accepted.

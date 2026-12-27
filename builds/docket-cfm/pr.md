@@ -1,35 +1,37 @@
 ## Summary
 
 ```diff
- gate_locks::tests::live_orphaned_holder_is_resolved_via_proc_fd
--  sleep 100 ms, 150 ms; inspect once; holder sleeps 5 s
-+  start the orphan as `sleep 30 & echo $!`; poll until inspect names that pid (20 s);
-+  every assertion prints what inspect returned; cleanup kills the sleep by pid
- slots::window::tests (fixture read)
--  read once; a sibling fork holding the lock gives Paused
-+  poll until Ranked (60 s), as the window's next poll does
- input_tests::mermaid::the_design_pack_...
--  draw once; 2 s native draw deadline
-+  redraw until the diagram shows (30 s); deadline 60 s under cfg!(test), 2 s in the app
+ gate_locks: who holds a gate lock whose recorded holder exited
+   match each process's fds against the lock id from /proc/locks
+-    by stat device:inode only
++    by stat device:inode, or the lock: lines in /proc/<pid>/fdinfo/<fd>
+ tests
+-  fixed sleeps, single tries, holder matched by command text, temp dir from TMPDIR
++  wait on conditions; holder matched by pid; inspect tests use /var/tmp when it exists
++  mermaid test deadline 60 s under cfg!(test) (2 s in the app)
 ```
 
 Tickets: docket-cfm
 
-Three tests failed under machine load and blocked unrelated publishes: the gate-lock test failed docket-ivk's publish three times and docket-n0r.12's once. Each now waits on a condition in place of a fixed sleep or a single try. The window's zero-wait slot-lock read is intended (it retries on the next poll), so only the test fixture changes there. The mermaid draw deadline stays 2 s in the app; only test builds get 60 s.
+The gate-lock test failed every publish today. The cause is a real bug: on btrfs, `stat` on a file returns the subvolume's anonymous device number (`0:34` here), while `/proc/locks` prints the superblock's (`00:20`). So when a gate lock was held by an orphan after its starter exited, docket never found the live holder and reported the exited pid with an empty command. Publishes ran with `TMPDIR=/var/tmp` (btrfs) from today, so the test's lock file landed there; under `/tmp` (tmpfs) the two numbers agree and the test passed. Now each fd also matches through its `fdinfo` `lock:` lines, which use the `/proc/locks` format. The `gate.sh` without flock holder check uses the same ids.
+
+Two other tests that failed under load now wait on conditions: the slot-window fixture polls until ranked, as the window's next poll does, and the design-pack mermaid test redraws until the diagram shows.
 
 ## Evidence
 
-- **Before (failed/20 under 64 extra busy processes):** slots window 1/20, mermaid 3/20; the gate-lock test failed in the publish gates (`assertion failed: wait.holder.command.contains("sleep 5")`) though it did not reproduce locally.
-- **After:** 0/100 for each test (five runs of 20 under the same load); the gate-lock test also 0/20 as part of the full parallel `docket-platform` test binary with `TMPDIR=/var/tmp` under load. Its publish-gate failure never reproduced locally, so if it recurs, the assertion now names the holder `inspect` saw. `scripts/gate.sh` and the three targeted test commands passed at the pinned head.
+- **Before:** `live_orphaned_holder_is_resolved_via_proc_fd` failed in every run with `TMPDIR=/var/tmp` (`holder: GateHolder { pid: <exited flock>, command: "", worktree: None }`) and passed with `TMPDIR=/tmp`. Under load, slots window failed 1/20 and mermaid 3/20.
+- **After:** new unit tests `fdinfo_lock_lines_use_the_proc_locks_device_format` and `orphan_scan_finds_the_live_process_when_the_recorded_holder_is_gone`. The `docket-platform` test binary with `--features client` passed 20/20 runs under load with `TMPDIR=/var/tmp`; slots window and mermaid 0/100. `scripts/gate.sh` and the targeted test commands passed at the pinned head.
 
-Nothing to try by hand: tests only, plus one test-build constant.
+Nothing to try by hand: it shows only when a gate's lock holder exits early on btrfs.
+
+`cargo test -p docket-platform --lib gate_locks` without `--features client` runs no tests; the gate list adds the `--features client` form.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** tiny
+**Blast Radius:** small
 
-Test code, and a constant that differs only under `cfg!(test)`.
+Gate-holder reporting only adds matches: a holder found before is still found, and a false match needs another fd locked on the same device and inode, which is the same file. One extra `fdinfo` read per fd, only when a waited lock's recorded holder is gone. On kernels without `fdinfo` lock lines, behaviour is as before.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
