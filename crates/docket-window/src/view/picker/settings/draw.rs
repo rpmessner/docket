@@ -1,11 +1,17 @@
 //! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
 //! and a bar for what to do with unsaved edits.
 use super::{
-    RISKS, SIZE_LIMITS, Screen, Step, chosen, examples::examples, machine::State, options,
-    step_differs, template_name,
+    RISKS, SIZE_LIMITS, Screen, Step, chosen,
+    examples::examples,
+    machine::State,
+    migration::{self, Migration},
+    options, step_differs, template_name,
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
-use docket_core::{rules::Risk, settings::Direction};
+use docket_core::{
+    rules::Risk,
+    settings::{Direction, store::migration::Overview},
+};
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
 fn pill(t: Theme, text: &str, hue: u32) -> Div {
@@ -31,14 +37,14 @@ fn quiet_pill(t: Theme, text: &str) -> Div {
         .child(text.to_owned())
 }
 
-fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
+pub(super) fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(px(12.))
         .text_color(rgb(t.muted))
         .child(text.into())
 }
 
-fn card(t: Theme) -> Div {
+pub(super) fn card(t: Theme) -> Div {
     stack()
         .p_3()
         .rounded_md()
@@ -47,7 +53,7 @@ fn card(t: Theme) -> Div {
         .border_color(rgb(t.border))
 }
 
-fn heading(t: Theme, text: &str) -> Div {
+pub(super) fn heading(t: Theme, text: &str) -> Div {
     div()
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -154,6 +160,11 @@ impl Shell {
         let Some(s) = self.settings.clone() else {
             return div();
         };
+        if let Some(m) = &s.migration
+            && m.comparing()
+        {
+            return migration::comparison(t, &s, m, cx);
+        }
         let wide = self.size.width >= px(900.);
         let short = self.size.height < px(640.);
         let show_list = wide || !s.in_step;
@@ -178,12 +189,19 @@ impl Shell {
             .min_h_0()
             .w_full()
             .bg(rgb(t.background))
-            .child(Self::settings_header(t, &s, wide, cx))
+            .child(Self::settings_header(t, &s, wide, short && wide, cx))
             .children(
                 (!s.follows)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
                     .flatten(),
             )
+            .children(s.migration.as_ref().and_then(|m| {
+                if short && wide {
+                    None
+                } else {
+                    migration::status(t, m, cx)
+                }
+            }))
             .child(if short {
                 main.flex_1().into_any_element()
             } else {
@@ -199,7 +217,13 @@ impl Shell {
             .child(Self::settings_bar(t, &s, cx))
     }
 
-    fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn settings_header(
+        t: Theme,
+        s: &Screen,
+        wide: bool,
+        inline_status: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         // A project without settings shows "Starts from <type>" in its type row, so the
         // summary there only counts changes.
         let count = if s.changed == 0 {
@@ -212,7 +236,32 @@ impl Shell {
         } else {
             count
         };
-        let root = s.root.clone();
+        let view = s.migration.as_ref().and_then(|m| m.overview);
+        let handler = s
+            .migration
+            .as_ref()
+            .map(|m| migration::handler_name(m.handler));
+        let source = match view {
+            Some(Overview::UsesType {
+                template,
+                fallback: false,
+            }) => Some(format!(
+                "Uses {} type",
+                s.types
+                    .type_name(&s.root)
+                    .unwrap_or_else(|| template_name(template).to_owned())
+            )),
+            Some(Overview::UsesType { fallback: true, .. })
+                if s.types.type_name(&s.root).is_none() =>
+            {
+                Some("Uses type · Type could not be read".to_owned())
+            }
+            Some(Overview::UsesType { .. }) => s
+                .types
+                .type_name(&s.root)
+                .map(|name| format!("Uses {name} type")),
+            _ => None,
+        };
         row()
             .px_4()
             .py_3()
@@ -221,7 +270,7 @@ impl Shell {
             .border_color(rgb(t.border))
             .child(
                 kit::secondary(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
-                    .px_2()
+                    .when(view.is_none(), Styled::px_2)
                     .map(crate::hit!("Back from settings"))
                     .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             )
@@ -239,20 +288,28 @@ impl Shell {
                         row()
                             .gap_2()
                             .items_center()
-                            .when(!s.follows, |d| d.child(Self::type_row(t, s, &root, cx)))
-                            .child(muted(t, line)),
+                            .when(!s.follows, |d| d.child(Self::type_row(t, s, source.as_deref(), cx)))
+                            .when(s.follows || source.is_none(), |d| d.child(muted(t, line)))
+                            .when(matches!(view, Some(Overview::MayReturn { .. })), |d| d.child(
+                                kit::secondary(t, "move-return", "Return to type".into(), kit::State::Rest)
+                                    .px_2().map(crate::hit!("Return to type"))
+                                    .on_click(cx.listener(|shell, _, _, cx| shell.change_rule_source(cx, Migration::return_to_type)))
+                            )),
                     ),
             )
             .child(div().flex_1())
+            .children(s.migration.as_ref().and_then(|m| {
+                inline_status.then(|| migration::inline_status(t, m, cx)).flatten()
+            }))
             .child(muted(
                 t,
-                match (wide, s.versions > 0) {
-                    (true, true) => {
-                        "The coordinator runs builds here \u{b7} Saved here. Not on your other machines yet."
-                    }
-                    (true, false) => "The coordinator runs builds here",
-                    (false, true) => "Saved here. Not on your other machines yet.",
-                    (false, false) => "",
+                match (wide, handler, s.versions > 0) {
+                    (true, Some(handler), true) => format!("{handler} runs builds · Saved here"),
+                    (true, Some(handler), false) => format!("{handler} runs builds"),
+                    (true, None, true) => "The coordinator runs builds here · Saved here. Not on your other machines yet.".to_owned(),
+                    (true, None, false) => "The coordinator runs builds here".to_owned(),
+                    (false, _, true) => "Saved here. Not on your other machines yet.".to_owned(),
+                    (false, _, false) => String::new(),
                 },
             ))
             .child(
@@ -317,10 +374,13 @@ impl Shell {
                 );
             }
         }
-        list.child(muted(
-            t,
-            "Select, prepare, build, publish, merge and close-out always run. The coordinator runs builds here.",
-        ).pt_2())
+        list.child(
+            muted(
+                t,
+                "Select, prepare, build, publish, merge and close-out always run.",
+            )
+            .pt_2(),
+        )
     }
 
     fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
@@ -787,13 +847,15 @@ impl Shell {
     }
 
     /// "Starts from <type>" and the control that changes it, for a project no settings drive yet.
-    fn type_row(t: Theme, s: &Screen, root: &std::path::Path, cx: &mut Context<Self>) -> Div {
-        let root_owned = root.to_path_buf();
+    fn type_row(t: Theme, s: &Screen, source: Option<&str>, cx: &mut Context<Self>) -> Div {
+        let root = &s.root;
+        let root_owned = root.clone();
         let open = s.types.is_open(root);
+        let text = || source.map_or_else(|| s.types.label(root), str::to_owned);
         let mut line = row().gap_2().child(
-            muted(t, s.types.label(root))
+            muted(t, text())
                 .id("settings-starts-from")
-                .map(crate::hit!(s.types.label(root))),
+                .map(crate::hit!(text())),
         );
         if s.types.can_change(root) {
             line = line.child(
