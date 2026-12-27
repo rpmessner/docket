@@ -1,0 +1,30 @@
+{
+  "base": "88e64ddc9a5a57ef6fc61a961a9bbc6fe5f72c7d",
+  "base_source": "local_tracking_ref",
+  "tip": "ff8cf11d7861f69d61bd7b6f79d213e58fb29a30",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T18:05:52.890591+00:00"
+    },
+    {
+      "command": "git diff --check 88e64ddc9a5a57ef6fc61a961a9bbc6fe5f72c7d...HEAD",
+      "exit": 0,
+      "time": "2026-12-20T18:05:52.922775+00:00"
+    },
+    {
+      "command": "timeout 600 nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 DOCKET_NEEDS_YOU_SHOTS=~/dev/utils/docket/builds/docket-d9w/evidence/compare /usr/sbin/mise exec -- cargo test --locked -p docket-window input_tests::needs_you",
+      "exit": 0,
+      "time": "2026-12-20T18:05:53.421325+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-d9w/brief-r3.md",
+    "builds/docket-d9w/pr.md",
+    "builds/docket-d9w/report-r3.md",
+    "tickets/docket-d9w.md",
+    "tickets/docket-p9m.16.md"
+  ],
+  "tested": "55ff48c85722127360fe872e76dc3f933a1811fd"
+}

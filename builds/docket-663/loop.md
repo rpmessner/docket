@@ -1,0 +1,54 @@
+# Loop: docket-663
+
+- Build name: mac663
+- Tickets: docket-663
+- Worktree: ~/dev/utils/docket-663
+- Branch: fix/docket-663-mac-tests
+- Base SHA: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T15:52:32Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mac663 --branch fix/docket-663-mac-tests", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:52:32Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mac663 --branch fix/docket-663-mac-tests", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:52:32Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t472", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T16:19:54Z", "kind": "check", "check": "gate", "head": "ba9ddc122dd582c35952f3f43882869cca21e45f", "result": "pass", "stage": "build", "foreman": "t484", "evidence": "builds/docket-663/gates.json"}
+- Stage log: {"at": "2026-12-20T16:37:03Z", "kind": "check", "check": "gate", "head": "17ee53fd30db4161935d445f894ae70abceacd42", "result": "fail", "stage": "build", "foreman": "t48y", "evidence": "builds/docket-663/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T17:05:56Z", "kind": "check", "check": "gate", "head": "17ee53fd30db4161935d445f894ae70abceacd42", "result": "pass", "stage": "build", "foreman": "t497", "evidence": "builds/docket-663/gates.json"}
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-20T17:08:44Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r2.md", "foreman": "t2j6", "head": "17ee53fd30db4161935d445f894ae70abceacd42"}
+- Stage log: {"at": "2026-12-20T17:08:45Z", "kind": "check", "check": "review", "head": "17ee53fd30db4161935d445f894ae70abceacd42", "result": "findings", "stage": "review", "foreman": "t2j6", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r2.md"}
+- Stage log: {"at": "2026-12-20T17:08:45Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r2.md", "foreman": "t2j6"}
+- Switch coordinator: t4d6
+- Recovery: coordinator resumed after the 2026-12-20 reboot as t4d6; build terminal t472 survived
+- Stage log: {"at": "2026-12-20T17:33:35Z", "kind": "check", "check": "gate", "head": "9f3336ac57b19ce9e1176e0f280fc62a8f9985af", "result": "pass", "stage": "correct", "foreman": "t4db", "evidence": "builds/docket-663/gates.json"}
+- Startup: state=live status=working turn=4
+- Stage log: {"at": "2026-12-20T20:04:50Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r3.md", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:04:50Z", "kind": "check", "check": "review", "head": "9f3336ac57b19ce9e1176e0f280fc62a8f9985af", "result": "findings", "stage": "review", "foreman": "t4d6", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r3.md"}
+- Stage log: {"at": "2026-12-20T20:04:50Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r3.md", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T20:21:50Z", "kind": "check", "check": "gate", "head": "32070e9cfd3e90e58654c74b2372b47d44228369", "result": "pass", "stage": "correct", "foreman": "t4mn", "evidence": "builds/docket-663/gates.json"}
+- Coordinator: t4d6
+- Brief: ~/dev/utils/docket/builds/docket-663/brief-r4.md
+- Report: ~/dev/utils/docket/builds/docket-663/report-r4.md
+- Fix rounds: 3
+- Round HEAD: 32070e9cfd3e90e58654c74b2372b47d44228369
+- Previous terminal: t472
+- Launch: attempted
+- Terminal: t472
+- Startup: state=live status=working turn=5
+- Stage log: {"at": "2026-12-20T21:01:03Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r4.md", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T21:01:03Z", "kind": "check", "check": "review", "head": "32070e9cfd3e90e58654c74b2372b47d44228369", "result": "findings", "stage": "review", "foreman": "t4d6", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r4.md"}
+- Stage log: {"at": "2026-12-20T21:01:03Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-663/brief-r4.md", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T21:15:33Z", "kind": "check", "check": "gate", "head": "f2bdf4d8bcee28d851ba72fa1650bb18c7e07e7a", "result": "pass", "stage": "correct", "foreman": "t4sn", "evidence": "builds/docket-663/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-663/report-r4.md at 2026-12-20T21:47:10Z
+- Stage log: {"at": "2026-12-20T21:47:12Z", "kind": "check", "check": "gate", "head": "05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46", "result": "pass", "stage": "correct", "foreman": "t4d6", "evidence": "builds/docket-663/gates.json", "tested": "f2bdf4d8bcee28d851ba72fa1650bb18c7e07e7a"}
+- Stage log: {"at": "2026-12-20T21:47:12Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T21:47:12Z", "kind": "check", "check": "review", "head": "05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-663/pr.md"}
+- Stage log: {"at": "2026-12-20T21:47:12Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46", "foreman": "t4d6", "head": "05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46"}
+- Stage log: {"at": "2026-12-20T21:47:18Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/474 at 05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:04:23Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/474 at 05d3ebdf4a47fb6d3b7cfcbfedfb51afa92b2e46", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:11:46Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/474", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T00:11:50Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 474.", "foreman": "t4d6"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 3, "minutes_to_publish": 354.6666666666667, "model_switches": 0}

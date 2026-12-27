@@ -1,0 +1,52 @@
+# Loop: docket-xg4.48
+
+- Build name: docket-xg4.48-backlog-muted
+- Tickets: docket-xg4.48
+- Worktree: ~/dev/utils/docket-worktrees/docket-xg4.48-backlog-muted
+- Branch: fix/docket-xg4.48-backlog-muted
+- Base SHA: 178db9e8f56b7ed44f3cf5523db252f2f4bf4dd9
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-23T16:28:11Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.48-backlog-design --branch design/docket-xg4.48-backlog-muted", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T16:28:11Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.48-backlog-design --branch design/docket-xg4.48-backlog-muted", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T16:28:51Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t7hr", "foreman": "t5cg"}
+- Design: docket-xg4.48 docket-q-4dbfc42101517861 70be029cc7643083fa7af710713f7a5669e914ceead8f8fe808e6d0aa28050ac Muted Backlog (mockup)
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T16:39:26Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t7j4", "foreman": "t5cg", "gate": "design-question"}
+- Usage limit: docket-xg4.48 t7j4 openai-codex/gpt-6.2-sol: Error: Codex error: The usage limit has been reached
+- Fallback attempt: t7j4 turn 1
+- Stage log: {"at": "2026-12-23T17:06:36Z", "kind": "check", "check": "gate", "head": "e990d11728004ebb8adde1a6bfe0feda0e01807f", "result": "fail", "stage": "build", "foreman": "t7k2", "evidence": "builds/docket-xg4.48/gate-fail-1.log"}
+- Usage limit: docket-xg4.48 t7j4 openai-codex/gpt-6.2-sol: Error: Codex error: The usage limit has been reached
+- Fallback attempt: t7j4 turn 2
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-23T17:20:33Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5cg", "outcome": "resume", "resume_at": "build", "reason": "reopened the finished build session", "evidence": "launch.py resume: t7k9"}
+- Stage log: {"at": "2026-12-23T17:38:41Z", "kind": "check", "check": "gate", "head": "35ba0be8a388ee914e2c4d9da0aa99baca69d381", "result": "pass", "stage": "build", "foreman": "t7kk", "evidence": "builds/docket-xg4.48/gates.json"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-xg4.48/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.48/report-r3.md
+- Fix rounds: 1
+- Round HEAD: 35ba0be8a388ee914e2c4d9da0aa99baca69d381
+- Previous terminal: t7k9
+- Launch: attempted
+- Terminal: t7k9
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-23T17:40:53Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.48/brief-r3.md", "foreman": "t5cg", "head": "35ba0be8a388ee914e2c4d9da0aa99baca69d381"}
+- Stage log: {"at": "2026-12-23T17:40:53Z", "kind": "check", "check": "review", "head": "35ba0be8a388ee914e2c4d9da0aa99baca69d381", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-xg4.48/brief-r3.md"}
+- Stage log: {"at": "2026-12-23T17:40:53Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.48/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T17:46:16Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD e3f22975c0c3b3168956fb96b06ba029b749270c", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.48/report-r3.md at 2026-12-23T17:52:28Z
+- Stage log: {"at": "2026-12-23T18:23:14Z", "kind": "check", "check": "gate", "head": "af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.48/gates.json"}
+- Stage log: {"at": "2026-12-23T18:23:14Z", "kind": "check", "check": "review", "head": "af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.48/pr.md"}
+- Stage log: {"at": "2026-12-23T18:23:14Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T18:23:14Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T18:23:25Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/565 at af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/565", "head": "af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "target": "main", "base": "d1d3a1c422bf105c9dd77117cd6b3c0012752c4c"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/565", "head": "af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "status": "started"}
+- Stage log: {"at": "2026-12-23T18:26:16Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/565 at af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "foreman": "t5cg"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/565", "head": "af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "status": "started"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/565", "head": "af97d7700c1ff012e36df85ec1fb9d62a4e62bf4", "status": "cleared"}
+- Stage log: {"at": "2026-12-23T19:29:35Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/565", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T19:29:44Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #565 as 5f2d345faf8759fa1824e13ae9b5e8b0cd48c7c8", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 103.8, "model_switches": 0}

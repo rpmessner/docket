@@ -1,0 +1,39 @@
+# Loop: docket-xg4.29
+
+- Build name: docket-xg4.29-footer-scope
+- Tickets: docket-xg4.29
+- Worktree: ~/dev/utils/docket-xg4.29-footer-scope
+- Branch: feat/docket-xg4.29-footer-scope
+- Base SHA: 4b438090dfa7922a3cd327c71baa33ab37d7cbaa
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-xg4.29/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.29/report-r2.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T15:56:30Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name footer29 --branch design/docket-xg4.29-footer-scope", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:56:30Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name footer29 --branch design/docket-xg4.29-footer-scope", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-20T15:56:38Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t47b", "foreman": "t2j6"}
+- Design: docket-xg4.29 docket-q-ba6132e0ed038bd0 8d4285ce6cd6363d2e50a1fbac9bba42443df7c07776a788017e4ad36b04c276 Capacity together
+- Launch: attempted
+- Terminal: t5g7
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:38:44Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5g7 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:38:45Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5g7", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-21T17:14:07Z", "kind": "check", "check": "gate", "head": "2e4f952695cb233fcb0f65c1efbb1610a178f9da", "result": "fail", "stage": "build", "foreman": "t5mg", "evidence": "builds/docket-xg4.29/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T17:33:51Z", "kind": "check", "check": "gate", "head": "44e508bc0e05e0206512c3d81be49e348037cfb5", "result": "pass", "stage": "build", "foreman": "t5mz", "evidence": "builds/docket-xg4.29/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.29/report-r2.md at 2026-12-21T17:35:55Z
+- Stage log: {"at": "2026-12-21T17:35:57Z", "kind": "check", "check": "gate", "head": "c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-xg4.29/gates.json", "tested": "44e508bc0e05e0206512c3d81be49e348037cfb5"}
+- Stage log: {"at": "2026-12-21T17:35:57Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "foreman": "t5cg", "head": "c7d11ebbe5370226e2ed53468ef11b3e2962bd3a"}
+- Stage log: {"at": "2026-12-21T17:35:57Z", "kind": "check", "check": "review", "head": "c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.29/pr.md"}
+- Stage log: {"at": "2026-12-21T17:35:57Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:35:58Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:36:09Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/496 at c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:39:02Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/496 at c7d11ebbe5370226e2ed53468ef11b3e2962bd3a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:39:22Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/496", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T17:39:30Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 496: footer numbers name their scope, Start buttons are named, N stalled opens the List. Captures matched the approved pictures; gate passed at 44e508bc. Reaches the installed window with the install after docket-e7x.3.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 57.21666666666667, "model_switches": 0}

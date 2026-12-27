@@ -1,0 +1,17 @@
+{
+  "base": "1b77418e4fa020dde62be9b24967378f99176d11",
+  "base_source": "origin",
+  "tip": "0c47cae7e2b813bd19977a75c47688946c278a42",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T19:51:45.366735+00:00"
+    },
+    {
+      "command": "python3 -B -m unittest discover -s .agents/skills/verify-merge",
+      "exit": 0,
+      "time": "2026-12-20T19:51:45.458472+00:00"
+    }
+  ]
+}

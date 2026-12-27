@@ -14,3 +14,26 @@
 - Model policy: complex
 - Stage log: {"at": "2026-12-19T17:39:56Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name countall --branch feat/docket-nwi.13-count-everything", "foreman": "t2j6"}
 - Stage log: {"at": "2026-12-19T17:39:56Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name countall --branch feat/docket-nwi.13-count-everything", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T18:36:56Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t304", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.13/report.md at 2026-12-19T19:22:50Z
+- Stage log: {"at": "2026-12-19T19:23:01Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 99ace596150d1e78727ede64055e7bab094bff13", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:23:01Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 99ace596150d1e78727ede64055e7bab094bff13", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T19:23:09Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/415 at 99ace596150d1e78727ede64055e7bab094bff13", "foreman": "t2j6"}
+- Previous terminal: t304
+- Terminal: t31b
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-19T21:23:13Z", "kind": "event", "event": "recovery", "stage": "merge-approval", "reason": "reopened the finished build session", "evidence": "launch.py resume: t31b", "foreman": "t2j6"}
+- Switch model: openai-codex/gpt-6.2-sol
+- Recovery: Anthropic credit balance too low (HTTP 400); switched in place with /model
+- Stage log: {"at": "2026-12-19T21:36:38Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cab5909444016ea9dcf7362a2e0b315510b31ccc", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:36:39Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cab5909444016ea9dcf7362a2e0b315510b31ccc", "foreman": "t2j6", "head": "cab5909444016ea9dcf7362a2e0b315510b31ccc"}
+- Stage log: {"at": "2026-12-19T21:36:49Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/415 at cab5909444016ea9dcf7362a2e0b315510b31ccc", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:40:17Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/415 at cab5909444016ea9dcf7362a2e0b315510b31ccc", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:40:44Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/415", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:40:54Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 415.", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T21:40:54Z", "kind": "stage", "from": "start", "to": "end", "graph": "off-graph", "reason": "build retired", "evidence": "retire --close Merged as pull request 415.", "foreman": "t2j6"}
