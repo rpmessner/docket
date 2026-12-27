@@ -210,17 +210,18 @@ fn quiet_close_aligns_standalone_and_epic_child_rows() {
                     let approve = s.bounds(&approve_name);
                     let close = s.bounds(&close_name);
 
-                    // `crate::hit!` measures inside each button's 1px border (156x32 -> 154x30, 156x26 -> 154x24).
+                    // `hit!` measures inside the border: keys are 156×32 with a 3px bottom;
+                    // the quiet close link still has a 1px border on each side.
                     let top_action = if is_child {
                         let epic_name = format!("backlog Use epic approval {id}");
                         let epic = s.bounds(&epic_name);
                         assert_eq!(epic.size.width, px(154.), "{id} epic width");
-                        assert_eq!(epic.size.height, px(30.), "{id} epic height");
+                        assert_eq!(epic.size.height, px(28.), "{id} epic interior height");
                         assert_eq!(approve.size.width, px(154.), "{id} approve width");
-                        assert_eq!(approve.size.height, px(30.), "{id} approve height");
+                        assert_eq!(approve.size.height, px(28.), "{id} approve interior height");
                         assert_eq!(epic.left(), approve.left(), "{id} epic/approve left");
                         assert_eq!(
-                            epic.bottom() + px(8.),
+                            epic.bottom() + px(10.),
                             approve.top(),
                             "{id} epic/approve gap"
                         );
@@ -230,7 +231,7 @@ fn quiet_close_aligns_standalone_and_epic_child_rows() {
                         epic
                     } else {
                         assert_eq!(approve.size.width, px(154.), "{id} approve width");
-                        assert_eq!(approve.size.height, px(30.), "{id} approve height");
+                        assert_eq!(approve.size.height, px(28.), "{id} approve interior height");
                         assert_fill(&mut s, &approve_name, &frame, theme.accent);
                         approve
                     };
@@ -252,7 +253,7 @@ fn quiet_close_aligns_standalone_and_epic_child_rows() {
                     assert_eq!(close.left(), top_action.left(), "{id} close left");
                     assert_eq!(close.size.width, px(154.), "{id} close width");
                     assert_eq!(close.size.height, px(24.), "{id} close height");
-                    assert_eq!(approve.bottom() + px(10.), close.top(), "{id} close gap");
+                    assert_eq!(approve.bottom() + px(12.), close.top(), "{id} close gap");
                     assert_fill(&mut s, &close_name, &frame, theme.background);
                     s.assert_frame_no_ink(&close_name, &frame, theme.accent);
                     s.assert_frame_ink(&close_name, &frame, theme.muted);
@@ -341,12 +342,16 @@ fn new_locked_and_confirming_rows_share_the_backlog_right_column() {
     assert_eq!(new_approve.left(), rail_left, "new approve rail left");
     assert_eq!(new_approve.right(), rail_right, "new approve rail right");
     assert_eq!(new_approve.size.width, px(154.), "new approve width");
-    assert_eq!(new_approve.size.height, px(30.), "new approve height");
+    assert_eq!(
+        new_approve.size.height,
+        px(28.),
+        "new approve interior height"
+    );
     assert_eq!(new_keep.left(), rail_left, "new keep rail left");
     assert_eq!(new_keep.size.width, px(154.), "new keep width");
-    assert_eq!(new_keep.size.height, px(30.), "new keep height");
+    assert_eq!(new_keep.size.height, px(28.), "new keep interior height");
     assert_eq!(
-        new_approve.bottom() + px(8.),
+        new_approve.bottom() + px(10.),
         new_keep.top(),
         "new approve/keep vertical gap"
     );
@@ -362,7 +367,7 @@ fn new_locked_and_confirming_rows_share_the_backlog_right_column() {
     assert_eq!(epic_keep.left(), rail_left, "new epic keep left");
     assert_eq!(epic_keep.size.width, px(154.), "new epic keep width");
     assert_eq!(
-        epic_approve.bottom() + px(8.),
+        epic_approve.bottom() + px(10.),
         epic_keep.top(),
         "new epic vertical gap"
     );
@@ -373,12 +378,20 @@ fn new_locked_and_confirming_rows_share_the_backlog_right_column() {
     let locked_close = s.bounds("backlog Close as stale harbour-1.5");
     assert_eq!(locked_epic.left(), rail_left, "locked epic rail left");
     assert_eq!(locked_epic.size.width, px(154.), "locked epic width");
-    assert_eq!(locked_epic.size.height, px(30.), "locked epic height");
+    assert_eq!(
+        locked_epic.size.height,
+        px(28.),
+        "locked epic interior height"
+    );
     assert_eq!(locked_approve.left(), rail_left, "locked approve rail left");
     assert_eq!(locked_approve.size.width, px(154.), "locked approve width");
-    assert_eq!(locked_approve.size.height, px(30.), "locked approve height");
     assert_eq!(
-        locked_epic.bottom() + px(8.),
+        locked_approve.size.height,
+        px(28.),
+        "locked approve interior height"
+    );
+    assert_eq!(
+        locked_epic.bottom() + px(10.),
         locked_approve.top(),
         "locked epic/approve gap"
     );
@@ -386,7 +399,7 @@ fn new_locked_and_confirming_rows_share_the_backlog_right_column() {
     assert_eq!(locked_close.size.width, px(154.), "locked close width");
     assert_eq!(locked_close.size.height, px(24.), "locked close height");
     assert_eq!(
-        locked_approve.bottom() + px(10.),
+        locked_approve.bottom() + px(12.),
         locked_close.top(),
         "locked approve/close gap"
     );
@@ -408,12 +421,12 @@ fn new_locked_and_confirming_rows_share_the_backlog_right_column() {
     let confirm = s.bounds("backlog Confirm close harbour-12");
     assert_eq!(cancel.left(), rail_left, "cancel rail left");
     assert_eq!(cancel.size.width, px(154.), "cancel width");
-    assert_eq!(cancel.size.height, px(30.), "cancel height");
+    assert_eq!(cancel.size.height, px(28.), "cancel interior height");
     assert_eq!(confirm.left(), rail_left, "confirm rail left");
     assert_eq!(confirm.size.width, px(154.), "confirm width");
-    assert_eq!(confirm.size.height, px(30.), "confirm height");
+    assert_eq!(confirm.size.height, px(28.), "confirm interior height");
     assert_eq!(
-        cancel.bottom() + px(8.),
+        cancel.bottom() + px(10.),
         confirm.top(),
         "cancel/confirm gap"
     );

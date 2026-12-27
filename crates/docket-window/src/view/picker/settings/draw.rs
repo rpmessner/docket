@@ -237,7 +237,7 @@ impl Shell {
             .border_b_1()
             .border_color(rgb(t.border))
             .child(
-                kit::secondary(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
+                kit::boxed_navigation(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
                     .px_2()
                     .map(crate::hit!("Back from settings"))
                     .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
@@ -279,7 +279,7 @@ impl Shell {
                 },
             ))
             .child(
-                kit::secondary(
+                kit::boxed_navigation(
                     t,
                     "settings-history",
                     "History".into(),
@@ -369,7 +369,7 @@ impl Shell {
         }
         if !wide {
             col = col.child(
-                kit::secondary(
+                kit::boxed_navigation(
                     t,
                     "settings-all",
                     "\u{2039} All steps".into(),

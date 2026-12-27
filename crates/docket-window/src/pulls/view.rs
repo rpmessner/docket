@@ -229,7 +229,7 @@ fn combined_pull_header(
         )
         .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
         .child(
-            kit::status_receipt(t, status.into(), color, icon)
+            kit::status_receipt(status.into(), color, icon)
                 .map(crate::hit!(format!("Pull {name} #{number} {status}")))
                 .h(gpui::px(22.))
                 .px(gpui::px(8.))
@@ -1046,7 +1046,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         div().child(
-            kit::secondary(
+            kit::boxed_navigation(
                 t,
                 id,
                 format!("Open on {} ↗", forge::HOST),
