@@ -13,6 +13,7 @@ pub(super) const OWNER_ALIAS: &str = "--ryan";
 pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
+    pub explicit_json: bool,
     pub words: Vec<&'a str>,
     pub pictures: Vec<&'a str>,
     pub step_evidence: Vec<String>,
@@ -145,6 +146,7 @@ fn options<'a>(
     let current = Some(cmd);
     let mut result = Args {
         cmd,
+        explicit_json: json,
         json: json
             || (!matches!(cmd.job, Job::Documents | Job::Window | Job::Inbox)
                 && !io::stdout().is_terminal()),
@@ -159,7 +161,10 @@ fn options<'a>(
     while let Some(arg) = tail.next() {
         match arg {
             "--help" => return Ok(Request::Help(current)),
-            "--json" => result.json = true,
+            "--json" => {
+                result.explicit_json = true;
+                result.json = true;
+            }
             "--" if cmd.job == Job::Write => {
                 result.words.extend(tail);
                 break;
@@ -169,7 +174,10 @@ fn options<'a>(
                     .split_once('=')
                     .map_or((arg, None), |(k, v)| (k, Some(v)));
                 if cmd.path == "question new" && key == "--pull" {
-                    return Err(help::error(current, &crate::question::PULL_REFUSAL));
+                    return Err(crate::refusal(
+                        crate::RefusalCode::NotAllowed,
+                        help::diagnostic(current, &crate::question::PULL_REFUSAL),
+                    ));
                 }
                 let key = if arg == OWNER_ALIAS
                     && !cmd.path.starts_with("step ")

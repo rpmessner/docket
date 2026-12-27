@@ -929,6 +929,7 @@ esac
                 "--then",
                 "Verify",
                 "--one-ask",
+                "--json",
             ],
         )
     }
@@ -952,13 +953,23 @@ esac
                 "none",
                 "--recommendation",
                 "a",
+                "--json",
             ],
         )
     }
     fn refusal(out: &std::process::Output, code: i32, message: &str) {
         assert_eq!(out.status.code(), Some(code), "{out:?}");
         assert_eq!(std::str::from_utf8(&out.stderr).unwrap(), message);
-        assert_eq!(out.stdout, b"");
+        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = if code == 2 {
+            "ask_conflict"
+        } else {
+            "docket_failed"
+        };
+        assert_eq!(
+            reply,
+            serde_json::json!({"code": expected, "message": message.trim_end()})
+        );
     }
     #[derive(Deserialize)]
     struct Listed {}

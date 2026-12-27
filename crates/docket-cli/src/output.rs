@@ -246,14 +246,16 @@ pub(crate) fn one_ask_conflict(ticket: &str, kind: &str, id: &str) -> crate::Cli
             "refused: {ticket} already has open {kind} {id}; withdraw it with \
              `docket {kind} withdraw {id}`, then file one ask that covers both"
         ),
-        code: 2,
+        exit: 2,
+        reason: docket_core::consumer_contract::RefusalCode::AskConflict,
     }
 }
 /// `--one-ask` could not judge the ticket: `ask.py`'s other refusal.
 pub(crate) fn one_ask_refused(reason: &str) -> crate::CliError {
     crate::CliError::Refused {
         message: format!("refused: {reason}"),
-        code: 1,
+        exit: 1,
+        reason: docket_core::consumer_contract::RefusalCode::DocketFailed,
     }
 }
 pub(crate) fn reuse_note(id: &str) -> io::Result<()> {

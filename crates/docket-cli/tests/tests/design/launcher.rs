@@ -203,7 +203,15 @@ fn launcher_contract_rejects_a_proposal_edited_under_a_pick() {
     std::fs::rename(staged, path).expect("swap image");
     let out = docket(&repo, &["question", "show", &id]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert_eq!(out.stdout, b"");
+    let refusal: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(refusal["code"], "docket_failed");
+    assert!(
+        refusal["message"]
+            .as_str()
+            .unwrap()
+            .contains("stale design proposal")
+    );
+    assert!(refusal.get("design_approved").is_none());
     assert!(
         std::str::from_utf8(&out.stderr)
             .expect("question error")

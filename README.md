@@ -26,8 +26,8 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
-that checkout. Update both consumers before installing Docket. Once tested against contract version 1, their
-installers each write one JSON file containing `{"version":1}`:
+that checkout. Update both consumers before installing Docket. Once tested against contract version 2, their
+installers each write a JSON declaration with `"version":2`:
 
 | Consumer | File |
 | --- | --- |
@@ -47,9 +47,23 @@ changing the command's result. The scheduled updater has no override. **Waiting 
 means the Dispatch launcher is behind; **Waiting for hook update** means the guard hook is behind.
 The next poll can proceed once the consumer is updated.
 
-For the first rollout, put both declarations in place before installing a build with contract version 1. Update the
-checkout that runs each enrolled scheduler to include the new preflight before publishing a
-version-1 install receipt; older scheduler scripts do not check the contract.
+For the v2 rollout, put both declarations in place before installing or publishing an install receipt for a v2 build.
+Keep supporting the v1 CLI on machines that have not updated yet. Existing exit codes and stderr diagnostics
+are unchanged.
+
+A script command error with explicit `--json` writes `{"code":"…","message":"…"}` to stdout and the existing
+diagnostic to stderr. Branch on `code`, not `message`: `no_matching_ask` means a slot withdrawal found
+nothing to withdraw; `no_action` means no slot change was available; `not_found` means the requested record
+was absent. `owner_only`, `not_allowed`, and `ask_conflict` are refusals. `invalid_arguments` and
+`unknown_command` indicate invocation problems. Treat `docket_failed` and unrecognized codes as failures.
+Do not infer success from the presence of JSON. Existing result records (including pull and design verdicts,
+`check` reports and wait timeouts) keep their own fields and exit statuses, even on a nonzero exit.
+
+The inventory lists command paths and flags in `commands`, positional forms in `command_arguments`, and
+fields in `launcher_fields` or `guard_paths_keys`. `scalar_results` covers replies without object fields.
+Field lists include keys that only appear in some variants;
+`[]` marks an array item and `*` a dynamic object key. `result_codes` lists values read from existing result
+records, separately from the CLI error envelope. Fields not listed are not promised by this contract.
 
 Adding optional fields to `launcher_fields` keeps contract version 1 and leaves its test snapshot
 unchanged (owner decision `docket-q-659d19e4b869019b`). Removing or changing a listed field, or

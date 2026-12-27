@@ -1,5 +1,6 @@
 use crate::slots::Slots;
-use crate::{Args, CliError, output, usage};
+use crate::{Args, CliError, output, refusal, usage};
+use docket_core::consumer_contract::RefusalCode;
 use docket_core::{
     Repository,
     capacity::{BuildSettings, Capacity, Limits},
@@ -304,14 +305,20 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
         .first()
         .ok_or_else(|| usage("give a ticket ID"))?;
     if repo.get(ticket).is_none() {
-        return Err(usage(&format!("{ticket} is not a ticket in this checkout")).into());
+        return Err(refusal(
+            RefusalCode::NotFound,
+            format!("{ticket} is not a ticket in this checkout"),
+        )
+        .into());
     }
     let action = slot_action(args, ticket)?;
     let limits = Limits::read(&docket_platform::window_config()?)?;
     if limits.global.is_none() {
-        return Err(
-            usage("No total is set, so docket grants no slots. Start work as before.").into(),
-        );
+        return Err(refusal(
+            RefusalCode::NoAction,
+            "No total is set, so docket grants no slots. Start work as before.",
+        )
+        .into());
     }
     let config = Config::read()?;
     let machine = crate::slots::Machine::load(&repo, &config)?;
@@ -319,10 +326,10 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
     let reading = match slots {
         Slots::Ranked(reading) => reading,
-        Slots::Refused(refusal) => {
-            let words = redundant_ask(&machine, &repo, &config, &settings, action, refusal)
-                .unwrap_or_else(|| refusal.message(ticket));
-            return Err(usage(&words).into());
+        Slots::Refused(reason) => {
+            let words = redundant_ask(&machine, &repo, &config, &settings, action, reason)
+                .unwrap_or_else(|| reason.message(ticket));
+            return Err(refusal(slot_refusal_code(reason), words).into());
         }
         Slots::Paused(reason) => {
             return Err(
@@ -333,14 +340,31 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             return Err(io::Error::other(UNRANKED).into());
         }
     };
-    if let Some(refusal) = reading
+    if let Some(reason) = reading
         .admission
         .as_deref()
         .and_then(|admission| admission.action_refusal)
     {
-        return Err(usage(&refusal.message(ticket)).into());
+        return Err(refusal(slot_refusal_code(reason), reason.message(ticket)).into());
     }
     write_slot_result(args.json, ticket, action, &reading)
+}
+
+fn slot_refusal_code(reason: Refusal) -> RefusalCode {
+    match reason {
+        Refusal::NoAsk => RefusalCode::NoMatchingAsk,
+        Refusal::NoBuild
+        | Refusal::Queued(_)
+        | Refusal::NoGrant
+        | Refusal::NoRedemption
+        | Refusal::NotSelf => RefusalCode::NoAction,
+        Refusal::CannotWithdrawActive
+        | Refusal::NotOpen
+        | Refusal::LaunchUnresolved
+        | Refusal::LaunchWorktreeUnresolved => RefusalCode::NotAllowed,
+        Refusal::NotFinishing | Refusal::NeedsRedemption => RefusalCode::InvalidArguments,
+        Refusal::ReportsUnavailable => RefusalCode::DocketFailed,
+    }
 }
 
 /// A refused ask for a job the ticket already holds or waits for, with the
@@ -800,7 +824,11 @@ pub(super) fn collision_reason(verdict: &CollisionVerdict) -> String {
 
 pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
     if !args.options.contains_key("--owner") {
-        return Err(usage("Only the owner may change build limits. Use --owner.").into());
+        return Err(refusal(
+            RefusalCode::OwnerOnly,
+            "Only the owner may change build limits. Use --owner.",
+        )
+        .into());
     }
     let value = match (args.words.as_slice(), args.options.contains_key("--clear")) {
         ([], true) => None,
@@ -850,7 +878,11 @@ pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
 /// The owner's project order, top first. Each word must be a project in the owner's docket config.
 pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
     if !args.options.contains_key("--owner") {
-        return Err(usage("Only the owner may change project order. Use --owner.").into());
+        return Err(refusal(
+            RefusalCode::OwnerOnly,
+            "Only the owner may change project order. Use --owner.",
+        )
+        .into());
     }
     let order = if args.options.contains_key("--clear") {
         if !args.words.is_empty() {

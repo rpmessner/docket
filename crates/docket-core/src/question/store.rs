@@ -207,7 +207,18 @@ impl Questions {
 
     fn read_text(&self, id: &str) -> Result<(PathBuf, String), RepositoryError> {
         let path = Records::Questions.source(&self.root, id)?;
-        let text = crate::repository::read_record(&path)?;
+        let text = crate::repository::read_record(&path).map_err(|error| match error {
+            RepositoryError::Io { path, source }
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                io(
+                    &path,
+                    crate::consumer_contract::RefusalCode::NotFound
+                        .error(source.kind(), source.to_string()),
+                )
+            }
+            other => other,
+        })?;
         Ok((path, text))
     }
     pub(crate) fn decode(

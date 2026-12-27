@@ -51,7 +51,7 @@ pub(super) fn run(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
         .ok_or_else(|| usage("missing ticket ID"))?;
     let ticket = repository
         .get(id)
-        .ok_or_else(|| usage("ticket not found"))?;
+        .ok_or_else(|| crate::refusal(crate::RefusalCode::NotFound, "ticket not found"))?;
     let ticket = Ticket::read(&repository, ticket);
     let url = args.options.get("--pull").copied();
     let (pull, pull_read) = match url {

@@ -33,7 +33,7 @@ mod write;
 
 use args::{Args, Request};
 use catalog::Job;
-use docket_core::{Repository, RepositoryError};
+use docket_core::{Repository, RepositoryError, consumer_contract::RefusalCode};
 use std::{
     env, fmt,
     io::{self, Write},
@@ -49,7 +49,8 @@ enum CliError {
     /// the way dispatch's `ask.py` does.
     Refused {
         message: String,
-        code: u8,
+        exit: u8,
+        reason: RefusalCode,
     },
 }
 impl fmt::Display for CliError {
@@ -58,6 +59,17 @@ impl fmt::Display for CliError {
             Self::Io(error) | Self::Stdout(error) => error.fmt(f),
             Self::Repository(error) => error.fmt(f),
             Self::Refused { message, .. } => f.write_str(message),
+        }
+    }
+}
+impl CliError {
+    fn refusal_code(&self) -> RefusalCode {
+        match self {
+            Self::Io(error) | Self::Repository(RepositoryError::Io { source: error, .. }) => {
+                RefusalCode::from_error(error)
+            }
+            Self::Refused { reason, .. } => *reason,
+            Self::Stdout(_) | Self::Repository(_) => RefusalCode::DocketFailed,
         }
     }
 }
@@ -72,7 +84,23 @@ impl From<RepositoryError> for CliError {
     }
 }
 fn usage(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message)
+    RefusalCode::InvalidArguments.error(io::ErrorKind::InvalidInput, message)
+}
+
+fn refusal(code: RefusalCode, message: impl Into<String>) -> io::Error {
+    code.error(io::ErrorKind::Other, message)
+}
+
+fn emit_refusal(code: RefusalCode, message: &impl fmt::Display) {
+    #[derive(serde::Serialize)]
+    struct Report {
+        code: RefusalCode,
+        message: String,
+    }
+    drop(output::json(&Report {
+        code,
+        message: message.to_string(),
+    }));
 }
 
 fn updater_command(input: &[String]) -> io::Result<bool> {
@@ -105,10 +133,13 @@ fn updater_command(input: &[String]) -> io::Result<bool> {
 fn require_config() -> io::Result<()> {
     let path = docket_platform::window_config()?;
     if !path.try_exists()? {
-        return Err(usage(&format!(
-            "No docket config at {}. As the owner, run docket repo add --owner in a checkout on this machine.",
-            path.display()
-        )));
+        return Err(refusal(
+            RefusalCode::DocketFailed,
+            format!(
+                "No docket config at {}. As the owner, run docket repo add --owner in a checkout on this machine.",
+                path.display()
+            ),
+        ));
     }
     Ok(())
 }
@@ -130,7 +161,7 @@ fn needs_window(args: &Args<'_>) -> bool {
     ) || (args.cmd.path == "hold" && !args.options.contains_key("--list"))
 }
 
-fn run() -> Result<ExitCode, CliError> {
+fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
     let mut input = env::args_os()
         .skip(1)
         .map(|arg| {
@@ -182,6 +213,7 @@ fn run() -> Result<ExitCode, CliError> {
         Request::Version => output::version(),
         Request::Run(args) => {
             let cmd = args.cmd;
+            *json_errors = args.explicit_json && !matches!(cmd.job, Job::Window | Job::Inbox);
             let needs_window = needs_window(&args);
             let needs_setup = matches!(cmd.job, Job::Questions | Job::Documents)
                 || matches!(cmd.path, "repo request" | "new")
@@ -199,6 +231,9 @@ fn run() -> Result<ExitCode, CliError> {
                 && let Some(problem) = error.incomplete()
             {
                 output::repair(cmd.path, problem, &mut io::stderr().lock())?;
+                if *json_errors {
+                    emit_refusal(RefusalCode::DocketFailed, error);
+                }
                 return Ok(ExitCode::from(2));
             }
             if result.is_ok()
@@ -222,9 +257,12 @@ fn run() -> Result<ExitCode, CliError> {
                         })
                     }) =>
                 {
-                    usage("run docket init --adopt").into()
+                    refusal(RefusalCode::DocketFailed, "run docket init --adopt").into()
                 }
-                CliError::Io(_) | CliError::Repository(_) => help::error(Some(cmd), &e).into(),
+                CliError::Io(_) | CliError::Repository(_) => e
+                    .refusal_code()
+                    .error(io::ErrorKind::InvalidInput, help::diagnostic(Some(cmd), &e))
+                    .into(),
             });
         }
     }
@@ -447,7 +485,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
         "show" => {
             let ticket = id
                 .and_then(|id| repository.get(id))
-                .ok_or_else(|| usage("ticket not found"))?;
+                .ok_or_else(|| refusal(RefusalCode::NotFound, "ticket not found"))?;
             if args.json {
                 #[derive(serde::Serialize)]
                 struct Shown<'a> {
@@ -508,7 +546,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             if let Some(id) = id {
                 let tree = repository
                     .tree(id)
-                    .ok_or_else(|| usage("ticket not found"))?;
+                    .ok_or_else(|| refusal(RefusalCode::NotFound, "ticket not found"))?;
                 output::tree(&tree, args.json)
             } else {
                 output::trees(&repository.roots(), args.json)
@@ -519,18 +557,34 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 fn main() -> ExitCode {
-    match run() {
+    // A parse failure can occur before the parser reaches a trailing --json.
+    // Once parsed, honor only a flag, not an option value or a literal word.
+    let mut json_errors = env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json");
+    match run(&mut json_errors) {
         Ok(code) => code,
         Err(CliError::Stdout(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
         }
-        Err(CliError::Refused { message, code }) => {
+        Err(CliError::Refused {
+            message,
+            exit,
+            reason,
+        }) => {
+            if json_errors {
+                emit_refusal(reason, &message);
+            }
             match writeln!(io::stderr().lock(), "{message}") {
                 Ok(()) | Err(_) => {}
             }
-            ExitCode::from(code)
+            ExitCode::from(exit)
         }
         Err(error) => {
+            if json_errors && !matches!(error, CliError::Stdout(_)) {
+                emit_refusal(error.refusal_code(), &error);
+            }
             match output::error(&error) {
                 Ok(()) => {}
                 Err(_write_error) => return ExitCode::from(2),
