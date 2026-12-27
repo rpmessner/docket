@@ -94,6 +94,8 @@ mod tests {
                 "settings save",
                 "step cannot-do",
                 "step done",
+                "ticket-rules clear",
+                "ticket-rules set",
                 "triage",
                 "unpark",
                 "work-branch"
