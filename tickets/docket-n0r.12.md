@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-26
 closed: null
 close_reason: null
-stage: "build"
+stage: "review"
 ---
 
 ## For you
@@ -24,3 +24,6 @@ A test: `docket contract --json` has `started_by` in `launcher_fields["ready --g
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-26 user: Reviewed; publish waits for docket-cfm, which fixes the gate_locks test (live_orphaned_holder_is_resolved_via_proc_fd) that failed the docket-ivk and docket-n0r.12 publishes. Coordinator stopped the queued publish to save gate time; republish after docket-cfm merges.

@@ -214,6 +214,26 @@ mod tests {
         assert_eq!(s.show("scr-2").started_by.as_deref(), Some("settings"));
     }
 
+    /// docket-n0r.12: the field docket-n0r.4 added is declared for the launcher.
+    #[test]
+    fn started_by_is_declared_in_the_ready_go_contract() {
+        let s = Scratch::new(Some("bugs_and_chores"));
+        s.ticket("scr-2", "bug", None, "No");
+        let rows: Vec<std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>> =
+            serde_json::from_str(&s.ok(&["ready", "--go"])).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
+        let declared = contract.launcher_fields.get("ready --go").unwrap();
+        assert!(
+            declared.iter().any(|key| key == "started_by"),
+            "{declared:?}"
+        );
+        assert!(rows.iter().any(|row| row.contains_key("started_by")));
+        for key in rows.iter().flat_map(|row| row.keys()) {
+            assert!(declared.contains(key), "ready --go emits undeclared {key}");
+        }
+    }
+
     #[test]
     fn the_type_is_fixed_when_the_build_starts() {
         let s = Scratch::new(Some("bugs_and_chores"));
