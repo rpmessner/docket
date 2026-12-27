@@ -1,5 +1,8 @@
 [advisories]
 yanked = "deny"
+ignore = [
+  { id = "RUSTSEC-2026-0724", allow = ["accesskit_unix@0.22.1", "ashpd@0.13.13", "atspi-common@0.13.0", "atspi-proxies@0.13.0"], reason = "No patched zbus 5 release. Docket uses D-Bus as a session-bus client (accessibility, portals, keyring); this advisory can cut off the connection until restart, not execute code. Remove when accesskit, ashpd 0.13 and atspi move to zbus 6." },
+]
 
 [licenses]
 exceptions = [{ crate = "notify@8.2.2", allow = ["CC0-1.0"] }]
