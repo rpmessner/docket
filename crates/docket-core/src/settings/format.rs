@@ -572,6 +572,7 @@ impl Edit {
             Self::VisualSkipsReview(_) => "visual_skips_review",
             Self::TryIt(_) => "try_it",
             Self::Approve(_) => "approve",
+            Self::Install(_) => "install",
             Self::Ticks(_) | Self::SizeOver(_) => "checklist",
             Self::Reset(key) => key,
             Self::Template(_) => return Ok(()),
@@ -590,6 +591,7 @@ impl Edit {
         retain_override!(visual_skips_review);
         retain_override!(try_it);
         retain_override!(approve);
+        retain_override!(install);
         retain_override!(checklist);
         Ok(())
     }
