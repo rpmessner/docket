@@ -173,6 +173,14 @@ fn save(dir: &Path, history: &mut fs::File, thinner: &Thinner, bytes: u64) -> io
 /// # Errors
 /// Fails when the history exists but cannot be read.
 pub fn read(dir: &Path, path: &Path, rewrite_after: u64) -> io::Result<Vec<WaitLine>> {
+    replay(dir, path, Some(rewrite_after))
+}
+
+pub(super) fn read_passive(dir: &Path, path: &Path) -> io::Result<Vec<WaitLine>> {
+    replay(dir, path, None)
+}
+
+fn replay(dir: &Path, path: &Path, rewrite_after: Option<u64>) -> io::Result<Vec<WaitLine>> {
     let mut file = match fs::File::open(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         result => result?,
@@ -205,7 +213,7 @@ pub fn read(dir: &Path, path: &Path, rewrite_after: u64) -> io::Result<Vec<WaitL
             tail = parsed;
         }
     }
-    if complete.saturating_sub(start) >= rewrite_after {
+    if rewrite_after.is_some_and(|limit| complete.saturating_sub(start) >= limit) {
         drop(save(dir, &mut file, &thinner, complete));
     }
     if let Some(line) = tail {
