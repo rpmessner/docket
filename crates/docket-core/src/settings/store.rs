@@ -15,13 +15,15 @@
 //! ```
 use super::{
     flow::{self, Effect, Event, Refused, State},
-    format::{CustomStep, Document, Edit, FORMAT, Unusable, Values},
+    format::{CustomStep, Document, Edit, FORMAT, LATEST_TEMPLATE, Unusable, Values, words},
     preview::{self, Preview},
+    rebase::{self, Conflict, Keep},
 };
 use crate::rules::Template;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    collections::BTreeMap,
     fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -119,17 +121,21 @@ struct LastGoodFile {
     document: Document,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DraftFile {
     format: u32,
     base_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_document: Option<Document>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    template_update: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     restores: Option<u32>,
     document: Document,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreviewFile {
     format: u32,
@@ -139,6 +145,24 @@ struct PreviewFile {
     /// The document a save writes.
     document: Document,
     preview: Preview,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    against: Option<Document>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft: Option<DraftFile>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    choices: BTreeMap<String, Keep>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stale: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conflicts: Vec<Conflict>,
+}
+
+impl PreviewFile {
+    fn matches(&self, version: u32, document: &Document, draft: &DraftFile) -> bool {
+        self.base_version == version
+            && self.against.as_ref() == Some(document)
+            && self.draft.as_ref() == Some(draft)
+    }
 }
 
 /// One saved version, as history lists it.
@@ -150,6 +174,20 @@ pub struct Entry {
     pub why: Option<String>,
     /// The earlier version this one put back.
     pub restores: Option<u32>,
+}
+
+/// A readable version and whether restoring it would change the current document.
+#[derive(Clone, Debug)]
+pub struct HistoryRow {
+    pub entry: Entry,
+    pub same_as_current: bool,
+}
+
+/// Browsable history. A damaged version is reported, not treated as empty history.
+#[derive(Clone, Debug)]
+pub struct History {
+    pub rows: Vec<HistoryRow>,
+    pub unavailable: Vec<String>,
 }
 
 /// The newest copy known to be readable.
@@ -185,6 +223,15 @@ pub enum Effective {
         values: Values,
         age_seconds: i64,
     },
+}
+
+impl Effective {
+    #[must_use]
+    pub fn values(&self) -> &Values {
+        match self {
+            Self::Current(values) | Self::LastGood { values, .. } => values,
+        }
+    }
 }
 
 impl Reading {
@@ -231,14 +278,59 @@ impl From<State> for Phase {
     }
 }
 
-/// Builds and pull requests a change reaches. Nothing follows settings yet, so `enforced` is
-/// false; `running_builds` are the builds that hold a rule copy and keep it.
+/// Builds and pull requests a change reaches. `running_builds` lists builds with a rule copy.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Effects {
     pub enforced: bool,
     pub note: String,
     pub running_builds: Vec<String>,
     pub open_pull_requests: Vec<String>,
+}
+
+/// Moving to a newer version of the same template, keeping explicit owner values.
+#[derive(Clone, Debug, Serialize)]
+pub struct TemplateUpdate {
+    pub template: Template,
+    pub from: u32,
+    pub to: u32,
+    pub kept: BTreeMap<String, String>,
+}
+
+impl TemplateUpdate {
+    fn from_preview(file: &PreviewFile) -> Option<Self> {
+        let draft = file.draft.as_ref().filter(|d| d.template_update)?;
+        let stored = file.against.as_ref()?;
+        let target = &file.document;
+        if stored.template != target.template
+            || target.template_version <= stored.template_version
+            || draft.document.template_version != target.template_version
+        {
+            return None;
+        }
+        let c = &target.changed;
+        let pairs = [
+            ("go", c.go.map(|v| words::go(v).into())),
+            ("design_pick", c.design_pick.map(|v| words::pick(v).into())),
+            ("design", c.design.map(|v| words::when(v).into())),
+            ("review", c.review.map(|v| words::when(v).into())),
+            (
+                "visual_skips_review",
+                c.visual_skips_review.map(|v| v.to_string()),
+            ),
+            ("try_it", c.try_it.map(|v| words::when(v).into())),
+            ("approve", c.approve.map(|v| words::when(v).into())),
+            ("checklist", c.checklist.as_ref().map(rebase::checklist)),
+        ];
+        Some(Self {
+            template: target.template,
+            from: stored.template_version,
+            to: target.template_version,
+            kept: pairs
+                .into_iter()
+                .filter_map(|(key, v)| Some((key.into(), v?)))
+                .collect(),
+        })
+    }
 }
 
 /// A preview and what it was computed from.
@@ -251,6 +343,14 @@ pub struct Shown {
     #[serde(flatten)]
     pub preview: Preview,
     pub effects: Effects,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<Conflict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_update: Option<TemplateUpdate>,
+    #[serde(skip)]
+    file: Box<PreviewFile>,
 }
 
 #[derive(Clone, Debug)]
@@ -259,7 +359,7 @@ pub enum Saved {
         version: u32,
     },
     /// The stored settings changed since the preview. Nothing was written; here is a new one.
-    Changed(Shown),
+    Changed(Box<Shown>),
 }
 
 /// A rule copy: the rules a build started under (decision 38).
@@ -329,12 +429,6 @@ fn remove(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
-}
-
-fn age(now: Timestamp, at: &str) -> i64 {
-    at.parse::<Timestamp>().map_or(0, |then| {
-        now.as_second().saturating_sub(then.as_second()).max(0)
-    })
 }
 
 impl Store {
@@ -445,12 +539,15 @@ impl Store {
         if file.format != FORMAT {
             return None;
         }
-        let Ok(document) = file.document.check() else {
+        let (Ok(document), Ok(at)) = (
+            self.document_of(file.number, &file.document),
+            file.at.parse::<Timestamp>(),
+        ) else {
             return None;
         };
         Some(LastGood {
             version: file.number,
-            age_seconds: age(now, &file.at),
+            age_seconds: now.as_second().saturating_sub(at.as_second()).max(0),
             made_at: file.at,
             document,
         })
@@ -468,6 +565,14 @@ impl Store {
             Ok(numbers) => numbers,
             Err(e) => return unreadable(e.to_string()),
         };
+        if let Some(good) = self.last_good(now)
+            && numbers.last().is_none_or(|&latest| latest < good.version)
+        {
+            return Reading::Unreadable {
+                reason: format!("version {} is missing", good.version),
+                last_good: Some(good),
+            };
+        }
         let Some(&newest) = numbers.last() else {
             return Reading::Readable {
                 version: 0,
@@ -486,11 +591,56 @@ impl Store {
         }
     }
 
-    pub(crate) fn effective_document(&self, now: Timestamp) -> Option<Document> {
+    /// Saved rules, with the stricter values for any overlapping edits until a choice is saved.
+    /// If current settings are unreadable, only the last good copy is trusted.
+    #[must_use]
+    pub fn effective(&self, now: Timestamp) -> Option<Effective> {
+        self.effective_source(now).map(|(_, effective)| effective)
+    }
+
+    /// Read the document's metadata and its effective rules from the same settings read.
+    pub(crate) fn effective_source(&self, now: Timestamp) -> Option<(Document, Effective)> {
         match self.read(now) {
-            Reading::Readable { document, .. } => Some(document),
-            Reading::Unreadable { last_good, .. } => Some(last_good?.document),
+            Reading::Readable { version, document } => {
+                let Ok(values) = self.current_values(version, &document) else {
+                    return None;
+                };
+                Some((document, Effective::Current(values)))
+            }
+            Reading::Unreadable { last_good, .. } => {
+                let good = last_good?;
+                let Ok(values) = good.document.values() else {
+                    return None;
+                };
+                Some((
+                    good.document,
+                    Effective::LastGood {
+                        values,
+                        age_seconds: good.age_seconds,
+                    },
+                ))
+            }
         }
+    }
+
+    fn current_values(&self, version: u32, stored: &Document) -> Result<Values, Error> {
+        if let Some(draft) = self.draft() {
+            let base = self.draft_base(&draft)?;
+            if version != draft.base_version || *stored != base {
+                let plan = rebase::rebase(
+                    &base,
+                    &draft.document,
+                    stored,
+                    draft.restores.is_some(),
+                    &BTreeMap::new(),
+                )
+                .map_err(|error| Error::Unreadable(error.to_string()))?;
+                return Ok(plan.meanwhile);
+            }
+        }
+        stored
+            .values()
+            .map_err(|error| Error::Unreadable(error.to_string()))
     }
 
     fn draft(&self) -> Option<DraftFile> {
@@ -542,6 +692,17 @@ impl Store {
             })
     }
 
+    fn lock(&self) -> io::Result<fs::File> {
+        fs::create_dir_all(&self.dir)?;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join("edit.lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
     fn drop_edits(&self, effects: &[Effect]) -> io::Result<()> {
         if effects.contains(&Effect::DropDraft) {
             remove(&self.dir.join("draft.json"))?;
@@ -557,7 +718,7 @@ impl Store {
     /// # Errors
     /// Refused while settings can't be read; invalid edits; a failed write.
     pub fn change(&self, edits: &[Edit], now: Timestamp) -> Result<Phase, Error> {
-        let _lock = migration::lock(&self.dir)?;
+        let _lock = self.lock()?;
         let reading = self.read(now);
         let effects = self.run(&reading, Event::Change)?;
         let Reading::Readable { version, document } = &reading else {
@@ -583,6 +744,10 @@ impl Store {
             &DraftFile {
                 format: FORMAT,
                 base_version: base,
+                base_document: draft
+                    .as_ref()
+                    .map_or_else(|| Some(document.clone()), |d| d.base_document.clone()),
+                template_update: edits.is_empty() && draft.is_some_and(|d| d.template_update),
                 restores: restores.filter(|_| edits.is_empty()),
                 document: target,
             },
@@ -597,7 +762,7 @@ impl Store {
     /// # Errors
     /// A failed removal.
     pub fn discard(&self, now: Timestamp) -> Result<Phase, Error> {
-        let _lock = migration::lock(&self.dir)?;
+        let _lock = self.lock()?;
         let reading = self.read(now);
         let effects = self.run(&reading, Event::Discard)?;
         self.drop_edits(effects)?;
@@ -618,14 +783,14 @@ impl Store {
             .collect();
         running_builds.sort_unstable();
         let enforced = self.follows();
+        let note = if enforced {
+            "At merge, open pull requests use the stricter of their build’s starting rules and the project’s settings."
+        } else {
+            NOT_FOLLOWED
+        };
         Effects {
             enforced,
-            note: if enforced {
-                "This project uses its saved settings."
-            } else {
-                NOT_FOLLOWED
-            }
-            .to_owned(),
+            note: note.to_owned(),
             running_builds,
             open_pull_requests: Vec::new(),
         }
@@ -638,7 +803,25 @@ impl Store {
             restores: file.restores,
             preview: file.preview.clone(),
             effects: self.effects(),
+            stale: file.stale,
+            conflicts: file.conflicts.clone(),
+            template_update: TemplateUpdate::from_preview(file),
+            file: Box::new(file.clone()),
         }
+    }
+
+    fn draft_base(&self, draft: &DraftFile) -> Result<Document, Error> {
+        if let Some(base) = &draft.base_document {
+            return self
+                .document_of(draft.base_version, base)
+                .map_err(Error::Unreadable);
+        }
+        if draft.base_version == 0 {
+            return Ok(Document::starting(&self.project, Template::Production));
+        }
+        self.version_file(draft.base_version)
+            .and_then(|file| self.document_of(draft.base_version, &file.document))
+            .map_err(Error::Unreadable)
     }
 
     fn write_preview(
@@ -646,14 +829,35 @@ impl Store {
         version: u32,
         stored: &Document,
         draft: &DraftFile,
+        choices: BTreeMap<String, Keep>,
     ) -> Result<Shown, Error> {
+        let base = self.draft_base(draft)?;
+        let stale = version != draft.base_version || *stored != base;
+        let (target, conflicts) = if stale {
+            let plan = rebase::rebase(
+                &base,
+                &draft.document,
+                stored,
+                draft.restores.is_some(),
+                &choices,
+            )
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+            (plan.target, plan.conflicts)
+        } else {
+            (draft.document.clone(), Vec::new())
+        };
         let file = PreviewFile {
             format: FORMAT,
             base_version: version,
-            restores: draft.restores,
-            document: draft.document.clone(),
-            preview: preview::preview(stored, &draft.document)
+            restores: draft.restores.filter(|_| target == draft.document),
+            preview: preview::preview(stored, &target)
                 .map_err(|e| Error::Invalid(e.to_string()))?,
+            document: target,
+            against: Some(stored.clone()),
+            draft: Some(draft.clone()),
+            choices,
+            stale,
+            conflicts,
         };
         write_json(&self.dir.join("preview.json"), &file, true)?;
         Ok(self.shown(&file))
@@ -664,14 +868,43 @@ impl Store {
     /// # Errors
     /// Refused with nothing to preview or while settings can't be read.
     pub fn preview(&self, now: Timestamp) -> Result<Shown, Error> {
-        let _lock = migration::lock(&self.dir)?;
+        let _lock = self.lock()?;
         let reading = self.read(now);
         self.run(&reading, Event::Preview)?;
         let (Reading::Readable { version, document }, Some(draft)) = (&reading, self.draft())
         else {
             return Err(Error::Refused(Refused::NothingToPreview));
         };
-        self.write_preview(*version, document, &draft)
+        let choices = self
+            .stored_preview()
+            .filter(|file| file.matches(*version, document, &draft))
+            .map_or_else(BTreeMap::new, |file| file.choices);
+        self.write_preview(*version, document, &draft, choices)
+    }
+
+    /// Resolves one overlap and generates a fresh preview without saving.
+    /// # Errors
+    /// Unreadable settings, no preview, unknown conflict or failed write.
+    pub fn resolve(&self, setting: &str, keep: Keep, now: Timestamp) -> Result<Shown, Error> {
+        let _lock = self.lock()?;
+        let reading = self.read(now);
+        self.run(&reading, Event::SaveStale)?;
+        let (Reading::Readable { version, document }, Some(draft), Some(file)) =
+            (&reading, self.draft(), self.stored_preview())
+        else {
+            return Err(Error::Refused(Refused::NoPreview));
+        };
+        if !file.matches(*version, document, &draft) {
+            return self.write_preview(*version, document, &draft, BTreeMap::new());
+        }
+        if !file.conflicts.iter().any(|c| c.setting == setting) {
+            return Err(Error::Invalid(format!(
+                "No unresolved choice for {setting}."
+            )));
+        }
+        let mut choices = file.choices;
+        choices.insert(setting.to_owned(), keep);
+        self.write_preview(*version, document, &draft, choices)
     }
 
     /// Writes the previewed document as a new version, if the stored settings are still the ones
@@ -679,7 +912,28 @@ impl Store {
     /// # Errors
     /// Refused without a preview or while settings can't be read; a failed write keeps the edits.
     pub fn save(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
-        let _lock = migration::lock(&self.dir)?;
+        self.save_preview(None, why, now)
+    }
+
+    /// Saves only the preview this window actually showed, not another window's draft.
+    /// # Errors
+    /// No preview, unreadable settings, unresolved choices or a failed write.
+    pub fn save_shown(
+        &self,
+        shown: &Shown,
+        why: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Saved, Error> {
+        self.save_preview(Some(&shown.file), why, now)
+    }
+
+    fn save_preview(
+        &self,
+        expected: Option<&PreviewFile>,
+        why: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Saved, Error> {
+        let _lock = self.lock()?;
         let reading = self.read(now);
         let (Reading::Readable { version, document }, Some(file), Some(draft)) =
             (&reading, self.stored_preview(), self.draft())
@@ -687,10 +941,18 @@ impl Store {
             self.run(&reading, Event::Save)?;
             return Err(Error::Refused(Refused::NoPreview));
         };
-        if file.base_version != *version {
+        if !file.matches(*version, document, &draft) {
             self.run(&reading, Event::SaveStale)?;
-            return Ok(Saved::Changed(
-                self.write_preview(*version, document, &draft)?,
+            return self
+                .write_preview(*version, document, &draft, BTreeMap::new())
+                .map(|shown| Saved::Changed(Box::new(shown)));
+        }
+        if expected.is_some_and(|expected| *expected != file) {
+            return Ok(Saved::Changed(Box::new(self.shown(&file))));
+        }
+        if !file.conflicts.is_empty() {
+            return Err(Error::Invalid(
+                "Choose which values to keep before saving.".into(),
             ));
         }
         let effects = self.run(&reading, Event::Save)?;
@@ -708,9 +970,9 @@ impl Store {
                 let reading = self.read(now);
                 if let Reading::Readable { version, document } = &reading {
                     self.run(&reading, Event::SaveStale)?;
-                    return Ok(Saved::Changed(
-                        self.write_preview(*version, document, &draft)?,
-                    ));
+                    return self
+                        .write_preview(*version, document, &draft, BTreeMap::new())
+                        .map(|shown| Saved::Changed(Box::new(shown)));
                 }
             }
             let failed = self.run(&reading, Event::SaveFailed)?;
@@ -730,12 +992,24 @@ impl Store {
         now: Timestamp,
     ) -> io::Result<()> {
         let at = now.to_string();
+        self.write_version_record(number, document, restores, why, &at)?;
+        self.write_last_good(number, document, at)
+    }
+
+    fn write_version_record(
+        &self,
+        number: u32,
+        document: &Document,
+        restores: Option<u32>,
+        why: Option<&str>,
+        at: &str,
+    ) -> io::Result<()> {
         write_json(
             &self.version_path(number),
             &VersionFile {
                 format: FORMAT,
                 number,
-                at: at.clone(),
+                at: at.to_owned(),
                 by: "owner".to_owned(),
                 why: why
                     .map(str::trim)
@@ -745,8 +1019,7 @@ impl Store {
                 document: document.clone(),
             },
             false,
-        )?;
-        self.write_last_good(number, document, at)
+        )
     }
 
     fn write_last_good(&self, number: u32, document: &Document, at: String) -> io::Result<()> {
@@ -762,13 +1035,48 @@ impl Store {
         )
     }
 
+    /// Previews an update to the latest shipped version of the current template.
+    /// # Errors
+    /// No newer template, edits pending, unreadable settings, or a failed draft write.
+    pub fn preview_template_update(&self, now: Timestamp) -> Result<Shown, Error> {
+        self.preview_template_to(LATEST_TEMPLATE, now)
+    }
+
+    pub(super) fn preview_template_to(&self, to: u32, now: Timestamp) -> Result<Shown, Error> {
+        let _lock = self.lock()?;
+        let reading = self.read(now);
+        let effects = self.run(&reading, Event::TemplateUpdate)?;
+        let Reading::Readable { version, document } = reading else {
+            return Err(Error::Refused(Refused::CantRead));
+        };
+        if to <= document.template_version {
+            return Err(Error::Invalid("No newer template is available.".into()));
+        }
+        let mut target = document.clone();
+        target.template_version = to;
+        target
+            .base()
+            .map_err(|err| Error::Invalid(err.to_string()))?;
+        let draft = DraftFile {
+            format: FORMAT,
+            base_version: version,
+            base_document: Some(document.clone()),
+            template_update: true,
+            restores: None,
+            document: target,
+        };
+        debug_assert!(effects.contains(&Effect::WriteDraft));
+        write_json(&self.dir.join("draft.json"), &draft, true)?;
+        self.write_preview(version, &document, &draft, BTreeMap::new())
+    }
+
     /// Puts an earlier version's settings in as unsaved edits and previews them. Saving them
     /// writes a new version that says which one it restores.
     /// # Errors
     /// Refused while settings can't be read or with unsaved edits; an unknown or unreadable
     /// version; a version that is already the current one.
     pub fn restore(&self, number: u32, now: Timestamp) -> Result<Shown, Error> {
-        let _lock = migration::lock(&self.dir)?;
+        let _lock = self.lock()?;
         let reading = self.read(now);
         let effects = self.run(&reading, Event::Restore)?;
         let Reading::Readable { version, document } = &reading else {
@@ -789,12 +1097,63 @@ impl Store {
         let draft = DraftFile {
             format: FORMAT,
             base_version: *version,
+            base_document: Some(document.clone()),
+            template_update: false,
             restores: Some(number),
             document: old,
         };
         write_json(&self.dir.join("draft.json"), &draft, true)?;
         debug_assert!(effects.contains(&Effect::WritePreview));
-        self.write_preview(*version, document, &draft)
+        self.write_preview(*version, document, &draft, BTreeMap::new())
+    }
+
+    /// The last stored preview, without rewriting it against settings the owner has not seen.
+    #[must_use]
+    pub fn last_preview(&self) -> Option<Shown> {
+        self.draft()?;
+        self.stored_preview().map(|file| self.shown(&file))
+    }
+
+    fn history_entry(&self, number: u32) -> Result<(Entry, Document), String> {
+        let file = self.version_file(number)?;
+        let document = self.document_of(number, &file.document)?;
+        Ok((
+            Entry {
+                version: number,
+                at: file.at,
+                by: file.by,
+                why: file.why,
+                restores: file.restores,
+            },
+            document,
+        ))
+    }
+
+    /// Readable versions, oldest first, with the numbers of any unavailable versions.
+    /// # Errors
+    /// The history directory cannot be read.
+    pub fn browse_history(&self, now: Timestamp) -> Result<History, Error> {
+        let current = match self.read(now) {
+            Reading::Readable { document, .. } => Some(document),
+            Reading::Unreadable { .. } => None,
+        };
+        let mut history = History {
+            rows: Vec::new(),
+            unavailable: Vec::new(),
+        };
+        for number in self
+            .numbers()
+            .map_err(|e| Error::Unreadable(e.to_string()))?
+        {
+            match self.history_entry(number) {
+                Ok((entry, document)) => history.rows.push(HistoryRow {
+                    entry,
+                    same_as_current: current.as_ref() == Some(&document),
+                }),
+                Err(_) => history.unavailable.push(number.to_string()),
+            }
+        }
+        Ok(history)
     }
 
     /// Every saved version, oldest first.
@@ -804,14 +1163,9 @@ impl Store {
         self.numbers()?
             .into_iter()
             .map(|number| {
-                let file = self.version_file(number).map_err(Error::Unreadable)?;
-                Ok(Entry {
-                    version: number,
-                    at: file.at,
-                    by: file.by,
-                    why: file.why,
-                    restores: file.restores,
-                })
+                self.history_entry(number)
+                    .map(|(entry, _)| entry)
+                    .map_err(Error::Unreadable)
             })
             .collect()
     }
@@ -870,7 +1224,7 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        let _lock = migration::lock(&self.dir)?;
+        let _lock = self.lock()?;
         if let Some(copy) = self.existing_copy(ticket)? {
             return Ok(Copied::Existing(copy));
         }
@@ -886,9 +1240,17 @@ impl Store {
                 None => return Ok(Copied::None(reason)),
             },
         };
-        let values = document
-            .values()
-            .map_err(|e| Error::Unreadable(e.to_string()))?;
+        let values = if source == "last_good" {
+            document
+                .values()
+                .map_err(|error| Error::Unreadable(error.to_string()))
+        } else {
+            self.current_values(version, &document)
+        };
+        let values = match values {
+            Ok(values) => values,
+            Err(error) => return Ok(Copied::None(error.to_string())),
+        };
         let copy = RuleCopy {
             format: FORMAT,
             ticket: ticket.to_owned(),

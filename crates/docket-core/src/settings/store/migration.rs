@@ -1,5 +1,5 @@
 //! Preview and commit the switch from a factory type to a project settings document.
-use super::{Error, Reading, RuleCopy, Store, read_json, write_json};
+use super::{Error, LastGoodFile, Reading, RuleCopy, Store, read_json, remove, write_json};
 use crate::{
     Repository, Status, config,
     pull::{
@@ -136,14 +136,17 @@ impl Project {
         if !store.follows() {
             return Ok(Handler::Runner);
         }
-        let doc = store
-            .effective_document(now)
+        let (doc, effective) = store
+            .effective_source(now)
             .ok_or_else(|| invalid("The project's settings could not be read."))?;
-        Ok(if doc.changed_count() > 0 || !doc.custom_steps.is_empty() {
-            Handler::Coordinator
-        } else {
-            Handler::Runner
-        })
+        let base = doc.base().map_err(|e| invalid(e.to_string()))?;
+        Ok(
+            if effective.values().settings() != base || !doc.custom_steps.is_empty() {
+                Handler::Coordinator
+            } else {
+                Handler::Runner
+            },
+        )
     }
 
     /// Read the old rules and the settings that would replace them, without writing anything.
@@ -250,7 +253,7 @@ impl Project {
     pub fn confirm(&self, shown: &Comparison, now: Timestamp) -> Result<(), Error> {
         let _migration = lock(&self.data.join(super::SETTINGS))?;
         let store = Store::at(&self.data, &shown.key)?;
-        let _settings = lock(&store.dir)?;
+        let _settings = store.lock()?;
         let current = self.compare(now)?;
         if !current.can_confirm() || &current != shown {
             return Err(invalid(
@@ -264,23 +267,7 @@ impl Project {
         }
         let last = self.remaining()? == 1;
         let tickets = self.builds(&store)?;
-        let version = if current.original == current.proposed && current.version != 0 {
-            store.write_last_good(current.version, &current.proposed, now.to_string())?;
-            current.version
-        } else {
-            let number = current
-                .version
-                .checked_add(1)
-                .ok_or_else(|| invalid("Too many versions"))?;
-            store.write_version(
-                number,
-                &current.proposed,
-                None,
-                Some("Moved from project type"),
-                now,
-            )?;
-            number
-        };
+        let version = next_version(current.version)?;
         for ticket in &tickets {
             let copy = RuleCopy {
                 format: FORMAT,
@@ -310,27 +297,51 @@ impl Project {
         let mut marker = tempfile::NamedTempFile::new_in(&store.dir)?;
         marker.write_all(b"follows\n")?;
         marker.as_file().sync_all()?;
-        marker
-            .persist_noclobber(store.follows_path())
-            .map_err(|e| e.error)?;
-        Ok(())
+        record_switch(
+            &store,
+            version,
+            &current.proposed,
+            "Moved from project type",
+            now,
+            || {
+                marker
+                    .persist_noclobber(store.follows_path())
+                    .map(|_| ())
+                    .map_err(|e| e.error)
+            },
+        )
     }
 
     /// Return this project alone to type, while at least one project is still on type.
     /// # Errors
-    /// Refuses after the last move, on unreadable registration or on a failed write.
-    pub fn return_to_type(&self) -> Result<(), Error> {
+    /// Refuses after the last move, on unreadable settings or on a failed write.
+    pub fn return_to_type(&self, now: Timestamp) -> Result<(), Error> {
         let _migration = lock(&self.data.join(super::SETTINGS))?;
         let registration = self.registration()?;
         let store = Store::at(&self.data, &registration.key)?;
-        let _settings = lock(&store.dir)?;
+        let _settings = store.lock()?;
         if !store.follows_path().is_file() || self.remaining()? == 0 {
             return Err(invalid(
                 "You can return to type only while another project still uses its type.",
             ));
         }
-        fs::remove_file(store.follows_path())?;
-        Ok(())
+        if store.unsaved().is_some() {
+            return Err(invalid(
+                "Save or discard the unsaved changes before returning to type.",
+            ));
+        }
+        let (version, document) = match store.read(now) {
+            Reading::Readable { version, document } => (version, document),
+            Reading::Unreadable { reason, .. } => return Err(Error::Unreadable(reason)),
+        };
+        record_switch(
+            &store,
+            next_version(version)?,
+            &document,
+            "Returned to project type",
+            now,
+            || fs::remove_file(store.follows_path()),
+        )
     }
 
     fn builds(&self, store: &Store) -> Result<BTreeSet<String>, Error> {
@@ -362,6 +373,41 @@ impl Project {
         }
         Ok(tickets)
     }
+}
+
+fn next_version(version: u32) -> Result<u32, Error> {
+    version
+        .checked_add(1)
+        .ok_or_else(|| invalid("Too many versions"))
+}
+
+/// Called with the project's edit lock held. Keep the new version and last good copy ready
+/// before changing the marker. If publishing the source fails, keep the previous history.
+fn record_switch(
+    store: &Store,
+    version: u32,
+    document: &Document,
+    why: &str,
+    now: Timestamp,
+    switch_source: impl FnOnce() -> io::Result<()>,
+) -> Result<(), Error> {
+    let path = store.dir.join("last-good.json");
+    let previous = read_json::<LastGoodFile>(&path)?;
+    let at = now.to_string();
+    store.write_version_record(version, document, None, Some(why), &at)?;
+    if let Err(error) = store.write_last_good(version, document, at) {
+        remove(&store.version_path(version))?;
+        return Err(error.into());
+    }
+    if let Err(error) = switch_source() {
+        remove(&store.version_path(version))?;
+        match previous {
+            Some(previous) => write_json(&path, &previous, true)?,
+            None => remove(&path)?,
+        }
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 fn changed_rules(a: Settings, b: Settings) -> Vec<&'static str> {

@@ -2,7 +2,7 @@
 id: docket-n0r.6
 title: "Settings history, and settings that can’t be read"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5"]
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-25
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you

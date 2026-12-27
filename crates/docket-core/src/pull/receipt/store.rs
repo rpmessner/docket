@@ -134,27 +134,22 @@ fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
 #[must_use]
 pub fn review_routing(checkout: &Path) -> ReviewRouting {
     if let Some(store) = followed_store(checkout) {
-        return store
-            .effective_document(jiff::Timestamp::now())
-            .and_then(|document| {
-                let Ok(values) = document.values() else {
-                    return None;
-                };
-                Some(ReviewRouting {
-                    project_type: Some(
-                        crate::settings::format::words::template(document.template).to_owned(),
-                    ),
-                    needs_review: Some(
-                        crate::rules::answer(
-                            &values.settings(),
-                            crate::rules::Ticket::default(),
-                            None,
-                        )
-                        .applies(crate::rules::Stage::Review),
-                    ),
-                })
-            })
-            .unwrap_or_default();
+        return store.effective_source(jiff::Timestamp::now()).map_or_else(
+            ReviewRouting::default,
+            |(document, effective)| ReviewRouting {
+                project_type: Some(
+                    crate::settings::format::words::template(document.template).to_owned(),
+                ),
+                needs_review: Some(
+                    crate::rules::answer(
+                        &effective.values().settings(),
+                        crate::rules::Ticket::default(),
+                        None,
+                    )
+                    .applies(crate::rules::Stage::Review),
+                ),
+            },
+        );
     }
     let Some((kind, policy)) = routing_policy(checkout) else {
         return ReviewRouting::default();
@@ -174,11 +169,8 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
 pub fn project_settings(checkout: &Path, ticket: &str) -> Option<(String, crate::rules::Settings)> {
     use crate::settings::format::words;
     if let Some(store) = followed_store(checkout) {
-        let document = store.effective_document(jiff::Timestamp::now())?;
-        let Ok(values) = document.values() else {
-            return None;
-        };
-        let current = values.settings();
+        let (document, effective) = store.effective_source(jiff::Timestamp::now())?;
+        let current = effective.values().settings();
         let settings = match store.existing_copy(ticket) {
             Ok(Some(copy)) if copy.source == "before_move" => {
                 copy.values.settings().stricter(current)
@@ -664,13 +656,8 @@ impl<'a> Store<'a> {
             Ok(Some(copy)) => Some(copy.values.settings()),
             Ok(None) | Err(_) => None,
         };
-        let document = follows
-            .settings
-            .effective_document(jiff::Timestamp::now())?;
-        let Ok(values) = document.values() else {
-            return None;
-        };
-        let current = values.settings();
+        let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
+        let current = effective.values().settings();
         let combined = copy?.stricter(current);
         let pull = self.followed_facts(
             head,
@@ -721,17 +708,12 @@ impl<'a> Store<'a> {
     ) -> Option<Result<crate::rules::Pull, Verdict>> {
         let follows = self.project_policy().follows.as_ref()?;
         let read = || {
-            let document = follows
-                .settings
-                .effective_document(jiff::Timestamp::now())?;
-            let Ok(values) = document.values() else {
-                return None;
-            };
+            let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
             self.followed_facts(
                 head,
                 follows,
                 &document,
-                values.settings(),
+                effective.values().settings(),
                 self.type_stages(head.branch, head.oid).as_ref(),
                 &changes(),
             )

@@ -159,7 +159,7 @@ impl Migration {
             if *effect == Effect::WriteReturn {
                 m.error = m
                     .project
-                    .return_to_type()
+                    .return_to_type(now())
                     .err()
                     .map(|error| error.to_string());
             }

@@ -113,7 +113,7 @@ fn an_unreadable_type_moves_as_production_with_its_extra_folders() {
         fs::read_to_string(store.follows_path()).unwrap(),
         "follows\n"
     );
-    let doc = store.effective_document(at()).unwrap();
+    let (doc, _) = store.effective_source(at()).unwrap();
     assert_eq!(doc.template, Template::Production);
     assert_eq!(
         doc.protected_paths,
@@ -137,19 +137,47 @@ fn return_is_available_until_the_last_move() {
         main.overview().unwrap(),
         Overview::MayReturn { remaining: 1 }
     );
-    main.return_to_type().unwrap();
+    main.return_to_type(at()).unwrap();
     assert!(!scratch.store("main").follows());
     confirm(&main);
     confirm(&other);
     assert_eq!(main.overview().unwrap(), Overview::Finished);
     assert_eq!(other.overview().unwrap(), Overview::Finished);
-    assert!(main.return_to_type().is_err());
-    assert!(other.return_to_type().is_err());
+    assert!(main.return_to_type(at()).is_err());
+    assert!(other.return_to_type(at()).is_err());
     let new = scratch.store("new");
     assert!(new.follows());
     assert_eq!(
-        new.effective_document(at()).unwrap().template,
+        new.effective_source(at()).unwrap().0.template,
         Template::Production
+    );
+}
+
+#[test]
+fn every_move_and_return_is_in_settings_history() {
+    let scratch = Scratch::new("'production'");
+    let project = scratch.main();
+    let store = scratch.store("main");
+    project
+        .confirm(&project.compare(at()).unwrap(), at())
+        .unwrap();
+    project.return_to_type(at()).unwrap();
+    project
+        .confirm(&project.compare(at()).unwrap(), at())
+        .unwrap();
+    let reasons = store
+        .history()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.why.unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        [
+            "Moved from project type",
+            "Returned to project type",
+            "Moved from project type"
+        ]
     );
 }
 
@@ -181,6 +209,7 @@ fn a_failed_marker_write_keeps_the_type_selected() {
         Overview::UsesType { .. }
     ));
     assert!(!store.follows());
+    assert_eq!(store.history().unwrap(), []);
 }
 
 #[test]
@@ -195,7 +224,7 @@ fn restoring_a_version_from_before_the_move_keeps_the_imported_folders() {
         .unwrap();
     store.restore(1, at()).unwrap();
     store.save(None, at()).unwrap();
-    let doc = store.effective_document(at()).unwrap();
+    let (doc, _) = store.effective_source(at()).unwrap();
     assert_eq!(
         doc.protected_paths,
         Some(vec!["schema/".into(), "release/".into()])
