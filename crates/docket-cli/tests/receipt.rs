@@ -988,23 +988,35 @@ x-house:
 
     #[test]
     fn malformed_cached_loop_entries_refuse_owner_approval() {
-        for entry in ["symlink", "tree", "invalid UTF-8", "unparseable stage"] {
+        #[derive(Debug)]
+        enum Entry {
+            Symlink,
+            Tree,
+            InvalidUtf8,
+            UnparseableStage,
+        }
+
+        for entry in [
+            Entry::Symlink,
+            Entry::Tree,
+            Entry::InvalidUtf8,
+            Entry::UnparseableStage,
+        ] {
             let dir = pull_with_ticket();
             let root = dir.path();
             let path = root.join("builds/demo-1/loop.md");
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             match entry {
-                "symlink" => symlink("missing.md", &path).unwrap(),
-                "tree" => put(&path.join("file.md"), "not a loop"),
-                "invalid UTF-8" => fs::write(&path, [0xff_u8]).unwrap(),
-                "unparseable stage" => loop_text(root, "- Stage log: {not json\n"),
-                _ => unreachable!(),
+                Entry::Symlink => symlink("missing.md", &path).unwrap(),
+                Entry::Tree => put(&path.join("file.md"), "not a loop"),
+                Entry::InvalidUtf8 => fs::File::create(&path).unwrap().write_all(&[0xff]).unwrap(),
+                Entry::UnparseableStage => loop_text(root, "- Stage log: {not json\n"),
             }
             cache_loop(root);
             receipt(&root.join(".git"), HEAD, HEAD);
             let decision = show(root, true);
-            assert_eq!(decision.reason, "review_skipped", "{entry}");
-            assert!(!decision.approved, "{entry}");
+            assert_eq!(decision.reason, "review_skipped", "{entry:?}");
+            assert!(!decision.approved, "{entry:?}");
         }
     }
 
