@@ -173,17 +173,14 @@ fn save(dir: &Path, history: &mut fs::File, thinner: &Thinner, bytes: u64) -> io
 /// # Errors
 /// Fails when the history exists but cannot be read.
 pub fn read(dir: &Path, path: &Path, rewrite_after: u64) -> io::Result<Vec<WaitLine>> {
-    read_inner(dir, path, Some(rewrite_after))
+    replay(dir, path, Some(rewrite_after))
 }
 
-/// Read as for replay, using a valid checkpoint if present but never writing one.
-/// # Errors
-/// Fails on the same reads as [`read`].
-pub(super) fn read_only(dir: &Path, path: &Path) -> io::Result<Vec<WaitLine>> {
-    read_inner(dir, path, None)
+pub(super) fn read_passive(dir: &Path, path: &Path) -> io::Result<Vec<WaitLine>> {
+    replay(dir, path, None)
 }
 
-fn read_inner(dir: &Path, path: &Path, rewrite_after: Option<u64>) -> io::Result<Vec<WaitLine>> {
+fn replay(dir: &Path, path: &Path, rewrite_after: Option<u64>) -> io::Result<Vec<WaitLine>> {
     let mut file = match fs::File::open(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         result => result?,
@@ -216,7 +213,7 @@ fn read_inner(dir: &Path, path: &Path, rewrite_after: Option<u64>) -> io::Result
             tail = parsed;
         }
     }
-    if rewrite_after.is_some_and(|threshold| complete.saturating_sub(start) >= threshold) {
+    if rewrite_after.is_some_and(|limit| complete.saturating_sub(start) >= limit) {
         drop(save(dir, &mut file, &thinner, complete));
     }
     if let Some(line) = tail {

@@ -35,7 +35,7 @@ pub(crate) fn read(args: &Args<'_>) -> Result<(), CliError> {
         by_project: args.options.contains_key("--by-project"),
     };
     let dir = docket_platform::data_dir()?;
-    let report = report::report_with(&History::new(&dir).read_replay_only()?, selection);
+    let report = report::report_with(&History::new(&dir).read_replay_passive()?, selection);
     if args.json {
         return output::json(&report).map_err(CliError::Stdout);
     }

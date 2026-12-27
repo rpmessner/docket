@@ -130,6 +130,15 @@ pub struct Build {
     pub usage_limit: Option<crate::stalled::UsageLimit>,
 }
 
+/// A finished terminal still named by the current loop, not a lost or missing terminal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordedStop {
+    Ended,
+    Failed,
+    Died,
+    UsageLimit,
+}
+
 impl Terminal {
     pub(crate) fn root_pid(&self) -> Option<u32> {
         self.pid
@@ -552,6 +561,68 @@ impl Snapshot {
                 self.usage_limits.insert(build.terminal.clone(), limit);
             }
         }
+    }
+
+    /// Inspect finished terminals named by current build records within one
+    /// observation budget. A missing terminal, exit code or matching label is
+    /// not evidence of a failed build. No Herdr commands mutate terminal state.
+    #[must_use]
+    pub fn recorded_stops<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> BTreeMap<String, RecordedStop> {
+        let (Ok(hc), Ok(deadline)) = (snapshot_client(), scan_deadline(Duration::from_secs(3)))
+        else {
+            return BTreeMap::new();
+        };
+        let live = self.ticket_terminals();
+        let mut stops = BTreeMap::new();
+        for (id, address) in candidates {
+            if Instant::now() >= deadline {
+                break;
+            }
+            if live.contains_key(id) || !local_address(address) || !address.starts_with('t') {
+                continue;
+            }
+            let Ok(terminal) =
+                snapshot_query::<Terminal>(&hc, &["get", address, "--json"], deadline)
+            else {
+                continue;
+            };
+            let Some(labels) = &terminal.labels else {
+                continue;
+            };
+            if terminal.live()
+                || terminal.address.as_deref() != Some(address)
+                || terminal.issue_chat()
+                || labels.scratch.as_deref() == Some("1")
+                || !labels
+                    .ticket
+                    .as_deref()
+                    .is_some_and(|label| ticket_ids(label).any(|item| item == id))
+            {
+                continue;
+            }
+            let stop = match terminal.exit_code {
+                Some(0) => RecordedStop::Ended,
+                Some(code) => {
+                    let app = terminal.status.as_ref().and_then(|s| s.app.as_deref());
+                    let limit = read_screen(&hc, address, deadline).is_ok_and(|text| {
+                        crate::stalled::usage_limit::detect(&text, app).is_some()
+                    });
+                    if limit {
+                        RecordedStop::UsageLimit
+                    } else if !(0..128).contains(&code) {
+                        RecordedStop::Died
+                    } else {
+                        RecordedStop::Failed
+                    }
+                }
+                None => continue,
+            };
+            stops.insert(id.to_owned(), stop);
+        }
+        stops
     }
 
     /// True when `address` is a live terminal labelled as a coordinator.

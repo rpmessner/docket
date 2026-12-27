@@ -148,6 +148,11 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
     ),
 ];
 
+const TICKET_STATE: &[(Job, &str)] = &[
+    (Job::Read, "ticket-state"),
+    (Job::Read, "ticket-state --all-projects --json"),
+];
+
 #[test]
 fn capacity_report_accepts_bounds_and_project_totals() {
     let input = [
@@ -175,6 +180,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SLOTS)
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
+        .chain(TICKET_STATE)
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)

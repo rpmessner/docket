@@ -114,7 +114,7 @@ mod tests {
         .unwrap();
         file.write_all(b"\n").unwrap();
         drop(file);
-        let cold = history.read_replay_only().unwrap();
+        let cold = history.read_replay_passive().unwrap();
         assert!(
             !dir.path().join(summary::FILE).exists(),
             "read-only replay cannot create a checkpoint even above the rewrite threshold"
@@ -130,7 +130,7 @@ mod tests {
             .unwrap()
             .write_all(br#"{"at":"1970-01-01T00:00:00Z","event":"wai"#)
             .unwrap();
-        let warm = history.read_replay_only().unwrap();
+        let warm = history.read_replay_passive().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         fs::copy(history.path(), scratch.path().join("wait-history.jsonl")).unwrap();
         let fresh = History::new(scratch.path()).read_replay().unwrap();
