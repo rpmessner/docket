@@ -184,6 +184,140 @@ fn a_template_switch_is_judged_on_what_it_changes() {
     assert_eq!(shown.stricter.len(), 0);
 }
 
+#[test]
+fn a_custom_step_is_previewed_before_it_is_saved() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let point = StepPoint::BeforePullRequest;
+    let build = step("./scripts/build-samples", point, 300);
+    assert_eq!(
+        store
+            .change(
+                &[Edit::CustomSteps {
+                    point,
+                    from: vec![],
+                    to: vec![build.clone()]
+                }],
+                noon()
+            )
+            .unwrap(),
+        Phase::Unsaved,
+    );
+    assert_eq!(store.unsaved().unwrap().custom_steps, [build.clone()]);
+    let Reading::Readable { document, .. } = store.read(noon()) else {
+        panic!("expected readable settings");
+    };
+    assert!(document.custom_steps.is_empty());
+    let shown = store.preview(noon()).unwrap();
+    assert_eq!(shown.preview.stricter.len(), 1);
+    assert!(
+        shown.preview.stricter[0]
+            .after
+            .contains("./scripts/build-samples")
+    );
+    assert!(matches!(
+        store.save(None, noon()),
+        Ok(Saved::Written { version: 1 })
+    ));
+    let Reading::Readable { document, .. } = store.read(noon()) else {
+        panic!("expected readable settings");
+    };
+    assert_eq!(document.custom_steps, [build]);
+}
+
+#[test]
+fn a_step_edit_checks_its_own_point_without_touching_the_other_point() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let before = StepPoint::BeforePullRequest;
+    let after = StepPoint::AfterMerge;
+    let build = step("make samples", before, 300);
+    let install = step("make demo", after, 60);
+    for (point, step) in [(before, build.clone()), (after, install.clone())] {
+        store
+            .change(
+                &[Edit::CustomSteps {
+                    point,
+                    from: vec![],
+                    to: vec![step],
+                }],
+                noon(),
+            )
+            .unwrap();
+    }
+    assert!(matches!(
+        store.change(
+            &[Edit::CustomSteps {
+                point: before,
+                from: vec![],
+                to: vec![]
+            }],
+            noon()
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(
+        store.unsaved().unwrap().custom_steps,
+        [build.clone(), install.clone()]
+    );
+    store
+        .change(
+            &[Edit::CustomSteps {
+                point: before,
+                from: vec![build],
+                to: vec![],
+            }],
+            noon(),
+        )
+        .unwrap();
+    assert_eq!(store.unsaved().unwrap().custom_steps, [install]);
+}
+
+#[test]
+fn removing_the_only_new_step_clears_the_unneeded_draft() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let point = StepPoint::BeforePullRequest;
+    let build = step("make samples", point, 300);
+    store
+        .change(
+            &[Edit::CustomSteps {
+                point,
+                from: vec![],
+                to: vec![build.clone()],
+            }],
+            noon(),
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .change(
+                &[Edit::CustomSteps {
+                    point,
+                    from: vec![build],
+                    to: vec![]
+                }],
+                noon()
+            )
+            .unwrap(),
+        Phase::Viewing
+    );
+    assert!(store.unsaved().is_none());
+}
+
+#[test]
+fn the_preview_counts_an_added_step_even_if_another_step_has_the_same_name() {
+    let point = StepPoint::BeforePullRequest;
+    let build = step("make samples", point, 300);
+    let mut before = document(&[]);
+    before.custom_steps.push(build.clone());
+    let mut after = before.clone();
+    after.custom_steps.push(build);
+    let shown = preview(&before, &after).unwrap();
+    assert_eq!(shown.stricter.len(), 1);
+    assert!(shown.looser.is_empty());
+}
+
 // --- the stored format ---
 
 #[test]

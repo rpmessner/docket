@@ -564,8 +564,16 @@ impl Store {
                 .map_err(|e| Error::Invalid(e.to_string()))?;
         }
         target.values().map_err(|e| Error::Invalid(e.to_string()))?;
-        if &target == document && draft.is_none() {
-            return Ok(Phase::Viewing);
+        if &target == document {
+            if draft.is_none() {
+                return Ok(Phase::Viewing);
+            }
+            if edits
+                .iter()
+                .any(|edit| matches!(edit, Edit::CustomSteps { .. }))
+            {
+                return self.discard(now);
+            }
         }
         // A restore keeps saying so only while its document is untouched.
         write_json(

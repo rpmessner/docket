@@ -159,32 +159,63 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
 }
 
 fn step_lines(before: &[CustomStep], after: &[CustomStep]) -> Vec<Line> {
+    let mut unmatched: Vec<_> = before.iter().collect();
+    // Match unchanged occurrences first: the editor doesn't require unique names.
+    let changed: Vec<_> = after
+        .iter()
+        .filter(|step| {
+            if let Some(i) = unmatched.iter().position(|old| old == step) {
+                unmatched.remove(i);
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
     let mut found = Vec::new();
-    for step in after {
-        match before.iter().find(|old| old.name == step.name) {
-            None => found.push(line(
-                &format!("step {}", step.name),
-                "none",
-                &step_word(step),
-                true,
-            )),
-            Some(old) if old != step => found.push(line(
-                &format!("step {}", step.name),
-                &step_word(old),
-                &step_word(step),
-                false,
-            )),
-            Some(_) => {}
-        }
+    for step in changed {
+        let old = unmatched
+            .iter()
+            .position(|old| old.name == step.name)
+            .map(|i| unmatched.remove(i));
+        found.push(line(
+            &format!("step {}", step.name),
+            &old.map_or_else(|| "none".to_owned(), step_word),
+            &step_word(step),
+            old.is_none(),
+        ));
     }
-    for old in before {
-        if !after.iter().any(|step| step.name == old.name) {
-            found.push(line(
-                &format!("step {}", old.name),
-                &step_word(old),
-                "none",
-                false,
-            ));
+    for old in unmatched {
+        found.push(line(
+            &format!("step {}", old.name),
+            &step_word(old),
+            "none",
+            false,
+        ));
+    }
+    if found.is_empty() {
+        for (point, label) in [
+            (StepPoint::BeforePullRequest, "before the pull request"),
+            (StepPoint::AfterMerge, "after the merge"),
+        ] {
+            let old = before.iter().filter(|step| step.point == point);
+            let new = after.iter().filter(|step| step.point == point);
+            if !old.eq(new) {
+                let order = |steps: &[CustomStep]| {
+                    steps
+                        .iter()
+                        .filter(|step| step.point == point)
+                        .map(|step| format!("{}: {}", step.name, step_word(step)))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                found.push(line(
+                    &format!("step order {label}"),
+                    &order(before),
+                    &order(after),
+                    false,
+                ));
+            }
         }
     }
     found
