@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-26 docket: Backlog: Created without an approved epic
+- 2026-12-26 user: Publish attempt 3 failed on the same flaky gate_locks test (live_orphaned_holder_is_resolved_via_proc_fd) that docket-cfm fixes. Publish again after docket-cfm merges; no more retries before then.
