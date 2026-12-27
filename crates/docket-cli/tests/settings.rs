@@ -315,6 +315,8 @@ mod tests {
             &["settings", "resolve", "1", "approve", "first"],
             &["settings", "local", "approve=always"],
             &["settings", "local", "--save"],
+            &["settings", "resolve", "approve", "mine"],
+            &["settings", "template-update"],
         ] {
             assert!(s.refused(args).contains("--owner"), "{args:?}");
         }
@@ -336,6 +338,7 @@ mod tests {
             "settings sync",
             "settings resolve",
             "settings local",
+            "settings template-update",
         ] {
             assert!(
                 guard.owner_commands.iter().any(|c| c == command),

@@ -432,6 +432,13 @@ impl History {
         summary::read(&self.dir, &self.path(), summary::REWRITE_AFTER)
     }
 
+    /// The same replay read without creating or updating the derived checkpoint.
+    /// # Errors
+    /// Fails when the history exists but cannot be read.
+    pub fn read_replay_passive(&self) -> io::Result<Vec<WaitLine>> {
+        summary::read_passive(&self.dir, &self.path())
+    }
+
     /// Append `lines` in one write. A previous write cut short keeps its own
     /// line: a missing final newline is written first.
     /// # Errors

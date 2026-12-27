@@ -2,7 +2,7 @@
 id: docket-n0r.15
 title: "Choose the default model for builds, coordinators and chats"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["dot-95t"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Model defaults page and command for builds, coordinators and chats; merged in #627"
+stage: "end"
 ---
 
 ## For you

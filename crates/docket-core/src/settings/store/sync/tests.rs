@@ -104,6 +104,40 @@ fn an_install_change_survives_another_machines_review_change() {
 }
 
 #[test]
+fn a_fetched_save_rebases_the_shown_preview_before_it_can_publish() {
+    use crate::settings::{Effective, Keep};
+
+    let pair = Pair::new();
+    save(&pair.a, "approve=risky");
+    assert_eq!(pair.b.sync(now()), SyncStatus::Synced);
+    stage(&pair.b, "approve=always");
+    let shown = pair.b.preview(now()).unwrap();
+    save(&pair.a, "approve=never");
+
+    let fetched = pair.b.refresh_for_merge(now());
+    let Some(Effective::Current(rules)) = pair.b.effective_reading(&fetched) else {
+        panic!("fetched settings should be readable");
+    };
+    assert_eq!(rules.approve, When::Always);
+    let Saved::Changed(updated) = pair.b.save_shown(&shown, None, now()).unwrap() else {
+        panic!("the stale preview must not save");
+    };
+    assert_eq!(updated.conflicts[0].setting, "approve");
+    assert_eq!(values(&pair.b).approve, When::Never);
+
+    let resolved = pair.b.resolve("approve", Keep::Mine, now()).unwrap();
+    assert!(matches!(
+        pair.b.save_shown(&resolved, None, now()).unwrap(),
+        Saved::Written { .. }
+    ));
+    assert_eq!(pair.a.refresh_sync(now()), SyncStatus::Synced);
+    assert_eq!(values(&pair.a).approve, When::Never);
+    assert_eq!(pair.b.sync(now()), SyncStatus::Synced);
+    assert_eq!(pair.a.refresh_sync(now()), SyncStatus::Synced);
+    assert_eq!(values(&pair.a).approve, When::Always);
+}
+
+#[test]
 fn a_concurrent_change_cannot_replace_the_stricter_value() {
     let pair = Pair::new();
     save(&pair.a, "approve=risky");

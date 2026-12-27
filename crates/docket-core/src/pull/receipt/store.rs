@@ -621,7 +621,7 @@ impl<'a> Store<'a> {
         } else {
             follows.settings.cached_merge_reading(now)
         };
-        let current = match reading.effective() {
+        let current = match follows.settings.effective_reading(&reading) {
             Some(
                 crate::settings::store::Effective::Current(values)
                 | crate::settings::store::Effective::LastGood { values, .. },

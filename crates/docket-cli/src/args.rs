@@ -271,6 +271,7 @@ impl Args<'_> {
             | "settings show"
             | "settings history"
             | "settings preview"
+            | "settings template-update"
             | "settings save"
             | "settings discard"
             | "settings sync"
@@ -299,7 +300,8 @@ impl Args<'_> {
             "note" | "dep add" | "dep rm" | "slot ask" | "slot withdraw" | "slot launch-failed" => {
                 self.words.len() == 2
             }
-            "slot redeem" | "settings resolve" => self.words.len() == 3,
+            "slot redeem" => self.words.len() == 3,
+            "settings resolve" => matches!(self.words.len(), 2 | 3),
             _ => true,
         };
         if !valid {

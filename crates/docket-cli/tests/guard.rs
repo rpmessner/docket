@@ -97,6 +97,7 @@ mod tests {
                 "settings restore",
                 "settings save",
                 "settings sync",
+                "settings template-update",
                 "step cannot-do",
                 "step done",
                 "triage",

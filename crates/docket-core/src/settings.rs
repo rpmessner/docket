@@ -8,12 +8,15 @@ pub mod flow;
 pub mod format;
 pub mod model_defaults;
 pub mod preview;
+mod rebase;
 pub mod store;
 
 pub use format::{Document, Edit, Values};
 pub use preview::{Direction, Line, Preview, preview};
+pub use rebase::{Conflict, Keep};
 pub use store::{
-    Copied, Effective, Entry, Error, Phase, Reading, RuleCopy, Saved, Shown, Store, guarded_paths,
+    Copied, Effective, Entry, Error, History, HistoryRow, LastGood, Phase, Reading, RuleCopy,
+    Saved, Shown, Store, TemplateUpdate, guarded_paths,
     sync::{Choice, Disagreement, SyncStatus},
 };
 

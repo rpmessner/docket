@@ -275,6 +275,20 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "ticket-state",
+        "Read the state of every open ticket.",
+        "[--all-projects]",
+        "Reads this checkout's tickets, or all configured projects. Includes Backlog, where tickets have no state. Does not check pull requests, rank slots or write records.",
+        &[(
+            "--all-projects",
+            "",
+            "Read every configured project; works outside a checkout."
+        )],
+        ["ticket-state", "ticket-state --all-projects --json"],
+        "Observation time, Herdr availability and projects with ticket state, reason, cause, start time and age. Missing facts are null."
+    ),
+    command!(
+        Read,
         "stalled",
         "List Go tickets with no visible progress.",
         "",
@@ -887,7 +901,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "settings",
         "Show, change, preview, save and restore this project's settings (owner only to change).",
-        "show | history | change | preview | save | discard | restore | rule-copy | connect | sync | sync-status | resolve | local",
+        "show | history | change | preview | save | discard | restore | resolve | template-update | rule-copy | connect | sync | sync-status | local",
         "Settings start from a template and record only what differs. A change is staged, previewed and saved. Shared projects can sync through the owner's private Git repository. Settings for projects registered only on this machine, and machine exceptions, stay local.",
         &[],
         ["settings show", "settings history --json"],
@@ -983,6 +997,32 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "settings resolve",
+        "Choose which value to keep after settings changed elsewhere (owner only).",
+        "(<setting> <mine|elsewhere> | <version> <setting> <first|second>) --owner",
+        "Use mine or elsewhere to update a local preview without saving. For a two-machine disagreement, use the version, setting key and side from settings sync-status. A stale question is refused. Until a choice is saved, the stricter rules apply to the overlap.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings resolve approve mine --owner",
+            "settings resolve 3 approve second --owner --json"
+        ],
+        "A new local preview or the updated sync status."
+    ),
+    command!(
+        Write,
+        "settings template-update",
+        "Preview moving to a newer version of this project's template (owner only).",
+        "--owner",
+        "Keeps settings you set yourself. Nothing changes until settings save. Refused with unsaved edits or when no newer version is shipped.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings template-update --owner",
+            "settings template-update --owner --json"
+        ],
+        "The affected project, settings that stay, and a preview of the update."
+    ),
+    command!(
+        Write,
         "settings rule-copy",
         "Save a build's copy of the rules, once.",
         "<ticket>",
@@ -1026,23 +1066,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["settings sync-status", "settings sync-status --json"],
         "Version 1 status, with machine labels, both values, and the value in force for a disagreement."
-    ),
-    command!(
-        Write,
-        "settings resolve",
-        "Answer a specific settings disagreement (owner only).",
-        "<version> <setting> <first|second> --owner",
-        "Use the version, setting key and side in settings sync-status. Refuses if the question changed. Does not edit any other setting.",
-        &[(
-            "--owner",
-            "",
-            "Required. Agents must not answer settings questions."
-        )],
-        [
-            "settings resolve 3 approve first --owner",
-            "settings resolve 3 approve second --owner --json"
-        ],
-        "Updated sync status."
     ),
     command!(
         Write,
