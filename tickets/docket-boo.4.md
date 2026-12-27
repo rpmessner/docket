@@ -1,6 +1,6 @@
 ---
 id: docket-boo.4
-title: "The same words in List, Graph, Timeline and the open ticket"
+title: "The same words in List, Graph and the open ticket"
 type: feature
 status: open
 priority: 2
@@ -22,15 +22,16 @@ Building, Finishing up, On deck, Blocked, Stuck, Done and "Needs your approval" 
 Today one view can say "ready" while another says "third in line". This also settles the parked question of what "stalled" means (docket-aig).
 
 ## Touches
-- List, Graph, Timeline, open tickets and the footer: words, marks and the List's filter
+- List, Graph, open tickets and the footer: words, marks and the List's filter
 - Which of the Board's lanes a ticket sits in
 
 ## Leaves alone
 - The layout of those views
+- Timeline, which Triage replaces (docket-q-5d97aacdb7750363)
 - The Board's lanes, which stay until Home replaces them
 
 ## How to check
-Pick a few tickets and look at each in List, Graph, Timeline and opened. The word and reason are the same every time.
+Pick a few tickets and look at each in List, Graph and opened. The word and reason are the same every time.
 
 ## Risk or cost
 Medium. Many screens change at once. You pick from pictures before it is built, starting from layout B.
@@ -43,8 +44,8 @@ Decisions 1, 2 and 37, and the count in decision 34. The footer keeps opening wh
 
 **Consumes:** the ticket state, its reason and its cause.
 
-- [ ] No view keeps a rule of its own for a ticket's state
-- [ ] For every open ticket in every tracked project, all views and the command agree (check 1)
+- [ ] No view except Timeline keeps a rule of its own for a ticket's state
+- [ ] For every open ticket in every tracked project, all views except Timeline agree with the command (check 1)
 - [ ] Pictures of every state and its mark in each view, dark and light
 - [ ] An unreadable hold or question shows as Blocked and says so
 - [ ] docs/specs/status-vocabulary.md says the Home spec replaces it, and docket-aig is reported ready to close
