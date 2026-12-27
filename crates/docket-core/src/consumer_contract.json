@@ -26,7 +26,12 @@
     "owner_ui_send", "projects", "projects_local", "settings"
   ],
   "launcher_fields": {
-    "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "status", "title", "why"],
+    "ready --go": [
+      "blocked_by", "body", "close_reason", "closed", "created", "discovered_from", "foreign_blockers",
+      "go", "go_from", "held_by", "hold", "id", "kind", "labels", "parent", "pickup", "priority",
+      "provenance", "pulls_checked", "related", "send_back", "stage", "stale_claim", "started_by",
+      "status", "supersedes", "title", "type", "unreadable_hold", "why"
+    ],
     "capacity": ["granted", "ids", "launching", "next", "remaining", "running", "status", "waiting"],
     "capacity.granted[]": ["admission", "expires", "id", "job", "ticket"],
     "capacity.granted[].admission": ["id", "target", "tip"],
