@@ -2,7 +2,7 @@
 id: docket-g4i
 title: "Plan the Triage page that replaces Timeline"
 type: decision
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-26
+close_reason: "Planning finished: Triage spec and design pack approved (docket-q-31b764eee673995b) and merged in #619 with epic docket-8xg and its tickets"
 ---
 
 ## For you
@@ -53,3 +53,5 @@ Spec draft: `docs/specs/triage.md`. Design pack: `docs/specs/triage.design.md`. 
 - 2026-12-26 user: [instruction 9184af4b5bec] Planning for Triage is finished. Commit the new records for docket-8xg and docket-8xg.1 to .7, the edit to docket-boo.4 (Timeline left out, agreed in docket-q-5d97aacdb7750363) and builds/docket-g4i/plan.md, with the docs pull request from f401dc2a1b20 or after it. Once the spec and pack are on main, close docket-g4i and drop its hold. The epic waits for the owner to approve it in Work approvals: file no step or question for that.
 - 2026-12-26 user: [instruction f401dc2a1b20 done] PR #619 opened (docs/specs/triage.md, triage.design.md, tickets/docket-g4i.md); hold kept; ticket open
 - 2026-12-26 user: [instruction 9184af4b5bec acting] adding records to PR #619
+- 2026-12-26 user: [instruction 9184af4b5bec paused] records committed to PR #619 (25e0a9e9); close docket-g4i and drop hold after #619 merges
+- 2026-12-26 user: [instruction 9184af4b5bec done] lookup PR #619 MERGED at 63525811 with specs, docket-8xg records, boo.4 edit and plan; no docket-g4i hold; docket-g4i closed

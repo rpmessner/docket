@@ -2,7 +2,7 @@
 id: docket-8xg.7
 title: "Turn the paused code moves into real pauses"
 type: task
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.1"]

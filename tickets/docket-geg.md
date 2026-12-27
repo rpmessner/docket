@@ -2,7 +2,7 @@
 id: docket-geg
 title: "Gate: clear the zbus advisory RUSTSEC-2026-0724 that fails cargo-deny"
 type: bug
-status: in_progress
+status: closed
 priority: 0
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.22
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #635: zbus 6.9.0 and a bounded zbus 5 advisory exception; cargo-deny passes"
+stage: "end"
 ---
 
 ## For you

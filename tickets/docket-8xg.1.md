@@ -2,7 +2,7 @@
 id: docket-8xg.1
 title: "Pause an epic or ticket without losing its approval"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-boo.3"]
@@ -22,7 +22,7 @@ Pause and Resume on a ticket's own page. Nothing new starts while it is paused, 
 On 26 December docket refused to pause blocked tickets, and Move to Backlog would have dropped your approval.
 
 ## Touches
-- A ticket's own page: Pause and Resume beside Approval
+- A ticket's own page: Pause and Resume
 - An owner-only command that does the same
 - Which tickets docket gives a slot to
 - What docket tells coordinators about a ticket
@@ -56,6 +56,8 @@ Decisions 7 to 11, 13, 18, 21, 24 and 25.
 - [ ] The states follow the design pack's model and keep its rules
 
 Spec: `docs/specs/triage.md`. Design pack: `docs/specs/triage.design.md`. Both approved in docket-q-31b764eee673995b; this breakdown in docket-q-5d97aacdb7750363. Layout B, three columns, picked in docket-q-db5bb66eb61e8e7a.
+
+Where Pause sits on a ticket's own page follows `docs/specs/controls.md`, decision 15: Do first is the button once a ticket is approved, and Pause is behind "⋯". If docket-euh.5 isn't built yet, put it beside Approval and docket-euh.5 moves it.
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
