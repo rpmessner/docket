@@ -342,7 +342,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         // Reads the machine's history only, so it works outside any repository.
         Job::Read if args.cmd.path == "capacity report" => {
-            return wait_report::read(args.json).map(|()| ExitCode::SUCCESS);
+            return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
         Job::Read if args.cmd.path == "ticket-state" => {
             ticket_state::run(args.options.contains_key("--all-projects"), json)?;
