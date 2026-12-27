@@ -2,7 +2,7 @@
 id: docket-n0r.4
 title: "Choose what needs your Go"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR #615: a project that follows settings sets Go on clear builds and waits for the owner on risky ones; the owner's Go and Approve win"
+stage: "end"
 ---
 
 ## For you

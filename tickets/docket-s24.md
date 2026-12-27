@@ -2,7 +2,7 @@
 id: docket-s24
 title: "Cut docket's GitHub use so the shared account stays under its limits"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-zoc
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-25
+close_reason: "All three merged: #604 idle reads back off, #606 cheaper list reads, #607 refusals logged. README line in the docs/docket-s24-readme pull request."
 ---
 
 ## For you

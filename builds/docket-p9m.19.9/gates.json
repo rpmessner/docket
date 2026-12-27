@@ -1,0 +1,23 @@
+{
+  "base": "29730edbf4c0191cd17c404208c147a63857b16d",
+  "base_source": "origin",
+  "tip": "30df085e13bd624de5ddd99c4ab64f7accffd4f1",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 /usr/sbin/mise exec -- cargo test -p docket-core --test forge_boundary",
+      "exit": 0,
+      "time": "2026-12-22T00:12:15.678563+00:00"
+    },
+    {
+      "command": "env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh",
+      "exit": 0,
+      "time": "2026-12-22T00:15:06.245116+00:00"
+    },
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-22T00:23:41.388142+00:00"
+    }
+  ],
+  "tested": "30df085e13bd624de5ddd99c4ab64f7accffd4f1"
+}

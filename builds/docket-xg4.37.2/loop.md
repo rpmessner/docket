@@ -1,0 +1,39 @@
+# Loop: docket-xg4.37.2
+
+- Build name: stallchip
+- Tickets: docket-xg4.37.2
+- Worktree: ~/dev/utils/docket-xg4.37.2
+- Branch: feat/docket-xg4.37.2-stalled-chip
+- Base SHA: 40833877aa09603d4933ec455ff2bb578aa23583
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-20T22:16:41Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name stallchip --branch feat/docket-xg4.37.2-stalled-chip", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:16:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name stallchip --branch feat/docket-xg4.37.2-stalled-chip", "foreman": "t4d6"}
+- Design: docket-xg4.37.2 docket-q-cea58b282b44cec4 3d2310c984db44a32e3c630fc25633e07b7899607a2735ec5dea19b15918d44d Count Stalled tickets
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T22:16:57Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4x3", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:28:48Z", "kind": "check", "check": "gate", "head": "0ca812bacb676f8eac22c7bd13288180f2932200", "result": "fail", "stage": "build", "foreman": "t4y0", "evidence": "builds/docket-xg4.37.2/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T22:39:54Z", "kind": "check", "check": "gate", "head": "10ff5699ff93833904b2e521577d47ee586f14ce", "result": "pass", "stage": "build", "foreman": "t4y5", "evidence": "builds/docket-xg4.37.2/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.37.2/report.md at 2026-12-20T22:40:58Z
+- Stage log: {"at": "2026-12-20T22:40:59Z", "kind": "check", "check": "gate", "head": "9243620be16dc930ec79f67a6ad43e3c6d769310", "result": "pass", "stage": "build", "foreman": "t4d6", "evidence": "builds/docket-xg4.37.2/gates.json", "tested": "10ff5699ff93833904b2e521577d47ee586f14ce"}
+- Stage log: {"at": "2026-12-20T22:40:59Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9243620be16dc930ec79f67a6ad43e3c6d769310", "foreman": "t4d6", "head": "9243620be16dc930ec79f67a6ad43e3c6d769310"}
+- Stage log: {"at": "2026-12-20T22:40:59Z", "kind": "check", "check": "review", "head": "9243620be16dc930ec79f67a6ad43e3c6d769310", "result": "pass", "stage": "review", "foreman": "t4d6", "evidence": "builds/docket-xg4.37.2/pr.md"}
+- Stage log: {"at": "2026-12-20T22:40:59Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9243620be16dc930ec79f67a6ad43e3c6d769310", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:40:59Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9243620be16dc930ec79f67a6ad43e3c6d769310", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-20T22:41:11Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/479 at 9243620be16dc930ec79f67a6ad43e3c6d769310", "foreman": "t4d6"}
+- Stage log: {"at": "2026-12-21T16:52:02Z", "kind": "event", "event": "hold", "stage": "merge-approval", "foreman": "t5cg", "reason": "waits on docket-xg4.44 (meaning of Stalled); fix-round grant not used", "evidence": "ticket notes 2026-12-20"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-xg4.37.2/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.37.2/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 9243620be16dc930ec79f67a6ad43e3c6d769310
+- Previous terminal: t4x3
+- Launch: attempted
+- Terminal: t5xn
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T20:36:52Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.37.2/brief-r2.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T20:36:52Z", "kind": "check", "check": "review", "head": "9243620be16dc930ec79f67a6ad43e3c6d769310", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-xg4.37.2/brief-r2.md"}
+- Stage log: {"at": "2026-12-21T20:36:52Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.37.2/brief-r2.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T20:59:22Z", "kind": "stage", "from": "correct", "to": "end", "graph": "allowed", "reason": "owner accepted dropping the superseded branch; pull request 479 closed unmerged, replaced by 502 and 496", "evidence": "docket-q-f6807d7bcbbc554e answered accept", "foreman": "t5cg"}

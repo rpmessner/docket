@@ -14,3 +14,17 @@
 - Model policy: default
 - Stage log: {"at": "2026-12-19T17:57:35Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name waitreport --branch feat/docket-nwi.21-wait-report", "foreman": "t2j6"}
 - Stage log: {"at": "2026-12-19T17:57:35Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name waitreport --branch feat/docket-nwi.21-wait-report", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t30k
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T19:48:38Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t30k", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.21/report.md at 2026-12-19T20:15:39Z
+- Stage log: {"at": "2026-12-19T20:15:43Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9badd2e276900d9f106bac2446c1e2e42dcfbbd4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:15:43Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9badd2e276900d9f106bac2446c1e2e42dcfbbd4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:15:50Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/418 at 9badd2e276900d9f106bac2446c1e2e42dcfbbd4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:18:05Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/418 at 9badd2e276900d9f106bac2446c1e2e42dcfbbd4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:18:21Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/418", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:18:28Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 418.", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T20:18:28Z", "kind": "stage", "from": "start", "to": "end", "graph": "off-graph", "reason": "build retired", "evidence": "retire --close Merged as pull request 418.", "foreman": "t2j6"}

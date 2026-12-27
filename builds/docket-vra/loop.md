@@ -1,0 +1,46 @@
+# Loop: docket-vra
+
+- Build name: docket-vra-symlink-path
+- Tickets: docket-vra
+- Worktree: ~/dev/utils/docket-vra-symlink-path
+- Branch: fix/docket-vra-symlink-path
+- Base SHA: 29730edbf4c0191cd17c404208c147a63857b16d
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-vra/brief.md
+- Report: ~/dev/utils/docket/builds/docket-vra/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-22T00:20:57Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-vra-symlink-path --branch fix/docket-vra-symlink-path", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:20:57Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-vra-symlink-path --branch fix/docket-vra-symlink-path", "foreman": "t5cg"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t688
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T00:21:17Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t688 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T00:21:17Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t688", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:26:55Z", "kind": "check", "check": "gate", "head": "e57a3164c6c707b53b578455112833c732f65b15", "result": "fail", "stage": "build", "foreman": "t68n", "evidence": "builds/docket-vra/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-22T20:15:05Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD e57a3164c6c707b53b578455112833c732f65b15", "foreman": "t5cg", "head": "e57a3164c6c707b53b578455112833c732f65b15"}
+- Reviewed: ~/dev/utils/docket/builds/docket-vra/report.md at 2026-12-23T00:27:37Z
+- Stage log: {"at": "2026-12-23T00:46:29Z", "kind": "check", "check": "gate", "head": "677c593f72c4720ccdc2e9a76fe226ca5542ca7c", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-vra/gates.json"}
+- Stage log: {"at": "2026-12-23T00:46:30Z", "kind": "check", "check": "review", "head": "677c593f72c4720ccdc2e9a76fe226ca5542ca7c", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-vra/pr.md"}
+- Stage log: {"at": "2026-12-23T00:46:30Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 677c593f72c4720ccdc2e9a76fe226ca5542ca7c", "foreman": "t5cg", "head": "677c593f72c4720ccdc2e9a76fe226ca5542ca7c"}
+- Stage log: {"at": "2026-12-23T00:58:47Z", "kind": "check", "check": "gate", "head": "cbfee0a7bb2737308bd11e2e4726065434dc6d2e", "result": "pass", "stage": "publish", "foreman": "t5cg", "evidence": "builds/docket-vra/gates.json"}
+- Stage log: {"at": "2026-12-23T00:58:53Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/519 at cbfee0a7bb2737308bd11e2e4726065434dc6d2e", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/519", "head": "cbfee0a7bb2737308bd11e2e4726065434dc6d2e", "target": "main", "base": "03b2287146e21dcca586da861c2ffe0367a9da0c"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/519", "head": "cbfee0a7bb2737308bd11e2e4726065434dc6d2e", "status": "started"}
+- Stage log: {"at": "2026-12-23T01:01:43Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/519 at cbfee0a7bb2737308bd11e2e4726065434dc6d2e", "foreman": "t5cg"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/519", "head": "fbb7596f4b96b14fa9a2f5c8881a41f764bd2405", "status": "started"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/519", "head": "fbb7596f4b96b14fa9a2f5c8881a41f764bd2405", "status": "cleared"}
+- Stage log: {"at": "2026-12-23T01:03:40Z", "kind": "stage", "from": "integrate", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD fbb7596f4b96b14fa9a2f5c8881a41f764bd2405", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T01:15:39Z", "kind": "check", "check": "gate", "head": "b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-vra/gates.json"}
+- Stage log: {"at": "2026-12-23T01:15:40Z", "kind": "check", "check": "review", "head": "b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-vra/pr.md"}
+- Stage log: {"at": "2026-12-23T01:15:40Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "foreman": "t5cg", "head": "b6b0c5c61f1e49fb57516b1186c708afb9c8670e"}
+- Stage log: {"at": "2026-12-23T01:15:44Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/519 at b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/519", "head": "b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "target": "main", "base": "5d46e29e23d9241f1d14e561e8f31e67e086d4f7"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/519", "head": "b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "status": "started"}
+- Stage log: {"at": "2026-12-23T01:19:38Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/519 at b6b0c5c61f1e49fb57516b1186c708afb9c8670e", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T01:19:56Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/519", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T01:20:01Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #519: questions reuse the ticket snapshot under a symlinked repo path", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 1465.2166666666667, "model_switches": 0}

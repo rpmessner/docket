@@ -1,0 +1,23 @@
+# Loop: docket-075
+
+- Build name: docket-075-stalled-local
+- Tickets: docket-075
+- Worktree: ~/dev/utils/docket-worktrees/docket-075-stalled-local
+- Branch: fix/docket-075-stalled-local
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-075/brief.md
+- Report: ~/dev/utils/docket/builds/docket-075/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-075.json
+- Stage log: {"at": "2026-12-26T21:30:55Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-075-stalled-local --branch fix/docket-075-stalled-local", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:30:56Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-075-stalled-local --branch fix/docket-075-stalled-local", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t89p
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T21:31:13Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t89p", "foreman": "t805"}

@@ -1,0 +1,19 @@
+{
+  "base": "c22fcdb2ff331906118d90556d1d5f88254671a4",
+  "base_source": "local_tracking_ref",
+  "tip": "8a53e784c5664e71df184838117bbab363cd915d",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T18:55:33.278784+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-mac/brief.md",
+    "builds/docket-mac/pr.md",
+    "builds/docket-mac/report.md",
+    "tickets/docket-mac.md"
+  ],
+  "tested": "9c39e44177038865a173452c92d8cead4cd2f3e0"
+}
