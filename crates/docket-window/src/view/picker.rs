@@ -7,10 +7,15 @@ use std::{
     path::PathBuf,
 };
 
+mod menu_machine;
 mod order;
 mod project_type;
+mod rows;
+mod settings;
 mod shortcuts;
+mod summaries;
 use order::ProjectOrder;
+pub(crate) use settings::Screen;
 pub(crate) use shortcuts::{
     Mark, Marks, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
     width,
@@ -25,7 +30,7 @@ pub(crate) struct Picker {
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Menu {
     first: Vec<PathBuf>,
     /// Hidden projects with running builds, from the Projects button's count: tagged `N running`
@@ -37,7 +42,26 @@ struct Menu {
     query: String,
     active: usize,
     scroll: ScrollHandle,
-    types: project_type::Types,
+    /// What the saved order is doing: browsing, a row held by its grip, writing, or failed.
+    state: menu_machine::State,
+    /// Row index a held row is over, and the project held.
+    over: Option<usize>,
+    dragging: Option<PathBuf>,
+    /// The row under the pointer, which shows its tools.
+    hovered: Option<usize>,
+    /// Each project's second line, read once when the menu opens.
+    summaries: std::collections::BTreeMap<PathBuf, summaries::Summary>,
+}
+impl Menu {
+    /// Run one event through the table; `Some(true)` when it asks for the order to be written,
+    /// `None` when the table refuses it in this state.
+    fn step(&mut self, event: menu_machine::Event) -> Option<bool> {
+        let Ok(step) = menu_machine::step(self.state, event) else {
+            return None;
+        };
+        self.state = step.to;
+        Some(step.effects.contains(&menu_machine::Effect::WriteOrder))
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Choice {
@@ -131,6 +155,7 @@ impl Picker {
 impl Shell {
     fn choose_scope(&mut self, choice: &Choice, cx: &mut Context<Self>) {
         self.picker.menu = None;
+        self.settings = None;
         match choice {
             Choice::All => {
                 drop(self.show_all());
@@ -237,15 +262,37 @@ impl Shell {
             return;
         };
         let choices = self.picker.choices(model, menu);
+        let alt_on = match choices.get(menu.active) {
+            Some(Choice::Project(root)) if e.keystroke.modifiers.alt => {
+                Some((root.clone(), model.parked.contains(root)))
+            }
+            _ => None,
+        };
+        let stale = !cx.has_active_drag();
         let Some(menu) = &mut self.picker.menu else {
             return;
         };
+        if stale {
+            // A drag that ended off every row leaves the table holding a row nobody holds.
+            menu.step(menu_machine::Event::Cancel);
+            menu.over = None;
+            menu.dragging = None;
+        }
         let key = &e.keystroke;
+        if let Some((root, parked)) = alt_on {
+            match key.key.as_str() {
+                "up" if !parked => self.move_project(&root, order::Direction::Up, cx),
+                "down" if !parked => self.move_project(&root, order::Direction::Down, cx),
+                "s" => self.open_settings(&root, cx),
+                "p" if !parked => self.pin(&root, cx),
+                "x" => self.park_project(&root, parked, cx),
+                _ => {}
+            }
+            return;
+        }
         match key.key.as_str() {
             "escape" => {
-                if !self.close_type_panel() {
-                    self.picker.menu = None;
-                }
+                self.picker.menu = None;
             }
             "enter" => {
                 if let Some(c) = choices.get(menu.active) {
@@ -431,11 +478,24 @@ impl Shell {
         let types = self
             .model
             .as_ref()
-            .map_or_else(project_type::Types::default, project_type::Types::read);
+            .map_or_else(Default::default, project_type::Types::read);
+        let summaries = self
+            .model
+            .as_ref()
+            .map_or_else(Default::default, |model| summaries::read(model, &types));
         self.picker.menu = Some(Menu {
             first,
-            types,
-            ..Menu::default()
+            running: Vec::new(),
+            error: None,
+            order_error: None,
+            query: String::new(),
+            active: 0,
+            scroll: ScrollHandle::default(),
+            state: menu_machine::State::Browsing,
+            over: None,
+            dragging: None,
+            hovered: None,
+            summaries,
         });
         if let Some(h) = &self.desk_focus {
             h.focus(w, cx);
@@ -478,7 +538,7 @@ impl Shell {
             .id("project-options")
             .track_scroll(&menu.scroll)
             .min_h_0()
-            .max_h(px(if menu.types.is_open() { 560. } else { 400. }))
+            .max_h(px(400.))
             .overflow_y_scroll();
         if choices.is_empty() {
             list = list.child(
@@ -489,85 +549,27 @@ impl Shell {
         }
         let mut group = false;
         for (i, choice) in choices.into_iter().enumerate() {
-            let mut line = row()
-                .h(px(40.))
-                .px_2()
-                .rounded_md()
-                .when(i == menu.active, |d| {
-                    d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
-                });
-            let select = choice.clone();
-            let ranked = match &choice {
-                Choice::Project(root) => order
-                    .as_ref()
-                    .and_then(|order| order.index(root).map(|index| (order, index, root))),
-                Choice::All => None,
-            };
-            line = line
-                .child(
-                    row()
-                        .id(("choose", i))
-                        .map(crate::hit!(format!("Choose {}", choice.label())))
-                        .when(matches!(choice, Choice::All), |d| {
-                            d.map(crate::hit!("All projects"))
-                        })
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .cursor_pointer()
-                        .hover(|d| d.text_color(rgb(t.accent)))
-                        .children(ranked.map(|(order, index, _)| order.place_cell(index, t)))
-                        .child(self.project_label(&choice, t, Some(cx)))
-                        .children(self.running_tag(menu, &choice, t))
-                        .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
-                )
-                .children(ranked.and_then(|(order, index, root)| order.arrows(index, root, t, cx)));
-            let mut type_panel = None;
-            if let Choice::Project(root) = choice {
-                let parked = model.parked.contains(&root);
-                if !parked && menu.first.is_empty() {
-                    type_panel = project_type::panel(t, &root, &menu.types, cx);
-                    line = line.children(project_type::button(t, i, &root, &menu.types, cx));
-                }
-                let verb = if parked { "Bring back" } else { "Park" };
-                let path = root.clone();
-                line = line.child(
-                    kit::secondary(t, ("park", i), verb.into(), kit::State::Rest)
-                        .px_2()
-                        .map(crate::hit!(format!("{verb} {}", model::name(&root))))
-                        .on_click(
-                            cx.listener(move |s, _, _, cx| s.park_project(&path, parked, cx)),
-                        ),
-                );
-                if parked {
-                    if !group {
-                        group = true;
-                        line = stack()
-                            .child(
-                                div()
-                                    .map(crate::hit!("Parked"))
-                                    .px_2()
-                                    .py_1()
-                                    .text_sm()
-                                    .text_color(rgb(t.muted))
-                                    .child("Parked"),
-                            )
-                            .child(line);
-                    }
-                    list = list.child(line);
-                    continue;
-                }
-                let error = menu.order_error.as_ref().filter(|(path, _)| path == &root);
-                let pinned = self.picker.pins.contains(&root);
-                let verb = if pinned { "Unpin" } else { "Pin" };
-                let pin = kit::secondary(t, ("pin", i), verb.into(), pinned.into())
-                    .px_2()
-                    .map(crate::hit!(format!("{verb} {}", model::name(&root))))
-                    .w(px(62.))
-                    .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx)));
-                line = order::with_error(line.child(pin), error.map(|(_, text)| text), t);
+            let mut line = self.menu_row(i, &choice, menu, order.as_ref(), t, cx);
+            if matches!(&choice, Choice::Project(root) if model.parked.contains(root)) && !group {
+                group = true;
+                line = div()
+                    .mt_1()
+                    .border_t_1()
+                    .border_color(rgb(t.border))
+                    .child(
+                        div()
+                            .map(crate::hit!("Parked"))
+                            .px_2()
+                            .pt_2()
+                            .pb_1()
+                            .text_size(px(11.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.muted))
+                            .child("PARKED"),
+                    )
+                    .child(line);
             }
-            list = list.child(project_type::beneath(line, type_panel));
+            list = list.child(line);
         }
         Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
@@ -585,11 +587,7 @@ impl Shell {
             .absolute()
             .right_3()
             .top(top)
-            .w(px(match (menu.first.is_empty(), menu.running.is_empty()) {
-                (false, _) => 382.,
-                (true, true) => 560.,
-                (true, false) => 660.,
-            }))
+            .w(px(440.))
             .max_w(gpui::Pixels::from(
                 u32::from(self.size.width).saturating_sub(24),
             ))
@@ -621,7 +619,15 @@ impl Shell {
                     .px_2()
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child("↑ ↓ Move     Enter Choose     Esc Close"),
+                    .child("↑ ↓ Move     Enter Choose     Esc Close     Drag ⠿ to reorder"),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!("Menu keys"))
+                    .child("Alt+↑ ↓ Reorder   Alt+S Settings   Alt+P Pin   Alt+X Park"),
             );
         div()
             .id("picker-overlay")
