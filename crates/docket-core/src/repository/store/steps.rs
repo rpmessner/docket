@@ -315,6 +315,22 @@ impl Steps {
         asker: &str,
         extras: Extras,
     ) -> Result<OwnerStep, RepositoryError> {
+        Repository::with_write_lock(&self.root, || {
+            self.create_locked(ticket, instruction, then, copy, asker, extras)
+        })
+    }
+    /// `create_with_details` for a caller that already holds the checkout write lock.
+    /// # Errors
+    /// The same refusals as `create_with_details`.
+    pub(crate) fn create_locked(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        extras: Extras,
+    ) -> Result<OwnerStep, RepositoryError> {
         details::label(instruction, "INSTRUCTION").map_err(|e| invalid(&self.root, e))?;
         if let Some(details) = &extras.details {
             details.validate(copy).map_err(|e| invalid(&self.root, e))?;
@@ -329,7 +345,7 @@ impl Steps {
                 "This step asks the owner to update something first. Give that as its own --action with --run (another machine) or --copy (this machine), or say in the instruction that nothing needs updating.",
             ));
         }
-        Repository::with_store(&self.root, |store| {
+        Repository::with_common_store_lock(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             if let Some(id) = ticket
                 && repo.get(id).is_none_or(|t| t.status() == Status::Closed)
@@ -360,6 +376,63 @@ impl Steps {
             }
             record.publish(&store.join(crate::store_paths::STEPS), None)?;
             Ok(record)
+        })
+    }
+    /// File the step unless the ticket already has an open one with the same
+    /// instruction, all under the checkout write lock. A new ask also releases
+    /// the ticket's owner hold.
+    /// # Errors
+    /// The refusals of `create_with_details` or store failures.
+    pub fn file_or_reuse(
+        &self,
+        reuse: crate::ask::Reuse<'_>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        extras: Extras,
+    ) -> Result<crate::ask::Outcome<OwnerStep>, RepositoryError> {
+        use crate::ask::{Decision, Existing, Outcome, Wanted, decide};
+        let crate::ask::Reuse { ticket, scope } = reuse;
+        Repository::with_write_lock_waiting(&self.root, || {
+            let waits_on = Repository::load(&self.root)?
+                .hold_waits_on(ticket)
+                .map(str::to_owned);
+            let rows = self.list()?;
+            let questions = crate::question::Questions::open(&self.root)?.list()?;
+            let decision = decide(
+                ticket,
+                waits_on.as_deref(),
+                &rows,
+                &questions,
+                &Wanted::Step { instruction },
+                scope,
+            );
+            match decision {
+                Decision::Pull(url) => Ok(Outcome::Pull(url)),
+                Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
+                Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
+                Decision::Reuse { existing, release } => {
+                    let Existing::Step(id) = existing else {
+                        return Err(invalid(&self.root, "matched a question for a step"));
+                    };
+                    let found = rows.into_iter().find(|s| s.id == id);
+                    if release {
+                        Repository::release_locked(&self.root, ticket)?;
+                    }
+                    found
+                        .map(Outcome::Reused)
+                        .ok_or_else(|| invalid(&self.root, "matched step vanished"))
+                }
+                Decision::File { release } => {
+                    let step =
+                        self.create_locked(Some(ticket), instruction, then, copy, asker, extras)?;
+                    if release {
+                        Repository::release_locked(&self.root, ticket)?;
+                    }
+                    Ok(Outcome::Filed(step))
+                }
+            }
         })
     }
     fn read_stored(&self, id: &str) -> Result<OwnerStep, RepositoryError> {

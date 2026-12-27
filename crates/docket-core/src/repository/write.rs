@@ -308,6 +308,31 @@ impl Repository {
         result
     }
 
+    /// `with_write_lock` for filing an ask: a second filer waits for the first
+    /// to finish, so it sees the first record and reuses it.
+    pub(crate) fn with_write_lock_waiting<T>(
+        root: &Path,
+        operation: impl FnOnce() -> Result<T, RepositoryError>,
+    ) -> Result<T, RepositoryError> {
+        let path = Self::git_dir(root)?.join(WRITE_LOCK);
+        let started = std::time::Instant::now();
+        let lock = loop {
+            match WriteLock::acquire(&path) {
+                Ok(lock) => break lock,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        && started.elapsed() < std::time::Duration::from_secs(20) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => return Err(io(&path, e)),
+            }
+        };
+        let result = operation();
+        lock.release().map_err(|e| io(&path, e))?;
+        result
+    }
+
     fn checked_text(root: &Path, ticket: &Ticket) -> Result<String, RepositoryError> {
         let text = print(ticket).map_err(|error| invalid(root, error.to_string()))?;
         let checked = parse(&text).map_err(|source| RepositoryError::Parse {

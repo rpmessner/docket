@@ -206,6 +206,62 @@ pub(crate) fn json(value: &impl Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)
 }
+/// A filed or reused ask: the record's own fields plus `reused`.
+#[derive(Serialize)]
+struct Filed<'a, T: Serialize> {
+    #[serde(flatten)]
+    record: &'a T,
+    /// Only present when true, so a freshly filed record is byte-for-byte what `show` prints.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reused: bool,
+}
+pub(crate) fn json_filed(record: &impl Serialize, reused: bool) -> io::Result<()> {
+    json(&Filed { record, reused })
+}
+/// The ticket waits on this pull request, which is the ask; nothing was filed.
+pub(crate) fn pull_is_the_ask(url: &str, as_json: bool) -> io::Result<()> {
+    if as_json {
+        #[derive(Serialize)]
+        struct Pull<'a> {
+            id: &'a str,
+            #[serde(rename = "pull")]
+            url: &'a str,
+            reused: bool,
+        }
+        return json(&Pull {
+            id: url,
+            url,
+            reused: true,
+        });
+    }
+    writeln!(
+        io::stdout().lock(),
+        "The ticket waits on {url}; that pull request is the ask. Nothing was filed."
+    )
+}
+/// `--one-ask` found a different open ask: the refusal and exit code `ask.py` gives.
+pub(crate) fn one_ask_conflict(ticket: &str, kind: &str, id: &str) -> crate::CliError {
+    crate::CliError::Refused {
+        message: format!(
+            "refused: {ticket} already has open {kind} {id}; withdraw it with \
+             `docket {kind} withdraw {id}`, then file one ask that covers both"
+        ),
+        code: 2,
+    }
+}
+/// `--one-ask` could not judge the ticket: `ask.py`'s other refusal.
+pub(crate) fn one_ask_refused(reason: &str) -> crate::CliError {
+    crate::CliError::Refused {
+        message: format!("refused: {reason}"),
+        code: 1,
+    }
+}
+pub(crate) fn reuse_note(id: &str) -> io::Result<()> {
+    writeln!(
+        io::stderr().lock(),
+        "reused open ask {id}; nothing new was filed"
+    )
+}
 pub(crate) fn sent_back(
     out: &mut impl Write,
     r: docket_core::pull::sent_back::Record,
@@ -233,6 +289,20 @@ pub(crate) fn sent_back(
 mod tests {
     #[test]
     fn ready_json_keeps_the_fields_dispatch_reads() {
+        // Only sometimes emitted; `ready_json_declares_every_field_it_can_emit` covers them.
+        const SOMETIMES: [&str; 11] = [
+            "foreign_blockers",
+            "go",
+            "go_from",
+            "held_by",
+            "kind",
+            "provenance",
+            "pulls_checked",
+            "send_back",
+            "stage",
+            "started_by",
+            "unreadable_hold",
+        ];
         let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
         let mut ticket = docket_core::parse(text).unwrap();
         ticket.labels.push("wayfinder:map".into());
@@ -257,7 +327,45 @@ mod tests {
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
         for key in contract.launcher_fields.get("ready --go").unwrap() {
+            if SOMETIMES.contains(&key.as_str()) {
+                continue;
+            }
             assert!(row.contains_key(key), "ready --go no longer reports {key}");
+        }
+    }
+
+    /// docket-n0r.12: every key a `ready --go` row can carry is declared for the launcher.
+    #[test]
+    fn ready_json_declares_every_field_it_can_emit() {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let ticket = docket_core::parse(text).unwrap();
+        let hold = serde_json::from_str(
+            r#"{"reason":"Waiting","waits_on":"owner","by":"test","at":"","approved_at":""}"#,
+        )
+        .unwrap();
+        let verdict = docket_core::slots::collision::CollisionVerdict::Clear;
+        let bytes = serde_json::to_vec(&super::Ready {
+            ticket: &ticket,
+            stale_claim: true,
+            pickup: Some(docket_core::pickup::Pickup::Held),
+            why: Some(super::Why::Design("missing")),
+            held_by: Some(&verdict),
+            hold: Some(&hold),
+            unreadable_hold: true,
+            pulls_checked: Some(true),
+            send_back: Some(super::SendBack {
+                question: "q-1",
+                reviewed: "builds/x/report.md",
+            }),
+        })
+        .unwrap();
+        let row: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
+            serde_json::from_slice(&bytes).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
+        let declared = contract.launcher_fields.get("ready --go").unwrap();
+        for key in row.keys() {
+            assert!(declared.contains(key), "ready --go emits undeclared {key}");
         }
     }
 
