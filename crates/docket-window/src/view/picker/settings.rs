@@ -21,6 +21,7 @@ mod draw;
 mod examples;
 mod machine;
 mod say;
+mod setup;
 use machine::{Effect, Event, State};
 
 /// The steps the screen lists, in the order it lists them.
@@ -68,6 +69,7 @@ pub(crate) struct Screen {
     data: PathBuf,
     checkout_and_registry: Option<(PathBuf, PathBuf)>,
     pub(super) sync: SyncStatus,
+    pub(super) setup: setup::State,
     pub(super) sync_job: Option<Arc<()>>,
     pub(super) state: State,
     pub(super) step: Step,
@@ -229,6 +231,7 @@ impl Screen {
             checkout_and_registry: super::project_type::main_of(model, root)
                 .zip(model.registry_dir.clone()),
             sync: SyncStatus::LocalOnly,
+            setup: setup::State::Closed,
             sync_job: None,
             state: State::Loading,
             step: Step::Go,
@@ -505,6 +508,9 @@ impl Screen {
     }
 
     pub(super) fn show_history(&mut self) {
+        if let Ok(next) = setup::step(self.setup, setup::Event::Close) {
+            self.setup = next.to;
+        }
         self.history = match self.history {
             Some(_) => None,
             None => Some(
@@ -678,6 +684,12 @@ impl Shell {
     ) {
         let key = event.keystroke.key.as_str();
         let Some(screen) = &self.settings else { return };
+        if screen.setup == setup::State::Open {
+            if key == "escape" {
+                self.settings_setup(setup::Event::Close, cx);
+            }
+            return;
+        }
         // Typing a reason: only escape and enter belong to the screen.
         let typing = screen.state == State::Preview
             && screen

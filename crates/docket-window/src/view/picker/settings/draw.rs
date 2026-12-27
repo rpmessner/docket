@@ -2,9 +2,12 @@
 //! and a bar for what to do with unsaved edits.
 use super::{
     RISKS, SIZE_LIMITS, Screen, Step, SyncWork, chosen, examples::examples, machine::State,
-    options, step_differs, template_name,
+    options, setup, step_differs, template_name,
 };
-use crate::view::picker::{Shell, Theme, kit, row, stack};
+use crate::{
+    theme::WarningTone,
+    view::picker::{Shell, Theme, kit, row, stack},
+};
 use docket_core::{
     rules::Risk,
     settings::{Choice, Direction, Disagreement, SyncStatus},
@@ -32,6 +35,30 @@ fn quiet_pill(t: Theme, text: &str) -> Div {
         .text_color(rgb(t.muted))
         .bg(rgb(t.well))
         .child(text.to_owned())
+}
+
+struct SyncEmphasisFont(&'static str);
+impl gpui::Global for SyncEmphasisFont {}
+
+// Linux can resolve two weights of the bundled variable face to the same glyphs.
+fn sync_emphasis(cx: &mut Context<Shell>) -> Div {
+    if !cx.has_global::<SyncEmphasisFont>() {
+        let ui = crate::theme::ui_font(cx);
+        let system = cx.text_system();
+        let family = [ui, "Liberation Sans", "Noto Sans", "DejaVu Sans"]
+            .into_iter()
+            .find(|family| {
+                let normal = gpui::font(*family);
+                let mut bold = normal.clone();
+                bold.weight = FontWeight::BOLD;
+                system.resolve_font(&normal) != system.resolve_font(&bold)
+            })
+            .unwrap_or(ui);
+        cx.set_global(SyncEmphasisFont(family));
+    }
+    div()
+        .font_family(cx.global::<SyncEmphasisFont>().0)
+        .font_weight(FontWeight::BOLD)
 }
 
 fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
@@ -182,14 +209,18 @@ impl Shell {
         if show_pane {
             main = main.child(Self::pane_column(t, &s, wide, short, cx));
         }
-        stack()
+        let layout = stack()
             .gap_0()
             .flex_1()
             .min_h_0()
             .w_full()
             .bg(rgb(t.background))
             .child(Self::settings_header(t, &s, wide, cx))
-            .children(Self::settings_sync_banner(t, &s, short && wide, cx))
+            .children(Self::settings_sync_banner(t, &s, short && wide, cx));
+        if s.setup == setup::State::Open {
+            return layout.child(setup::panel(t, cx));
+        }
+        layout
             .children(
                 (!s.follows)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
@@ -260,7 +291,7 @@ impl Shell {
                 d.child(muted(t, "The coordinator runs builds here"))
             })
             .when(s.unreadable.is_none(), |d| {
-                d.child(Self::settings_sync_badge(t, &s.sync))
+                d.child(Self::settings_sync_badge(t, &s.sync, cx))
             })
             .child(
                 kit::secondary(
@@ -275,27 +306,32 @@ impl Shell {
             )
     }
 
-    fn settings_sync_badge(t: Theme, status: &SyncStatus) -> Div {
+    fn settings_sync_badge(t: Theme, status: &SyncStatus, cx: &mut Context<Self>) -> Div {
         let (label, color) = match status {
             SyncStatus::Synced => ("Synced".into(), t.colors[1]),
             SyncStatus::Disagree { settings, .. } => {
                 let count = settings.len();
                 let name = if count == 1 { "setting" } else { "settings" };
-                (format!("{count} {name} to decide"), t.needs_you)
+                (
+                    format!("{count} {name} to decide"),
+                    t.warning_banner(WarningTone::Orange).ink,
+                )
             }
             SyncStatus::LocalOnly
             | SyncStatus::NoRepository
             | SyncStatus::Pending
             | SyncStatus::Offline
-            | SyncStatus::SyncFailed => ("Saved here only".into(), t.colors[0]),
+            | SyncStatus::SyncFailed => (
+                "Saved here only".into(),
+                t.warning_banner(WarningTone::Amber).ink,
+            ),
         };
         row()
             .flex_none()
             .gap_1p5()
             .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
             .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-            .child(label)
+            .child(sync_emphasis(cx).child(label))
     }
 
     fn settings_sync_banner(
@@ -307,43 +343,37 @@ impl Shell {
         if s.unreadable.is_some() {
             return None;
         }
-        let (title, detail, hue, retry) = match &s.sync {
+        let (title, detail, tone) = match &s.sync {
             SyncStatus::Synced => return None,
             SyncStatus::LocalOnly => (
                 "Settings stay on this machine",
                 "This project is registered on this machine only.",
-                t.colors[0],
-                false,
+                WarningTone::Amber,
             ),
             SyncStatus::NoRepository => (
                 "Settings stay on this machine",
-                "Follow the private repository setup step to sync settings to your other machines.",
-                t.colors[0],
-                false,
+                "Settings stay on this machine until you create the private repository.",
+                WarningTone::Amber,
             ),
             SyncStatus::Pending => (
                 "Saved here. Not on your other machines yet.",
                 "Try again to send these settings to your other machines.",
-                t.colors[0],
-                true,
+                WarningTone::Amber,
             ),
             SyncStatus::Offline => (
                 "Saved here. Not on your other machines yet.",
                 "Try again when this machine is back online.",
-                t.colors[0],
-                true,
+                WarningTone::Amber,
             ),
             SyncStatus::SyncFailed => (
                 "Couldn't reach your other machines",
                 "Saved here; they'll sync when this works again.",
-                t.colors[0],
-                true,
+                WarningTone::Amber,
             ),
             SyncStatus::Disagree { .. } => (
                 "Two machines changed the same settings",
                 "The stricter value applies until you choose which to keep.",
-                t.needs_you,
-                false,
+                WarningTone::Orange,
             ),
         };
         let action = if s.sync_job.is_some() {
@@ -356,33 +386,31 @@ impl Shell {
         } else {
             stack().gap_0()
         };
+        let colors = t.warning_banner(tone);
         let mut banner = stack()
             .gap_2()
             .px_3()
             .when(compact, Styled::py_0p5)
             .when(!compact, Styled::py_2)
             .border_l_2()
-            .border_color(rgb(hue))
+            .border_color(rgb(colors.ink))
             .rounded_md()
-            .bg(rgb(t.wash(hue, 13)))
+            .bg(rgb(colors.fill))
             .child(
                 row()
                     .gap_3()
                     .child(
                         copy.min_w_0()
                             .flex_1()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(muted(t, detail)),
+                            .child(sync_emphasis(cx).text_color(rgb(colors.ink)).child(title))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(colors.detail))
+                                    .child(detail),
+                            ),
                     )
-                    .when(retry, |d| {
-                        d.child(
-                            kit::secondary(t, "settings-sync-retry", "Try again".into(), action)
-                                .map(crate::hit!("Retry settings sync"))
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.run_settings_sync(SyncWork::Publish, cx);
-                                })),
-                        )
-                    }),
+                    .children(Self::settings_sync_action(t, s, action, compact, cx)),
             );
         if let SyncStatus::Disagree { version, settings } = &s.sync {
             for question in settings {
@@ -402,6 +430,38 @@ impl Shell {
                 .overflow_y_scroll()
                 .child(banner),
         )
+    }
+
+    fn settings_sync_action(
+        t: Theme,
+        s: &Screen,
+        action: kit::State,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        match &s.sync {
+            SyncStatus::NoRepository => Some(
+                kit::secondary(
+                    t,
+                    "settings-sync-setup",
+                    "Set up the repository".into(),
+                    (s.setup == setup::State::Open).into(),
+                )
+                .when(compact, |button| button.h(px(24.)))
+                .map(crate::hit!("Set up the repository"))
+                .on_click(
+                    cx.listener(|shell, _, _, cx| shell.settings_setup(setup::Event::Open, cx)),
+                ),
+            ),
+            SyncStatus::Pending | SyncStatus::Offline | SyncStatus::SyncFailed => Some(
+                kit::secondary(t, "settings-sync-retry", "Try again".into(), action)
+                    .map(crate::hit!("Retry settings sync"))
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.run_settings_sync(SyncWork::Publish, cx);
+                    })),
+            ),
+            SyncStatus::LocalOnly | SyncStatus::Synced | SyncStatus::Disagree { .. } => None,
+        }
     }
 
     fn settings_sync_question(
