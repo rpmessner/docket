@@ -204,8 +204,7 @@ impl Repository {
         if !store.follows() {
             return false;
         }
-        let read = store.read(jiff::Timestamp::now());
-        let settings = match read.effective() {
+        let settings = match store.effective(jiff::Timestamp::now()) {
             Some(
                 crate::settings::Effective::Current(values)
                 | crate::settings::Effective::LastGood { values, .. },
