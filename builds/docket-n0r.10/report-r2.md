@@ -36,6 +36,16 @@ The script seeds fresh Git projects and their settings under temporary HOME and 
 
 ## Final gate
 
-Gate terminal `t9mc` is running the recorded gate from the main checkout. Result pending. Logs: `/var/tmp/docket-n0r.10-move-projects/gate.log`.
+Gate terminal `t9mc` exited 0. `closeout.py gate` recorded three exit codes of 0 for `f1ad513c9a97e32af781b1f076ba7871603a365f` against `3b2a074c235abd938ca3ba306c6e18086bc645a3` in `~/dev/utils/docket/builds/docket-n0r.10/gates.json`. The final lines were `check_gate docket-n0r.10: ok` and `gates feat/docket-n0r.10-move-projects: ok`. Full log: `/var/tmp/docket-n0r.10-move-projects/gate.log`.
+
+Commands recorded in order. Home paths are shown with `~`:
+
+```sh
+nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh
+python3 -B -m unittest discover -s .agents/skills/verify-merge
+nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 python3 .agents/skills/verify-merge/verify-merge.py ~/dev/dotfiles/agents/claude-hooks ~/dev/utils/skills/pi/house-guard/index.ts
+```
+
+`docket check` passed with existing tracker warnings. The worktree is clean.
 
 Command terminals for coordinator cleanup: `t9j4`, `t9j6`, `t9j9`, `t9js`, `t9jv`, `t9k1`, `t9kf`, `t9kh`, `t9kr`, `t9kt`, `t9kw`, `t9kx`, `t9ky`, `t9kz`, `t9m0`, `t9m1`, `t9m4`, `t9m5`, `t9m6`, `t9m8`, `t9mb`, `t9mc`, `t9md`. No child Pi sessions.

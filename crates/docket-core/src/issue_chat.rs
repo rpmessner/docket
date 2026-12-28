@@ -90,7 +90,7 @@ impl LaunchSupport {
         if !home.is_absolute() {
             return None;
         }
-        let path = LauncherDeclaration::path_in(home)?;
+        let path = docket_platform::herdr::issue_chat_declaration_path(home);
         let declared = match fs::symlink_metadata(&path) {
             Ok(_) => Some(LauncherDeclaration::read(&path)?.issue_chat_executable()?),
             Err(error) if error.kind() == ErrorKind::NotFound => None,

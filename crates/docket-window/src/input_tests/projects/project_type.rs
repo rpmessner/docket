@@ -118,14 +118,14 @@ fn each_project_shows_the_type_it_starts_from_and_no_type_shows_production() {
     );
     // The local file's type is the one in force.
     open_settings(&mut s, "alpha");
-    assert!(s.visible("Starts from Prototyping"));
+    assert!(s.visible("Uses Prototyping type"));
     s.list_key("escape");
     open_settings(&mut s, "beta");
-    assert!(s.visible("Starts from Staging"));
+    assert!(s.visible("Uses Staging type"));
 
     let (mut s, _) = session(1198., "", None);
     open_settings(&mut s, "alpha");
-    assert!(s.visible("Starts from Production"));
+    assert!(s.visible("Uses Production type"));
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn the_projects_menu_no_longer_carries_a_type_control() {
 fn an_unknown_type_is_a_warning_and_never_a_choice() {
     let (mut s, _) = session(1198., "type = 'someday'", None);
     open_settings(&mut s, "beta");
-    assert!(s.visible("Starts from Unknown type"));
+    assert!(s.visible("Uses type · Type could not be read"));
     click(&mut s, "Change type for beta");
     // The factory's own types are offered, the unknown one is not.
     for kind in ["Production", "Personal", "Prototyping", "Staging"] {
@@ -181,7 +181,7 @@ fn loosening_asks_first_and_nothing_is_written_until_confirmed() {
         local(&config),
         "[[repos]]\nkey = \"alpha\"\ntype = \"personal\"\n"
     );
-    assert!(s.visible("Starts from Personal"));
+    assert!(s.visible("Uses Personal type"));
     assert!(!s.visible("Types of alpha") && !s.visible("Confirm type change for alpha"));
 }
 
@@ -196,19 +196,19 @@ fn a_stricter_or_sideways_move_needs_no_confirmation() {
     click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Prototyping for alpha");
     assert!(!s.visible("Confirm type change for alpha"));
-    assert!(s.visible("Starts from Prototyping"));
+    assert!(s.visible("Uses Prototyping type"));
     assert!(local(&config).contains("type = \"prototyping\""));
 
     click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Production for alpha");
     assert!(!s.visible("Confirm type change for alpha"));
-    assert!(s.visible("Starts from Production"));
+    assert!(s.visible("Uses Production type"));
 
     // A type that still needs Approve loosens nothing.
     click(&mut s, "Change type for alpha");
     click(&mut s, "Choose type Staging for alpha");
     assert!(!s.visible("Confirm type change for alpha"));
-    assert!(s.visible("Starts from Staging"));
+    assert!(s.visible("Uses Staging type"));
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn leaving_an_unknown_type_for_a_looser_one_asks_but_production_does_not() {
     click(&mut s, "Cancel type change for beta");
     click(&mut s, "Choose type Production for beta");
     assert!(!s.visible("Confirm type change for beta"));
-    assert!(s.visible("Starts from Production"));
+    assert!(s.visible("Uses Production type"));
     assert!(local(&config).contains("type = \"production\""));
 }
 
@@ -249,7 +249,7 @@ fn a_failed_write_says_so_and_changes_nothing() {
         s.visible("Types of alpha"),
         "the panel stays for another try"
     );
-    assert!(s.visible("Starts from Production"));
+    assert!(s.visible("Uses Production type"));
     assert_eq!(local(&config), "repos = [{ key = 'x' }]\n");
 }
 

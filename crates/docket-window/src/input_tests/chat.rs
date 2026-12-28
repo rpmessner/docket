@@ -1,6 +1,6 @@
 use super::{COMPLETE, Model, Request, Session, fs};
 use crate::pulls::tests::{buttons, stub};
-use docket_core::consumer_contract::LauncherDeclaration;
+use docket_platform::herdr::issue_chat_declaration_path;
 use std::io::Write;
 fn save(path: std::path::PathBuf, data: impl AsRef<[u8]>) -> std::io::Result<()> {
     fs::File::create(path)?.write_all(data.as_ref())
@@ -174,7 +174,7 @@ fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile:
         issue_chat: bool,
     }
     let home = tempfile::tempdir().unwrap();
-    let declaration = LauncherDeclaration::path_in(home.path()).unwrap();
+    let declaration = issue_chat_declaration_path(home.path());
     fs::create_dir_all(declaration.parent().unwrap()).unwrap();
     let launcher = bin.join("coordinator-start");
     save(
@@ -331,7 +331,7 @@ fn start_and_focus_chat(declared: bool) {
     s.hit("Open chat");
     s.draw();
     if !declared {
-        let path = LauncherDeclaration::path_in(home.path()).unwrap();
+        let path = issue_chat_declaration_path(home.path());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         save(path, r#"{"version":1}"#).unwrap();
     }
