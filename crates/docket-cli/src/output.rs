@@ -578,7 +578,7 @@ pub(super) fn show(repo: &Repository, ticket: &Ticket, json_output: bool) -> io:
         });
     }
     self::ticket(ticket, false)?;
-    if let Some(run) = foreman {
+    if let Some(run) = foreman.filter(crate::connect::RunView::is_open) {
         let connection = if run.connected {
             "connected"
         } else {
