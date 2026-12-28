@@ -361,10 +361,13 @@ impl Shell {
         } = panel;
         // In a split reader where the controls need two rows, use the space
         // beside Chat rather than pushing the ticket body up by a third row.
+        let first_action = first
+            .action
+            .map(|action| div().tab_group().tab_index(3).tab_stop(false).child(action));
         let (first_by_chat, first_after_pause) = if self.decision_width() < 480 {
-            (first.action, None)
+            (first_action, None)
         } else {
-            (None, first.action)
+            (None, first_action)
         };
         #[cfg(test)]
         let hit = format!("reader {label}");
