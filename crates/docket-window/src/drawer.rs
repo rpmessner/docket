@@ -8,6 +8,8 @@ use docket_core::{
 
 use std::io::{self, Read};
 
+mod custom_steps;
+
 #[derive(Default)]
 pub(super) struct Sections {
     waiting: Vec<String>,
@@ -15,6 +17,7 @@ pub(super) struct Sections {
     children: Vec<String>,
     pub documents: Vec<String>,
     question: bool,
+    step_results: Option<io::Result<Vec<docket_core::doc::StepResult>>>,
     blocks: Option<Vec<markdown::Block>>,
     document_path: Option<std::path::PathBuf>,
     listing_failed: bool,
@@ -91,6 +94,9 @@ impl Sections {
             ),
             documents,
             question,
+            step_results: document
+                .is_none()
+                .then(|| docket_core::doc::read_step_results(&repo.root, &ticket.id)),
             blocks,
             document_path,
             listing_failed,
@@ -609,6 +615,11 @@ impl Shell {
             body = body.children(card);
             if replacing_body {
                 return body;
+            }
+            if let Some(Ok(results)) = &self.drawer.step_results
+                && !results.is_empty()
+            {
+                body = body.child(custom_steps::results(t, results));
             }
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
