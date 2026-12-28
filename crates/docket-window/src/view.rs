@@ -24,7 +24,7 @@ pub(crate) fn custom_step_limit(seconds: u32) -> String {
     }
 }
 
-const STALLED_TIP: &str = "Show stalled tickets";
+const STALLED_TIP: &str = "Show stuck tickets";
 const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 fn footer_width(row: Div, window: &mut Window, cx: &mut Context<Shell>) -> gpui::Pixels {
@@ -867,7 +867,7 @@ impl Shell {
         };
         let state = docket_core::graph::State::Stalled;
         let ink = t.color(state);
-        let label = format!("{count} stalled");
+        let label = format!("{count} stuck");
         let tiny = self.single_width() < 300;
         let chip = div()
             .id("stalled")

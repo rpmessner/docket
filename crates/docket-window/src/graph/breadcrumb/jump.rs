@@ -179,6 +179,7 @@ impl Viewport {
         t: Theme,
         d: &Diagram,
         width: u32,
+        shell: &Shell,
         cx: &Context<Shell>,
     ) -> Option<impl IntoElement + use<>> {
         let (at, _) = self.jump.open.as_ref()?;
@@ -233,7 +234,7 @@ impl Viewport {
                                 .child(title.clone()),
                         ),
                 )
-                .child(counts(t, peer).map(crate::hit!(format!("Menu counts {id}"))))
+                .child(counts(t, peer, shell).map(crate::hit!(format!("Menu counts {id}"))))
                 .tooltip(move |_, cx| cx.new(|_| Tip(title.clone(), t)).into())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.choose_epic(&id, cx);

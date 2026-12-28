@@ -27,8 +27,9 @@ fn open(log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) 
         .unwrap();
     }
     shell.model = Some(Model::read(&config));
+    shell.live = Some([TICKET.to_owned()].into());
     let mut s = Session::with_shell(shell, dir, 658., 760.);
-    send(&mut s, Action::Graph(Some("test-1".into())));
+    send(&mut s, Action::Graph(None));
     assert!(s.visible(TICKET));
     (s, config, path)
 }
@@ -41,14 +42,23 @@ fn send(s: &mut Session, action: Action) {
     s.draw();
 }
 
+fn hover_reason(s: &mut Session, status: &str, reason: &str) {
+    let label = s.bounds(&format!("Graph node {TICKET} {status}"));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: label.center(),
+        ..Default::default()
+    }));
+    s.draw();
+    s.wait(1000);
+    s.bounds(&format!("Tooltip {reason}"));
+}
+
 #[test]
 fn building_node_follows_the_latest_logged_move() {
     let (mut s, config, path) = open(Some(REVIEW));
-    assert!(
-        s.visible("node test-1.1 Review"),
-        "mid-review node has no Review label"
-    );
+    assert!(s.visible("Graph node test-1.1 Finishing up"));
     assert!(!s.visible("Graph node test-1.1 Building"));
+    hover_reason(&mut s, "Finishing up", "In review");
     let watch = s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_ref().unwrap().watch.clone().unwrap()
     });
@@ -70,8 +80,7 @@ fn building_node_follows_the_latest_logged_move() {
         assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
     });
     s.draw();
-    assert!(s.visible("node test-1.1 Try it"));
-    assert!(!s.visible("node test-1.1 Review"));
+    hover_reason(&mut s, "Finishing up", "At Try it");
     assert!(!s.visible("node test-1.1 Off graph"));
 }
 
@@ -83,15 +92,30 @@ fn off_graph_move_marks_the_building_node() {
         r#"- Stage log: {"at":"2026-12-19T10:11:00Z","kind":"event","event":"note","stage":"correct"}
 "#,
     )));
-    assert!(s.visible("node test-1.1 Correct"));
+    assert!(s.visible("Graph node test-1.1 Building"));
+    hover_reason(&mut s, "Building", "Fixing");
     assert!(s.visible("node test-1.1 Off graph"));
+}
+
+#[test]
+fn graph_reason_can_be_read_without_a_pointer() {
+    let (mut s, _, _) = open(Some(REVIEW));
+    for _ in 0..30 {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+            .unwrap();
+        s.draw();
+        if s.visible("Tooltip In review") {
+            return;
+        }
+    }
+    panic!("tab order never revealed the In review reason");
 }
 
 #[test]
 fn a_building_node_without_a_log_still_says_building() {
     let (mut s, _, _) = open(None);
-    assert!(s.visible("node test-1.1 Building"));
-    assert!(!s.visible("Graph node test-1.1 Building"));
+    assert!(s.visible("Graph node test-1.1 Building"));
     assert!(!s.visible("node test-1.1 Off graph"));
 }
 

@@ -185,7 +185,14 @@ fn session(sandbox: tempfile::TempDir, width: f32, height: f32, rows: bool) -> S
     let root = sandbox.path().join("docket");
     let mut shell = Shell::empty(None);
     let mut model = Model::default();
-    model.add_repo(Repository::load(&root).unwrap());
+    let repo = Repository::load(&root).unwrap();
+    shell.live = Some(
+        repo.list(Some("in_progress"), None)
+            .iter()
+            .map(|ticket| ticket.id.clone())
+            .collect(),
+    );
+    model.add_repo(repo);
     shell.model = Some(model);
     shell.desk.layout = if width > 800. {
         crate::desk::State::Focused
@@ -225,7 +232,7 @@ fn card_geometry() {
             for (card, text) in [
                 (blocked, "docket-dnc.37.17"),
                 (blocked, first),
-                (blocked, "blocked by docket-dnc.37.18"),
+                (blocked, "Waiting for docket-dnc.37.18"),
                 (ready, long),
             ] {
                 let layout = s
@@ -254,8 +261,9 @@ fn check_cards(s: &mut Session, done: bool) {
                 continue;
             }
             let lane = match state {
-                'b' => "Blocked (5)",
-                'r' => "Ready (11)",
+                'b' => "Blocked (9)",
+                'r' if index % 2 == 0 => "Blocked (9)",
+                'r' => "Ready (7)",
                 'w' => "Building (3)",
                 _ => "Done (11)",
             };
@@ -351,7 +359,7 @@ fn board_lanes() {
             map.bounds("tile-docket-dnc.37").top(),
             map.bounds("tile-docket-k6f").top()
         );
-        for label in ["Blocked (5)", "Ready (11)", "Building (3)"] {
+        for label in ["Blocked (9)", "Ready (7)", "Building (3)"] {
             s.bounds(label);
         }
         check_cards(&mut s, false);

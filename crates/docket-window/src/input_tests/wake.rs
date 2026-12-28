@@ -2802,7 +2802,7 @@ fn compact_board() {
         assert!(card.top() < gpui::px(243.), "{card:?}");
         assert_eq!(card.left(), gpui::px(26.)); // 7px frame + 16px inset + 3px stripe
         assert!(card.size.width > gpui::px(600.));
-        s.bounds("Blocked (0)");
+        s.bounds("Blocked (1)");
         s.bounds("Building (0)");
         s.bounds("Start repo coordinator + chat");
         assert!(!s.visible("global-resume"));
@@ -3787,8 +3787,8 @@ fn replaced_coordinator() {
 }
 
 #[test]
-fn closed_dependant_labels_its_open_blocker_in_review() {
-    if !isolated("closed_dependant_labels_its_open_blocker_in_review") {
+fn closed_dependant_does_not_prove_its_open_blocker_is_in_review() {
+    if !isolated("closed_dependant_does_not_prove_its_open_blocker_is_in_review") {
         return;
     }
     let mut s = Session::sized(1198., 689.);
@@ -3808,11 +3808,11 @@ fn closed_dependant_labels_its_open_blocker_in_review() {
     .unwrap();
     reload(&mut s, Some("t99"));
     s.graph();
-    assert!(s.visible("node test-1.1 in review"));
+    assert!(s.visible("Graph node test-1.1 On deck"));
     watch_shot(&mut s, "review-graph");
     s.hit("Board");
     s.draw();
-    assert!(s.visible("board test-1.1 · in review"));
+    assert!(s.visible("board test-1.1 · Not in line yet"));
     watch_shot(&mut s, "review-board");
 }
 
@@ -3838,12 +3838,12 @@ fn go_wording_on_graph_and_reader() {
             }
             reload(&mut s, Some("t99"));
             s.graph();
-            for status in ["Approved", "Approved via test-1"] {
-                assert_eq!(
-                    s.visible(&format!("node test-1.1 {status}")),
-                    label == status
-                );
-            }
+            let status = if mark.is_some() {
+                "On deck"
+            } else {
+                "Needs your approval"
+            };
+            assert!(s.visible(&format!("Graph node test-1.1 {status}")));
             s.hit("test-1.1");
             s.draw();
             for status in ["Approved", "Approved via test-1"] {
@@ -3896,9 +3896,9 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
     if s.visible("tile-test-1") {
         s.hit("tile-test-1");
     }
-    let text = "board test-1.1 · No coordinator handoff recorded";
+    let text = "board test-1.1 · Finished, waiting for review";
     s.bounds(text);
-    s.bounds("1 stalled");
+    assert!(!s.visible("stalled chip"));
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").unwrap().clone();
         ticket.labels.push("design".into());
@@ -3910,8 +3910,9 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
         s.state().pickup_by_repo[&root]["test-1.1"].pickup,
         "needs_design"
     );
-    assert!(!s.visible(text));
-    assert!(!s.visible("1 stalled"));
+    // Pickup still guards the design; the ended turn is not itself a stall.
+    s.bounds(text);
+    assert!(!s.visible("stalled chip"));
 }
 
 #[test]
@@ -3952,8 +3953,9 @@ fn unreported_turn_on_go_and_board() {
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
         let [_, ready, _, building, stalled, _] = &board.lanes.headers;
-        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 1));
-        s.bounds("board test-1.1 · No coordinator handoff recorded");
+        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 0));
+        assert_eq!(board.handoffs.len(), 1);
+        s.bounds("board test-1.1 · Finished, waiting for review");
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);
@@ -4703,12 +4705,12 @@ fn check_slot_card_copy(s: &mut Session, width: f32) {
         )
     });
     assert!(
-        title.top() > id.top() && u32::from(title.top()) <= u32::from(id.top()).saturating_add(22),
+        title.top() > id.top() && u32::from(title.top()) <= u32::from(id.top()).saturating_add(24),
         "{width}px: title {title:?} should start on the line after the ticket ID {id:?}"
     );
     if width < 800. {
         assert!(
-            copy.top() < id.top() && copy.left() > title.left(),
+            copy.top() <= id.top() && copy.left() > title.left(),
             "narrow Copy {copy:?} belongs beside the marks, above the ID {id:?}"
         );
     } else {
@@ -4728,19 +4730,13 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     if width > 1000. {
         s.hit("Hide decisions");
     }
-    let [blocked, ready, slot, building] =
-        ["Blocked (1)", "Ready (1)", "Slot wait (1)", "Building (1)"].map(|label| s.bounds(label));
+    let [blocked, ready, building] =
+        ["Blocked (2)", "Ready (1)", "Building (1)"].map(|label| s.bounds(label));
     assert!(blocked.right() < ready.left());
-    assert!(ready.right() < slot.left());
-    assert!(slot.right() < building.left());
-    assert_eq!(s.bounds("test-1.42").right(), slot.right());
+    assert!(ready.right() < building.left());
+    assert_eq!(s.bounds("test-1.42").right(), ready.right());
     assert_eq!(s.bounds("test-2").right(), blocked.right());
-    let reason = if width < 800. {
-        "Slot wait"
-    } else {
-        "Waiting for a slot"
-    };
-    s.bounds(&format!("board test-1.42 · {reason}"));
+    s.bounds("board test-1.42 · Not in line yet");
     pickup_shot(s, width, "full");
     check_slot_card_copy(s, width);
     s.hit("Blocked only");
@@ -4752,8 +4748,8 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     pickup_shot(s, width, "board");
     assert!(!s.visible("Slot wait (0)"));
     assert!(!s.visible("Slot wait (1)"));
-    s.bounds("board test-1.42 · Builds: set limit");
-    assert_eq!(s.bounds("test-1.42").origin.x, s.bounds("test-2").origin.x);
+    s.bounds("board test-1.42 · Not in line yet");
+    assert_eq!(s.bounds("test-1.42").right(), s.bounds("Ready (1)").right());
     if width > 1000. {
         s.hit("Show decisions");
     }

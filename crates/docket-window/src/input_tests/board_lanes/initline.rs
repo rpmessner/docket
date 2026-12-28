@@ -290,7 +290,7 @@ fn captures() {
             } else {
                 "Focus repo coordinator + chat"
             });
-            let chip = s.bounds("4 stalled");
+            let chip = s.bounds("4 stuck");
             let indicator = s.bounds("build indicator");
             assert!(chip.right() <= indicator.left() || chip.bottom() <= indicator.top());
             assert!(indicator.right() <= footer.right());

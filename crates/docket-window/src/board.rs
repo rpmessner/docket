@@ -1,14 +1,15 @@
 //! One scrolling board, with fixed headings aligned to the nonempty state lanes.
 pub(crate) mod sections;
 pub(crate) mod standalone;
+use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
-use crate::{display_state::Display, theme::Icon};
 use docket_core::graph::{
     EpicGroup, State,
     dashboard::{
         BoardWaits, Card, Header, Lane, Scope, Unreadable, display_board, projects_with_waits,
     },
 };
+use docket_core::ticket_state::State as TicketState;
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
 // Not a legal ticket ID. Keep an unassigned focus distinct from the whole board.
@@ -172,7 +173,8 @@ impl Shell {
         waits.slots.retain(|id, _| !self.open_build.remote(id));
         let live = self.open_build.card_live(self.live.as_ref());
         let mut board = display_board(repo, live.as_deref(), scope, &waits);
-        let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
+        let copy_controls: std::collections::BTreeSet<_> =
+            repo.review_edges().map(|(_, id)| id).collect();
         let mut handoffs = Vec::new();
         for row in &mut board.rows {
             let mut moved = Vec::new();
@@ -182,41 +184,26 @@ impl Shell {
                     continue;
                 }
                 for mut card in std::mem::take(&mut cell.cards) {
-                    let display =
-                        if self.open_build.remote(&card.ticket.id) && card.unreadable.is_none() {
-                            Display::Ticket(State::Building)
-                        } else {
-                            self.ticket_display(repo, card.ticket)
-                        };
-                    let next = match display {
-                        Display::Handoff(_) => None,
-                        Display::Ticket(State::Ready) => {
-                            Some(match waits.slots.get(&card.ticket.id) {
-                                Some(docket_core::capacity::SlotWait::LimitUnset) => {
-                                    Lane::Tickets(State::Blocked)
-                                }
-                                Some(_) => Lane::SlotWait,
-                                None => Lane::Tickets(State::Ready),
-                            })
-                        }
-                        Display::Ticket(_) | Display::Unreadable(_) | Display::Stalled(_) => {
-                            Some(Lane::Tickets(display.state()))
-                        }
-                    };
-                    if matches!(display, Display::Stalled(_) | Display::Handoff(_)) {
-                        if let Some(label) = display.reason() {
-                            card.detail = format!("{} · {label}", card.ticket.id);
-                            card.compact = None;
-                        }
-                    } else if review.contains(card.ticket.id.as_str())
-                        && card.unreadable.is_none()
-                        && !self.open_build.remote(&card.ticket.id)
-                    {
-                        card.detail = format!("{} · in review", card.ticket.id);
-                        card.compact = Some("in review".into());
+                    let display = self.ticket_display(repo, card.ticket);
+                    let next = (display.status.0 != Some(TicketState::FinishingUp))
+                        .then(|| Lane::Tickets(display.status.lane()));
+                    card.unreadable = self.unreadable_record(repo, card.ticket);
+                    let detail = display.reason.or_else(|| {
+                        (display.status.0 == Some(TicketState::NeedsApproval))
+                            .then(|| display.status.label().to_owned())
+                    });
+                    if let Some(label) = detail {
+                        card.detail = format!("{} · {label}", card.ticket.id);
                     } else if next != Some(header.lane) && !card.waiting {
                         card.detail.clone_from(&card.ticket.id);
                         card.compact = None;
+                    }
+                    if card.compact.is_none()
+                        && card.unreadable.is_none()
+                        && copy_controls.contains(card.ticket.id.as_str())
+                    {
+                        // Keep the copy affordance even when the closed edge is not status evidence.
+                        card.compact = Some(display.status.label().into());
                     }
                     if next == Some(header.lane) {
                         cell.cards.push(card);
@@ -288,9 +275,10 @@ impl Shell {
         ticket: &docket_core::Ticket,
     ) -> Option<Unreadable> {
         let question = self.model.as_ref().is_some_and(|m| {
-            m.partial_questions(&repo.root)
-                .iter()
-                .any(|row| row.ticket.as_ref() == Some(&ticket.id))
+            m.unreadable_questions.contains(&repo.root)
+                || m.partial_questions(&repo.root)
+                    .iter()
+                    .any(|row| row.ticket.as_ref() == Some(&ticket.id))
         });
         Unreadable::for_ticket(repo, ticket, question)
     }
@@ -1105,11 +1093,7 @@ impl Theme {
             }))
             .child(number)
             .child(Board.plain(cx, card.ticket.title.clone()))
-            .children(
-                self.card_status(card, lane, compact, cx)
-                    .into_iter()
-                    .flatten(),
-            )
+            .children(self.card_status(card, lane, compact, cx))
     }
 
     fn card_status(
@@ -1118,7 +1102,7 @@ impl Theme {
         lane: Option<Lane>,
         compact: bool,
         cx: &Context<Shell>,
-    ) -> [Option<Div>; 2] {
+    ) -> Option<Div> {
         let state = lane.map(Lane::state);
         let slot = lane == Some(Lane::SlotWait);
         let color = if slot || card.unreadable.is_some() {
@@ -1126,8 +1110,7 @@ impl Theme {
         } else {
             state.map_or(self.muted, |st| self.color(st))
         };
-        let detail = card
-            .detail
+        card.detail
             .split_once(" · ")
             .filter(|_| state != Some(State::Closed))
             .map(|(_, detail)| {
@@ -1143,18 +1126,6 @@ impl Theme {
                             .child(Icon::Layers.draw(11., color))
                     })
                     .child(Board.plain(cx, detail.to_owned()))
-            });
-        let warning = card.unreadable.map(|unreadable| {
-            div().flex().mt_1().child(
-                self.pill(self.needs_you)
-                    .map(crate::hit!(format!(
-                        "{} {}",
-                        unreadable.label(),
-                        card.ticket.id
-                    )))
-                    .child(unreadable.label()),
-            )
-        });
-        [detail, warning]
+            })
     }
 }

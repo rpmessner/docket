@@ -377,7 +377,7 @@ impl<'a> View<'a> {
                 list = list.child(Shell::list_controls(
                     self.t,
                     &self.s.filters,
-                    &crate::list::COLUMNS,
+                    Some(&crate::list::COLUMNS),
                     false,
                     self.cx,
                 ));

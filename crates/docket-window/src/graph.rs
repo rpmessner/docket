@@ -8,11 +8,17 @@ pub(super) use map::MapPosition;
 mod motion;
 mod paint;
 pub(crate) mod stages;
+mod status;
 #[cfg(test)]
 mod tests;
 
-use crate::{Event as Nav, Shell, theme::Theme};
+use crate::{
+    Event as Nav, Shell,
+    display_state::{Display, ORDER, StatusLabel},
+    theme::Theme,
+};
 use diagram::{Diagram, HEIGHT, WIDTH};
+use docket_core::ticket_state::State as TicketState;
 use docket_core::{
     Repository,
     graph::{
@@ -552,7 +558,7 @@ impl Viewport {
             self.map.map_bar(t, cx)
         } else {
             // Keep the existing batch action first in Graph's tab order.
-            self.focus_bar(t, diagram, shell.ticket_width(), cx)
+            self.focus_bar(t, diagram, shell, cx)
                 .tab_group()
                 .tab_index(1)
                 .tab_stop(false)
@@ -734,7 +740,8 @@ impl Viewport {
             } else {
                 (selected == Some(&card.id), faded)
             };
-            let mut node = camera.card(t, card, (chosen, faded), badge.is_some(), action);
+            let reading = view.graph_status(card);
+            let mut node = camera.card(t, card, &reading, (chosen, faded), badge.is_some(), action);
             if let Some(badge) = badge {
                 #[cfg(test)]
                 let badge = measured_target(format!("badge-{}", card.id), badge, cx);
@@ -881,23 +888,29 @@ impl Shell {
         }
     }
 }
-fn diagram_display_order() -> impl Iterator<Item = DiagramState> {
-    Status::DISPLAY_ORDER.into_iter().map(Work).chain([Backlog])
+fn status_order() -> impl Iterator<Item = StatusLabel> {
+    ORDER.into_iter().map(Some).chain([None]).map(StatusLabel)
 }
 
-fn diagram_color(t: Theme, state: DiagramState) -> u32 {
-    match state {
-        Work(state) => t.color(state),
-        Backlog => t.muted,
-    }
-}
-
-fn diagram_mark(state: DiagramState, color: u32, size: f32) -> Div {
-    match state {
-        Work(state) => Theme::state_mark_colored(state, color, size),
-        Backlog => div()
-            .flex_none()
-            .child(crate::theme::Icon::Layers.draw(size, color)),
+impl Shell {
+    fn graph_status(&self, card: &diagram::Card) -> Display {
+        if let Some(repo) = self.repo()
+            && let Some(ticket) = repo.get(&card.id)
+        {
+            return self.ticket_display(repo, ticket);
+        }
+        let state = match card.state {
+            Work(Status::Building) => Some(TicketState::Building),
+            Work(Status::Ready) => Some(TicketState::OnDeck),
+            Work(Status::Closed) => Some(TicketState::Done),
+            Work(Status::Blocked) => Some(TicketState::Blocked),
+            Work(Status::Stalled) => Some(TicketState::Stuck),
+            Backlog => None,
+        };
+        Display {
+            status: StatusLabel(state),
+            reason: None,
+        }
     }
 }
 
@@ -906,20 +919,20 @@ fn legend(t: Theme, width: u32) -> Div {
     let mut row = div()
         .flex()
         .flex_wrap()
-        .gap_4()
-        .when(width < 660, Styled::gap_x_2)
+        .gap_2()
+        .when(width < 660, Styled::gap_y_1)
         .px_4()
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for state in diagram_display_order() {
+    for state in status_order() {
         let label = state.label();
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
-                .child(diagram_mark(state, diagram_color(t, state), 11.))
+                .child(state.mark(t, 11.))
                 .map(crate::hit!(format!("Graph legend {label}")))
                 .child(label),
         );
@@ -993,73 +1006,63 @@ impl Camera {
         if unit(WIDTH) < px(155.) {
             return None;
         }
-        if card.state == Work(Status::Building) {
-            return Some(stages::metadata(card.stage.as_ref(), &card.id, t));
+        if card.stage.as_ref().is_some_and(|stage| stage.off_graph) {
+            return Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.foreground))
+                    .map(crate::hit!(format!("node {} Off graph", card.id)))
+                    .child("Off graph"),
+            );
         }
-        let unblocks = if compact {
-            self.card_unblocks(card, closed)
-        } else {
-            None
-        };
-        if !(card.in_review || card.go.is_some() || unblocks.is_some()) {
-            return None;
-        }
-        Some(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(unit(6))
-                .when(card.in_review, |m| {
-                    m.child(
-                        div()
-                            .map(crate::hit!(format!("node {} in review", card.id)))
-                            .child("in review"),
-                    )
-                })
-                .when_some(card.go.as_ref(), |m, label| {
-                    m.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(t.muted))
-                            .map(crate::hit!(format!("node {} {label}", card.id)))
-                            .child(label.clone()),
-                    )
-                })
-                .children(unblocks),
-        )
+        compact
+            .then(|| self.card_unblocks(card, closed))
+            .flatten()
+            .map(|label| div().min_w_0().truncate().child(label))
     }
 
     const PULSE_PAD: u16 = 3;
 
-    fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
-        if card.state == Work(Status::Building) {
+    fn card_status(
+        self,
+        t: Theme,
+        card: &diagram::Card,
+        reading: &Display,
+    ) -> Option<gpui::AnyElement> {
+        if pixels(self.length(WIDTH)) < px(155.) {
             return None;
         }
-        (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
-            || {
-                let label = card.state.label();
-                div()
-                    .ml_auto()
-                    .flex_none()
-                    .text_color(rgb(diagram_color(t, card.state)))
-                    .map(crate::hit!(format!("Graph node {} {label}", card.id)))
-                    .child(label)
-            },
-        )
+        let status = reading.status;
+        let label = status.label();
+        let content = div()
+            .ml_auto()
+            .flex_none()
+            .text_color(rgb(status.emphasis(t)))
+            .map(crate::hit!(format!("Graph node {} {label}", card.id)))
+            .child(label);
+        Some(match &reading.reason {
+            Some(reason) => status::Reason {
+                id: card.id.clone(),
+                label,
+                content,
+                explanation: reason.clone(),
+                theme: t,
+            }
+            .into_any_element(),
+            None => content.into_any_element(),
+        })
     }
 
-    fn card_mark(self, card: &diagram::Card, color: u32) -> Div {
+    fn card_mark(self, t: Theme, card: &diagram::Card, status: StatusLabel) -> Div {
+        let color = status.color(t);
         let mark_len = if self.below_readable() {
             9
         } else {
             u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12)
         };
-        diagram_mark(card.state, color, f32::from(mark_len))
+        status
+            .mark(t, f32::from(mark_len))
             .relative()
             .map(crate::hit!(format!("node {} mark", card.id)))
             .when(!self.below_readable() && card.sample.light > 0, |dot| {
@@ -1094,32 +1097,24 @@ impl Camera {
         self,
         t: Theme,
         card: &diagram::Card,
+        reading: &Display,
         (chosen, faded): (bool, bool),
         badge: bool,
         action: Option<crate::open_build::Action>,
     ) -> Div {
         use crate::open_build::Action;
-        let hide_stale_mark =
-            matches!(&action, Some(Action::Ended(_))) && card.state == Work(Status::Building);
         let (head, tail) = match action {
             Some(Action::Open(button)) => (Some(button), None),
             Some(Action::Remote(notice) | Action::Ended(notice)) => (None, Some(notice)),
             None => (None, None),
         };
-        let color = if card.finished {
-            t.closed
-        } else if card.state == Work(Status::Ready) && card.in_review {
-            t.accent
-        } else {
-            diagram_color(t, card.state)
-        };
-        let closed = matches!(card.state, Work(Status::Closed));
+        let closed = reading.status.0 == Some(TicketState::Done);
         let (min, max) = self.card_bounds(card.origin);
         let p = min.map(pixels);
         let dimensions = difference(max, min).map(pixels);
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
-        let mark = self.card_mark(card, color);
+        let mark = self.card_mark(t, card, reading.status);
         let node = div()
             .absolute()
             .left(p.x)
@@ -1128,12 +1123,13 @@ impl Camera {
             .h(dimensions.y)
             .overflow_hidden()
             .cursor_pointer()
-            .border_color(rgb(if chosen { t.accent } else { color }))
+            .border_color(rgb(if chosen { t.accent } else { t.border }))
             .bg(rgb(if chosen { t.border } else { t.surface }))
             .hover(|s| s.bg(rgb(t.border)))
             .when(faded, |s| s.opacity(0.35))
             .map(crate::hit!(card.id.clone()));
         let id = div()
+            .flex_none()
             .min_w_0()
             .truncate()
             .font_family(crate::theme::mono_cached())
@@ -1167,13 +1163,13 @@ impl Camera {
                 px(9.)
             }))
             .line_height(unit(16).max(px(9.)))
-            .when(!hide_stale_mark, |d| d.child(mark))
+            .child(mark)
             .child(
                 id.text_color(rgb(t.accent))
                     .text_size(unit(11).max(px(10.))),
             )
             .children(self.card_secondary(t, card, closed, compact))
-            .when(!hide_stale_mark, |d| d.children(self.card_status(t, card)))
+            .children(self.card_status(t, card, reading))
             .children(head.map(Styled::ml_auto));
         node.rounded(unit(6))
             .px(unit(8).max(px(6.)))
@@ -1199,11 +1195,13 @@ impl Camera {
         let title = div()
             .text_size(pixels(self.length(12)).max(px(10.)))
             .line_height(pixels(self.length(18)).max(px(10.)))
-            .text_color(rgb(if card.state == Work(Status::Closed) {
-                t.muted
-            } else {
-                t.foreground
-            }))
+            .text_color(rgb(
+                if card.state == Work(Status::Closed) || card.finished {
+                    t.muted
+                } else {
+                    t.foreground
+                },
+            ))
             .truncate()
             .map(crate::hit!(format!("node {} title", card.id)))
             .child(card.title.clone());

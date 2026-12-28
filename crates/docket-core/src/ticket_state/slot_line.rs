@@ -1,4 +1,4 @@
-use docket_core::{
+use crate::{
     slots::{
         history::{Event, WaitLine},
         reading::Reading,
@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A dry rank reports the grants it would write. They lead the line but do not
 /// count as Starting until a coordinator read actually records them.
-pub(super) fn project(reading: &Reading, history: &[WaitLine]) -> BTreeMap<String, Slot> {
+#[must_use]
+pub fn project(reading: &Reading, history: &[WaitLine]) -> BTreeMap<String, Slot> {
     let new_grants: Vec<_> = reading
         .lines
         .iter()
