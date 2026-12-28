@@ -1119,7 +1119,9 @@ impl Shell {
             self.check_start(cx);
             return;
         }
-        self.prepare_graph(start, window, cx);
+        if !self.home_finder() {
+            self.prepare_graph(start, window, cx);
+        }
         self.prepare_editors(t, window, cx);
         self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);

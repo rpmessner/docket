@@ -29,6 +29,7 @@ mod graph_input;
 mod graph_stages;
 mod graph_unblocks;
 mod history;
+mod home;
 pub(crate) mod kit;
 mod list;
 mod list_header;

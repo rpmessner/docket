@@ -31,17 +31,24 @@ impl LocalBuild {
     /// # Errors
     /// Returns an error when Herdr cannot confirm whether the build is still running.
     pub fn still_building(&self, ticket: &str) -> io::Result<bool> {
-        self.recheck(&snapshot_client()?, ticket)
+        self.recheck(&snapshot_client()?, ticket, true)
     }
 
-    fn recheck(&self, hc: &Client, ticket: &str) -> io::Result<bool> {
+    /// Recheck the same live terminal even if its agent has stopped working.
+    /// # Errors
+    /// Returns an error when Herdr cannot confirm the terminal is live.
+    pub fn still_live(&self, ticket: &str) -> io::Result<bool> {
+        self.recheck(&snapshot_client()?, ticket, false)
+    }
+
+    fn recheck(&self, hc: &Client, ticket: &str, working_only: bool) -> io::Result<bool> {
         let deadline = scan_deadline(Duration::from_secs(2))?;
         match read_terminal(hc, &self.address, deadline) {
             Ok(current) if current.live() && current.created_ms.is_none() => {
                 Err(io::ErrorKind::InvalidData.into())
             }
             Ok(current) => Ok(current.created_ms == Some(self.created_ms)
-                && building_labels(&current).any(|id| id == ticket)),
+                && build_labels(&current, working_only).any(|id| id == ticket)),
             Err(error) => {
                 // A failed get alone could be a timeout or a disconnected core.
                 let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
@@ -70,6 +77,29 @@ impl Snapshot {
             shortcuts(self, None)
         }
     }
+
+    /// Shortcuts for Home cards, including a stopped agent if its terminal is still live.
+    #[must_use]
+    pub fn live_build_shortcuts(&self) -> BTreeMap<String, LocalBuild> {
+        self.ticket_terminals()
+            .into_iter()
+            .filter_map(|(id, build)| {
+                let address = build.terminal;
+                let created_ms = self
+                    .terminals
+                    .get(&address)?
+                    .created_ms
+                    .filter(|_| terminal_id(&address))?;
+                Some((
+                    id,
+                    LocalBuild {
+                        address,
+                        created_ms,
+                    },
+                ))
+            })
+            .collect()
+    }
 }
 
 fn read_terminal(hc: &Client, address: &str, deadline: Instant) -> io::Result<Terminal> {
@@ -82,11 +112,11 @@ fn read_terminal(hc: &Client, address: &str, deadline: Instant) -> io::Result<Te
     Ok(terminal)
 }
 
-fn building_labels(terminal: &Terminal) -> impl Iterator<Item = &str> {
+fn build_labels(terminal: &Terminal, working_only: bool) -> impl Iterator<Item = &str> {
     terminal
         .build()
         .into_iter()
-        .filter_map(|(label, turn)| (turn == Turn::Building).then_some(label))
+        .filter_map(move |(label, turn)| (!working_only || turn == Turn::Building).then_some(label))
         .flat_map(ticket_ids)
 }
 
@@ -96,7 +126,7 @@ fn shortcuts(snapshot: &Snapshot, client: Option<&Client>) -> BTreeMap<String, B
         let Some(created_ms) = terminal.created_ms.filter(|_| terminal_id(address)) else {
             continue;
         };
-        for id in building_labels(terminal) {
+        for id in build_labels(terminal, true) {
             result.entry(id.to_owned()).or_insert_with(|| {
                 BuildShortcut::Local(LocalBuild {
                     address: address.clone(),
@@ -125,7 +155,7 @@ fn shortcuts(snapshot: &Snapshot, client: Option<&Client>) -> BTreeMap<String, B
         let Ok(terminal) = read_terminal(hc, address, deadline) else {
             continue;
         };
-        for id in building_labels(&terminal) {
+        for id in build_labels(&terminal, true) {
             result
                 .entry(id.to_owned())
                 .or_insert_with(|| BuildShortcut::Remote(machine.to_owned()));
