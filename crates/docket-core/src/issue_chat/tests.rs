@@ -20,7 +20,7 @@ fn launcher(home: &Path, help: &str) -> PathBuf {
 }
 
 fn save_declaration(home: &Path, data: &[u8]) {
-    let path = LauncherDeclaration::path_in(home).expect("launcher declaration path");
+    let path = docket_platform::herdr::issue_chat_declaration_path(home);
     fs::create_dir_all(path.parent().expect("declaration folder")).expect("create folder");
     fs::File::create(path)
         .expect("create declaration")

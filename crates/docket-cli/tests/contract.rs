@@ -36,7 +36,9 @@ mod tests {
     fn contract_is_available_without_a_repo() {
         let dir = tempfile::tempdir().unwrap();
         let contract: Contract = json(dir.path(), &["contract", "--json"]);
-        assert_eq!(contract.version, 3);
+        assert_eq!(contract.version, 4);
+        assert_eq!(contract.consumers.len(), 1);
+        assert_eq!(contract.consumers[0].id, "guard-hook");
         assert!(contract.pickup_values.contains(&"granted".into()));
     }
 
@@ -180,45 +182,39 @@ mod tests {
     }
 
     const READY: &[&str] = &["ready", "--go", "--json"];
-    const LAUNCHER_WARNING: &str = "warning: dispatch launcher declares no version; Docket needs consumer contract version 3. Update it to support the command inventory, JSON refusal codes and pause pickup used by dispatch, then have its installer write {\"version\":3} to ~/.config/docket/consumer-contract/launcher.json.";
+    const GUARD_WARNING: &str = "warning: guard hook declares no version; Docket needs consumer contract version 4. Update it to support the command inventory, JSON refusal codes and guard path keys, then have its installer write {\"version\":4} to ~/.config/docket/consumer-contract/guard-hook.json.";
 
-    fn warns_launcher(out: std::process::Output) {
+    fn warns_guard(out: &std::process::Output) {
         assert!(out.status.success(), "{out:?}");
-        let warning = String::from_utf8(out.stderr).unwrap();
+        let warning = std::str::from_utf8(&out.stderr).unwrap();
         assert!(
-            warning.lines().any(|line| line == LAUNCHER_WARNING),
+            warning.lines().any(|line| line == GUARD_WARNING),
             "{warning}"
         );
     }
 
     #[test]
-    fn ready_go_accepts_only_the_named_launcher_additions() {
-        for (body, warns) in [
-            (
-                r#"{"version":3,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
-                false,
-            ),
-            (r#"{"version":3,"issue_chat":true,"unknown":false}"#, true),
-            (r#"{"version":2}"#, true),
-            (r#"{"version":1}"#, true),
-        ] {
+    fn ready_go_ignores_launcher_declarations() {
+        for launcher in [None, Some(r#"{"version":2,"issue_chat":true}"#)] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             init(root);
             let config = root.join(".config/docket/consumer-contract");
             std::fs::create_dir_all(&config).unwrap();
-            std::fs::File::create_new(config.join("launcher.json"))
+            std::fs::File::create_new(config.join("guard-hook.json"))
                 .unwrap()
-                .write_all(body.as_bytes())
+                .write_all(br#"{"version":4}"#)
                 .unwrap();
-            let first = run(root, READY);
-            assert!(first.status.success(), "{first:?}");
-            let warning = String::from_utf8(first.stderr).unwrap();
-            assert_eq!(warning.contains("dispatch launcher"), warns, "{warning}");
-            let second = run(root, READY);
-            assert!(second.status.success(), "{second:?}");
-            let warning = String::from_utf8(second.stderr).unwrap();
-            assert!(!warning.contains("dispatch launcher"), "{warning}");
+            if let Some(body) = launcher {
+                std::fs::File::create_new(config.join("launcher.json"))
+                    .unwrap()
+                    .write_all(body.as_bytes())
+                    .unwrap();
+            }
+            let out = run(root, READY);
+            assert!(out.status.success(), "{out:?}");
+            let warning = std::str::from_utf8(&out.stderr).unwrap();
+            assert!(!warning.contains("consumer contract version"), "{warning}");
         }
     }
 
@@ -228,8 +224,8 @@ mod tests {
         let root = dir.path();
         init(root);
         // These two fixed-offset zones show consecutive dates at the same instant.
-        warns_launcher(run_in_zone(root, READY, "Etc/GMT+12"));
-        warns_launcher(run_in_zone(root, READY, "Etc/GMT-12"));
+        warns_guard(&run_in_zone(root, READY, "Etc/GMT+12"));
+        warns_guard(&run_in_zone(root, READY, "Etc/GMT-12"));
     }
 
     #[test]
@@ -239,35 +235,23 @@ mod tests {
         init(root);
         // A directory at the stamp path blocks a file replacement, even as root.
         std::fs::create_dir_all(
-            root.join(".local/share/docket/consumer-contract-warnings/launcher-3"),
+            root.join(".local/share/docket/consumer-contract-warnings/guard-hook-4"),
         )
         .unwrap();
-        warns_launcher(run(root, READY));
-        warns_launcher(run(root, READY));
+        warns_guard(&run(root, READY));
+        warns_guard(&run(root, READY));
     }
 
     #[test]
-    fn ready_go_warns_each_behind_consumer_once_without_changing_stdout() {
+    fn ready_go_warns_once_for_the_guard_without_changing_stdout() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         init(root);
-        let config = root.join(".config/docket/consumer-contract");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::File::create_new(config.join("launcher.json"))
-            .unwrap()
-            .write_all(b"{\"version\":3}")
-            .unwrap();
         let legacy = root.join(".local/share/docket/consumer-contract-warnings/guard-hook-1");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         std::fs::File::create_new(legacy).unwrap();
         let first = run(root, READY);
-        assert!(first.status.success(), "{first:?}");
-        let warning = String::from_utf8(first.stderr).unwrap();
-        assert!(
-            warning.contains("guard hook") && warning.contains("contract version 3"),
-            "{warning}"
-        );
-        assert!(!warning.contains("dispatch launcher"), "{warning}");
+        warns_guard(&first);
         let second = run(root, READY);
         assert!(second.status.success(), "{second:?}");
         assert_eq!(first.stdout, second.stdout);

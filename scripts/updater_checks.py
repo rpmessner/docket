@@ -577,8 +577,7 @@ class ScheduleRollout(unittest.TestCase):
         self.git('add', str(contract_path))
         self.declarations = self.home / '.config/docket/consumer-contract'
         self.declarations.mkdir(parents=True)
-        for consumer in ('launcher', 'guard-hook'):
-            (self.declarations / f'{consumer}.json').write_text(json.dumps(dict(version=self.contract_version)))
+        (self.declarations / 'guard-hook.json').write_text(json.dumps(dict(version=self.contract_version)))
         self.rev1 = self.commit_on('main', 1)
         self.git('checkout', '-q', '-b', 'integration')
         self.rev2 = self.commit_on('integration', 2)
@@ -1125,7 +1124,22 @@ exit 23
         self.assertIn('incompatible updater', run3.stderr)
         self.assertEqual(self.installed_target(), Target(1, self.rev1))
 
-    def test_scheduled_contract_waits_name_the_consumer_and_keep_the_running_build(self):
+    def test_scheduled_install_ignores_missing_and_stale_launcher_declarations(self):
+        script = Path(__file__).with_name('updater_schedule.py')
+        cmd = [sys.executable, '-c', AS_LINUX, str(script), '--trigger', 'timer',
+               '--cli', os.environ['DOCKET_TEST_CLI'], '--source', str(self.source), '--hc', str(self.hc)]
+        launcher = self.declarations / 'launcher.json'
+        for generation, revision in ((1, self.rev1), (2, self.rev2)):
+            with self.subTest(generation=generation):
+                if generation == 2:
+                    launcher.write_text('{"version":2}')
+                self.set_desktop(receipt=dict(version=1, generation=generation, source_sha=revision))
+                result = subprocess.run(cmd, text=True, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, '')
+                self.assertEqual(self.installed_target(), Target(generation, revision))
+
+    def test_scheduled_contract_waits_for_the_guard_and_keeps_the_running_build(self):
         cli = os.environ['DOCKET_TEST_CLI']
         script = Path(__file__).with_name('updater_schedule.py')
         cmd = [sys.executable, '-c', AS_LINUX, str(script), '--trigger', 'timer',
@@ -1154,20 +1168,22 @@ exit 23
         state['checkin'] = [cli, str(desktop_data)]
         self.hc_state.write_text(json.dumps(state))
 
-        (self.declarations / 'guard-hook.json').unlink()
-        for file, name, code, reported in (
-                ('launcher', 'dispatch launcher', 'waiting_fork', f'declares version {self.contract_version}'),
-                ('guard-hook', 'guard hook', 'waiting_hook', 'declares no version')):
-            with self.subTest(consumer=file):
+        guard = self.declarations / 'guard-hook.json'
+        for declaration, reported in (
+                (json.dumps(dict(version=self.contract_version)), f'declares version {self.contract_version}'),
+                (None, 'declares no version')):
+            with self.subTest(declaration=declaration):
+                if declaration is None:
+                    guard.unlink()
                 stderr, status, report = poll()
-                self.assertIn(f'{name} {reported}', stderr)
+                self.assertIn(f'guard hook {reported}', stderr)
                 self.assertIn(f'contract version {next_version}', stderr)
-                self.assertEqual(status['consumer'], name)
-                self.assertEqual(report['error_code'], code)
+                self.assertEqual(status['consumer'], 'guard hook')
+                self.assertEqual(report['error_code'], 'waiting_hook')
                 self.assertEqual(report['running_sha'], self.rev1)
                 self.assertEqual(self.installed_target(), Target(1, self.rev1))
-                (self.declarations / f'{file}.json').write_text(json.dumps(dict(version=next_version)))
 
+        guard.write_text(json.dumps(dict(version=next_version)))
         stderr, status, report = poll()
         self.assertEqual(stderr, '')
         self.assertEqual((status['status'], report['stage']), ('current', 'current'))
