@@ -282,6 +282,8 @@ x-house:
         setting: String,
         value: String,
         risks: Vec<serde::de::IgnoredAny>,
+        #[serde(rename = "ticket_exception")]
+        _ticket_exception: Option<serde::de::IgnoredAny>,
     }
 
     #[derive(serde::Deserialize)]
@@ -290,6 +292,10 @@ x-house:
     }
 
     fn rules(root: &Path) -> Rules {
+        read_rules(root, &[])
+    }
+
+    fn read_rules(root: &Path, options: &[&str]) -> Rules {
         let ticket_file = root.join("tickets/demo-1.md");
         if !ticket_file.exists() {
             fs::create_dir_all(root.join("tickets")).unwrap();
@@ -297,6 +303,7 @@ x-house:
         }
         let output = docket(root)
             .args(["repo", "rules", "demo-1", "--json"])
+            .args(options)
             .output()
             .expect("rules");
         assert!(output.status.success(), "{output:?}");
@@ -1049,6 +1056,97 @@ x-house:
         refused(root, true, "missing");
         // The owner's Approve at the pinned head does not override it.
         receipt(&root.join(".git"), HEAD, HEAD);
+        refused(root, true, "review_skipped");
+    }
+
+    fn followed_skip(root: &Path, review: &str) {
+        put(
+            &root.join("tickets/demo-1.md"),
+            &(ticket("demo-1", "open", "") + "\n## Visual change\n\nNo\n"),
+        );
+        let settings_to_save = ["settings", "change", review, "install=never", "--owner"];
+        for args in [
+            settings_to_save.as_slice(),
+            &["settings", "preview", "--owner"],
+            &["settings", "save", "--owner"],
+        ] {
+            let output = docket(root).args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        }
+        put(
+            &root.join("docket/settings/projects/app/follows"),
+            "follows\n",
+        );
+        loop_text(root, &skipped_review_log(""));
+        receipt(&root.join(".git"), HEAD, HEAD);
+    }
+
+    fn review_applies_at_pull(root: &Path) -> bool {
+        read_rules(root, &["--pull", URL])
+            .answer
+            .expect("rules answer")
+            .stages
+            .into_iter()
+            .find(|s| s.stage == "review")
+            .expect("Review stage")
+            .applies
+    }
+
+    #[test]
+    fn a_stricter_ticket_rule_refuses_a_skipped_review_at_the_pinned_head() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        followed_skip(root, "review=never");
+        assert!(!review_applies_at_pull(root));
+        assert_eq!(show(root, true).reason, "owner_approved");
+
+        let output = docket(root)
+            .args(["ticket-rules", "set", "demo-1", "review=always"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(review_applies_at_pull(root));
+        let verdict = show(root, true);
+        assert_eq!(verdict.head.as_deref(), Some(HEAD));
+        assert_eq!(verdict.reason, "review_skipped");
+        assert!(!verdict.approved);
+    }
+
+    #[test]
+    fn only_the_owner_can_loosen_a_ticket_rule_to_keep_a_skipped_review() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        followed_skip(root, "review=always");
+        let set = ["ticket-rules", "set", "demo-1", "review=never"];
+        let output = docket(root).args(set).output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("Only the owner")
+        );
+        assert!(review_applies_at_pull(root));
+        refused(root, true, "review_skipped");
+
+        let output = docket(root).args(set).arg("--owner").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(!review_applies_at_pull(root));
+        let verdict = show(root, true);
+        assert_eq!(verdict.head.as_deref(), Some(HEAD));
+        assert_eq!(verdict.reason, "owner_approved");
+        assert!(verdict.approved);
+    }
+
+    #[test]
+    fn an_unreadable_ticket_rule_refuses_a_skipped_review() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        followed_skip(root, "review=never");
+        put(
+            &root.join("docket/settings/projects/app/ticket-rules/demo-1.json"),
+            "{not json",
+        );
+        assert!(read_rules(root, &["--pull", URL]).answer.is_none());
         refused(root, true, "review_skipped");
     }
 
