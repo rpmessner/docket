@@ -1,12 +1,12 @@
 {
-  "version": 2,
+  "version": 3,
   "consumers": [
     {
       "id": "launcher",
       "name": "dispatch launcher",
       "declaration": ".config/docket/consumer-contract/launcher.json",
       "wait": "Fork",
-      "must_learn": "the command inventory and JSON refusal codes used by dispatch"
+      "must_learn": "the command inventory, JSON refusal codes and pause pickup used by dispatch"
     },
     {
       "id": "guard-hook",
@@ -18,7 +18,7 @@
   ],
   "pickup_values": [
     "build_blocked", "build_error", "building", "granted", "held", "in_review", "map",
-    "needs_design", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
+    "needs_design", "paused", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
   ],
   "retired_pickup_values": {},
   "guard_paths_keys": [
@@ -28,10 +28,11 @@
   "launcher_fields": {
     "ready --go": [
       "blocked_by", "body", "close_reason", "closed", "created", "discovered_from", "foreign_blockers",
-      "go", "go_from", "held_by", "hold", "id", "kind", "labels", "parent", "pickup", "priority",
+      "go", "go_from", "held_by", "hold", "id", "kind", "labels", "parent", "pause", "pickup", "priority",
       "provenance", "pulls_checked", "related", "send_back", "stage", "stale_claim", "started_by",
       "status", "supersedes", "title", "type", "unreadable_hold", "why"
     ],
+    "ready --go[].pause": ["at", "by", "ticket", "until"],
     "branch": ["code_repo", "default_branch", "work_branch"],
     "capacity": ["granted", "ids", "launching", "limit", "next", "remaining", "repo_limit", "repo_running", "running", "status", "total", "waiting"],
     "capacity.granted[]": ["admission", "expires", "id", "job", "ticket"],
@@ -76,6 +77,7 @@
     "model-defaults show.next.*.model": ["harness", "id", "label", "name"],
     "model-defaults set": ["next", "saved", "version"],
     "new": ["id"],
+    "pause": ["at", "by", "ticket", "until"],
     "pull check-body": ["complete", "gaps", "version"],
     "pull check-body.gaps[]": ["item", "reason", "subject"],
     "pull checkout": ["checkout", "reason"],
@@ -127,7 +129,8 @@
     "stalled.parked_holds.*": ["parked_repo", "ready_to_resume"],
     "stalled.skipped_builds[]": ["id"],
     "stalled.stale_holds[]": ["age_minutes", "id", "other_open_ask", "pull_request_is_the_ask", "reason"],
-    "stalled.tickets[]": ["accounted", "id", "title"],
+    "stalled.tickets[]": ["accounted", "id", "pause", "title"],
+    "stalled.tickets[].pause": ["at", "by", "ticket", "until"],
     "stalled.skipped[]": ["id", "reason"],
     "stalled.tickets[].accounted": ["kind", "pull", "reason", "root", "terminal", "why"],
     "stalled.unreported[]": ["id", "report"],
@@ -173,6 +176,7 @@
     "model-defaults show": ["--json"],
     "new": ["--body", "--discovered-from", "--json", "--owner-request", "--type"],
     "note": ["--actor"],
+    "pause": ["--json", "--owner", "--until"],
     "pull check-body": ["--json"],
     "pull checkout": ["--json"],
     "pull sent-back": ["--json"],
@@ -186,6 +190,7 @@
     "repo review-routing": ["--json"],
     "repo rules": ["--json", "--pull"],
     "repo status": ["--json"],
+    "resume": ["--json", "--owner"],
     "settings rule-copy": ["--json"],
     "settings show": ["--json"],
     "show": ["--json"],
@@ -220,6 +225,7 @@
     "model-defaults set": ["KEY=VALUE..."],
     "new": ["TITLE"],
     "note": ["TICKET TEXT"],
+    "pause": ["TICKET"],
     "pull check-body": ["FILE BASE HEAD [TICKET...]"],
     "pull checkout": ["URL"],
     "pull sent-back": ["URL"],
@@ -228,6 +234,7 @@
     "question show": ["ID"],
     "release": ["TICKET"],
     "repo rules": ["TICKET"],
+    "resume": ["TICKET"],
     "settings rule-copy": ["TICKET"],
     "show": ["TICKET"],
     "slot ask": ["TICKET fix_round|resume|step_up|after_pick"],
@@ -246,7 +253,8 @@
   },
   "scalar_results": {
     "doc path (without --json)": "plain path followed by a newline",
-    "release --json": "ticket ID as a JSON string"
+    "release --json": "ticket ID as a JSON string",
+    "resume --json": "ticket ID as a JSON string"
   },
   "refusal_fields": ["code", "message"],
   "refusal_codes": [
@@ -262,6 +270,7 @@
     "pull show.reason": ["approval_carried", "blocked", "missing", "owner_approved", "records_only", "settings_allowed", "stale", "type_personal", "type_prototyping"],
     "repo status.status": ["Added"],
     "stalled.skipped[] (text)": ["Pull request read skipped."],
+    "stalled.tickets[].accounted.kind": ["paused"],
     "slot ask.state": ["granted", "waiting"],
     "slot notice.result": ["delivered", "refused", "failed", "not-routed", "uncertain", "read", "launch-attempted", "launch-refused"],
     "slot redeem.state": ["launching"],

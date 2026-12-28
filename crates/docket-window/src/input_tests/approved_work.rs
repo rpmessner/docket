@@ -172,6 +172,43 @@ fn approval_overlay_preserves_body_and_fits_window() {
 }
 
 #[test]
+fn reader_pause_confirmation_keeps_approval_and_names_its_impact() {
+    let mut s = fixture(1150.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-5".into()))
+            .unwrap();
+        shell.live = Some(std::collections::BTreeSet::new());
+    });
+    s.draw();
+    assert!(s.visible("Pause"));
+    s.hit("Pause");
+    s.draw();
+    assert!(s.visible("1 ticket won’t start. 0 running builds will finish."));
+    assert!(s.visible("reader Approved"));
+    s.hit("Pause until");
+    s.draw();
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            use gpui::EntityInputHandler;
+            let editor = crate::editor::first_spot(w, cx).unwrap();
+            editor.update(cx, |input, cx| {
+                assert!(input.focus.is_focused(w));
+                input.replace_text_in_range(None, "test-6", w, cx);
+            });
+        })
+        .unwrap();
+    s.draw();
+    s.hit("Pause until test-6");
+    s.draw();
+    assert!(s.visible("Recalculate transfer times when an express train skips a station (test-6)"));
+    s.hit("Cancel pause");
+    s.draw();
+    assert!(s.visible("Pause"));
+    assert!(s.visible("Approval"));
+}
+
+#[test]
 fn reader_approval_and_undo() {
     let mut s = fixture(658.);
     s.shell.update(&mut s.app, |shell, _| {

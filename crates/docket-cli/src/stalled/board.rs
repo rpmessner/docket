@@ -283,11 +283,13 @@ fn observe_with<'a>(
             | Pickup::WaitingForUndo
             | Pickup::WaitingForSlot
             | Pickup::Granted
+            | Pickup::Paused
             | Pickup::Map => {}
         }
     }
     if repo.ready_with_live(None, None, live).iter().any(|ticket| {
         owns(&ticket.id)
+            && repo.pause_for(&ticket.id).is_none()
             && ticket.status() == Status::Open
             && facts.design(ticket).is_none()
             && !queued.contains(ticket.id.as_str())
@@ -311,7 +313,8 @@ fn observe_with<'a>(
             }
             continue;
         }
-        if !matches!(ticket.status(), Status::Open | Status::Deferred)
+        if repo.pause_for(id).is_some()
+            || !matches!(ticket.status(), Status::Open | Status::Deferred)
             || !matches!(ticket.decision(), Decision::Go(Approval::Own { .. }))
             || queued.contains(id)
             || live.is_some_and(|ids| ids.contains(id))
@@ -362,6 +365,7 @@ fn record_attention(
             | Accounted::WaitingForSlot { .. }
             | Accounted::Map { .. }
             | Accounted::WaitingForUndo
+            | Accounted::Paused
             | Accounted::BlockedBy { .. }
             | Accounted::Stalled { .. } => {}
         }

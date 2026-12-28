@@ -296,7 +296,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
         &[SCOPE],
         ["stalled", "stalled --json"],
-        "tickets: every open non-epic Go ticket with id, title and accounted.kind. skipped: unavailable reads."
+        "tickets: open non-epic Go tickets and paused work, with id, title and accounted.kind. A pause gives its source ticket and completion condition; it never counts as stalled. skipped: unavailable reads."
     ),
     command!(
         Read,
@@ -372,7 +372,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
-        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them\nuntil then. With --go, JSON reports pickup needs_design and why.",
+        "New work qualifies when it is open, not paused, and has no unfinished blockers or closed parent. Epics are containers, not builds.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them until then. With --go, JSON reports pickup needs_design and why. It also reports paused work (even blocked or unapproved), its source ticket or epic, and its completion condition.",
         &[
             STATUS,
             TYPE,
@@ -385,12 +385,12 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--go",
                 "",
-                "Only owner-approved work, including via an epic. Sort by priority then ID. JSON includes pickup. The CLI does not check pull requests; the window does."
+                "Approved work, including via an epic, plus owner pauses. JSON includes pickup and any pause."
             ),
             (
                 "--unclaimed",
                 "",
-                "With --go, omit known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
+                "With --go, omit pauses, known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -1399,6 +1399,29 @@ pub(crate) static COMMANDS: &[Command] = &[
             "triage app-1 bring-back-epic --owner"
         ],
         "JSON array of age facts or Backlog entries, the edited ticket, or restored IDs and skipped titles for bring-back-epic."
+    ),
+    command!(
+        Write,
+        "pause",
+        "Pause new builds for a ticket or epic without changing approval.",
+        "<id> [--until <ticket-id>] --owner",
+        "A build that has begun carries on. Without --until, the pause lasts until you resume it.",
+        &[
+            ("--until", "ID", "Resume when this ticket or epic closes."),
+            ("--owner", "", "Required.")
+        ],
+        ["pause app-1 --owner", "pause app-1 --until other-2 --owner"],
+        "The saved pause record."
+    ),
+    command!(
+        Write,
+        "resume",
+        "End the owner's pause on a ticket or epic.",
+        "<id> --owner",
+        "Use the ID where the pause was set. Approval and coordinator holds stay unchanged.",
+        &[("--owner", "", "Required.")],
+        ["resume app-1 --owner", "resume app-1 --owner --json"],
+        "The resumed ticket or epic ID."
     ),
     command!(
         Write,

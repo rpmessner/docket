@@ -563,6 +563,7 @@ fn reader_header_wraps() {
             let status = s.bounds("reader Approved");
             let park = s.bounds("Move to Backlog");
             let menu = s.bounds("Approval");
+            let pause = s.bounds("Pause");
             let (number, heading) = s.app.update(|cx| {
                 let layouts = &cx.global::<super::TextTargets>().0;
                 (layouts[ID].clone(), layouts[title].clone())
@@ -584,6 +585,7 @@ fn reader_header_wraps() {
                 (footer, status),
                 (footer, park),
                 (footer, menu),
+                (footer, pause),
             ] {
                 assert!(
                     row.left() <= cell.left()
@@ -601,8 +603,9 @@ fn reader_header_wraps() {
                 assert!(body.size.width <= px(268.));
                 assert!(status.bottom() <= park.top());
             } else {
-                assert!(status.right() <= park.left());
+                assert!(status.right() <= park.left() || status.bottom() <= park.top());
             }
+            assert!(menu.right() <= pause.left() || menu.bottom() <= pause.top());
         }
     }
 }
