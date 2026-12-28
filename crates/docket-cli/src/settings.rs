@@ -1,6 +1,6 @@
 //! `docket settings`: show, change, preview, save and restore a project's settings on this machine.
 //! Every command that changes anything is owner-only, except `rule-copy`, which docket's build
-//! start uses (spec decision 38). No project follows these settings yet.
+//! start uses (spec decision 38).
 use crate::{CliError, args::Args, output, usage};
 use docket_core::{
     Repository,
@@ -201,7 +201,7 @@ fn show(store: &Store, project: &str, json: bool, now: Timestamp) -> Result<(), 
                 settings: rows(d)?,
             })
         }),
-        follows_settings: false,
+        follows_settings: store.follows(),
     };
     if json {
         return output::json(&view).map_err(CliError::Stdout);
@@ -271,7 +271,11 @@ fn print_show(view: &Shown1<'_>, project: &str) -> io::Result<()> {
             unsaved.changed
         )?;
     }
-    writeln!(out, "No project follows these settings yet.")
+    if view.follows_settings {
+        writeln!(out, "This project uses settings.")
+    } else {
+        writeln!(out, "This project still uses its type.")
+    }
 }
 
 #[derive(Serialize)]

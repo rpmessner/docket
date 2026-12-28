@@ -945,7 +945,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "settings",
         "Show, change, preview, save and restore this project's settings (owner only to change).",
         "show | history | change | preview | save | discard | restore | resolve | template-update | rule-copy | connect | sync | sync-status | local",
-        "Settings start from a template and record only what differs. A change is staged, previewed and saved. Shared projects can sync through the owner's private Git repository. Settings for projects registered only on this machine, and machine exceptions, stay local.",
+        "Settings start from a template and record only what differs. A change is staged, previewed and saved. Shared projects can sync through the owner's private Git repository. Settings for projects registered only on this machine, and machine exceptions, stay local. Saving does not change how a project behaves on a machine until it follows settings there.",
         &[],
         ["settings show", "settings history --json"],
         "The project's settings, or the state of its edits."

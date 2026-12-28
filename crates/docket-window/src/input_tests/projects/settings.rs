@@ -150,6 +150,37 @@ fn custom_steps_stay_in_the_draft_until_preview_and_save() {
 }
 
 #[test]
+fn moving_is_explicit_and_return_disappears_after_the_last_move() {
+    let (mut s, _) = session(1200., "type = 37", None);
+    let data = s.dir.path().join("data");
+    let alpha = Store::at(&data, "alpha").unwrap();
+    let beta = Store::at(&data, "beta").unwrap();
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Compare before and after");
+    assert!(s.visible("Confirm move"));
+    assert!(!alpha.follows());
+    s.list_key("escape");
+    assert!(s.visible("Compare before and after"));
+    click(&mut s, "Compare before and after");
+    click(&mut s, "Confirm move");
+    assert!(s.visible("Return to type"));
+    assert!(alpha.follows());
+    assert!(!beta.follows());
+    click(&mut s, "Return to type");
+    assert!(!alpha.follows());
+    click(&mut s, "Compare before and after");
+    click(&mut s, "Confirm move");
+    click(&mut s, "Back from settings");
+    open_settings(&mut s, "beta");
+    click(&mut s, "Compare before and after");
+    assert!(s.visible("Production fallback"));
+    click(&mut s, "Confirm move");
+    assert!(beta.follows());
+    assert!(!s.visible("Return to type"));
+    assert!(!s.visible("Compare before and after"));
+}
+
+#[test]
 fn the_gear_and_alt_s_both_open_the_screen_and_escape_leaves_it() {
     let (mut s, _) = session(1600., "", None);
     open_settings(&mut s, "alpha");

@@ -5,7 +5,7 @@ use docket_core::settings::{
     Edit,
     format::{CustomStep, StepPoint},
 };
-use gpui::{AppContext, Context, Entity, Window};
+use gpui::{AppContext, Context, Entity, KeyDownEvent, Window};
 
 mod flow {
     docket_fsm::machine! {
@@ -216,6 +216,24 @@ impl Screen {
 }
 
 impl Shell {
+    pub(super) fn custom_step_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.with_settings(cx, Screen::close_custom_step),
+            "enter" if crate::editor::focused_spot(window, cx).is_some() => {
+                self.apply_custom_step(window, cx);
+            }
+            "tab" => return crate::kit::tab_key(event, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     pub(super) fn open_custom_step(
         &mut self,
         index: Option<usize>,
