@@ -41,10 +41,41 @@ class ReportTest(unittest.TestCase):
             stderr=subprocess.PIPE,
         ).strip()
 
-    def test_counts_conflict_heads_and_distinct_prs_with_a_matching_landed_denominator(self):
+    def init_repo(self):
         self.git('init', '-b', 'main')
         self.git('config', 'user.name', 'Pilot Fixture')
         self.git('config', 'user.email', 'pilot@example.invalid')
+        self.git('config', 'maintenance.auto', 'false')
+        self.git('config', 'gc.auto', '0')
+
+    def object_snapshot(self):
+        objects = self.project.path / '.git/objects'
+        return sorted(path for path in objects.rglob('*') if not path.name.endswith('.lock'))
+
+    def test_object_snapshot_ignores_transient_locks(self):
+        self.init_repo()
+        lock = self.project.path / '.git/objects/maintenance.lock'
+        before = self.object_snapshot()
+        lock.touch()
+        locked = self.object_snapshot()
+        lock.unlink()
+        with self.subTest(change='added'):
+            self.assertEqual(locked, before)
+        with self.subTest(change='removed'):
+            self.assertEqual(self.object_snapshot(), locked)
+
+    def test_object_snapshot_detects_new_git_objects(self):
+        self.init_repo()
+        file = self.project.path / 'new.txt'
+        file.write_text('new object\n')
+        before = self.object_snapshot()
+        oid = self.git('hash-object', '-w', 'new.txt')
+        after = self.object_snapshot()
+        self.assertNotEqual(after, before)
+        self.assertIn(self.project.path / '.git/objects' / oid[:2] / oid[2:], after)
+
+    def test_counts_conflict_heads_and_distinct_prs_with_a_matching_landed_denominator(self):
+        self.init_repo()
         self.git('commit', '--allow-empty', '--date', AT, '-m', 'Root')
         self.git('switch', '-c', 'feature')
         self.git('commit', '--allow-empty', '-m', 'Change')
@@ -150,9 +181,7 @@ class ReportTest(unittest.TestCase):
             f'- Stage log: {json.dumps(entry)}\n' for entry in (launch, *entries)))
 
     def test_trial_uses_later_head_when_the_published_pull_moves_to_the_pilot_target(self):
-        self.git('init', '-b', 'main')
-        self.git('config', 'user.name', 'Pilot Fixture')
-        self.git('config', 'user.email', 'pilot@example.invalid')
+        self.init_repo()
         file = self.project.path / 'shared.txt'
         file.write_text('before\n')
         self.git('add', 'shared.txt')
@@ -180,8 +209,7 @@ class ReportTest(unittest.TestCase):
         grant['collision'].update(tip=tip, verdict={'kind': 'exact_overlap', 'blockers': [
             {'source': 'demo-def', 'head': blocker, 'paths': ['shared.txt']},
         ]})
-        objects = self.project.path / '.git/objects'
-        before = sorted(objects.rglob('*'))
+        before = self.object_snapshot()
         data = self.project.path / 'data/docket'
         store = data / 'pull-observations/example/project'
         store.mkdir(parents=True)
@@ -208,7 +236,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(pair['candidate_pin_source'], 'launch_join')
         self.assertEqual(pair['candidate_pin_at'], moved_at)
         self.assertEqual(pair['candidate_base'], tip)
-        self.assertEqual(sorted(objects.rglob('*')), before)
+        self.assertEqual(self.object_snapshot(), before)
 
     def test_lapsed_grant_cannot_borrow_the_later_verified_launch(self):
         head, base = 'a' * 40, 'b' * 40
@@ -267,9 +295,7 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(result['conflict_audit']['observed_misses'])
 
     def test_sample_trials_both_heads_against_recorded_tip_without_writing_to_repo(self):
-        self.git('init', '-b', 'main')
-        self.git('config', 'user.name', 'Pilot Fixture')
-        self.git('config', 'user.email', 'pilot@example.invalid')
+        self.init_repo()
         file = self.project.path / 'shared.txt'
         file.write_text('before\n')
         self.git('add', 'shared.txt')
@@ -283,8 +309,7 @@ class ReportTest(unittest.TestCase):
         file.write_text('blocker\n')
         self.git('commit', '-am', 'Blocker')
         blocker = self.git('rev-parse', 'HEAD')
-        objects = self.project.path / '.git' / 'objects'
-        before = sorted(objects.rglob('*'))
+        before = self.object_snapshot()
         grant = line('granted', AT, 'exact_overlap')
         grant['collision'].update(tip=tip, verdict={'kind': 'exact_overlap', 'blockers': [
             {'source': 'demo-def', 'head': blocker, 'paths': ['shared.txt']},
@@ -295,7 +320,7 @@ class ReportTest(unittest.TestCase):
         sample = self.report([grant, mark])['trial_merge_sample']
         self.assertEqual(sample['pairs'][0]['result'], 'conflict_after_blocker')
         self.assertEqual(sample['pairs'][0]['candidate_head'], head)
-        self.assertEqual(sorted(objects.rglob('*')), before)
+        self.assertEqual(self.object_snapshot(), before)
         missing = self.report([grant])['trial_merge_sample']
         self.assertEqual(missing['pairs_without_later_candidate_pin'], 1)
         self.assertEqual(missing['pairs'], [])
