@@ -21,7 +21,7 @@ pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::P
     let root = Repository::discover(&std::env::current_dir()?)?;
     let owner = args.options.contains_key("--owner");
     let needs_main = match args.cmd.path {
-        "go" | "triage" => owner,
+        "go" | "triage" | "pause" | "resume" => owner,
         "check" => owner && args.options.contains_key("--clean-go"),
         "park-unmarked" | "instruction abandon" | "instruction list" | "instruction outcome" => {
             true
@@ -220,6 +220,40 @@ fn list_holds(
         .collect();
     output::json(&rows).map_err(CliError::Stdout)
 }
+fn pause_or_resume(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    if !args.options.contains_key("--owner") {
+        return Err(crate::refusal(
+            docket_core::consumer_contract::RefusalCode::OwnerOnly,
+            "Only the owner may pause or resume work. Use --owner.",
+        )
+        .into());
+    }
+    let [id] = args.words.as_slice() else {
+        return Err(usage("give one ticket or epic ID").into());
+    };
+    let role = Some(docket_core::Role::Owner);
+    if args.cmd.path == "resume" {
+        Repository::resume(root, id, role)?;
+        return if args.json {
+            output::json(id)
+        } else {
+            writeln!(io::stdout().lock(), "Resumed {id}.")
+        }
+        .map_err(CliError::Stdout);
+    }
+    let config = docket_core::coordinator::Config::read()?;
+    let until = args.options.get("--until").copied();
+    let receipt = Repository::pause(root, id, until, &config.repos, role)?;
+    if args.json {
+        output::json(&receipt.record())
+    } else if let Some(target) = until {
+        writeln!(io::stdout().lock(), "Paused {id} until {target} is done.")
+    } else {
+        writeln!(io::stdout().lock(), "Paused {id} until you resume it.")
+    }
+    .map_err(CliError::Stdout)
+}
+
 fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     let options = &args.options;
     let repo = Repository::load(root)?;
@@ -263,6 +297,9 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
 }
 
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+    if matches!(args.cmd.path, "pause" | "resume") {
+        return pause_or_resume(root, &args);
+    }
     let options = args.options;
     if matches!(args.cmd.path, "hold" | "release") {
         return hold_or_release(root, &Args { options, ..args });

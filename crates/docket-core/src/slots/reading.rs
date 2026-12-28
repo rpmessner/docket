@@ -1457,6 +1457,39 @@ pub fn report_tickets<'a>(
         .collect()
 }
 
+/// Return unused start grants when the owner pauses work. An acknowledged
+/// launch or a finishing grant is not an unused start, even without a terminal.
+pub(crate) fn revoke_paused_starts(
+    history: &[WaitLine],
+    now: Timestamp,
+    covered: impl Fn(&str) -> bool,
+) -> Vec<WaitLine> {
+    let Replayed {
+        mut records,
+        mut starts,
+        mut pauses,
+        ..
+    } = replay(history);
+    let mut lines = Vec::new();
+    for (id, record) in &mut records {
+        if !record.job.finishing()
+            && covered(id)
+            && let Ok(step) = lifecycle::step(record.state, Event::Invalidated)
+        {
+            lines.extend(apply(
+                record,
+                id,
+                &step,
+                now,
+                None,
+                &mut starts,
+                &mut pauses,
+            ));
+        }
+    }
+    lines
+}
+
 /// One read: replay the history, lift the reading coordinator's pause, apply
 /// what is seen now, rank, and report.
 #[must_use]

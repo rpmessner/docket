@@ -19,6 +19,7 @@ stores! {
         JEV = "jev",
         KEPT = "kept",
         MIGRATED = "migrated",
+        PAUSE = "pause",
         REVIEW = "review",
         WORK_BRANCH = "work-branch",
     }
