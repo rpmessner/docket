@@ -8,9 +8,15 @@
 //! `hello`, including a pending `start`. Persist received effects before `ack`.
 //!
 //! Use a sender-unique ID across reconnects for every data frame. An `ack`
-//! echoes that ID. Neither `ack` nor `hello` is itself acknowledged. A `refusal`
-//! echoes the rejected ID, or `null` for a connection or framing error. Retry
-//! only `unavailable`, with the same ID. A new request uses a new ID.
+//! echoes that ID. `hello`, `ack` and `refusal` have no ID of their own and
+//! are not acknowledged. Docket's `refusal` echoes the rejected ID, or `null`
+//! for a connection or framing error. Retry only `unavailable`, with the same
+//! ID. A new request uses a new ID.
+//!
+//! Foreman's `refusal` names the rejected docket frame by ID or by the 1-based
+//! stdout line number, counting every newline-ended line on the connection.
+//! `unsupported_version` without a locator rejects docket's `hello`. Send
+//! refusals only when docket's `hello` advertises version 2 or later.
 //!
 //! An `ask` ID identifies one question within a run, independent of the frame
 //! ID. A merge `answer` names the commit from its ask. `out_of_date` means the
@@ -28,7 +34,7 @@ use schema::{Describe, Node};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 macro_rules! reference {
     ($name:ident) => {
@@ -105,6 +111,7 @@ macro_rules! words {
 messages!(FromForeman {
     Hello = "hello" { version: u32, runs: Vec<String> },
     Ack = "ack" { id: String },
+    Refusal = "refusal" { id: Option<String>, line: Option<u32>, reason: DeliveryRefusalReason },
     Progress = "progress" { id: String, run: String, stage: Vec<String>, note: String },
     Ask = "ask" { id: String, run: String, ask: String; flatten request: Request },
     Finish = "finish" { id: String, run: String, outcome: FinishOutcome, summary: String, commit: Option<String> },
@@ -196,6 +203,10 @@ words!(RefusalCode {
     Invalid = "invalid", Unavailable = "unavailable",
 });
 
+words!(DeliveryRefusalReason {
+    Unparseable = "unparseable", Schema = "schema", UnsupportedVersion = "unsupported_version",
+});
+
 /// The root groups the two directional schemas; the group itself is not a frame.
 #[must_use]
 pub fn schema() -> impl Serialize {
@@ -203,6 +214,7 @@ pub fn schema() -> impl Serialize {
         VERSION,
         BTreeMap::from([
             ("AnswerOutcome", AnswerOutcome::definition()),
+            ("DeliveryRefusalReason", DeliveryRefusalReason::definition()),
             ("FinishOutcome", FinishOutcome::definition()),
             ("FromDocket", FromDocket::definition()),
             ("FromForeman", FromForeman::definition()),
