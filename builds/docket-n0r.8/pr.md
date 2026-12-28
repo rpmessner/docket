@@ -24,7 +24,7 @@ Desktop only: no preview unit, URL, database, browser walkthrough, or recording.
 
 ## Evidence
 
-Captured: b186180bfef4e12efb36c2333f20dc872e00e392 073b073707dba6d85e4b4db3690ffe435dd583b1
+Captured: d25465185f52fc12290bf797e4a39fc583af0895 401be7d0a3fa9fad44a3aa29bfcd0cd747abd292
 
 65 focused core tests and 33 focused window tests passed on the final head. Focused strict Clippy passed. The failing-first checks covered draft creation, invalid fields, previewing a rename, older and timed receipts, and saving and reading the separate Install replacement. After the merge round, removing the only unsaved step exposed a nested store lock; the regression test now passes with the discard applied inside the existing lock. Logs: `/var/tmp/docket-n0r.8-custom-steps/` (`*-red.log`, `core-final.log`, `window-final.log`, `clippy-final3.log`).
 
