@@ -171,17 +171,13 @@ fn locked() {
                 .count()
         };
         let before = count();
-        s.hit(if width < 800. {
-            "backlog Use epic approval at-4f2.6"
-        } else {
-            "backlog Approve at-4f2.6"
-        });
+        s.row_action("at-4f2.6", "Ask for a proposal");
         s.draw();
         assert!(s.visible("Coordinator notified"), "{}", messages());
         watch_shot(&mut s, &format!("refused-{width}"));
         reload_both(&mut s);
-        s.hit("backlog Approve at-4f2.6");
-        s.hit("backlog Use epic approval at-4f2.6");
+        s.row_action("at-4f2.6", "Ask for a proposal");
+        s.row_action("at-4f2.6", "Ask for a proposal");
         s.draw();
         assert_eq!(count(), before + 1);
         assert!(
@@ -197,7 +193,7 @@ fn locked() {
         assert!(s.visible("Coordinator notified"));
         s.hit("backlog Undo at-4f2.2");
         reload_both(&mut s);
-        assert!(s.visible("backlog Approve at-4f2.2"));
+        assert!(s.visible("backlog Use epic approval at-4f2.2"));
     }
 }
 
@@ -214,13 +210,9 @@ fn unreachable() {
         incomplete(&s);
         reload(&mut s, None);
         s.hit("Backlog tab");
-        // Tab order starts at the group's fold control, then the row's actions.
-        s.list_key("tab");
-        s.list_key("tab");
-        s.list_key("enter");
-        s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse("enter").unwrap(),
-        }));
+        s.hit("More actions for at-4f2.6");
+        // The first enabled action is the proposal request, not the refused approval.
+        super::super::kit::key(&mut s, "enter");
         s.draw();
         assert!(s.visible("Coordinator unreachable"), "{width}");
         assert!(!s.visible("Coordinator notified"));
