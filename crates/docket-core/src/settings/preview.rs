@@ -159,35 +159,94 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
 }
 
 fn step_lines(before: &[CustomStep], after: &[CustomStep]) -> Vec<Line> {
+    let mut unmatched: Vec<_> = before.iter().collect();
+    // Match unchanged occurrences first: the editor doesn't require unique names.
+    let changed: Vec<_> = after
+        .iter()
+        .filter(|step| {
+            if let Some(i) = unmatched.iter().position(|old| old == step) {
+                unmatched.remove(i);
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    let named: Vec<_> = changed
+        .into_iter()
+        .map(|step| {
+            let old = unmatched
+                .iter()
+                .position(|old| old.name == step.name)
+                .map(|i| unmatched.remove(i));
+            (step, old)
+        })
+        .collect();
     let mut found = Vec::new();
-    for step in after {
-        match before.iter().find(|old| old.name == step.name) {
-            None => found.push(line(
-                &format!("step {}", step.name),
-                "none",
-                &step_word(step),
-                true,
-            )),
-            Some(old) if old != step => found.push(line(
-                &format!("step {}", step.name),
-                &step_word(old),
-                &step_word(step),
-                false,
-            )),
-            Some(_) => {}
-        }
-    }
-    for old in before {
-        if !after.iter().any(|step| step.name == old.name) {
+    for (step, old) in named {
+        let old = old.or_else(|| {
+            unmatched
+                .iter()
+                .position(|old| old.point == step.point)
+                .map(|i| unmatched.remove(i))
+        });
+        if let Some(old) = old.filter(|old| old.name != step.name) {
             found.push(line(
                 &format!("step {}", old.name),
-                &step_word(old),
-                "none",
+                &format!("{}: {}", old.name, step_word(old)),
+                &format!("{}: {}", step.name, step_word(step)),
                 false,
+            ));
+        } else {
+            found.push(line(
+                &format!("step {}", step.name),
+                &old.map_or_else(|| "none".to_owned(), step_word),
+                &step_word(step),
+                old.is_none(),
             ));
         }
     }
+    for old in unmatched {
+        found.push(line(
+            &format!("step {}", old.name),
+            &step_word(old),
+            "none",
+            false,
+        ));
+    }
+    if found.is_empty() {
+        for (point, label) in [
+            (StepPoint::BeforePullRequest, "before the pull request"),
+            (StepPoint::AfterMerge, "after the merge"),
+        ] {
+            let old = before.iter().filter(|step| step.point == point);
+            let new = after.iter().filter(|step| step.point == point);
+            if !old.eq(new) {
+                let order = |steps: &[CustomStep]| {
+                    steps
+                        .iter()
+                        .filter(|step| step.point == point)
+                        .map(|step| format!("{}: {}", step.name, step_word(step)))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                found.push(line(
+                    &format!("step order {label}"),
+                    &order(before),
+                    &order(after),
+                    false,
+                ));
+            }
+        }
+    }
     found
+}
+
+pub(super) fn install_step_word(step: Option<&CustomStep>) -> String {
+    step.map_or_else(
+        || "No install command".into(),
+        |step| format!("{}: {}", step.name, step_word(step)),
+    )
 }
 
 /// What moving from `before` to `after` changes, by direction.
@@ -196,6 +255,14 @@ fn step_lines(before: &[CustomStep], after: &[CustomStep]) -> Vec<Line> {
 pub fn preview(before: &Document, after: &Document) -> Result<Preview, Unusable> {
     let mut all = lines(&before.values()?, &after.values()?);
     all.extend(step_lines(&before.custom_steps, &after.custom_steps));
+    if before.install_step != after.install_step {
+        all.push(line(
+            "install_step",
+            &install_step_word(before.install_step.as_ref()),
+            &install_step_word(after.install_step.as_ref()),
+            before.install_step.is_none(),
+        ));
+    }
     let (stricter, looser) = all
         .into_iter()
         .partition(|line| line.direction == Direction::Stricter);

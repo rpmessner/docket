@@ -163,23 +163,41 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
     }
 }
 
-/// The rules selected by the project: its followed document, otherwise its factory type.
-/// Unreadable followed settings never fall back to the factory type.
+/// Return the active template or factory type and the ticket's rule answer.
+/// Followed settings use the stricter of the current rules and the build copy, then apply
+/// ticket exceptions. An unreadable followed rule never falls back to the factory type.
 #[must_use]
-pub fn project_settings(checkout: &Path, ticket: &str) -> Option<(String, crate::rules::Settings)> {
-    use crate::settings::format::words;
-    if let Some(store) = followed_store(checkout) {
-        let (document, effective) = store.effective_source(jiff::Timestamp::now())?;
-        let current = effective.values().settings();
-        let settings = match store.existing_copy(ticket) {
-            Ok(Some(copy)) => copy.values.settings().stricter(current),
-            Ok(None) => current,
-            Err(_) => return None,
+pub fn ticket_rule_answer(
+    checkout: &Path,
+    id: &str,
+    ticket: crate::rules::Ticket,
+    pull: Option<&crate::rules::Pull>,
+) -> (Option<String>, Option<crate::rules::Answer>) {
+    use crate::{rules, settings::format::words};
+    let Some(store) = followed_store(checkout) else {
+        return match routing_policy(checkout) {
+            Some((kind, Some(policy))) => (
+                Some(kind),
+                Some(rules::answer(&policy.settings(), ticket, pull)),
+            ),
+            _ => (None, None),
         };
-        return Some((words::template(document.template).to_owned(), settings));
-    }
-    let (kind, policy) = routing_policy(checkout)?;
-    Some((kind, policy?.settings()))
+    };
+    let Some((document, effective)) = store.effective_source(jiff::Timestamp::now()) else {
+        return (None, None);
+    };
+    let current = effective.values().settings();
+    let baseline = match store.existing_copy(id) {
+        Ok(Some(copy)) => copy.values.settings().stricter(current),
+        Ok(None) => current,
+        Err(_) => return (None, None),
+    };
+    let project_type = Some(words::template(document.template).to_owned());
+    let Ok(exceptions) = store.ticket_rules(id) else {
+        return (project_type, None);
+    };
+    let answer = rules::answer_with_exceptions(&baseline, ticket, pull, exceptions.entries());
+    (project_type, Some(answer))
 }
 
 fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {
@@ -786,9 +804,6 @@ impl<'a> Store<'a> {
             super::super::review_skip::Skip::Unreadable => return true,
             super::super::review_skip::Skip::Open => {}
         }
-        let Some((_, settings)) = project_settings(&self.checkout, id) else {
-            return true;
-        };
         let Ok(repository) = Repository::load(main) else {
             return true;
         };
@@ -804,7 +819,9 @@ impl<'a> Store<'a> {
             gate: Evidence::Unreadable,
             review: Evidence::Unreadable,
         });
-        let answer = rules::answer(&settings, ticket, Some(&pull));
+        let (_, Some(answer)) = ticket_rule_answer(&self.checkout, id, ticket, Some(&pull)) else {
+            return true;
+        };
         let mut review = answer.stages.iter().filter(|s| s.stage == Stage::Review);
         match (review.next(), review.next()) {
             (Some(row), None) => row.applies,

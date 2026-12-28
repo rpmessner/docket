@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 docket_fsm::machine! {
     states { Offered, Working, Waiting, Stopping, Finished }
-    events { Progress, Ask, AnswerDelivered, Stop, Finish, Abort }
-    effects { Claim, RecordStage, FileAsk, ClearAsk, SendStop, Settle }
+    events { Progress, Ask, AnswerDelivered, Stop, Finish, Abort, RefuseStart, RefuseAnswer, RefuseStop }
+    effects { Claim, RecordStage, FileAsk, ClearAsk, SendStop, Settle, DropDelivery }
     refusals { OutOfDate }
     transitions {
         Offered + Progress => Working / [Claim, RecordStage];
@@ -15,6 +15,12 @@ docket_fsm::machine! {
         Offered | Working | Waiting + Stop => Stopping / [SendStop];
         Working | Waiting | Stopping + Finish => Finished / [Settle];
         Offered | Working | Waiting | Stopping + Abort => Finished / [Settle];
+        Offered + RefuseStart => Finished / [Settle, DropDelivery];
+        Working + RefuseStart => Working / [DropDelivery];
+        Waiting + RefuseStart => Waiting / [DropDelivery];
+        Waiting + RefuseAnswer => Waiting / [];
+        Stopping + RefuseStart => Stopping / [DropDelivery];
+        Stopping + RefuseStop => Stopping / [DropDelivery];
     }
     refuse {
         Waiting | Stopping | Finished + Progress => OutOfDate;
@@ -23,6 +29,9 @@ docket_fsm::machine! {
         Stopping | Finished + Stop => OutOfDate;
         Offered | Finished + Finish => OutOfDate;
         Finished + Abort => OutOfDate;
+        Finished + RefuseStart => OutOfDate;
+        Offered | Working | Stopping | Finished + RefuseAnswer => OutOfDate;
+        Offered | Working | Waiting | Finished + RefuseStop => OutOfDate;
     }
 }
 

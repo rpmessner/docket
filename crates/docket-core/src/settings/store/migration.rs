@@ -141,7 +141,10 @@ impl Project {
             .ok_or_else(|| invalid("The project's settings could not be read."))?;
         let base = doc.base().map_err(|e| invalid(e.to_string()))?;
         Ok(
-            if effective.values().settings() != base || !doc.custom_steps.is_empty() {
+            if effective.values().settings() != base
+                || !doc.custom_steps.is_empty()
+                || doc.install_step.is_some()
+            {
                 Handler::Coordinator
             } else {
                 Handler::Runner
@@ -213,6 +216,7 @@ impl Project {
         let after_handler = if before_handler == Handler::Coordinator
             || after != proposed.base().map_err(|e| invalid(e.to_string()))?
             || !proposed.custom_steps.is_empty()
+            || proposed.install_step.is_some()
         {
             Handler::Coordinator
         } else {
@@ -222,6 +226,7 @@ impl Project {
         differences.extend(
             [
                 (!proposed.custom_steps.is_empty()).then_some("Custom steps"),
+                proposed.install_step.is_some().then_some("Install command"),
                 (before_paths != after_paths).then_some("Extra protected folders"),
                 (before_handler != after_handler).then_some("Who runs builds"),
             ]
@@ -278,6 +283,7 @@ impl Project {
                 source: "before_move".to_owned(),
                 values: Values::of(&current.before),
                 custom_steps: Vec::new(),
+                install_step: None,
             };
             write_json(&before_move_path(&store, version, ticket), &copy, true)?;
         }

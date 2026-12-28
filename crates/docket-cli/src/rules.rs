@@ -2,7 +2,7 @@
 use crate::{CliError, output, pull, usage};
 use docket_core::{
     Repository,
-    pull::receipt::project_settings,
+    pull::receipt::ticket_rule_answer,
     rules::{self, Evidence, Fact, Stage, Ticket},
 };
 use serde::Serialize;
@@ -73,24 +73,10 @@ pub(super) fn run(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
             ),
         },
     };
-    let settings = project_settings(&root, id);
-    let answer = settings.as_ref().and_then(|(_, baseline)| {
-        let Some(store) = docket_core::settings::Store::following(&root) else {
-            return Some(rules::answer(baseline, ticket, pull.as_ref()));
-        };
-        let Ok(exceptions) = store.ticket_rules(id) else {
-            return None;
-        };
-        Some(rules::answer_with_exceptions(
-            baseline,
-            ticket,
-            pull.as_ref(),
-            exceptions.entries(),
-        ))
-    });
+    let (project_type, answer) = ticket_rule_answer(&root, id, ticket, pull.as_ref());
     let report = Report {
         version: 1,
-        project_type: settings.as_ref().map(|(kind, _)| kind.as_str()),
+        project_type: project_type.as_deref(),
         ticket: id,
         pull: pull_read,
         answer,

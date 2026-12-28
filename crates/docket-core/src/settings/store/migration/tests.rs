@@ -1,5 +1,8 @@
 use super::*;
-use crate::settings::{Edit, Saved};
+use crate::settings::{
+    Edit, Saved,
+    format::{CustomStep, StepPoint},
+};
 
 fn put(path: &Path, text: &str) {
     fs::File::create_new(path)
@@ -94,6 +97,37 @@ fn skipping_a_visual_trial_refuses_confirmation() {
     assert!(project.confirm(&differs, at()).is_err());
     assert!(project.confirm(&matches, at()).is_err());
     assert!(!store.follows_path().exists());
+}
+
+#[test]
+fn a_saved_install_command_is_a_move_difference() {
+    let scratch = Scratch::new("'production'");
+    let project = scratch.main();
+    let store = scratch.store("main");
+    project
+        .confirm(&project.compare(at()).unwrap(), at())
+        .unwrap();
+    assert_eq!(project.handler(at()).unwrap(), Handler::Runner);
+    change(
+        &store,
+        Edit::ReplaceInstall {
+            from: None,
+            step: CustomStep {
+                name: "Install sample".into(),
+                command: "./install-sample".into(),
+                point: StepPoint::AfterMerge,
+                limit_seconds: 60,
+            },
+        },
+    );
+    assert_eq!(project.handler(at()).unwrap(), Handler::Coordinator);
+    project.return_to_type(at()).unwrap();
+    assert_eq!(project.handler(at()).unwrap(), Handler::Runner);
+    let shown = project.compare(at()).unwrap();
+    assert_eq!(shown.differences, ["Install command", "Who runs builds"]);
+    assert_eq!(shown.after_handler, Handler::Coordinator);
+    assert!(project.confirm(&shown, at()).is_err());
+    assert!(!store.follows());
 }
 
 #[test]
@@ -256,6 +290,7 @@ fn a_build_already_underway_gets_the_type_rules_not_its_standby_settings_copy() 
     let copy = store.existing_copy(id).unwrap().unwrap();
     assert_eq!(copy.source, "before_move");
     assert_eq!(copy.values.approve, When::Always);
+    assert!(copy.install_step.is_none());
     assert!(store.copy_path(id).is_file());
     assert!(store.existing_copy("demo-2").unwrap().is_none());
 }
