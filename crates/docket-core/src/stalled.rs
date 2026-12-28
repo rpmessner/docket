@@ -135,6 +135,7 @@ pub enum Accounted {
         map: Option<String>,
     },
     WaitingForUndo,
+    Paused,
     BlockedBy {
         ticket: String,
         reason: String,
@@ -224,6 +225,7 @@ impl Accounted {
             | Self::WaitingForSlot { .. }
             | Self::Map { .. }
             | Self::WaitingForUndo
+            | Self::Paused
             | Self::BlockedBy { .. } => return None,
         };
         Some((id, why))
@@ -604,6 +606,7 @@ fn waiting(
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
             Some(Accounted::Map { .. }) => "waiting for map work".into(),
             Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),
+            Some(Accounted::Paused) => "paused by the owner".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
             None => match repo
                 .get(id)
@@ -722,6 +725,24 @@ fn in_line(
     })
 }
 
+fn while_paused(direct: Option<Accounted>) -> Accounted {
+    direct
+        .filter(|state| {
+            matches!(
+                state,
+                Accounted::Building { .. }
+                    | Accounted::InReview { .. }
+                    | Accounted::TurnEnded { .. }
+                    | Accounted::BuildBlocked { .. }
+                    | Accounted::BuildError { .. }
+                    | Accounted::AgentDead { .. }
+                    | Accounted::UsageLimit { .. }
+                    | Accounted::GateStalled { .. }
+            )
+        })
+        .unwrap_or(Accounted::Paused)
+}
+
 /// [`account_at`] with where jobs stand in the wait history.
 #[must_use]
 pub fn account_slotted(
@@ -757,6 +778,9 @@ pub fn account_slotted(
     // Evidence that settles a ticket before its blockers are read: direct, then slot, then map.
     let early = |ticket: &Ticket| {
         let found = direct(ticket);
+        if repo.pause_for(&ticket.id).is_some() {
+            return Some(while_paused(found));
+        }
         let known = waits.as_ref().and_then(|w| w.get(&ticket.id).copied());
         in_line(slots, ticket, found.as_ref(), known)
             .or(found)
@@ -773,7 +797,14 @@ pub fn account_slotted(
             })
     };
     let local_asks = local_asks(repo, evidence);
-    let mut known = BTreeMap::new();
+    let mut known: BTreeMap<_, _> = repo
+        .paused_ids()
+        .into_iter()
+        .filter_map(|id| {
+            let account = early(repo.get(&id)?)?;
+            Some((id, account))
+        })
+        .collect();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
     while let Some((ticket, returning)) = stack.pop() {
@@ -814,6 +845,7 @@ pub fn account_slotted(
     known.retain(|id, _| {
         repo.get(id)
             .is_some_and(|t| t.ticket_type != TicketType::Epic)
+            || repo.pause_for(id).is_some()
     });
     known
 }

@@ -33,6 +33,19 @@ fn display(account: Option<&Accounted>, id: &str) -> Option<Accounted> {
 }
 
 impl Evidence<'_> {
+    fn pending_pick(&self, id: &str) -> Option<&crate::question::Question> {
+        self.questions.iter().find(|q| {
+            q.header.kind == Kind::Design
+                && !q.header.options.is_empty()
+                && q.header.ticket.as_deref() == Some(id)
+                && matches!(q.header.status, State::Open | State::SetAside)
+                && !self
+                    .questions
+                    .iter()
+                    .any(|r| r.header.supersedes.as_ref() == Some(&q.header.id))
+        })
+    }
+
     /// `live` includes running IDs even when there is no turn detail.
     #[must_use]
     pub fn ledger_row(
@@ -70,23 +83,14 @@ impl Evidence<'_> {
             );
         }
         if design == Some("pending")
-            && let Some(q) = self.questions.iter().find(|q| {
-                q.header.kind == Kind::Design
-                    && !q.header.options.is_empty()
-                    && q.header.ticket.as_ref() == Some(id)
-                    && matches!(q.header.status, State::Open | State::SetAside)
-                    && !self
-                        .questions
-                        .iter()
-                        .any(|r| r.header.supersedes.as_ref() == Some(&q.header.id))
-            })
+            && let Some(q) = self.pending_pick(id)
         {
             return Row::Owner(Target::Options(q.header.id.clone()));
         }
         if design.is_some()
             && !matches!(
                 account,
-                Some(Accounted::Held { .. } | Accounted::BlockedBy { .. })
+                Some(Accounted::Held { .. } | Accounted::BlockedBy { .. } | Accounted::Paused)
             )
         {
             return Row::InHand(
@@ -136,6 +140,7 @@ impl Evidence<'_> {
             ),
             Some(Accounted::WaitingForSlot { .. }) => Row::InHand("Waiting for a slot", None),
             Some(Accounted::WaitingForUndo) => Row::InHand("Waiting for Undo", None),
+            Some(Accounted::Paused) => Row::InHand("Paused", None),
             Some(Accounted::BlockedBy { ticket, reason, .. }) => {
                 Row::Waiting(ticket.clone(), reason.clone())
             }

@@ -311,6 +311,7 @@ pickups! {
     BuildBlocked,
     BuildError,
     Held,
+    Paused,
     NeedsDesign,
     InReview,
     WaitingOnYou,
@@ -370,7 +371,9 @@ impl Pickup {
             Self::WaitingForSlot => "waiting_for_slot",
             Self::Granted => "granted",
             Self::WaitingForUndo => "waiting_for_undo",
-            Self::Building | Self::Held | Self::Unclaimed | Self::Map => self.label(),
+            Self::Building | Self::Held | Self::Paused | Self::Unclaimed | Self::Map => {
+                self.label()
+            }
         }
     }
     #[must_use]
@@ -381,6 +384,7 @@ impl Pickup {
             Self::BuildBlocked => "build blocked",
             Self::BuildError => "build error",
             Self::Held => "held",
+            Self::Paused => "paused",
             Self::NeedsDesign => "Needs design approval",
             Self::InReview => "in review",
             Self::WaitingOnYou => "waiting on you",

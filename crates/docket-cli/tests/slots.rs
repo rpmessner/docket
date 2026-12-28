@@ -449,6 +449,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pausing_an_unused_grant_frees_it_but_a_begun_build_can_get_a_fix_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let root = home.join("apple");
+        project(home, &root, "apple");
+        configure(home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(home, &[]);
+        let first = go(home, &root, &["--priority", "1"]);
+        let second = go(home, &root, &[]);
+        let granted = read(home, &root).granted;
+        assert_eq!(granted[0].ticket, first);
+        ok(home, &root, &["pause", &first, "--owner"]);
+        let after = read(home, &root);
+        assert_eq!(after.granted[0].ticket, second);
+        assert!(after.waiting.iter().all(|job| job.ticket != first));
+        let old = granted[0].id.to_string();
+        assert!(
+            !on(home, &root, &["slot", "redeem", &first, "new", &old])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+
+        herdr(home, &[(&second, "working")]);
+        assert_eq!(read(home, &root).running, Some(1));
+        ok(home, &root, &["pause", &second, "--owner"]);
+        assert_eq!(read(home, &root).running, Some(1));
+        herdr(home, &[(&second, "done")]);
+        ok(
+            home,
+            &root,
+            &["slot", "ask", &second, "fix_round", "--json"],
+        );
+        assert_eq!(read(home, &root).granted[0].ticket, second);
+    }
+
     fn herdr_turn(home: &Path, ticket: &str, state: &str, created_ms: u64, turn: u64) {
         launch_turn(home, ticket, state, created_ms, turn, None);
     }
@@ -1768,6 +1806,53 @@ mod tests {
         ok(&home, &root, &["slot", "launch-failed", &a, &id]);
         assert_eq!(read(&home, &root).next, [b]);
         assert!(!on(&home, &root, &args).output().unwrap().status.success());
+    }
+
+    #[test]
+    fn resume_does_not_restore_the_grant_taken_back_by_a_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "1");
+        let held = read(&home, &root);
+        let grant = &held.granted[0];
+        assert_eq!(grant.ticket, ticket);
+        ok(&home, &root, &["pause", &ticket, "--owner"]);
+        ok(&home, &root, &["resume", &ticket, "--owner"]);
+        let old = grant.id.to_string();
+        let err = refused(&home, &root, &["slot", "redeem", &ticket, &grant.job, &old]);
+        assert!(err.contains("no matching unused grant"), "{err}");
+        assert_ne!(read(&home, &root).granted[0].id, grant.id);
+    }
+
+    #[test]
+    fn redeem_reads_an_owner_pause_even_without_a_capacity_poll() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        configure(
+            &home,
+            &[&root],
+            "collision_enforce = [\"docket\"]\n[builds]\nglobal = 1\n",
+        );
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "1");
+        let held = read(&home, &root);
+        let grant = &held.granted[0];
+        assert_eq!(grant.ticket, ticket);
+        assert!(grant.admission.is_some());
+        ok(&home, &root, &["pause", &ticket, "--owner"]);
+        let id = grant.id.to_string();
+        let err = refused(&home, &root, &["slot", "redeem", &ticket, &grant.job, &id]);
+        assert!(err.contains("no matching unused grant"), "{err}");
+        let after = read(&home, &root);
+        assert_eq!(after.free, Some(1));
+        assert!(after.granted.is_empty());
+        assert_eq!(after.launching, []);
     }
 
     #[test]
