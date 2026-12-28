@@ -35,7 +35,9 @@ fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
     if !reference.starts_with("refs/remotes/origin/") {
         return None;
     }
-    let text = blob(skills, reference, "factory/factory.yaml")?;
+    let Ok(Some(text)) = blob(skills, reference, "factory/factory.yaml") else {
+        return None;
+    };
     let Ok(mut docs) = YamlLoader::load_from_str(&text) else {
         return None;
     };
@@ -473,24 +475,25 @@ pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Opti
                 .and_then(|s| s.strip_prefix('-'))
                 .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
     });
-    reference
-        .map(|reference| {
-            blob(main, reference, path)
-                .ok_or_else(|| io::Error::other("cannot read cached stage log"))
-        })
-        .transpose()
+    reference.map_or(Ok(None), |reference| blob(main, reference, path))
 }
 
 /// Pin the file to the listed regular blob (no symlink or second ref lookup).
-fn blob(repo: &Path, reference: &str, path: &str) -> Option<String> {
-    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])?;
+fn blob(repo: &Path, reference: &str, path: &str) -> io::Result<Option<String>> {
+    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])
+        .ok_or_else(|| io::Error::other("cannot list cached tree entry"))?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
     let mut fields = entry.split_whitespace();
     let (Some("100644" | "100755"), Some("blob"), Some(oid)) =
         (fields.next(), fields.next(), fields.next())
     else {
-        return None;
+        return Err(io::Error::other("expected a regular cached blob"));
     };
     git(repo, &["cat-file", "blob", oid])
+        .map(Some)
+        .ok_or_else(|| io::Error::other("cannot read cached blob"))
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {
