@@ -2,7 +2,7 @@
 id: docket-p9m.19.5
 title: "Collisions: review the pilot, then one enforced week if you agree"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: ["docket-p9m.19.3","docket-p9m.19.4"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Stopped by the owner (docket-q-d6d218323a8a555d): 'the time saved in fewer merges seems to have been dwarfed by time cost in tasks blocking other tasks'. Enforcement stays off; evidence kept in builds/docket-p9m.19.4/week-end.json and builds/docket-p9m.19.5/decision.md and report.md."
+stage: "end"
 ---
 
 ## For you

@@ -117,6 +117,9 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings resolve approve mine --owner"),
     (Job::Write, "settings template-update --owner"),
     (Job::Write, "settings rule-copy ID"),
+    (Job::Read, "ticket-rules show ID"),
+    (Job::Write, "ticket-rules set ID review=always"),
+    (Job::Write, "ticket-rules clear ID review --owner"),
 ];
 
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
@@ -127,6 +130,7 @@ const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot self ID"),
     (Job::Write, "slot redeem ID fix_round 42 --self --json"),
     (Job::Write, "slot launch-failed ID 42"),
+    (Job::Write, "slot notice 42 --result delivered --json"),
     (Job::Write, "slot release ID"),
 ];
 
@@ -156,6 +160,30 @@ const TICKET_STATE: &[(Job, &str)] = &[
 ];
 
 #[test]
+fn capacity_report_accepts_bounds_and_project_totals() {
+    let input = [
+        "capacity",
+        "report",
+        "--since",
+        "2026-12-20T16:01:42Z",
+        "--until=2026-12-27T16:01:42Z",
+        "--by-project",
+        "--json",
+    ]
+    .map(str::to_owned);
+    assert!(matches!(parse(&input), Ok(Request::Run(args))
+        if args.cmd.path == "capacity report" && args.json
+            && args.options.get("--since") == Some(&"2026-12-20T16:01:42Z")
+            && args.options.get("--until") == Some(&"2026-12-27T16:01:42Z")
+            && args.options.contains_key("--by-project")));
+}
+
+const CONNECTION: &[(Job, &str)] = &[
+    (Job::Connect, "connect"),
+    (Job::Connect, "connect --schema"),
+];
+
+#[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
     for &(job, line) in cases()
@@ -167,6 +195,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)
+        .chain(CONNECTION)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
@@ -196,6 +225,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "slot"
                 | "registry"
                 | "settings"
+                | "ticket-rules"
                 | "model-defaults"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);

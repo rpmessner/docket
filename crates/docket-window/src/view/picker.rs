@@ -12,6 +12,7 @@ mod order;
 mod project_type;
 mod rows;
 mod settings;
+pub(crate) use settings::ticket_rule_words;
 mod shortcuts;
 mod summaries;
 use order::ProjectOrder;

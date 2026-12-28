@@ -104,13 +104,18 @@ fn approval(answer: &Answer) -> String {
     }
 }
 
+impl Sample {
+    fn pull(&self) -> Pull {
+        Pull {
+            size: Fact::Known(self.lines),
+            new_dependency: Fact::Known(self.adds_dependency),
+            ..Pull::default()
+        }
+    }
+}
+
 fn words(settings: &Settings, sample: &Sample) -> String {
-    let pull = Pull {
-        size: Fact::Known(sample.lines),
-        new_dependency: Fact::Known(sample.adds_dependency),
-        ..Pull::default()
-    };
-    let answer = answer(settings, sample.ticket, Some(&pull));
+    let answer = answer(settings, sample.ticket, Some(&sample.pull()));
     format!("{} {}", stages(&answer), approval(&answer))
 }
 
@@ -126,6 +131,34 @@ pub(super) fn examples(saved: &Values, draft: &Values) -> Vec<Example> {
                 title: sample.title,
                 was: (was != now).then_some(was),
                 after: now,
+            }
+        })
+        .collect()
+}
+
+pub(super) fn install_examples(saved: &Values, draft: &Values) -> Vec<Example> {
+    let (before, after) = (saved.settings(), draft.settings());
+    samples()
+        .iter()
+        .map(|sample| {
+            let pull = Pull {
+                one_way: Fact::Known(false),
+                named_folders: Fact::Known(false),
+                ..sample.pull()
+            };
+            let outcome = |settings| {
+                if answer(settings, sample.ticket, Some(&pull)).applies(Stage::Install) {
+                    "Installs after the merge."
+                } else {
+                    "Does not install after the merge."
+                }
+            };
+            let was = outcome(&before);
+            let now = outcome(&after);
+            Example {
+                title: sample.title,
+                was: (was != now).then(|| was.to_owned()),
+                after: now.to_owned(),
             }
         })
         .collect()

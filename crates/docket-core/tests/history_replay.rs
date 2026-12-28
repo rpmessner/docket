@@ -5,7 +5,7 @@ mod tests {
     use docket_core::slots::{
         JobKind,
         collision::{CollisionObservation, CollisionVerdict, Footprint, Target},
-        history::{Event, History, WaitLine, summary},
+        history::{Event, History, NoticeResult, WaitLine, summary},
     };
     use jiff::Timestamp;
     use std::{
@@ -103,10 +103,21 @@ mod tests {
     fn a_checkpoint_plus_the_tail_reads_the_same_as_reading_from_scratch() {
         let lines = sample();
         let (dir, history) = history_of(&lines[..5]);
-        let cold = summary::read(dir.path(), &history.path(), u64::MAX).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(history.path())
+            .unwrap();
+        file.write_all(&vec![
+            b' ';
+            usize::try_from(summary::REWRITE_AFTER).unwrap()
+        ])
+        .unwrap();
+        file.write_all(b"\n").unwrap();
+        drop(file);
+        let cold = history.read_replay_passive().unwrap();
         assert!(
             !dir.path().join(summary::FILE).exists(),
-            "below the threshold"
+            "read-only replay cannot create a checkpoint even above the rewrite threshold"
         );
         let saved = summary::read(dir.path(), &history.path(), 0).unwrap();
         assert_eq!(saved, cold);
@@ -119,7 +130,7 @@ mod tests {
             .unwrap()
             .write_all(br#"{"at":"1970-01-01T00:00:00Z","event":"wai"#)
             .unwrap();
-        let warm = summary::read(dir.path(), &history.path(), u64::MAX).unwrap();
+        let warm = history.read_replay_passive().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         fs::copy(history.path(), scratch.path().join("wait-history.jsonl")).unwrap();
         let fresh = History::new(scratch.path()).read_replay().unwrap();
@@ -141,6 +152,38 @@ mod tests {
         incoming.append(&other).unwrap();
         fs::rename(incoming.path(), history.path()).unwrap();
         assert_eq!(history.read_replay().unwrap(), other);
+    }
+
+    #[test]
+    fn an_old_checkpoint_cannot_hide_a_grant_notice() {
+        let (dir, history) = history_of(&[line("t-1", Event::Granted)]);
+        // Legacy grants resolve to their one-based journal position.
+        let at = history
+            .record_grant_notice(1, NoticeResult::Delivered, std::time::Duration::ZERO)
+            .unwrap()
+            .unwrap();
+        summary::read(dir.path(), &history.path(), 0).unwrap();
+        let path = dir.path().join(summary::FILE);
+        let saved = fs::read_to_string(&path).unwrap();
+        let header = saved
+            .lines()
+            .next()
+            .unwrap()
+            .replace(r#""version":2"#, r#""version":1"#);
+        // A v1 reader retained the observation line but dropped its new field.
+        let mut rows = history.read().unwrap();
+        rows.last_mut().unwrap().grant_notice = None;
+        let mut checkpoint = fs::File::create(path).unwrap();
+        writeln!(checkpoint, "{header}").unwrap();
+        for row in rows {
+            writeln!(checkpoint, "{}", serde_json::to_string(&row).unwrap()).unwrap();
+        }
+
+        let replay = history.read_replay_passive().unwrap();
+        assert_eq!(replay.len(), 2);
+        assert_eq!(replay[1].at, at);
+        assert_eq!(replay[1].grant_id, Some(1));
+        assert_eq!(replay[1].grant_notice, Some(NoticeResult::Delivered));
     }
 
     #[test]

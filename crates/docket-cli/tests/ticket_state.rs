@@ -4,6 +4,7 @@ mod support;
 #[cfg(test)]
 mod tests {
     use super::{executable, support};
+    use docket_core::slots::history::{Event, WaitLine};
     use serde::Deserialize;
     use std::{fs, io::Write, path::Path, process::Command};
 
@@ -11,6 +12,36 @@ mod tests {
     struct Report {
         herdr: Observation,
         projects: Vec<Project>,
+        blocked: Blocked,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Blocked {
+        count: usize,
+        causes: Vec<Group>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Group {
+        kind: String,
+        category: String,
+        url: Option<String>,
+        project: Option<std::path::PathBuf>,
+        state: Option<String>,
+        label: String,
+        backlog: bool,
+        holds_up: usize,
+        tickets: Vec<TicketRef>,
+        ticket: Option<TicketRef>,
+        map: Option<TicketRef>,
+        #[serde(default)]
+        cycle_members: Vec<TicketRef>,
+    }
+
+    #[derive(Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+    struct TicketRef {
+        project: Option<std::path::PathBuf>,
+        id: String,
     }
 
     #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -23,6 +54,7 @@ mod tests {
     #[derive(Debug, Deserialize)]
     struct Project {
         tickets: Vec<Row>,
+        github: Observation,
         error: Option<String>,
     }
 
@@ -36,11 +68,38 @@ mod tests {
         started_at: Option<String>,
         age_seconds: Option<u64>,
         round: Option<u64>,
+        deck: Option<Deck>,
     }
 
     #[derive(Debug, Deserialize, PartialEq, Eq)]
-    struct Cause {
-        kind: String,
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Cause {
+        Owner,
+        Pull {
+            url: String,
+        },
+        Ticket {
+            id: String,
+        },
+        #[serde(other)]
+        Other,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Deck {
+        Starting,
+        Queued { place: usize },
+        Unranked,
+    }
+
+    fn ticket(report: Report, id: &str) -> Row {
+        report
+            .projects
+            .into_iter()
+            .flat_map(|p| p.tickets)
+            .find(|row| row.id == id)
+            .unwrap()
     }
 
     fn write(path: &Path, bytes: impl AsRef<[u8]>) {
@@ -75,7 +134,7 @@ mod tests {
         }
     }
 
-    fn state(root: &Path, cwd: &Path, all: bool) -> Report {
+    fn docket(root: &Path, cwd: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_docket"));
         command
             .current_dir(cwd)
@@ -84,8 +143,13 @@ mod tests {
             .env(
                 "PATH",
                 std::env::join_paths([root, Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
-            )
-            .args(["ticket-state", "--json"]);
+            );
+        command
+    }
+
+    fn state(root: &Path, cwd: &Path, all: bool) -> Report {
+        let mut command = docket(root, cwd);
+        command.args(["ticket-state", "--json"]);
         if all {
             command.arg("--all-projects");
         }
@@ -130,12 +194,11 @@ mod tests {
                     backlog: false,
                     state: Some("needs_approval".into()),
                     reason: None,
-                    cause: Some(Cause {
-                        kind: "owner".into()
-                    }),
+                    cause: Some(Cause::Owner),
                     started_at: None,
                     age_seconds: None,
-                    round: None
+                    round: None,
+                    deck: None,
                 },
                 Row {
                     id: "alpha-2".into(),
@@ -145,7 +208,8 @@ mod tests {
                     cause: None,
                     started_at: None,
                     age_seconds: None,
-                    round: None
+                    round: None,
+                    deck: None,
                 },
             ]
         );
@@ -157,6 +221,385 @@ mod tests {
             "beta-1"
         );
         assert!(projects.next().is_none());
+    }
+
+    fn extra_ticket(root: &Path, id: &str, kind: &str, parent: &str, blockers: &str, labels: &str) {
+        write(
+            &root.join("tickets").join(format!("{id}.md")),
+            format!(
+                "---\nid: {id}\ntitle: {id}\nstatus: open\ntype: {kind}\npriority: 2\nparent: {parent}\nblocked_by: [{blockers}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: [{labels}]\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\nFixture.\n"
+            ),
+        );
+        let go = root.join(".git/docket/go");
+        fs::create_dir_all(&go).unwrap();
+        write(
+            &go.join(id),
+            r#"{"at":"2026-12-25T00:00:00Z","by":"owner"}"#,
+        );
+    }
+
+    #[test]
+    fn blocked_json_groups_loaded_foreign_chains_cycles_planning_and_dates() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let a = root.join("alpha");
+        let b = root.join("beta");
+        project(&a, "alpha");
+        project(&b, "beta");
+        fs::create_dir(root.join("docket")).unwrap();
+        write(
+            &root.join("docket/config.toml"),
+            format!("repos = [{a:?}, {b:?}]\n"),
+        );
+        extra_ticket(&a, "alpha-4", "epic", "null", "", "wayfinder:map");
+        extra_ticket(&a, "alpha-5", "task", "alpha-4", "", "wayfinder:task");
+        extra_ticket(&a, "alpha-6", "task", "null", "beta-6, alpha-3", "");
+        extra_ticket(&b, "beta-6", "task", "null", "beta-2", "");
+        extra_ticket(&a, "alpha-7", "task", "null", "", "");
+        extra_ticket(&a, "alpha-9", "task", "null", "beta-9", "");
+        extra_ticket(&b, "beta-9", "task", "null", "alpha-9", "");
+        let holds = a.join(".git/docket/hold");
+        fs::create_dir_all(&holds).unwrap();
+        let expired = holds.join("alpha-7");
+        let hold = r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait until the window opens","waits_on":"until:2020-12-27T00:00:00Z","recheck":{"reset_at":"2020-12-27T00:00:00Z"}}"#;
+        write(&expired, hold);
+        let all = state(root, root, true);
+        assert_eq!(all.blocked.count, 7);
+        let observed: Vec<_> = all
+            .blocked
+            .causes
+            .iter()
+            .map(|g| (g.kind.as_str(), g.holds_up))
+            .collect();
+        assert_eq!(
+            observed,
+            [("planning", 2), ("ticket", 2), ("cycle", 2), ("date", 1)]
+        );
+        assert!(all.blocked.causes.iter().any(|g| {
+            g.map.as_ref().is_some_and(|map| {
+                map.id == "alpha-4" && map.project.as_deref() == Some(a.as_path())
+            })
+        }));
+        assert!(
+            all.blocked
+                .causes
+                .iter()
+                .any(|g| g.label == "Was due 27 December")
+        );
+        write(
+            &root.join("docket/config.toml"),
+            format!("repos = [{b:?}]\n"),
+        );
+        let one = state(root, &a, false).blocked;
+        assert_eq!(one.count, 5);
+        let circle = one
+            .causes
+            .iter()
+            .find(|group| group.kind == "cycle")
+            .expect("circle crosses back to the current unregistered checkout");
+        assert_eq!(
+            circle
+                .cycle_members
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha-9", "beta-9"]
+        );
+        assert_eq!(circle.holds_up, 1);
+        assert!(one.causes.iter().any(|g| {
+            g.ticket
+                .as_ref()
+                .is_some_and(|t| t.project.as_deref() == Some(b.as_path()) && t.id == "beta-2")
+                && g.backlog
+                && g.holds_up == 1
+        }));
+        for lane in [all.blocked, one] {
+            let mut assigned = std::collections::BTreeSet::new();
+            for group in lane.causes {
+                assert_eq!(group.holds_up, group.tickets.len());
+                for ticket in group.tickets {
+                    assert!(assigned.insert(ticket));
+                }
+            }
+            assert_eq!(lane.count, assigned.len());
+        }
+        assert_eq!(fs::read_to_string(expired).unwrap(), hold);
+    }
+
+    #[test]
+    fn on_deck_previews_grants_in_machine_order_without_making_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let a = root.join("alpha");
+        let b = root.join("beta");
+        for (path, prefix) in [(&a, "alpha"), (&b, "beta")] {
+            project(path, prefix);
+            assert!(
+                Command::new("git")
+                    .current_dir(path)
+                    .args([
+                        "remote",
+                        "add",
+                        "origin",
+                        &format!("https://github.com/example/{prefix}.git")
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            write(
+                &path.join(format!("tickets/{prefix}-1.md")),
+                include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                    .replace("test-1", &format!("{prefix}-1")),
+            );
+            // Scratch Go marks predate this read. No owner or coordinator service involved.
+            let go = docket(root, path)
+                .args(["go", &format!("{prefix}-1"), "--owner"])
+                .output()
+                .unwrap();
+            assert!(go.status.success(), "{go:?}");
+        }
+        fs::create_dir_all(root.join("docket")).unwrap();
+        write(
+            &root.join("docket/config.toml"),
+            format!(
+                "repos = [{a:?}, {b:?}]\nnotifications = false\n[builds]\nglobal = 2\norder = [{b:?}, {a:?}]\n"
+            ),
+        );
+        executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\n[ \"$*\" = 'ls --json' ] || exit 1\nprintf '%s\\n' '{\"terminals\":[]}'\n",
+            0o755,
+        );
+        executable::install(
+            &root.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nprintf '[]\\n'\n",
+            0o755,
+        );
+        assert_eq!(
+            ticket(state(root, &a, false), "alpha-1").deck,
+            Some(Deck::Queued { place: 2 })
+        );
+        let history = root.join(".local/share/docket/wait-history.jsonl");
+        assert!(!history.exists(), "a preview must not grant a slot");
+        let granted = docket(root, &a)
+            .args(["capacity", "--json"])
+            .output()
+            .unwrap();
+        assert!(granted.status.success(), "{granted:?}");
+        let mut lines: Vec<WaitLine> = fs::read_to_string(&history)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let grants: Vec<_> = lines
+            .iter()
+            .filter(|line| line.event == Event::Granted)
+            .map(|line| line.ticket.as_str())
+            .collect();
+        assert_eq!(grants, ["beta-1", "alpha-1"]);
+        assert_eq!(
+            ticket(state(root, &a, false), "alpha-1").deck,
+            Some(Deck::Starting)
+        );
+        let mut old = Vec::new();
+        for line in &mut lines {
+            line.at = "2026-01-01T00:00:00Z".parse().unwrap();
+            writeln!(old, "{}", serde_json::to_string(line).unwrap()).unwrap();
+        }
+        write(&history, &old);
+        let missed = ticket(state(root, &a, false), "alpha-1");
+        assert_eq!(missed.state.as_deref(), Some("stuck"));
+        assert_eq!(
+            missed.reason.as_deref(),
+            Some("Got a slot but didn't start")
+        );
+        assert_eq!(missed.deck, None);
+        assert_eq!(fs::read(history).unwrap(), old);
+    }
+
+    fn setup_forge(home: &Path, root: &Path) {
+        project(root, "alpha");
+        let git = |args: &[&str]| {
+            let result = Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        };
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/alpha.git",
+        ]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Fixture",
+        ]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ]);
+        fs::create_dir_all(home.join("docket")).unwrap();
+        write(
+            &home.join("docket/config.toml"),
+            format!("repos = [{root:?}]\nnotifications = false\n"),
+        );
+    }
+
+    #[test]
+    fn approved_unmerged_work_and_a_pull_waiting_for_review_group_by_their_actual_causes() {
+        use docket_core::pull::receipt::Store;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        extra_ticket(&root, "alpha-4", "task", "null", "alpha-1", "");
+        extra_ticket(&root, "alpha-5", "task", "null", "", "");
+        let approved = "https://github.com/example/alpha/pull/1";
+        let review = "https://github.com/example/alpha/pull/2";
+        let head = "a".repeat(40);
+        Store::local(approved, &root, false)
+            .unwrap()
+            .publish(&head)
+            .unwrap();
+        let pull = |number, url, id, head| {
+            format!(
+                r#"{{"number":{number},"title":"Fixture","url":"{url}","headRefName":"feat/{id}-fixture","headRefOid":"{head}","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}}"#
+            )
+        };
+        let rows = [
+            pull(1, approved, "alpha-1", &head),
+            pull(2, review, "alpha-5", &"b".repeat(40)),
+        ];
+        write(
+            &home.join("listing.json"),
+            format!("[{}]\n", rows.join(",")),
+        );
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nprintf 'list\\n' >> \"$HOME/forge-reads\"\nIFS= read -r line < \"$HOME/listing.json\" || exit 1\nprintf '%s\\n' \"$line\"\n",
+            0o755,
+        );
+
+        let lane = state(home, &root, false).blocked;
+        assert_eq!(lane.count, 2);
+        let owner = lane.causes.first().unwrap();
+        assert_eq!(
+            (owner.kind.as_str(), owner.category.as_str()),
+            ("pull", "waiting_for_you")
+        );
+        assert_eq!(owner.url.as_deref(), Some(review));
+        assert_eq!(owner.project.as_deref(), Some(root.as_path()));
+        let key = |id: &str| TicketRef {
+            id: id.into(),
+            project: Some(root.clone()),
+        };
+        assert_eq!(owner.tickets, [key("alpha-5")]);
+        let other = lane.causes.get(1).unwrap();
+        assert_eq!(
+            (other.kind.as_str(), other.category.as_str()),
+            ("ticket", "other_work")
+        );
+        assert_eq!(other.ticket, Some(key("alpha-1")));
+        assert_eq!(other.state.as_deref(), Some("finishing_up"));
+        assert_eq!(other.tickets, [key("alpha-4")]);
+        assert_eq!(
+            fs::read_to_string(home.join("forge-reads")).unwrap(),
+            "list\n"
+        );
+    }
+
+    #[test]
+    fn listed_head_reads_the_same_owner_verdict_without_releasing_its_hold() {
+        use docket_core::pull::receipt::Store;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        let ticket_path = root.join("tickets/alpha-1.md");
+        let ready = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+            .replace("test-1", "alpha-1");
+        write(&ticket_path, &ready);
+        let url = "https://github.com/example/alpha/pull/1";
+        let cli = |args: &[&str]| {
+            let out = docket(home, &root).args(args).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            out.stdout
+        };
+        drop(cli(&["go", "alpha-1", "--owner"]));
+        drop(cli(&[
+            "hold",
+            "alpha-1",
+            "--waits-on",
+            url,
+            "--reason",
+            "Review the pull request",
+        ]));
+        let hold_path = root.join(".git/docket/hold/alpha-1");
+        let hold = fs::read(&hold_path).unwrap();
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nIFS= read -r line < \"$HOME/listing.json\" || exit 1\nprintf '%s\\n' \"$line\"\n",
+            0o755,
+        );
+        let list_head = |head: &str| {
+            write(
+                &home.join("listing.json"),
+                format!(
+                    r#"[{{"number":1,"title":"Fixture","url":"{url}","headRefName":"feat/alpha-1-fixture","headRefOid":"{head}","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}}]{}"#,
+                    '\n'
+                ),
+            );
+        };
+        let row = || ticket(state(home, &root, false), "alpha-1");
+        let waiting = Some(Cause::Pull { url: url.into() });
+        let head = "a".repeat(40);
+        list_head(&head);
+        assert_eq!(row().cause, waiting);
+        let store = Store::local(url, &root, false).unwrap();
+        store.publish(&head).unwrap();
+        let approved = row();
+        assert_eq!(approved.state.as_deref(), Some("finishing_up"));
+        assert_eq!(approved.reason.as_deref(), Some("Approved"));
+        assert_eq!(
+            approved.started_at,
+            Some(store.approved_at(&head).unwrap().to_string())
+        );
+        write(
+            &ticket_path,
+            ready.replace("blocked_by: []", "blocked_by: [alpha-2]"),
+        );
+        assert_eq!(
+            row().cause,
+            Some(Cause::Ticket {
+                id: "alpha-2".into()
+            })
+        );
+        list_head(&"b".repeat(40));
+        assert_eq!(row().cause, waiting);
+        fs::remove_file(home.join("listing.json")).unwrap();
+        let report = state(home, &root, false);
+        assert_eq!(
+            report.projects.first().unwrap().github,
+            Observation {
+                status: "unavailable".into(),
+                last_observed_at: None,
+                age_seconds: None,
+            }
+        );
+        assert_eq!(fs::read(hold_path).unwrap(), hold);
     }
 
     #[test]
@@ -209,5 +652,29 @@ esac
                 "no cache or lock file"
             );
         }
+        let mut tty = Command::new("script");
+        #[cfg(target_os = "macos")]
+        tty.args(["-q", "/dev/null", env!("CARGO_BIN_EXE_docket"), "stalled"]);
+        #[cfg(not(target_os = "macos"))]
+        tty.args(["-qec", "\"$DOCKET\" stalled", "/dev/null"]);
+        let stuck = tty
+            .current_dir(&a)
+            .envs(support::sandbox(root))
+            .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
+            .env("HC_SOCKET", root.join("no-herdr.sock"))
+            .env("SHELL", "/bin/sh")
+            .env(
+                "PATH",
+                std::env::join_paths([root, Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert!(stuck.status.success(), "{stuck:?}");
+        assert_eq!(
+            String::from_utf8(stuck.stdout).unwrap().replace('\r', ""),
+            "alpha-1 alpha-1 — Finished, waiting for review\n1 stuck\n"
+        );
+        assert_eq!(fs::read(&history).unwrap(), original);
+        assert!(!root.join("unexpected-hc").exists());
     }
 }

@@ -1,6 +1,11 @@
-use crate::{CliError, output};
+mod blocked;
+mod pulls;
+mod slot_line;
+
+use crate::{CliError, output, slots::preview};
 use docket_core::{
     Decision, Repository, Status, Ticket,
+    capacity::Limits,
     coordinator::Config,
     doc::{LoopRecord, read_loop_in},
     herdr::{self, Snapshot},
@@ -9,13 +14,13 @@ use docket_core::{
     slots::{
         collision::CollisionVerdict,
         history::{Event, History, WaitLine},
-        reading::collision_waits,
+        reading::{Reading, collision_waits},
     },
     stalled::GateStallKind,
     steps::{OwnerStep, Steps},
     ticket_state::{
-        self as state, Answer, Build, Cause, Check, Facts, Herdr, Stage, TicketRecord, Turn,
-        Unreadable, Wait,
+        self as state, Answer, Build, Cause, Check, Facts, Herdr, Slot, Stage, State, TicketRecord,
+        Turn, Unreadable, Wait,
     },
 };
 use jiff::Timestamp;
@@ -41,6 +46,7 @@ struct Row<'a> {
 struct Project<'a> {
     root: &'a Path,
     tickets: Vec<Row<'a>>,
+    github: Observation,
     warnings: &'a [String],
     error: Option<&'a str>,
 }
@@ -57,7 +63,9 @@ struct Report<'a> {
     observed_at: Timestamp,
     herdr: Observation,
     slot_history_error: Option<String>,
+    slot_order: &'static str,
     projects: Vec<Project<'a>>,
+    blocked: blocked::Lane<'a>,
 }
 
 struct Records {
@@ -184,86 +192,106 @@ impl Records {
         }
     }
 
-    fn recorded_wait(&self, ticket: &Ticket) -> Option<Wait<'_>> {
-        let hold = self.holds.get(&ticket.id);
-        let question = self.questions.iter().find(|q| {
-            q.header.status == docket_core::question::State::Open
-                && q.header.ticket.as_ref() == Some(&ticket.id)
-        });
-        let step = self.steps.iter().find(|s| {
+    fn pull_holds(&self) -> BTreeSet<&str> {
+        self.holds
+            .values()
+            .filter(|hold| matches!(hold.kind(), Some(HoldKind::Pull)))
+            .map(|hold| hold.waits_on.as_str())
+            .collect()
+    }
+
+    fn recorded_wait<'a>(&'a self, ticket: &'a Ticket) -> Option<Wait<'a>> {
+        self.hold_wait(ticket)
+            .or_else(|| self.ask_waits(ticket).next())
+    }
+
+    fn hold_wait(&self, ticket: &Ticket) -> Option<Wait<'_>> {
+        let hold = self.holds.get(&ticket.id)?;
+        let target = hold.waits_on.as_str();
+        let cause = match hold.kind()? {
+            HoldKind::Ticket => Cause::Ticket { id: target },
+            HoldKind::Until(at) => Cause::Date { at },
+            HoldKind::Ask if target.contains("-q-") => Cause::Question { id: target },
+            HoldKind::Ask => Cause::Step { id: target },
+            HoldKind::Owner | HoldKind::Instruction => Cause::Owner,
+            HoldKind::Pull => return None,
+            HoldKind::Condition(_) | HoldKind::Rescope | HoldKind::ParkedRepo(_) => Cause::Other,
+        };
+        Some(Wait {
+            explanation: hold.instruction(),
+            cause,
+            since: hold.at.parse().into_iter().next(),
+        })
+    }
+
+    fn ask_waits<'a>(&'a self, ticket: &'a Ticket) -> impl Iterator<Item = Wait<'a>> {
+        let steps = self.steps.iter().filter(|s| {
             s.state == docket_core::steps::State::Open && s.ticket.as_ref() == Some(&ticket.id)
         });
-        if let Some(hold) = hold.filter(|h| !matches!(h.kind(), Some(HoldKind::Pull))) {
-            let target = hold.waits_on.as_str();
-            let cause = match hold.kind() {
-                Some(HoldKind::Ticket) => Cause::Ticket { id: target },
-                Some(HoldKind::Until(at)) => Cause::Date { at },
-                Some(HoldKind::Ask) if target.contains("-q-") => Cause::Question { id: target },
-                Some(HoldKind::Ask) => Cause::Step { id: target },
-                Some(HoldKind::Owner | HoldKind::Instruction) => Cause::Owner,
-                _ => Cause::Other,
-            };
-            return Some(Wait {
-                explanation: hold.instruction(),
-                cause,
-                since: hold.at.parse().into_iter().next(),
-            });
-        }
-        if let Some(step) = step {
-            return Some(Wait {
+        let mut questions = self
+            .questions
+            .iter()
+            .filter(|q| {
+                q.header.status == docket_core::question::State::Open
+                    && q.header.ticket.as_ref() == Some(&ticket.id)
+            })
+            .peekable();
+        let set_aside = if questions.peek().is_none() {
+            self.questions.iter().find(|q| {
+                q.header.kind == Kind::Design
+                    && q.header.ticket.as_ref() == Some(&ticket.id)
+                    && q.header.status == docket_core::question::State::SetAside
+                    && !self
+                        .questions
+                        .iter()
+                        .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id))
+            })
+        } else {
+            None
+        };
+        steps
+            .map(|step| Wait {
                 explanation: &step.instruction,
                 cause: Cause::Step { id: &step.id },
                 since: step.created.parse().into_iter().next(),
-            });
-        }
-        question
-            .or_else(|| {
-                self.questions.iter().find(|q| {
-                    q.header.kind == Kind::Design
-                        && q.header.ticket.as_ref() == Some(&ticket.id)
-                        && q.header.status == docket_core::question::State::SetAside
-                        && !self
-                            .questions
-                            .iter()
-                            .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id))
-                })
             })
-            .map(question_wait)
+            .chain(questions.chain(set_aside).map(question_wait))
     }
 
-    fn blocker<'a>(
-        &self,
+    fn blockers<'a>(
+        &'a self,
         ticket: &'a Ticket,
         slot: &'a Slots<'a>,
-        live: &BTreeMap<String, Build>,
-    ) -> Option<Wait<'a>> {
-        if let Some(id) = ticket
+        live: &'a BTreeMap<String, Build>,
+    ) -> impl Iterator<Item = Wait<'a>> {
+        let dependencies = ticket
             .blocked_by
             .iter()
-            .find(|id| !self.repo.blocker_closed(ticket, id))
-        {
-            return Some(Wait {
+            .filter(|id| !self.repo.blocker_closed(ticket, id));
+        let collisions = slot.collisions.get(ticket.id.as_str()).and_then(|verdict| {
+            if let CollisionVerdict::ExactOverlap { blockers, .. } = verdict {
+                Some(blockers)
+            } else {
+                None
+            }
+        });
+        dependencies
+            .map(|id| Wait {
                 explanation: "Waiting for another ticket",
                 cause: Cause::Ticket { id },
                 since: None,
-            });
-        }
-        let CollisionVerdict::ExactOverlap { blockers, .. } =
-            slot.collisions.get(ticket.id.as_str())?
-        else {
-            return None;
-        };
-        let blocker = blockers.iter().find(|b| {
-            live.get(&b.source)
-                .is_some_and(|build| build.turn == Turn::Working)
-        })?;
-        Some(Wait {
-            explanation: "Same files as a running build",
-            cause: Cause::Ticket {
-                id: &blocker.source,
-            },
-            since: None,
-        })
+            })
+            .chain(collisions.into_iter().flatten().filter_map(|blocker| {
+                live.get(&blocker.source)
+                    .is_some_and(|build| build.turn == Turn::Working)
+                    .then_some(Wait {
+                        explanation: "Same files as a running build",
+                        cause: Cause::Ticket {
+                            id: &blocker.source,
+                        },
+                        since: None,
+                    })
+            }))
     }
 
     fn rows<'a>(
@@ -271,9 +299,11 @@ impl Records {
         slots: &'a Slots<'a>,
         live: &'a BTreeMap<String, Build>,
         observed: bool,
+        github: &pulls::Current<'a>,
         now: Timestamp,
     ) -> Vec<Row<'a>> {
-        self.repo
+        let mut rows: Vec<_> = self
+            .repo
             .list(None, None)
             .into_iter()
             .filter(|t| t.status() != Status::Closed)
@@ -289,6 +319,12 @@ impl Records {
                     .and_then(LoopRecord::current_stage)
                     .map(|(name, _)| Stage::recorded(name));
                 let stage_at = record.and_then(LoopRecord::stage_at);
+                let pull_hold = self
+                    .holds
+                    .get(&ticket.id)
+                    .filter(|hold| matches!(hold.kind(), Some(HoldKind::Pull)))
+                    .map(|hold| hold.waits_on.as_str());
+                let (pull, pull_as_of) = github.facts(&ticket.id, pull_hold);
                 let facts = Facts {
                     ticket: match ticket.status() {
                         Status::Deferred => TicketRecord::Backlog,
@@ -321,8 +357,11 @@ impl Records {
                             .labels
                             .iter()
                             .any(|label| label == "wayfinder:research"),
-                    blocker: self.blocker(ticket, slots, live),
+                    blocker: self.blockers(ticket, slots, live).next(),
                     test_running: false,
+                    pull,
+                    pull_as_of,
+                    slot: slots.line.get(&ticket.id).copied().unwrap_or_default(),
                 };
                 let answer = state::decide(&facts, now);
                 Row {
@@ -333,7 +372,9 @@ impl Records {
                     answer,
                 }
             })
-            .collect()
+            .collect();
+        rows.sort_by_key(|row| (row.answer.deck, row.answer.deck.and(row.answer.started_at)));
+        rows
     }
 }
 
@@ -348,6 +389,7 @@ fn question_wait(q: &Question) -> Wait<'_> {
 struct Slots<'a> {
     runs: BTreeMap<(&'a str, &'a str), Run>,
     collisions: BTreeMap<&'a str, &'a CollisionVerdict>,
+    line: BTreeMap<String, Slot>,
 }
 
 #[derive(Clone, Copy)]
@@ -357,7 +399,7 @@ enum Run {
 }
 
 impl<'a> Slots<'a> {
-    fn read(history: &'a [WaitLine]) -> Self {
+    fn read(history: &'a [WaitLine], ranked: Option<&'a Reading>) -> Self {
         let mut runs = BTreeMap::new();
         for line in history {
             let key = (line.project.as_str(), line.ticket.as_str());
@@ -370,9 +412,20 @@ impl<'a> Slots<'a> {
                 runs.insert(key, Run::Released(line.at));
             }
         }
+        let collisions = ranked.map_or_else(
+            || collision_waits(history),
+            |r| {
+                r.admission
+                    .iter()
+                    .flat_map(|a| &a.waits)
+                    .map(|wait| (wait.ticket.as_str(), &wait.held_by))
+                    .collect()
+            },
+        );
         Self {
             runs,
-            collisions: collision_waits(history),
+            collisions,
+            line: ranked.map_or_else(BTreeMap::new, |r| slot_line::project(r, history)),
         }
     }
 
@@ -384,7 +437,9 @@ impl<'a> Slots<'a> {
     }
 }
 
-fn observe(records: &[Result<Records, CliError>]) -> io::Result<BTreeMap<String, Build>> {
+fn observe(
+    records: &[Result<Records, CliError>],
+) -> io::Result<(Snapshot, BTreeMap<String, Build>)> {
     let mut seen = herdr::snapshot()?;
     for r in records.iter().flatten() {
         seen.observe_repo(&r.repo);
@@ -428,7 +483,7 @@ fn observe(records: &[Result<Records, CliError>]) -> io::Result<BTreeMap<String,
     for (id, turn) in stopped {
         builds.entry(id).or_insert(Build { turn, check: None });
     }
-    Ok(builds)
+    Ok((seen, builds))
 }
 
 fn recorded_stops(
@@ -464,53 +519,190 @@ fn recorded_stops(
         .collect()
 }
 
+fn roots(config: &Config) -> Vec<PathBuf> {
+    config
+        .repos
+        .iter()
+        .cloned()
+        .map(docket_platform::expand_home)
+        .collect()
+}
+
 pub(super) fn run(all: bool, json: bool) -> Result<(), CliError> {
     let config = Config::read()?;
-    let roots: Vec<_> = config
-        .repos
-        .into_iter()
-        .map(docket_platform::expand_home)
-        .collect();
     let selected = if all {
-        roots.clone()
+        roots(&config)
     } else {
         vec![Repository::main_checkout(&env::current_dir()?)?]
     };
-    let records: Vec<_> = selected
+    report(&config, &selected, json, |report, _| {
+        if json {
+            output::json(report)
+        } else {
+            human(report, io::stdout().lock())
+        }
+        .map_err(CliError::Stdout)
+    })
+}
+
+pub(super) fn stalled(
+    repo: &Repository,
+    config: &Config,
+    scope: Option<&str>,
+) -> Result<(), CliError> {
+    if config.is_parked(&repo.root) {
+        return writeln!(io::stdout().lock(), "0 stuck").map_err(CliError::Stdout);
+    }
+    let main = Repository::main_checkout(&repo.root)?;
+    report(config, &[main], false, |report, snapshot| {
+        let owns = output::queue_filter(repo, scope, snapshot)?;
+        human_stalled(report, &owns, io::stdout().lock()).map_err(CliError::Stdout)
+    })
+}
+
+fn start_order(
+    input: Option<preview::Input<'_>>,
+    records: &[Result<Records, CliError>],
+    indexes: &BTreeMap<PathBuf, pulls::Index>,
+) -> Option<Reading> {
+    let input = input?;
+    if indexes
+        .values()
+        .any(|index| matches!(index, pulls::Index::Unavailable))
+    {
+        return None;
+    }
+    let anchor = &records
+        .iter()
+        .flatten()
+        .find(|r| r.repo.prefix().is_some())?
+        .repo;
+    let machine = crate::slots::Machine::load(anchor, input.config)
+        .into_iter()
+        .next()?;
+    preview::read(&machine, anchor, input, &|root| {
+        indexes
+            .get(root)
+            .map_or_else(Default::default, pulls::Index::slot_pulls)
+    })
+    .into_iter()
+    .next()
+}
+
+fn read_records(
+    config: &Config,
+    selected: &[PathBuf],
+    with_blocked: bool,
+) -> (Vec<PathBuf>, Vec<Result<Records, CliError>>) {
+    let mut roots = roots(config);
+    if with_blocked {
+        for root in selected {
+            if !roots.contains(root) {
+                roots.push(root.clone());
+            }
+        }
+    }
+    let paths: Vec<_> = selected
+        .iter()
+        .chain(
+            roots
+                .iter()
+                .filter(|path| with_blocked && !selected.contains(path)),
+        )
+        .cloned()
+        .collect();
+    let records = paths
         .iter()
         .map(|path| Records::read(path, &roots))
         .collect();
-    let (live, last_observed_at) = match observe(&records) {
-        Ok(live) => (live, Some(Timestamp::now())),
-        Err(_offline) => (BTreeMap::new(), None),
-    };
+    (paths, records)
+}
+
+fn report(
+    config: &Config,
+    selected: &[PathBuf],
+    with_blocked: bool,
+    render: impl FnOnce(&Report<'_>, Option<&Snapshot>) -> Result<(), CliError>,
+) -> Result<(), CliError> {
+    let (paths, records) = read_records(config, selected, with_blocked);
+    let limits = Limits::read(&docket_platform::window_config()?)?;
+    let mut fetch: BTreeSet<_> = records.iter().flatten().map(|r| r.main.clone()).collect();
+    if limits.global.is_some() {
+        fetch.extend(roots(config));
+    }
+    let indexes = pulls::indexes(&fetch);
+    let mut readers: Vec<_> = records.iter().map(|_| pulls::Reader::default()).collect();
+    let github: Vec<_> = records
+        .iter()
+        .zip(&mut readers)
+        .map(|(records, reader)| {
+            let at = Timestamp::now();
+            reader.refresh(at, || {
+                let r = records.as_ref().map_err(|_project_unreadable| ())?;
+                indexes
+                    .get(&r.main)
+                    .ok_or(())?
+                    .observations(config, &r.main, &r.pull_holds())
+            })
+        })
+        .collect();
     let (history, slot_history_error) =
         match History::new(&docket_platform::data_dir()?).read_replay_passive() {
             Ok(history) => (history, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
-    let slots = Slots::read(&history);
+    let (snapshot, live, last_observed_at) = match observe(&records) {
+        Ok((snapshot, live)) => (Some(snapshot), live, Some(Timestamp::now())),
+        Err(_offline) => (None, BTreeMap::new(), None),
+    };
     let now = Timestamp::now();
+    let input = snapshot
+        .as_ref()
+        .filter(|_| limits.global.is_some() && slot_history_error.is_none())
+        .map(|snapshot| preview::Input {
+            config,
+            limits: &limits,
+            snapshot,
+            history: &history,
+            now,
+        });
+    let ranked = start_order(input, &records, &indexes);
+    let slot_order = if limits.global.is_none() {
+        "not_configured"
+    } else if ranked.is_some() {
+        "fresh"
+    } else {
+        "unavailable"
+    };
+    let slots = Slots::read(&history, ranked.as_ref());
     let errors: Vec<_> = records
         .iter()
         .map(|r| r.as_ref().err().map(ToString::to_string))
         .collect();
-    let projects = selected
+    let mut projects: Vec<_> = paths
         .iter()
         .zip(&records)
         .zip(&errors)
-        .map(|((root, records), error)| {
+        .zip(&github)
+        .map(|(((root, records), error), github)| {
             let records = records.iter().next();
             Project {
                 root,
                 tickets: records.map_or_else(Vec::new, |r| {
-                    r.rows(&slots, &live, last_observed_at.is_some(), now)
+                    r.rows(&slots, &live, snapshot.is_some(), github, now)
                 }),
+                github: github.observation(now),
                 warnings: records.map_or(&[], |r| r.warnings.as_slice()),
                 error: error.as_deref(),
             }
         })
         .collect();
+    let blocked = if with_blocked {
+        blocked::read(&projects, &records, selected, &slots, &live, now)
+    } else {
+        blocked::Lane::default()
+    };
+    projects.truncate(selected.len());
     let report = Report {
         observed_at: now,
         herdr: Observation {
@@ -523,14 +715,11 @@ pub(super) fn run(all: bool, json: bool) -> Result<(), CliError> {
             age_seconds: last_observed_at.map(|at| now.duration_since(at).as_secs().max(0)),
         },
         slot_history_error,
+        slot_order,
         projects,
+        blocked,
     };
-    if json {
-        output::json(&report)
-    } else {
-        human(&report, io::stdout().lock())
-    }
-    .map_err(CliError::Stdout)
+    render(&report, snapshot.as_ref())
 }
 
 fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
@@ -540,8 +729,12 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
     if let Some(error) = &report.slot_history_error {
         writeln!(out, "Cannot read slot history: {error}")?;
     }
+    if report.slot_order == "unavailable" {
+        writeln!(out, "Working out the order…")?;
+    }
     for project in &report.projects {
         writeln!(out, "{}", project.root.display())?;
+        write_github(&mut out, &project.github)?;
         if let Some(error) = project.error {
             writeln!(out, "  Cannot read project: {error}")?;
         }
@@ -549,22 +742,24 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
             writeln!(out, "  {warning}")?;
         }
         for row in &project.tickets {
-            let label = row.answer.state.map_or("Backlog", state::State::label);
+            let label = row.answer.state.map_or("Backlog", State::label);
             write!(out, "  {} {} — {label}", row.id, row.title)?;
-            if let Some(reason) = row.answer.reason.filter(|reason| *reason != label) {
-                write!(out, ": {reason}")?;
+            if row.answer.reason.is_some_and(|reason| reason != label) {
+                write!(out, ": ")?;
+                write_reason(&mut out, &row.answer, report.observed_at)?;
             }
             if let Some(Cause::Ticket { id }) = row.answer.cause {
                 write!(out, " ({id})")?;
             }
-            if let Some(age) = row.age_seconds {
-                if age < 60 {
-                    write!(out, " — just now")?;
-                } else if age < 3600 {
-                    write!(out, " — {} min", age.div_euclid(60))?;
-                } else {
-                    write!(out, " — {} h", age.div_euclid(3600))?;
-                }
+            if let Some(state::Deck::Queued { place }) = row.answer.deck {
+                write!(out, " — place {place}")?;
+            }
+            if let Some(age) = row
+                .age_seconds
+                .filter(|_| row.answer.reason != Some("Approved"))
+            {
+                write!(out, " — ")?;
+                write_age(&mut out, age)?;
             }
             if let Some(round) = row.answer.round {
                 write!(out, " — round {round}")?;
@@ -573,4 +768,74 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn write_age(mut out: impl Write, age: i64) -> io::Result<()> {
+    if age < 60 {
+        write!(out, "just now")
+    } else if age < 3600 {
+        write!(out, "{} min", age.div_euclid(60))
+    } else {
+        write!(out, "{} h", age.div_euclid(3600))
+    }
+}
+
+fn write_reason(mut out: impl Write, answer: &Answer<'_>, now: Timestamp) -> io::Result<()> {
+    write!(out, "{}", answer.reason.unwrap_or_default())?;
+    if answer.reason == Some("Approved")
+        && let Some(age) = answer.age_seconds(now)
+    {
+        write!(out, " ")?;
+        write_age(&mut out, age)?;
+        if age >= 60 {
+            write!(out, " ago")?;
+        }
+    }
+    if answer.conflict {
+        write!(out, " (conflict)")?;
+    }
+    Ok(())
+}
+
+fn write_github(mut out: impl Write, github: &Observation) -> io::Result<()> {
+    match github.status {
+        "unavailable" => writeln!(out, "Can't read pull requests. No last answer."),
+        "last" => {
+            write!(out, "Can't read pull requests. Last read ")?;
+            let age = github.age_seconds.unwrap_or_default();
+            write_age(&mut out, age)?;
+            writeln!(out, "{}.", if age >= 60 { " ago" } else { "" })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn human_stalled(
+    report: &Report<'_>,
+    owns: &dyn Fn(&str) -> bool,
+    mut out: impl Write,
+) -> io::Result<()> {
+    if report.herdr.last_observed_at.is_none() {
+        writeln!(out, "Herdr unavailable; no last answer.")?;
+    }
+    let mut count = 0_usize;
+    for project in &report.projects {
+        write_github(&mut out, &project.github)?;
+        if let Some(error) = project.error {
+            writeln!(out, "Cannot read project: {error}")?;
+        }
+        let mut stuck: Vec<_> = project
+            .tickets
+            .iter()
+            .filter(|r| r.answer.state == Some(State::Stuck) && owns(r.id))
+            .collect();
+        stuck.sort_by_key(|row| row.answer.started_at);
+        count = count.saturating_add(stuck.len());
+        for row in stuck {
+            write!(out, "{} {} — ", row.id, row.title)?;
+            write_reason(&mut out, &row.answer, report.observed_at)?;
+            writeln!(out)?;
+        }
+    }
+    writeln!(out, "{count} stuck")
 }

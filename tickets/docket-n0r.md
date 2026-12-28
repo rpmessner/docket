@@ -51,3 +51,6 @@ Spec: docket `docs/specs/project-settings.md`. Design pack: docket `docs/specs/p
 
 ## Notes
 - 2026-12-25 docket: Backlog: Deferred by request
+- 2026-12-27 user: [instruction a91ab4f74f0b] The owner asked why builds look stalled. Three have had no next step for hours; please take them up now, or record a hold saying what each waits for. (1) docket-n0r.7 and docket-n0r.9 reported at 12:12 and 12:28 that only the zbus advisory blocked their gate. docket-geg fixed it on main at 12:33 (PR 635), but neither terminal has had the promised merge round. PRs 632 and 633 now conflict with main. (2) docket-n0r.8 merged the new main locally and stopped without running its final gate or writing a round 2 report, so it is waiting for a message. (3) Process gap: when a build waits on another ticket, please record that as a hold on the ticket, so its close wakes the build. Also, docket-nwi.67 is waiting for its merge round after PR 640.
+- 2026-12-27 user: [instruction a91ab4f74f0b acting] tip-merge for n0r.7 and n0r.9; holds on n0r.8 and nwi.67 naming the PRs they wait on
+- 2026-12-27 user: [instruction a91ab4f74f0b done] merge rounds sent to t8p1 (n0r.7) and t8mm (n0r.9), both working; holds on n0r.8 (waits on #642) and nwi.67 (waits on #640)
