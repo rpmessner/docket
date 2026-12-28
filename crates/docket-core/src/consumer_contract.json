@@ -54,6 +54,12 @@
     "slot redeem.launch.admission": ["id", "target", "tip"],
     "slot redeem --self": ["admission", "id", "job", "state", "ticket"],
     "slot redeem --self.admission": ["id", "target", "tip"],
+    "repo rules.answer.stages[].why": ["setting", "value", "risks", "ticket_exception"],
+    "ticket-rules show": ["version", "project", "ticket", "exceptions"],
+    "ticket-rules set": ["version", "project", "ticket", "exceptions"],
+    "ticket-rules clear": ["version", "project", "ticket", "exceptions"],
+    "ticket-rules show.exceptions[]": ["choice", "direction", "by"],
+    "ticket-rules show.exceptions[].choice": ["setting", "value"],
     "stalled": [
       "board", "finished_epics", "go_outside_queue", "needs_attention", "needs_design",
       "parked_holds", "skipped", "skipped_builds", "stale_holds", "tickets", "unreported",

@@ -2,7 +2,7 @@
 id: docket-boo.3
 title: "What each blocked ticket really waits for"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.1"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #641"
+stage: "end"
 ---
 
 ## For you
@@ -54,3 +54,5 @@ Spec: docket `docs/specs/home.md`. Design pack: docket `docs/specs/home.design.m
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-27 user: [instruction 458bc83557a2] Please gate and merge PR 641 (docket-boo.3) next, ahead of the approved research notes 638 and 639. By the merge order in closeout.md, the approved pull request that unblocks the most open tickets goes first: 641 is one of the two that Home (docket-boo.4 and .5) waits for, and Triage (docket-8xg.1) waits for it too. PR 640 follows, since docket-nwi.67 waits on it. The notes change no code and block nothing. Let the PR 637 run that has already started finish. For the other blocker of Home, docket-boo.2, please publish and send its PR to the owner as soon as its gates pass.
+- 2026-12-27 user: [instruction 458bc83557a2 acting] merge order now: 637 (running), 641, 640, then 638 and 639; boo.2 publish running

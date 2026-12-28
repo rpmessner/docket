@@ -3,7 +3,9 @@
 //! request. Pure; `receipt::Store` reads the files and the stage log and calls in.
 
 use super::records::{FileList, is_change_document};
-use crate::rules::{self, Allowance, Fact, Pull, Settings, Stage, Ticket, Why};
+use crate::rules::{
+    self, Allowance, Fact, Pull, Settings, Stage, Ticket, Why, exception::Exception,
+};
 
 /// Dependency manifests and lockfiles. A pull request that touches one may add an outside
 /// dependency; the file list has no line counts, so touching one is the whole signal.
@@ -97,6 +99,8 @@ pub struct SettingsAllowed {
     pub allowance: Allowance,
     /// The rule that decided: the Approve setting, its value and the risks that matched.
     pub why: Why,
+    /// The ticket record evaluated at this head. Display caches must not reuse the answer after it changes.
+    pub ticket_rules: Vec<Exception>,
 }
 
 /// What the combined settings say about this pull request: whether they allow it, and the
@@ -104,6 +108,7 @@ pub struct SettingsAllowed {
 pub(super) struct SettingsAnswer {
     pub allowance: Option<Allowance>,
     pub why: Why,
+    pub ticket_rules: Vec<Exception>,
 }
 
 /// `None` when the rules are missing (no rule copy, or settings that can't be read and have
@@ -113,17 +118,43 @@ pub(super) fn answer(
     current: Option<Settings>,
     ticket: Ticket,
     pull: &Pull,
+    exceptions: &[Exception],
 ) -> Option<SettingsAnswer> {
     let rules = copy?.stricter(current?);
-    let answer = rules::answer(&rules, ticket, Some(pull));
-    let why = answer
+    let answer = rules::answer_with_exceptions(&rules, ticket, Some(pull), exceptions);
+    let approve = answer
         .stages
-        .into_iter()
-        .find(|stage| stage.stage == Stage::MergeApproval)?
-        .why;
+        .iter()
+        .find(|stage| stage.stage == Stage::MergeApproval)?;
+    let review = answer
+        .stages
+        .iter()
+        .find(|stage| stage.stage == Stage::Review)?;
+    let mut why = if approve.why.ticket_exception.is_none()
+        && review.why.ticket_exception.is_some()
+        && answer.approval.review_needed != (rules.review != rules::When::Never)
+        && pull.review != rules::Evidence::Met
+        && !answer.approval.owner_needed
+    {
+        &review.why
+    } else {
+        &approve.why
+    }
+    .clone();
+    if answer.approval.without_owner.is_some()
+        && why.ticket_exception.is_some()
+        && rules::answer(&rules, ticket, Some(pull))
+            .approval
+            .without_owner
+            .is_some()
+    {
+        // The exception changed a setting, but the project already allowed this merge.
+        why.ticket_exception = None;
+    }
     Some(SettingsAnswer {
         allowance: answer.approval.without_owner,
         why,
+        ticket_rules: exceptions.to_vec(),
     })
 }
 

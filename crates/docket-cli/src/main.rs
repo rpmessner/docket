@@ -25,6 +25,7 @@ mod settings;
 mod slots;
 mod stalled;
 mod steps;
+mod ticket_rules;
 mod ticket_state;
 mod ui;
 mod wait_report;
@@ -234,6 +235,9 @@ fn run() -> Result<ExitCode, CliError> {
 /// After a command that can give Go or change ticket text, score what is due
 /// for an opted-in project. Go has already succeeded; scoring never fails it.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    if args.cmd.path.starts_with("ticket-rules ") {
+        return ticket_rules::run(&write::checkout(&args, input)?, &args);
+    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
