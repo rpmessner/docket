@@ -1,0 +1,1 @@
+docket-z06 review r1: pass. --json refusals carry stable codes with unchanged stderr/exit; contract v2 inventory pinned by snapshot, mutation test catches a dropped code; v1 probe byte-identical; 3 gates passed at 6374103a.
