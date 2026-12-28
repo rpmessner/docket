@@ -24,7 +24,7 @@ Desktop only: no preview unit, URL, database, browser walkthrough, or recording.
 
 ## Evidence
 
-Captured: 30602ff23f8e89db94595f1f3fdb112a87aba8cb ebc35b190a3a928a2f97d9de5d0cb31f90e0c957
+Captured: b186180bfef4e12efb36c2333f20dc872e00e392 073b073707dba6d85e4b4db3690ffe435dd583b1
 
 65 focused core tests and 33 focused window tests passed on the final head. Focused strict Clippy passed. The failing-first checks covered draft creation, invalid fields, previewing a rename, older and timed receipts, and saving and reading the separate Install replacement. After the merge round, removing the only unsaved step exposed a nested store lock; the regression test now passes with the discard applied inside the existing lock. Logs: `/var/tmp/docket-n0r.8-custom-steps/` (`*-red.log`, `core-final.log`, `window-final.log`, `clippy-final3.log`).
 
@@ -33,7 +33,7 @@ All five 1600px light pairs use made-up data captured in private Sway. PNGs and 
 
 An extra headless frame confirmed the separate **Replace with a step** and **Add another step** buttons. OCR missed those two labels in the extra frame; I checked them visually and the window test clicked the replacement. For composition, the inline error stays next to its own field (law of proximity). For affordance, the draft action is visibly disabled while the field shows the reason; Save remains separate.
 
-Each capture matches the picked A picture except: the Install summary beside the custom steps uses the newly picked No install command; `invalid-field-1600` also shows the existing local-save message from the real fixture; `step-results-1600` lacks the mock's Example data label.
+Each capture matches the picked A picture except: the Install summary beside the custom steps uses the newly picked No install command; `invalid-field-1600` also shows the existing local-save message from the real fixture; `step-results-1600` lacks the mock's Example data label, and the results card sits 103px lower because #632's Ticket rules card now comes first in the drawer, on main too.
 
 Still needs skills to run live: retry history and timing (sk-04s.16), running an Install replacement once under the Install policy (sk-04s.17), and sending back a failed pre-PR step (sk-04s.18). docket reads those receipts as soon as skills writes them.
 
