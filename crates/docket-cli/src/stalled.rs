@@ -205,6 +205,8 @@ struct Row<'a> {
     title: &'a str,
     accounted: Accounted,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pause: Option<&'a docket_core::pause::Pause>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     grant_lapses: Option<&'a LapseSummary>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unreadable_hold: bool,
@@ -228,10 +230,12 @@ fn slot_waits<'a>(
             let Standing::Waiting { job, .. } = standing else {
                 return None;
             };
-            repo.get(id).filter(|_| owns(id)).map(|ticket| SlotWait {
-                ticket: &ticket.id,
-                job: *job,
-            })
+            repo.get(id)
+                .filter(|_| owns(id) && (job.finishing() || repo.pause_for(id).is_none()))
+                .map(|ticket| SlotWait {
+                    ticket: &ticket.id,
+                    job: *job,
+                })
         })
         .collect()
 }
@@ -263,7 +267,9 @@ impl Report<'_> {
         let mut groups = BTreeMap::new();
         let mut count = 0_usize;
         for row in &self.tickets {
-            if let Some((root, why)) = row.accounted.problem(row.id) {
+            if row.pause.is_none()
+                && let Some((root, why)) = row.accounted.problem(row.id)
+            {
                 groups.entry(root).or_insert_with(Vec::new).push((row, why));
                 count = count.saturating_add(1);
             }
@@ -425,8 +431,10 @@ fn ticket_rows<'a>(
         .filter(|(id, _)| owns(id))
         .filter_map(|(id, mut accounted)| {
             let ticket = repo.get(&id)?;
+            let pause = repo.pause_for(&id);
             let grant_lapses = lapses.ticket(prefix, &id).filter(|_| {
-                !ticket.is_backlogged()
+                pause.is_none()
+                    && !ticket.is_backlogged()
                     && !live.is_some_and(|live| live.contains(&id))
                     && (matches!(&accounted, Accounted::WaitingForSlot { .. })
                         || matches!(&accounted, Accounted::Stalled { root, .. } if root == &id))
@@ -441,6 +449,7 @@ fn ticket_rows<'a>(
                 id: &ticket.id,
                 title: &ticket.title,
                 accounted,
+                pause,
                 grant_lapses,
                 unreadable_hold: repo.unreadable_hold(&id),
                 send_back: output::SendBack::for_ticket(questions, &id),
@@ -538,6 +547,7 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
+                    pause: None,
                     grant_lapses: None,
                     unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,

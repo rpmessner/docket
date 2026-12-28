@@ -18,7 +18,7 @@
   ],
   "pickup_values": [
     "build_blocked", "build_error", "building", "granted", "held", "in_review", "map",
-    "needs_design", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
+    "needs_design", "paused", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
   ],
   "retired_pickup_values": {},
   "guard_paths_keys": [
@@ -28,10 +28,11 @@
   "launcher_fields": {
     "ready --go": [
       "blocked_by", "body", "close_reason", "closed", "created", "discovered_from", "foreign_blockers",
-      "go", "go_from", "held_by", "hold", "id", "kind", "labels", "parent", "pickup", "priority",
+      "go", "go_from", "held_by", "hold", "id", "kind", "labels", "parent", "pause", "pickup", "priority",
       "provenance", "pulls_checked", "related", "send_back", "stage", "stale_claim", "started_by",
       "status", "supersedes", "title", "type", "unreadable_hold", "why"
     ],
+    "ready --go[].pause": ["at", "by", "ticket", "until"],
     "capacity": ["granted", "ids", "launching", "next", "remaining", "running", "status", "waiting"],
     "capacity.granted[]": ["admission", "expires", "id", "job", "ticket"],
     "capacity.granted[].admission": ["id", "target", "tip"],
@@ -66,7 +67,8 @@
     "stalled.parked_holds.*": ["parked_repo", "ready_to_resume"],
     "stalled.skipped_builds[]": ["id"],
     "stalled.stale_holds[]": ["id", "other_open_ask", "pull_request_is_the_ask", "reason"],
-    "stalled.tickets[]": ["accounted", "id"],
+    "stalled.tickets[]": ["accounted", "id", "pause"],
+    "stalled.tickets[].pause": ["at", "by", "ticket", "until"],
     "stalled.tickets[].accounted": ["kind", "reason", "root", "terminal", "why"],
     "stalled.unreported[]": ["id", "report"]
   },

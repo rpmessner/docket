@@ -14,6 +14,13 @@ pub(super) enum Choice {
     Move,
 }
 
+#[derive(Default)]
+struct PauseControls {
+    notice: Option<Div>,
+    trigger: Option<gpui::Stateful<Div>>,
+    confirming: bool,
+}
+
 struct Panel<'a> {
     id: &'a str,
     items: &'static [Choice],
@@ -24,6 +31,7 @@ struct Panel<'a> {
     sign: Option<Icon>,
     lock: Option<&'static str>,
     open: bool,
+    pause: PauseControls,
 }
 impl Choice {
     fn label(self) -> &'static str {
@@ -187,6 +195,11 @@ impl Shell {
                 sign,
                 lock,
                 open,
+                pause: PauseControls {
+                    notice: self.pause_notice(repo, ticket, t, cx),
+                    trigger: self.pause_trigger(repo, ticket, t, cx),
+                    confirming: self.pause_question_open(repo, ticket),
+                },
             },
             t,
             cx,
@@ -240,6 +253,7 @@ impl Shell {
                 sign,
                 lock,
                 open: self.machines.reader_menu(id),
+                pause: PauseControls::default(),
             },
             t,
             cx,
@@ -325,6 +339,7 @@ impl Shell {
             color,
             sign,
             lock,
+            pause,
             ..
         } = panel;
         #[cfg(test)]
@@ -341,6 +356,7 @@ impl Shell {
             .border_t_1()
             .border_color(rgb(t.border))
             .map(crate::hit!("reader footer"))
+            .children(pause.notice)
             .child(
                 div()
                     .flex()
@@ -362,12 +378,17 @@ impl Shell {
                                 )
                             }),
                     )
-                    // Preserve the existing keyboard path to Approval.
-                    .children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()))
-                    .child(if items.contains(&Choice::Move) {
-                        Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
-                    } else {
-                        trigger
+                    .when(!pause.confirming, |row| {
+                        // Preserve the existing keyboard path to Approval.
+                        row.children(
+                            chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()),
+                        )
+                        .child(if items.contains(&Choice::Move) {
+                            Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
+                        } else {
+                            trigger
+                        })
+                        .children(pause.trigger)
                     }),
             )
             .children(error)

@@ -103,6 +103,7 @@ impl Shell {
         }
     }
     pub(super) fn refresh_drawer(&mut self) {
+        self.reconcile_pause_reader();
         let next = self.read_drawer();
         if self.drawer.document_path != next.document_path
             || (next.document_path.is_some() && self.drawer.blocks != next.blocks)
@@ -179,6 +180,7 @@ struct RelationRow<'a> {
     blocker_label: &'a str,
     other: &'a Ticket,
     state: Option<State>,
+    paused: bool,
     divider: bool,
 }
 
@@ -194,9 +196,13 @@ fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::S
         || legacy_status(row.other.status(), t),
         |state| (state.label(), state, t.color(state)),
     );
-    let badge = status_pill(t, label, state, ink)
-        .map(crate::hit!(format!("{} {} {label}", row.label, row.id)))
-        .map(crate::hit!(format!("{} {} status", row.label, row.id)));
+    let badge = if row.paused {
+        crate::pause::badge(t).map(crate::hit!(format!("{} {} Paused", row.label, row.id)))
+    } else {
+        status_pill(t, label, state, ink)
+            .map(crate::hit!(format!("{} {} {label}", row.label, row.id)))
+    }
+    .map(crate::hit!(format!("{} {} status", row.label, row.id)));
     ruled_row(row.divider, t)
         .id((row.label, row.index))
         .map(crate::hit!(format!("{} {}", row.label, row.id)))
@@ -533,6 +539,11 @@ impl Shell {
             return row.child(text(format!("{status} {metadata}")));
         }
         let state = graph::display_state(repo, ticket, self.live.as_ref());
+        if repo.pause_for(&ticket.id).is_some() && self.build_reading(&ticket.id) != Some(true) {
+            return row
+                .child(crate::pause::badge(t).map(crate::hit!("Reader status Paused")))
+                .child(text(metadata));
+        }
         let label = state.label();
         row.child(
             status_pill(t, label, state, t.color(state))
@@ -692,6 +703,8 @@ impl Shell {
                             state: (other.ticket_type != TicketType::Epic
                                 && !other.is_backlogged())
                             .then(|| graph::display_state(other_repo, other, self.live.as_ref())),
+                            paused: other_repo.pause_for(id).is_some()
+                                && self.build_reading(id) != Some(true),
                             divider,
                         },
                         t,

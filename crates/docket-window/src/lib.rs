@@ -59,6 +59,7 @@ mod open_build;
 mod overview;
 mod paired;
 mod pairing;
+mod pause;
 mod prose;
 mod pulls;
 mod questions;
@@ -139,6 +140,7 @@ struct Shell {
     steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
+    pause: pause::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screenshot_mode: paired::mode::State,
@@ -349,6 +351,7 @@ impl Shell {
             steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
+            pause: pause::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,

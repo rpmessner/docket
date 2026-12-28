@@ -480,6 +480,12 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((history, lock)) => {
+                for project in &mut projects {
+                    project.facts.pauses = project
+                        .repo
+                        .pauses_for_slots(&config.repos)
+                        .map_err(io::Error::other)?;
+                }
                 let request = RankRequest {
                     coordinator,
                     action,
@@ -705,7 +711,7 @@ fn classify(
     specified: &mut BTreeSet<String>,
 ) -> Option<(Bucket, JobKind)> {
     let terminal = project.facts.terminal(ticket);
-    Some(match project.facts.base_pickup(ticket) {
+    let bucket = match project.facts.base_pickup(ticket) {
         Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
             (Bucket::Startable, JobKind::AfterPick)
         }
@@ -746,8 +752,16 @@ fn classify(
         | Pickup::WaitingForSlot
         | Pickup::Granted
         | Pickup::WaitingForUndo
+        | Pickup::Paused
         | Pickup::Map => return None,
-    })
+    };
+    // Like work in review, a pause is closed to new starts but leaves the
+    // finishing lane open. The ranker still requires proof a build exists.
+    if project.facts.pauses.contains(&ticket.id) {
+        Some((Bucket::Review, bucket.1))
+    } else {
+        Some(bucket)
+    }
 }
 
 impl RankInput {
