@@ -2,7 +2,7 @@
 id: docket-boo.2
 title: "Pull requests and the start order in the ticket state"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.1"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #644: ticket state shows pull requests and the real start order"
+stage: "end"
 ---
 
 ## For you

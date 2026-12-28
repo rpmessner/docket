@@ -2,7 +2,7 @@
 id: docket-8xg.3
 title: "The Triage page"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.2","docket-boo.3"]

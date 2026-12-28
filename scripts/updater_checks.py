@@ -573,11 +573,12 @@ class ScheduleRollout(unittest.TestCase):
         contract = self.source / contract_path
         contract.parent.mkdir(parents=True)
         contract.write_bytes((Path(__file__).resolve().parent.parent / contract_path).read_bytes())
+        self.contract_version = json.loads(contract.read_bytes())['version']
         self.git('add', str(contract_path))
         self.declarations = self.home / '.config/docket/consumer-contract'
         self.declarations.mkdir(parents=True)
         for consumer in ('launcher', 'guard-hook'):
-            (self.declarations / f'{consumer}.json').write_text('{"version":1}')
+            (self.declarations / f'{consumer}.json').write_text(json.dumps(dict(version=self.contract_version)))
         self.rev1 = self.commit_on('main', 1)
         self.git('checkout', '-q', '-b', 'integration')
         self.rev2 = self.commit_on('integration', 2)
@@ -1144,7 +1145,8 @@ exit 23
         self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
         self.git('checkout', '-q', 'integration')
         path = self.source / 'crates/docket-core/src/consumer_contract.json'
-        path.write_text(json.dumps(dict(json.loads(path.read_text()), version=2)))
+        next_version = self.contract_version + 1
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), version=next_version)))
         self.git('add', str(path))
         rev = self.commit_on('integration', 4)
         self.set_desktop(receipt=dict(version=1, generation=2, source_sha=rev))
@@ -1154,17 +1156,17 @@ exit 23
 
         (self.declarations / 'guard-hook.json').unlink()
         for file, name, code, reported in (
-                ('launcher', 'dispatch launcher', 'waiting_fork', 'declares version 1'),
+                ('launcher', 'dispatch launcher', 'waiting_fork', f'declares version {self.contract_version}'),
                 ('guard-hook', 'guard hook', 'waiting_hook', 'declares no version')):
             with self.subTest(consumer=file):
                 stderr, status, report = poll()
                 self.assertIn(f'{name} {reported}', stderr)
-                self.assertIn('contract version 2', stderr)
+                self.assertIn(f'contract version {next_version}', stderr)
                 self.assertEqual(status['consumer'], name)
                 self.assertEqual(report['error_code'], code)
                 self.assertEqual(report['running_sha'], self.rev1)
                 self.assertEqual(self.installed_target(), Target(1, self.rev1))
-                (self.declarations / f'{file}.json').write_text('{"version":2}')
+                (self.declarations / f'{file}.json').write_text(json.dumps(dict(version=next_version)))
 
         stderr, status, report = poll()
         self.assertEqual(stderr, '')

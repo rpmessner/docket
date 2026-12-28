@@ -2,7 +2,7 @@
 id: docket-8xg.4
 title: "Drag cards, and open an epic to its tickets"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.3"]

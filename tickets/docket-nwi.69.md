@@ -2,7 +2,7 @@
 id: docket-nwi.69
 title: "Collision report test ignores Git's transient lock files"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #646"
+stage: "end"
 ---
 
 ## For you
