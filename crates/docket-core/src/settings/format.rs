@@ -226,6 +226,8 @@ pub struct Document {
     pub changed: Changed,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_steps: Vec<CustomStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_step: Option<CustomStep>,
 }
 
 /// Why a document cannot be used.
@@ -278,6 +280,7 @@ impl Document {
             template_version: LATEST_TEMPLATE,
             changed: Changed::default(),
             custom_steps: Vec::new(),
+            install_step: None,
         }
     }
 
@@ -338,6 +341,9 @@ impl Document {
     pub fn values(&self) -> Result<Values, Unusable> {
         if let Some(step) = self.custom_steps.iter().find(|s| s.incomplete()) {
             return Err(Unusable::Step(step.name.clone()));
+        }
+        if let Some(step) = &self.install_step {
+            check_install_step(step)?;
         }
         let mut values = Values::of(&self.base()?);
         let changed = &self.changed;
@@ -438,6 +444,7 @@ impl Document {
             c.try_it.is_some(),
             c.approve.is_some(),
             c.install.is_some(),
+            self.install_step.is_some(),
             c.checklist.is_some(),
             self.custom_steps
                 .iter()
@@ -449,6 +456,16 @@ impl Document {
         .into_iter()
         .filter(|changed| *changed)
         .count()
+    }
+}
+
+fn check_install_step(step: &CustomStep) -> Result<(), Unusable> {
+    if step.point != StepPoint::AfterMerge {
+        Err(Unusable::StepPoint)
+    } else if step.incomplete() {
+        Err(Unusable::Step(step.name.clone()))
+    } else {
+        Ok(())
     }
 }
 
@@ -472,6 +489,11 @@ pub enum Edit {
         point: StepPoint,
         from: Vec<CustomStep>,
         to: Vec<CustomStep>,
+    },
+    /// Replace the saved instructions with a command in the Install stage.
+    ReplaceInstall {
+        from: Option<CustomStep>,
+        step: CustomStep,
     },
     /// The ticked items, replacing the list.
     Ticks(BTreeSet<Risk>),
@@ -590,6 +612,14 @@ impl Edit {
             Self::CustomSteps { point, from, to } => {
                 return document.replace_steps(*point, from, to);
             }
+            Self::ReplaceInstall { from, step } => {
+                if &document.install_step != from {
+                    return Err(Unusable::StepsChanged);
+                }
+                check_install_step(step)?;
+                document.install_step = Some(step.clone());
+                return Ok(());
+            }
             Self::Ticks(ticked) => {
                 changed.checklist = Some(ChecklistValue {
                     ticked: ticked.clone(),
@@ -635,7 +665,9 @@ impl Edit {
             Self::Install(_) => "install",
             Self::Ticks(_) | Self::SizeOver(_) => "checklist",
             Self::Reset(key) => key,
-            Self::Template(_) | Self::CustomSteps { .. } => return Ok(()),
+            Self::Template(_) | Self::CustomSteps { .. } | Self::ReplaceInstall { .. } => {
+                return Ok(());
+            }
         };
         macro_rules! retain_override {
             ($field:ident) => {

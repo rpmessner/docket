@@ -91,6 +91,8 @@ pub(crate) struct Screen {
     pub(super) draft: Values,
     saved_steps: Vec<CustomStep>,
     draft_steps: Vec<CustomStep>,
+    saved_install_step: Option<CustomStep>,
+    draft_install_step: Option<CustomStep>,
     step_form: Option<custom_steps::Form>,
     pub(super) changed: usize,
     pub(super) versions: u32,
@@ -314,6 +316,8 @@ impl Screen {
             draft: blank,
             saved_steps: Vec::new(),
             draft_steps: Vec::new(),
+            saved_install_step: None,
+            draft_install_step: None,
             step_form: None,
             changed: 0,
             versions: 0,
@@ -372,13 +376,20 @@ impl Screen {
                 self.changed = document.changed_count();
                 self.base = Values::of(&base);
                 let draft = store.unsaved().and_then(|draft| {
-                    draft
-                        .values()
-                        .map_or(None, |values| Some((values, draft.custom_steps)))
+                    draft.values().map_or(None, |values| {
+                        Some((values, draft.custom_steps, draft.install_step))
+                    })
                 });
                 self.saved_steps = document.custom_steps;
-                (self.draft, self.draft_steps) =
-                    draft.unwrap_or_else(|| (saved.clone(), self.saved_steps.clone()));
+                self.saved_install_step = document.install_step;
+                (self.draft, self.draft_steps, self.draft_install_step) =
+                    draft.unwrap_or_else(|| {
+                        (
+                            saved.clone(),
+                            self.saved_steps.clone(),
+                            self.saved_install_step.clone(),
+                        )
+                    });
                 self.saved = saved;
                 let event = if store.unsaved().is_some() {
                     if self.state != State::CantRead {
@@ -407,6 +418,9 @@ impl Screen {
                     self.saved = saved;
                     self.saved_steps.clone_from(&good.document.custom_steps);
                     self.draft_steps.clone_from(&self.saved_steps);
+                    self.saved_install_step
+                        .clone_from(&good.document.install_step);
+                    self.draft_install_step.clone_from(&self.saved_install_step);
                 }
                 self.last_good = last_good;
                 self.see(Event::SeeCantRead);
@@ -422,7 +436,11 @@ impl Screen {
                     .eq(custom_steps::at(&self.draft_steps, *point))
             })
             .count();
-        differing(&self.saved, &self.draft).saturating_add(steps)
+        differing(&self.saved, &self.draft)
+            .saturating_add(steps)
+            .saturating_add(usize::from(
+                self.saved_install_step != self.draft_install_step,
+            ))
     }
 
     /// Apply edits to the unsaved settings.
@@ -444,10 +462,9 @@ impl Screen {
             }
             Err(error) => {
                 self.command_failed(&error);
-                if edits
-                    .iter()
-                    .any(|edit| matches!(edit, Edit::CustomSteps { .. }))
-                {
+                if edits.iter().any(|edit| {
+                    matches!(edit, Edit::CustomSteps { .. } | Edit::ReplaceInstall { .. })
+                }) {
                     self.reload();
                 }
                 false
@@ -457,7 +474,10 @@ impl Screen {
 
     pub(super) fn can_choose(&self, step: Step) -> bool {
         match step {
-            Step::Install => matches!(self.install_command, InstallCommand::Declared),
+            Step::Install => {
+                matches!(self.install_command, InstallCommand::Declared)
+                    || self.saved_install_step.is_some()
+            }
             Step::Checks | Step::Releases | Step::BeforePullRequest | Step::AfterMergeSteps => {
                 false
             }

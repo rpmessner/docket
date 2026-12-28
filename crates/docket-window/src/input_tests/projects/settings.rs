@@ -77,6 +77,33 @@ fn custom_step_text(s: &mut Session, label: &str, text: &str) {
 }
 
 #[test]
+fn install_choices_appear_only_after_saving_a_replacement() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Settings step Install");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Settings step Custom steps");
+    click(&mut s, "Replace with a step");
+    custom_step_text(&mut s, "Name", "Install reports");
+    custom_step_text(&mut s, "Command", "./scripts/install-reports");
+    click(&mut s, "Add to draft");
+    click(&mut s, "Settings step Install");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Stricter: starts now"));
+    click(&mut s, "Save settings");
+    assert!(s.visible("Choose Only for risky changes"));
+    click(&mut s, "Choose Only for risky changes");
+    click(&mut s, "Preview and save");
+    click(&mut s, "Save settings");
+    let dir = store_dir(s.dir.path()).expect("settings store");
+    let saved = fs::read_to_string(dir.join("versions/2.json")).expect("version 2");
+    assert!(saved.contains("\"install\": \"risky\""));
+    assert!(saved.contains("\"install_step\""));
+    assert!(!saved.contains("\"custom_steps\""));
+}
+
+#[test]
 fn custom_steps_stay_in_the_draft_until_preview_and_save() {
     let (mut s, _) = session_sized(1600., 900., "", None);
     open_settings(&mut s, "alpha");

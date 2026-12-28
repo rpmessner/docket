@@ -156,6 +156,7 @@ pub(super) fn line_words(line: &Line) -> String {
             };
             format!("{}: {item} {now}", step_label(Step::Approve))
         }
+        "install_step" => format!("Install command: {before} \u{2192} {after}"),
         "size_over" => {
             let lines = |raw: &str| {
                 if raw == "none" {

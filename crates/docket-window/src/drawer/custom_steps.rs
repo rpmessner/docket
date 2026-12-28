@@ -1,8 +1,5 @@
 use crate::theme::Theme;
-use docket_core::{
-    doc::{StepOutcome, StepResult},
-    settings::format::StepPoint,
-};
+use docket_core::doc::{StepOutcome, StepResult, StepResultPoint};
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
 fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
@@ -34,11 +31,13 @@ pub(super) fn results(t: Theme, results: &[StepResult]) -> Div {
 
 fn result(t: Theme, step: &StepResult) -> Div {
     let (point, consequence) = match step.point {
-        StepPoint::BeforePullRequest => (
+        StepResultPoint::BeforePullRequest => (
             "BEFORE THE PULL REQUEST",
             "The pull request didn’t open. The build went back for a fix.",
         ),
-        StepPoint::AfterMerge => ("AFTER THE MERGE", "Merged. The ticket stays open."),
+        StepResultPoint::AfterMerge | StepResultPoint::Install => {
+            ("AFTER THE MERGE", "Merged. The ticket stays open.")
+        }
     };
     let label = if step.earlier_attempt {
         format!("{point} · EARLIER ATTEMPT")

@@ -242,12 +242,27 @@ fn step_lines(before: &[CustomStep], after: &[CustomStep]) -> Vec<Line> {
     found
 }
 
+pub(super) fn install_step_word(step: Option<&CustomStep>) -> String {
+    step.map_or_else(
+        || "No install command".into(),
+        |step| format!("{}: {}", step.name, step_word(step)),
+    )
+}
+
 /// What moving from `before` to `after` changes, by direction.
 /// # Errors
 /// A document that cannot be read.
 pub fn preview(before: &Document, after: &Document) -> Result<Preview, Unusable> {
     let mut all = lines(&before.values()?, &after.values()?);
     all.extend(step_lines(&before.custom_steps, &after.custom_steps));
+    if before.install_step != after.install_step {
+        all.push(line(
+            "install_step",
+            &install_step_word(before.install_step.as_ref()),
+            &install_step_word(after.install_step.as_ref()),
+            before.install_step.is_none(),
+        ));
+    }
     let (stricter, looser) = all
         .into_iter()
         .partition(|line| line.direction == Direction::Stricter);

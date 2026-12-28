@@ -185,6 +185,64 @@ fn a_template_switch_is_judged_on_what_it_changes() {
 }
 
 #[test]
+fn a_saved_install_replacement_uses_the_install_policy_and_is_not_a_generic_step() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let point = StepPoint::AfterMerge;
+    let install = step("./scripts/install", point, 300);
+    let extra = step("./scripts/smoke", point, 30);
+    assert_eq!(
+        store
+            .change(
+                &[
+                    Edit::ReplaceInstall {
+                        from: None,
+                        step: install.clone()
+                    },
+                    Edit::CustomSteps {
+                        point,
+                        from: vec![],
+                        to: vec![extra.clone()]
+                    },
+                    Edit::Install(When::Risky),
+                ],
+                noon()
+            )
+            .unwrap(),
+        Phase::Unsaved
+    );
+    assert_eq!(
+        store.unsaved().unwrap().install_step.as_ref(),
+        Some(&install)
+    );
+    let Copied::Saved(before) = store.rule_copy("scratch-1", noon()).unwrap() else {
+        panic!("expected a rule copy")
+    };
+    assert_eq!(before.install_step, None);
+    let shown = store.preview(noon()).unwrap();
+    assert!(
+        shown
+            .preview
+            .stricter
+            .iter()
+            .any(|line| line.setting == "install_step")
+    );
+    assert!(matches!(
+        store.save(None, noon()),
+        Ok(Saved::Written { version: 1 })
+    ));
+    let Copied::Saved(after) = store.rule_copy("scratch-2", noon()).unwrap() else {
+        panic!("expected a rule copy")
+    };
+    assert_eq!(after.values.install, When::Risky);
+    assert_eq!(after.install_step, Some(install));
+    assert_eq!(after.custom_steps, [extra]);
+    let wire = serde_json::to_string(&after).unwrap();
+    assert_eq!(wire.matches("./scripts/install").count(), 1);
+    assert!(wire.contains("\"install_step\":{"));
+}
+
+#[test]
 fn a_custom_step_is_previewed_before_it_is_saved() {
     let data = tempfile::tempdir().unwrap();
     let store = store(data.path());

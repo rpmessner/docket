@@ -1,5 +1,5 @@
 //! Draft-only editing of the custom steps at one point of the path.
-use super::{Event, Screen, Shell};
+use super::{Event, Screen, Shell, Step};
 use crate::editor::Editor;
 use docket_core::settings::{
     Edit,
@@ -31,10 +31,20 @@ pub(super) const ERRORS: [&str; 3] = [
 ];
 
 #[derive(Clone)]
+enum Target {
+    Custom {
+        point: StepPoint,
+        index: Option<usize>,
+        original: Vec<CustomStep>,
+    },
+    Install {
+        from: Option<CustomStep>,
+    },
+}
+
+#[derive(Clone)]
 pub(super) struct Form {
-    point: StepPoint,
-    pub(super) index: Option<usize>,
-    original: Vec<CustomStep>,
+    target: Target,
     pub(super) text: [String; 3],
     pub(super) touched: [bool; 3],
     pub(super) fields: Option<[Entity<Editor>; 3]>,
@@ -42,25 +52,64 @@ pub(super) struct Form {
 
 impl Form {
     fn open(point: StepPoint, index: Option<usize>, original: Vec<CustomStep>) -> Option<Self> {
-        let text = match index {
-            Some(i) => {
-                let s = original.get(i)?;
-                [
-                    s.name.clone(),
-                    s.command.clone(),
-                    s.limit_seconds.to_string(),
-                ]
-            }
-            None => [String::new(), String::new(), "300".into()],
+        let existing = match index {
+            Some(i) => Some(original.get(i)?),
+            None => None,
         };
-        Some(Self {
-            point,
-            index,
-            original,
+        let text = Self::field_text(existing);
+        Some(Self::new(
+            Target::Custom {
+                point,
+                index,
+                original,
+            },
+            text,
+        ))
+    }
+
+    fn replacement(from: Option<CustomStep>) -> Self {
+        let text = Self::field_text(from.as_ref());
+        Self::new(Target::Install { from }, text)
+    }
+
+    fn field_text(step: Option<&CustomStep>) -> [String; 3] {
+        step.map_or_else(
+            || [String::new(), String::new(), "300".into()],
+            |step| {
+                [
+                    step.name.clone(),
+                    step.command.clone(),
+                    step.limit_seconds.to_string(),
+                ]
+            },
+        )
+    }
+
+    const fn new(target: Target, text: [String; 3]) -> Self {
+        Self {
+            target,
             text,
             touched: [false; 3],
             fields: None,
-        })
+        }
+    }
+
+    pub(super) const fn list_index(&self) -> Option<usize> {
+        match &self.target {
+            Target::Custom { index, .. } => *index,
+            Target::Install { .. } => None,
+        }
+    }
+
+    pub(super) const fn is_replacement(&self) -> bool {
+        matches!(self.target, Target::Install { .. })
+    }
+
+    pub(super) const fn is_editing(&self) -> bool {
+        match &self.target {
+            Target::Custom { index, .. } => index.is_some(),
+            Target::Install { from } => from.is_some(),
+        }
     }
 
     pub(super) fn validation(&self) -> Result<CustomStep, [bool; 3]> {
@@ -78,7 +127,10 @@ impl Form {
             Some(limit_seconds) if !errors.into_iter().any(|bad| bad) => Ok(CustomStep {
                 name: name.trim().to_owned(),
                 command: command.clone(),
-                point: self.point,
+                point: match self.target {
+                    Target::Custom { point, .. } => point,
+                    Target::Install { .. } => StepPoint::AfterMerge,
+                },
                 limit_seconds,
             }),
             Some(_) | None => Err(errors),
@@ -87,16 +139,28 @@ impl Form {
 
     fn apply(&self) -> Result<Edit, [bool; 3]> {
         let step = self.validation()?;
-        let mut to = self.original.clone();
-        if let Some(slot) = self.index.and_then(|i| to.get_mut(i)) {
-            *slot = step;
-        } else {
-            to.push(step);
-        }
-        Ok(Edit::CustomSteps {
-            point: self.point,
-            from: self.original.clone(),
-            to,
+        Ok(match &self.target {
+            Target::Install { from } => Edit::ReplaceInstall {
+                from: from.clone(),
+                step,
+            },
+            Target::Custom {
+                point,
+                index,
+                original,
+            } => {
+                let mut to = original.clone();
+                if let Some(slot) = index.and_then(|i| to.get_mut(i)) {
+                    *slot = step;
+                } else {
+                    to.push(step);
+                }
+                Edit::CustomSteps {
+                    point: *point,
+                    from: original.clone(),
+                    to,
+                }
+            }
         })
     }
 }
@@ -158,10 +222,28 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(form) = self.settings.as_ref().and_then(|screen| {
+            let point = screen.step.custom_point()?;
+            Form::open(point, index, screen.custom_steps(point))
+        }) {
+            self.open_step_form(form, window, cx);
+        }
+    }
+
+    pub(super) fn open_install_replacement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(screen) = self.settings.as_ref().filter(|screen| {
+            screen.step == Step::AfterMergeSteps && !screen.can_choose(Step::Install)
+        }) {
+            self.open_step_form(
+                Form::replacement(screen.draft_install_step.clone()),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn open_step_form(&mut self, mut form: Form, window: &mut Window, cx: &mut Context<Self>) {
         let Some(screen) = &mut self.settings else {
-            return;
-        };
-        let Some(point) = screen.step.custom_point() else {
             return;
         };
         if screen.allow(Event::Edit).is_err()
@@ -169,9 +251,6 @@ impl Shell {
         {
             return;
         }
-        let Some(mut form) = Form::open(point, index, screen.custom_steps(point)) else {
-            return;
-        };
         let theme = self
             .model
             .as_ref()

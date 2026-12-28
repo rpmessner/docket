@@ -1,5 +1,5 @@
 //! Read the custom step receipts written by dispatch close-out.
-use crate::{settings::format::StepPoint, valid_id};
+use crate::valid_id;
 use serde::Deserialize;
 use std::{
     cmp::Reverse,
@@ -15,10 +15,18 @@ pub enum Outcome {
     TimedOut(u32),
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultPoint {
+    BeforePullRequest,
+    AfterMerge,
+    Install,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct StepResult {
     pub name: String,
-    pub point: StepPoint,
+    pub point: ResultPoint,
     pub outcome: Outcome,
     pub elapsed: Option<Duration>,
     pub earlier_attempt: bool,
@@ -26,7 +34,7 @@ pub struct StepResult {
 
 #[derive(Deserialize)]
 struct Receipt {
-    point: StepPoint,
+    point: ResultPoint,
     steps: Vec<Entry>,
     #[serde(default)]
     earlier_attempts: Vec<Vec<Entry>>,
@@ -35,7 +43,7 @@ struct Receipt {
 #[derive(Deserialize)]
 struct Entry {
     name: String,
-    point: StepPoint,
+    point: ResultPoint,
     status: String,
     time: jiff::Timestamp,
     ended: Option<jiff::Timestamp>,
@@ -72,7 +80,7 @@ impl Entry {
     }
 }
 
-/// Results newest first, across both points. Missing receipts mean no recorded results.
+/// Results newest first, including the separate Install stage receipt. Missing receipts mean no recorded results.
 /// # Errors
 /// An existing receipt is unreadable or invalid.
 pub fn read_step_results(root: &Path, id: &str) -> io::Result<Vec<StepResult>> {
@@ -82,10 +90,11 @@ pub fn read_step_results(root: &Path, id: &str) -> io::Result<Vec<StepResult>> {
     let mut results = Vec::new();
     for (point, file) in [
         (
-            StepPoint::BeforePullRequest,
+            ResultPoint::BeforePullRequest,
             "steps-before_pull_request.json",
         ),
-        (StepPoint::AfterMerge, "steps-after_merge.json"),
+        (ResultPoint::AfterMerge, "steps-after_merge.json"),
+        (ResultPoint::Install, "steps-install.json"),
     ] {
         let path = format!("builds/{id}/{file}");
         let receipt = match docket_platform::open_beneath(root, Path::new(&path)) {
@@ -144,6 +153,28 @@ mod tests {
     use std::{fs, io::Write as _};
 
     #[test]
+    fn a_replacement_install_receipt_is_read_even_without_generic_after_merge_steps() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("builds/test-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join("steps-install.json"))
+            .unwrap()
+            .write_all(br#"{
+                "point":"install",
+                "steps":[{"name":"Install reports","point":"install","status":"exit 4","time":"2026-12-26T15:03:00Z"}]
+            }"#)
+            .unwrap();
+        let results = read_step_results(root.path(), "test-1").unwrap();
+        assert_eq!(
+            results
+                .iter()
+                .map(|result| (result.name.as_str(), &result.outcome))
+                .collect::<Vec<_>>(),
+            [("Install reports", &Outcome::Failed(4)),]
+        );
+    }
+
+    #[test]
     fn timed_receipts_keep_elapsed_time_for_current_and_earlier_attempts() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("builds/test-1");
@@ -200,21 +231,21 @@ mod tests {
             [
                 StepResult {
                     name: "Install".into(),
-                    point: StepPoint::AfterMerge,
+                    point: ResultPoint::AfterMerge,
                     outcome: Outcome::TimedOut(300),
                     elapsed: None,
                     earlier_attempt: false
                 },
                 StepResult {
                     name: "Build samples".into(),
-                    point: StepPoint::BeforePullRequest,
+                    point: ResultPoint::BeforePullRequest,
                     outcome: Outcome::Passed,
                     elapsed: None,
                     earlier_attempt: false
                 },
                 StepResult {
                     name: "Build samples".into(),
-                    point: StepPoint::BeforePullRequest,
+                    point: ResultPoint::BeforePullRequest,
                     outcome: Outcome::Failed(1),
                     elapsed: None,
                     earlier_attempt: true
