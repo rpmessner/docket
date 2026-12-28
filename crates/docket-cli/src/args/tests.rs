@@ -104,6 +104,8 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const PULL_GATE: &[(Job, &str)] = &[(Job::Write, "pull record-gate URL HEAD pass command")];
+
 const PAUSES: &[(Job, &str)] = &[
     (Job::Write, "pause ID --until OTHER --owner"),
     (Job::Write, "resume ID --owner"),
@@ -209,6 +211,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)
+        .chain(PULL_GATE)
         .chain(CONNECTION)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();

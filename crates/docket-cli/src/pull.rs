@@ -5,6 +5,7 @@ use docket_core::{
     forge,
     pull::{
         Approval,
+        gate_record::Outcome,
         receipt::{
             Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, PullChanges, PullHead,
             Refused, Store, Verdict, evaluate_base_comparison, evaluate_checks,
@@ -232,6 +233,40 @@ fn read_live_with(
         return Err(Verdict::Unavailable);
     }
     serde_json::from_slice(&bytes).map_err(|_error| Verdict::Unavailable)
+}
+
+pub(super) fn record_gate(
+    root: &std::path::Path,
+    args: &crate::args::Args<'_>,
+) -> Result<(), CliError> {
+    let &[url, head, result, ref commands @ ..] = args.words.as_slice() else {
+        return Err(crate::usage("expected URL, head, pass or fail, and gate commands").into());
+    };
+    let outcome = match result {
+        "pass" => Outcome::Pass,
+        "fail" => Outcome::Fail,
+        _ => return Err(crate::usage("gate result must be pass or fail").into()),
+    };
+    let refused = |reason| io::Error::other(message(reason));
+    let store = resolve(url).map_err(refused)?;
+    let live =
+        read_live(&store, url, "url,state,headRefOid,headRefName,baseRefName").map_err(refused)?;
+    if live.url != url || live.state != "OPEN" || live.head_ref_oid != head {
+        return Err(
+            crate::usage("the open pull request no longer matches the supplied head").into(),
+        );
+    }
+    let path = store.record_gate(
+        root,
+        PullHead::new(head, &live.head_ref_name, &live.base_ref_name),
+        outcome,
+        commands,
+    )?;
+    if args.json {
+        output::json(&path).map_err(CliError::Stdout)
+    } else {
+        writeln!(io::stdout().lock(), "{path}").map_err(CliError::Stdout)
+    }
 }
 
 fn read_changes<'a>(store: &Store<'_>, url: &str, fields: &str, live: &'a Live) -> PullChanges<'a> {

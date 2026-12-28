@@ -292,7 +292,7 @@ impl<'a> Args<'a> {
             "settings connect" => self.words.len() == 2,
             "model-defaults set" | "ui send" => !self.words.is_empty(),
             "attach" => self.words.len() == 1 && !self.pictures.is_empty(),
-            "pull check-body" => self.words.len() >= 4,
+            "pull check-body" | "pull record-gate" => self.words.len() >= 4,
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
