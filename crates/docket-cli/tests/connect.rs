@@ -14,6 +14,15 @@ fn schema_is_available_without_a_checkout() -> Result<(), Box<dyn std::error::Er
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/connect.schema.json"
+    );
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture)?,
+        "regenerate connect.schema.json with docket connect --schema"
+    );
     let schema: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(schema["properties"]["version"]["const"], 1);
     assert!(schema["$defs"]["FromForeman"]["oneOf"].is_array());
