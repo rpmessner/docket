@@ -52,17 +52,23 @@ pub(crate) fn read(
             Some((prefix, evidence))
         })
         .collect();
-    let rank = RankInput::new(&projects, snapshot, &settings, &BTreeSet::new(), evidence);
+    let mut rank = RankInput::new(&projects, snapshot, &settings, &BTreeSet::new(), evidence);
+    let ledger = crate::connect::Ledger::read()?;
+    rank.observe_foreman(&ledger);
     let reports = report_rounds(
         reading::report_tickets(history, None),
         &projects,
         &rank.startable,
     );
-    reading::read_with_collisions(
+    reading::read_with_managed_runs(
         history,
         &rank.seen(&reports, None, whole_second(now)),
         None,
         &rank.collision,
+        reading::ManagedRuns {
+            consumed: Some(&rank.managed),
+            coordinator: false,
+        },
     )
     .map_err(|reason| io::Error::other(reason.message("")))
 }

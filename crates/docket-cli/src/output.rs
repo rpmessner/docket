@@ -548,6 +548,52 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
+pub(super) fn show(repo: &Repository, ticket: &Ticket, json_output: bool) -> io::Result<()> {
+    let foreman = crate::connect::view(repo, &ticket.id).unwrap_or(None);
+    if json_output {
+        #[derive(serde::Serialize)]
+        struct Shown<'a> {
+            #[serde(flatten)]
+            ticket: &'a Ticket,
+            proposal_complete: bool,
+            visual: Option<&'static str>,
+            visual_quote: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            foreman: Option<crate::connect::RunView>,
+        }
+        use docket_core::work_approval::{Visual, check};
+        let proposal = check(ticket);
+        let (visual, visual_quote) = match proposal.visual {
+            Some(Visual::Yes) => (Some("yes"), None),
+            Some(Visual::No) => (Some("no"), None),
+            Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
+            None => (None, None),
+        };
+        return json(&Shown {
+            ticket,
+            proposal_complete: proposal.gaps.is_empty(),
+            visual,
+            visual_quote,
+            foreman,
+        });
+    }
+    self::ticket(ticket, false)?;
+    if let Some(run) = foreman {
+        let connection = if run.connected {
+            "connected"
+        } else {
+            "not connected"
+        };
+        writeln!(
+            io::stdout().lock(),
+            "Foreman ({connection}): {:?} {}",
+            run.state,
+            run.stage.join(" / ")
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn live_labels(
     repo: &Repository,
 ) -> io::Result<Option<std::collections::BTreeSet<String>>> {

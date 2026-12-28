@@ -1,0 +1,525 @@
+use super::{
+    actions, refusal,
+    run::{self, Effect, Event, State},
+};
+use docket_core::{Repository, slots::reading::Live};
+use docket_wire::connect::{FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, io, path::PathBuf};
+
+const FILE: &str = "connect-runs.json";
+
+#[derive(Default, Serialize, Deserialize)]
+struct Records {
+    runs: BTreeMap<String, Run>,
+    received: BTreeMap<String, Receipt>,
+    outbox: Vec<FromDocket>,
+}
+
+pub(crate) struct Ledger {
+    file: PathBuf,
+    records: Records,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Run {
+    pub(super) id: String,
+    pub(super) ticket: String,
+    pub(super) project: String,
+    pub(super) root: PathBuf,
+    pub(super) grant: usize,
+    #[serde(with = "run::StateName")]
+    state: State,
+    stage: Vec<String>,
+    note: String,
+    waiting: Option<String>,
+    asks: BTreeMap<String, Filed>,
+    finished: Option<Finished>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Finished {
+    outcome: FinishOutcome,
+    at: Timestamp,
+    summary: String,
+    commit: Option<String>,
+    #[serde(default)]
+    owner_stopped: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RunView {
+    pub(crate) run: String,
+    pub(crate) state: docket_wire::connect::RunState,
+    pub(crate) stage: Vec<String>,
+    pub(crate) note: String,
+    pub(crate) connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) enum Filed {
+    Question(String),
+    Merge {
+        pull: String,
+        commit: String,
+        approved: bool,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    frame: FromForeman,
+    reply: FromDocket,
+}
+
+pub(super) struct Refused {
+    pub(super) code: RefusalCode,
+    pub(super) message: String,
+}
+
+impl Refused {
+    pub(super) fn new(code: RefusalCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl Ledger {
+    pub(crate) fn read() -> io::Result<Self> {
+        let file = docket_platform::data_dir()?.join(FILE);
+        let records = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Records::default(),
+            Err(error) => return Err(error),
+        };
+        Ok(Self { file, records })
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let bytes = serde_json::to_vec(&self.records)?;
+        let dir = self.file.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        docket_platform::write_private_atomic(dir, &self.file, &bytes)
+    }
+
+    pub(crate) fn active(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.records
+            .runs
+            .values()
+            .filter(|run| run.state.open().is_some())
+            .map(|run| (run.ticket.as_str(), run.project.as_str()))
+    }
+
+    pub(crate) fn consumed(&self) -> BTreeMap<String, usize> {
+        let mut grants = BTreeMap::<String, usize>::new();
+        for run in self.records.runs.values() {
+            let grant = grants.entry(run.ticket.clone()).or_default();
+            *grant = (*grant).max(run.grant);
+        }
+        grants
+    }
+
+    pub(super) fn view(&self, repo: &Repository, ticket: &str) -> Option<RunView> {
+        let run = self
+            .records
+            .runs
+            .values()
+            .find(|run| run.ticket == ticket && run.state.open().is_some())?;
+        let Ok(main) = Repository::main_checkout(&repo.root) else {
+            return None;
+        };
+        if !Repository::main_checkout(&run.root).is_ok_and(|root| root == main) {
+            return None;
+        }
+        Some(RunView {
+            run: run.id.clone(),
+            state: run.state.open()?,
+            stage: run.stage.clone(),
+            note: run.note.clone(),
+            connected: false,
+        })
+    }
+
+    pub(crate) fn stopped_since(&self, ticket: &str) -> Option<Timestamp> {
+        self.records
+            .runs
+            .values()
+            .filter(|run| run.ticket == ticket)
+            .filter_map(|run| {
+                let last = run.finished.as_ref()?;
+                (last.outcome == FinishOutcome::Failed
+                    || last.outcome == FinishOutcome::Stopped && !last.owner_stopped)
+                    .then_some(last.at)
+            })
+            .max()
+    }
+
+    pub(super) fn open_runs(&self) -> Vec<OpenRun> {
+        self.records
+            .runs
+            .values()
+            .filter_map(|run| {
+                Some(OpenRun {
+                    run: run.id.clone(),
+                    ticket: run.ticket.clone(),
+                    state: run.state.open()?,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn pending(&self) -> &[FromDocket] {
+        &self.records.outbox
+    }
+
+    pub(super) fn receive(&mut self, frame: FromForeman) -> io::Result<Vec<FromDocket>> {
+        let (id, run_id) = match &frame {
+            FromForeman::Hello { .. } => {
+                return Ok(vec![refusal(
+                    None,
+                    RefusalCode::OutOfDate,
+                    "Already connected.",
+                )]);
+            }
+            FromForeman::Ack { id } => {
+                self.ack(id)?;
+                return Ok(Vec::new());
+            }
+            FromForeman::Progress { id, run, .. }
+            | FromForeman::Ask { id, run, .. }
+            | FromForeman::Finish { id, run, .. } => (id, run),
+        };
+        if id.is_empty() {
+            return Ok(vec![refusal(
+                Some(id.clone()),
+                RefusalCode::Invalid,
+                "A message ID cannot be empty.",
+            )]);
+        }
+        if let Some(receipt) = self.records.received.get(id) {
+            return Ok(vec![if receipt.frame == frame {
+                receipt.reply.clone()
+            } else {
+                refusal(
+                    Some(id.clone()),
+                    RefusalCode::Invalid,
+                    "This message ID already names a different frame.",
+                )
+            }]);
+        }
+        let applied = self
+            .records
+            .runs
+            .get_mut(run_id)
+            .ok_or_else(|| Refused::new(RefusalCode::UnknownRun, "No such run."))
+            .and_then(|run| run.apply(&frame));
+        let (reply, answer) = match applied {
+            Ok(answer) => (FromDocket::Ack { id: id.clone() }, answer),
+            Err(error) => {
+                let reply = refusal(Some(id.clone()), error.code, error.message);
+                if error.code == RefusalCode::Unavailable {
+                    return Ok(vec![reply]);
+                }
+                (reply, None)
+            }
+        };
+        if let Some(run) = self.records.runs.get(run_id)
+            && run.state == State::Finished
+        {
+            self.records.outbox.retain(|message| {
+                !matches!(message,
+                FromDocket::Start { run, .. } | FromDocket::Answer { run, .. } | FromDocket::Stop { run, .. }
+                    if run == run_id)
+            });
+        }
+        self.records.received.insert(
+            id.clone(),
+            Receipt {
+                frame,
+                reply: reply.clone(),
+            },
+        );
+        let mut send = vec![reply];
+        if let Some(answer) = answer {
+            self.records.outbox.push(answer.clone());
+            send.push(answer);
+        }
+        self.save()?;
+        Ok(send)
+    }
+
+    fn ack(&mut self, id: &str) -> io::Result<()> {
+        let Some(index) = self.records.outbox.iter().position(|message| {
+            matches!(message,
+            FromDocket::Start { id: pending, .. } | FromDocket::Answer { id: pending, .. }
+            | FromDocket::Stop { id: pending, .. } if pending == id)
+        }) else {
+            return Ok(());
+        };
+        if let FromDocket::Answer { run, ask, .. } = self.records.outbox.remove(index)
+            && let Some(run) = self.records.runs.get_mut(&run)
+            && run.waiting.as_ref() == Some(&ask)
+            && let Ok(step) = run::step(run.state, Event::AnswerDelivered)
+        {
+            if step.effects.contains(&Effect::ClearAsk) {
+                run.waiting = None;
+            }
+            run.state = step.to;
+        }
+        self.save()
+    }
+
+    pub(super) fn poll(&mut self, refresh: bool) -> io::Result<Vec<FromDocket>> {
+        self.owner_events(refresh)?;
+        if refresh {
+            actions::schedule(self)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    fn owner_events(&mut self, refresh: bool) -> io::Result<()> {
+        let mut changed = false;
+        for run in self
+            .records
+            .runs
+            .values_mut()
+            .filter(|run| run.state.open().is_some())
+        {
+            if let Some(reason) = actions::stop_reason(run)
+                && let Ok(step) = run::step(run.state, Event::Stop)
+            {
+                run.state = step.to;
+                if step.effects.contains(&Effect::SendStop) {
+                    self.records.outbox.retain(|message| {
+                        !matches!(message,
+                        FromDocket::Answer { run: id, .. } if *id == run.id)
+                    });
+                    self.records.outbox.push(FromDocket::Stop {
+                        id: format!("{}/stop", run.id),
+                        run: run.id.clone(),
+                        reason,
+                    });
+                }
+                changed = true;
+            }
+            let Some(ask) = run.waiting.clone().filter(|_| run.state == State::Waiting) else {
+                continue;
+            };
+            let id = format!("{}/answer/{ask}", run.id);
+            if self.records.outbox.iter().any(|message| {
+                matches!(message,
+                FromDocket::Answer { id: pending, .. } if *pending == id)
+            }) {
+                continue;
+            }
+            let Some(filed) = run.asks.get(&ask) else {
+                continue;
+            };
+            if !refresh && matches!(filed, Filed::Merge { .. }) {
+                continue;
+            }
+            if let Some(answer) = actions::answer(run, filed) {
+                if answer.covers_pin()
+                    && let Some(Filed::Merge { approved, .. }) = run.asks.get_mut(&ask)
+                {
+                    *approved = true;
+                }
+                self.records.outbox.push(run.answer(&ask, answer));
+                changed = true;
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Called under the same machine lock as legacy slot redemption, after
+    /// the rank and its collision evidence have been saved.
+    pub(super) fn offer(
+        &mut self,
+        repo: &Repository,
+        grant: &Live,
+        diagnostics: &mut Vec<FromDocket>,
+    ) -> io::Result<bool> {
+        if grant.job == docket_core::slots::JobKind::Resume
+            && !self.records.runs.values().any(|run| {
+                run.ticket == grant.ticket
+                    && run
+                        .finished
+                        .as_ref()
+                        .is_some_and(|finish| finish.owner_stopped)
+            })
+        {
+            diagnostics.push(refusal(
+                None,
+                RefusalCode::NotAllowed,
+                format!(
+                    "{}: this resume belongs to the legacy build, not Foreman.",
+                    grant.ticket
+                ),
+            ));
+            return Ok(false);
+        }
+        let Some(ticket) = repo.get(&grant.ticket) else {
+            return Ok(false);
+        };
+        if self.active().any(|(id, _)| id == grant.ticket) {
+            return Ok(false);
+        }
+        let (checkout, base_commit) = match actions::checkout(repo, grant) {
+            Ok(pin) => pin,
+            Err(error) => {
+                diagnostics.push(refusal(
+                    None,
+                    RefusalCode::Unavailable,
+                    format!(
+                        "{}: cannot pin the checkout's work branch: {error}",
+                        grant.ticket
+                    ),
+                ));
+                return Ok(false);
+            }
+        };
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).map_err(io::Error::other)?;
+        let random = u128::from_ne_bytes(random);
+        let id = format!("run-{random:032x}");
+        self.records.outbox.push(FromDocket::Start {
+            id: format!("{id}/start"),
+            run: id.clone(),
+            ticket: ticket.id.clone(),
+            title: ticket.title.clone(),
+            body: ticket.body.clone(),
+            project: grant.project.clone(),
+            checkout,
+            base_commit,
+        });
+        self.records.runs.insert(
+            id.clone(),
+            Run {
+                id,
+                ticket: ticket.id.clone(),
+                project: grant.project.clone(),
+                root: repo.root.clone(),
+                grant: grant.id,
+                state: State::Offered,
+                stage: Vec::new(),
+                note: String::new(),
+                waiting: None,
+                asks: BTreeMap::new(),
+                finished: None,
+            },
+        );
+        self.save()?;
+        Ok(true)
+    }
+}
+
+impl Run {
+    fn apply(&mut self, frame: &FromForeman) -> Result<Option<FromDocket>, Refused> {
+        let event = match frame {
+            FromForeman::Progress { .. } => Event::Progress,
+            FromForeman::Ask { .. } => Event::Ask,
+            FromForeman::Finish {
+                outcome: FinishOutcome::Stopped | FinishOutcome::Failed,
+                ..
+            } => Event::Abort,
+            FromForeman::Finish {
+                outcome: FinishOutcome::Done | FinishOutcome::Merged,
+                ..
+            } => Event::Finish,
+            FromForeman::Hello { .. } | FromForeman::Ack { .. } => {
+                return Err(Refused::new(RefusalCode::Invalid, "Not a run message."));
+            }
+        };
+        let step = run::step(self.state, event).map_err(|_out_of_date| {
+            Refused::new(
+                RefusalCode::OutOfDate,
+                "That message cannot be applied in this run state.",
+            )
+        })?;
+        if let FromForeman::Progress { stage, .. } = frame {
+            valid_stage(stage)?;
+        }
+        let mut answer = None;
+        for effect in step.effects {
+            match (effect, frame) {
+                (Effect::Claim, FromForeman::Progress { .. }) => actions::claim(self)?,
+                (Effect::RecordStage, FromForeman::Progress { stage, note, .. }) => {
+                    self.stage.clone_from(stage);
+                    self.note.clone_from(note);
+                }
+                (Effect::FileAsk, FromForeman::Ask { ask, request, .. }) => {
+                    answer = self.file_ask(ask, request)?;
+                }
+                (
+                    Effect::Settle,
+                    FromForeman::Finish {
+                        outcome,
+                        summary,
+                        commit,
+                        ..
+                    },
+                ) => {
+                    actions::finish(
+                        self,
+                        *outcome,
+                        summary,
+                        commit.as_deref(),
+                        self.asks.values(),
+                    )?;
+                    self.finished = Some(Finished {
+                        outcome: *outcome,
+                        at: Timestamp::now(),
+                        summary: summary.clone(),
+                        commit: commit.clone(),
+                        owner_stopped: self.state == State::Stopping,
+                    });
+                    self.waiting = None;
+                }
+                _ => return Err(Refused::new(RefusalCode::Invalid, "Unexpected run effect.")),
+            }
+        }
+        self.state = step.to;
+        Ok(answer)
+    }
+
+    fn file_ask(&mut self, ask: &str, request: &Request) -> Result<Option<FromDocket>, Refused> {
+        if ask.is_empty() || self.asks.contains_key(ask) {
+            return Err(Refused::new(
+                RefusalCode::Invalid,
+                "Use a new nonempty ask ID.",
+            ));
+        }
+        let (filed, answer) = actions::file(self, ask, request)?;
+        self.asks.insert(ask.to_owned(), filed);
+        self.waiting = Some(ask.to_owned());
+        Ok(answer.map(|answer| self.answer(ask, answer)))
+    }
+
+    fn answer(&self, ask: &str, answer: actions::Answer) -> FromDocket {
+        FromDocket::Answer {
+            id: format!("{}/answer/{ask}", self.id),
+            run: self.id.clone(),
+            ask: ask.to_owned(),
+            outcome: answer.outcome,
+            text: answer.text,
+            option: answer.option,
+            commit: answer.commit,
+        }
+    }
+}
+
+fn valid_stage(stage: &[String]) -> Result<(), Refused> {
+    if stage.is_empty() || stage.iter().any(|part| part.trim().is_empty()) {
+        return Err(Refused::new(
+            RefusalCode::Invalid,
+            "A stage needs a nonempty path.",
+        ));
+    }
+    Ok(())
+}

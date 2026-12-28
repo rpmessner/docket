@@ -72,6 +72,62 @@ mod tests {
         rank(jobs, occupied, settings, &BTreeSet::new(), &BTreeMap::new())
     }
 
+    #[test]
+    fn foreman_reads_the_queue_after_lapses_in_every_configured_project() {
+        use docket_core::slots::{
+            history::{Event, WaitLine},
+            reading::{ManagedRuns, Seen, read_with_managed_runs},
+        };
+        let jobs = ORDER.map(|project| new(&format!("{project}-1"), project));
+        let history = jobs
+            .each_ref()
+            .map(|job| WaitLine::new(at(60), Event::Lapsed, &job.project, &job.ticket, job.kind));
+        let settings = settings(3, &[], Lending::On);
+        let ids = BTreeSet::new();
+        let reports = BTreeMap::new();
+        let builds = BTreeMap::new();
+        let seen = Seen {
+            now: at(61),
+            settings: &settings,
+            working: &ids,
+            live_builds: &builds,
+            running: &[],
+            owner_stopped: &ids,
+            startable: &jobs,
+            specified: &ids,
+            staying: &[],
+            review: &[],
+            done: &ids,
+            reports: &reports,
+            built: &ids,
+            coordinator: None,
+        };
+        let projects = BTreeMap::new();
+        let window =
+            read_with_managed_runs(&history, &seen, None, &projects, ManagedRuns::default())
+                .expect("window rank");
+        assert_eq!(window.granted, []);
+        let foreman = read_with_managed_runs(
+            &history,
+            &seen,
+            None,
+            &projects,
+            ManagedRuns {
+                consumed: None,
+                coordinator: true,
+            },
+        )
+        .expect("foreman rank");
+        let acknowledged: BTreeSet<_> = foreman
+            .lines
+            .iter()
+            .filter(|line| line.event == Event::Seen)
+            .map(|line| line.project.as_str())
+            .collect();
+        assert_eq!(acknowledged, BTreeSet::from(ORDER));
+        assert_eq!(foreman.granted.len(), 3);
+    }
+
     // nwi.7's prototype tests, under the prototype's rule (lending off).
 
     #[test]
