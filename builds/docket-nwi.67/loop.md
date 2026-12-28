@@ -1,0 +1,23 @@
+# Loop: docket-nwi.67
+
+- Build name: docket-nwi.67-grant-notices
+- Tickets: docket-nwi.67
+- Worktree: ~/dev/utils/docket-worktrees/docket-nwi.67-grant-notices
+- Branch: feat/docket-nwi.67-grant-notices
+- Base SHA: 3b2a074c235abd938ca3ba306c6e18086bc645a3
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-nwi.67/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.67/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-nwi.67.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T18:58:15Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.67-grant-notices --branch feat/docket-nwi.67-grant-notices", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T18:58:16Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.67-grant-notices --branch feat/docket-nwi.67-grant-notices", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9mv
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T18:58:32Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9mv", "foreman": "t805"}
