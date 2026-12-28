@@ -379,16 +379,23 @@ impl Shell {
                             }),
                     )
                     .when(!pause.confirming, |row| {
-                        // Preserve the existing keyboard path to Approval.
+                        // Pause follows the existing Approval and Chat tab stops.
                         row.children(
                             chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()),
                         )
                         .child(if items.contains(&Choice::Move) {
-                            Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
+                            Self::reader_actions(
+                                id,
+                                trigger,
+                                lock.is_some(),
+                                far,
+                                pause.trigger,
+                                t,
+                                cx,
+                            )
                         } else {
                             trigger
                         })
-                        .children(pause.trigger)
                     }),
             )
             .children(error)
@@ -399,6 +406,7 @@ impl Shell {
         trigger: Div,
         locked: bool,
         far: Option<crate::machines::Work>,
+        pause: Option<gpui::Stateful<Div>>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -430,6 +438,7 @@ impl Shell {
                 }))
             })
             .child(trigger)
+            .children(pause.map(|button| button.tab_index(2)))
     }
 
     fn bind_choice(

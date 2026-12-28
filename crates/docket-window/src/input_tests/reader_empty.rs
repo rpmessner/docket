@@ -354,7 +354,7 @@ fn child_rows_align_titles_with_a_shared_status_column() {
 fn reader_footer_aligns_actions_right_with_uniform_gap() {
     use gpui::px;
 
-    // 658px single-pane reader: all three buttons sit in one flush-right gap_2 cluster.
+    // 658px single-pane reader: the actions fit in one flush-right cluster.
     {
         let mut s = harbor_session(658., Dark);
         let footer = s.bounds("reader footer");
@@ -362,6 +362,7 @@ fn reader_footer_aligns_actions_right_with_uniform_gap() {
         let chat = s.bounds("Chat about this");
         let park = s.bounds("Move to Backlog");
         let menu = s.bounds("Approval");
+        let pause = s.bounds("Pause");
 
         assert!(status.right() < chat.left());
         assert!((chat.center().y - park.center().y).abs() <= px(1.));
@@ -377,13 +378,12 @@ fn reader_footer_aligns_actions_right_with_uniform_gap() {
             (gap_chat_park - px(10.)).abs() <= px(1.),
             "658px: expected 8px gap (+2px borders = 10px), got {gap_chat_park:?}"
         );
-        assert!(
-            (footer.right() - menu.right() - px(17.)).abs() <= px(1.),
-            "658px: Approval {menu:?} should align flush right inside footer {footer:?}"
-        );
+        assert!((pause.center().y - menu.center().y).abs() <= px(1.));
+        assert!((pause.left() - menu.right() - gap_park_menu).abs() <= px(1.));
+        assert!((footer.right() - pause.right() - px(17.)).abs() <= px(1.));
     }
 
-    // 1198px split reader: Chat about this aligns flush right on row 1 with Approval on row 2.
+    // 1198px split reader: Chat aligns on row 1, with the approval and pause actions on row 2.
     {
         let mut s = harbor_session(1198., Dark);
         let footer = s.bounds("reader footer");
@@ -391,18 +391,19 @@ fn reader_footer_aligns_actions_right_with_uniform_gap() {
         let chat = s.bounds("Chat about this");
         let park = s.bounds("Move to Backlog");
         let menu = s.bounds("Approval");
+        let pause = s.bounds("Pause");
 
         assert!(status.right() < chat.left());
         assert!((status.center().y - chat.center().y).abs() <= px(1.));
         assert!(chat.bottom() <= park.top());
         assert!((park.center().y - menu.center().y).abs() <= px(1.));
         assert!(
-            (chat.right() - menu.right()).abs() <= px(1.),
-            "1198px: Chat {chat:?} should share right edge with Approval {menu:?}"
+            (chat.right() - pause.right()).abs() <= px(1.),
+            "1198px: Chat {chat:?} should share right edge with Pause {pause:?}"
         );
         assert!(
-            (footer.right() - menu.right() - px(11.)).abs() <= px(1.),
-            "1198px: Approval {menu:?} should align flush right inside footer {footer:?}"
+            (footer.right() - pause.right() - px(11.)).abs() <= px(1.),
+            "1198px: Pause {pause:?} should align flush right inside footer {footer:?}"
         );
         assert!(
             (menu.left() - park.right() - px(10.)).abs() <= px(1.),
@@ -533,7 +534,8 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
         let chat = s.bounds("Chat about this");
         let park = s.bounds("Move to Backlog");
         let menu = s.bounds("Approval");
-        for cell in [receipt, chat, park, menu] {
+        let pause = s.bounds("Pause");
+        for cell in [receipt, chat, park, menu, pause] {
             assert!(
                 footer.left() <= cell.left()
                     && cell.right() <= footer.right()
@@ -545,9 +547,9 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
         assert!(park.right() <= menu.left());
         assert!((park.center().y - menu.center().y).abs() <= px(1.));
         assert!(
-            (footer.right() - menu.right() - px(if width < 800. { 17. } else { 11. })).abs()
+            (footer.right() - pause.right() - px(if width < 800. { 17. } else { 11. })).abs()
                 <= px(1.),
-            "width={width}: Approval {menu:?} not flush right in {footer:?}"
+            "width={width}: Pause {pause:?} not flush right in {footer:?}"
         );
     }
 
@@ -562,8 +564,8 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
     s.draw();
     let footer = s.bounds("reader footer");
     let lock = s.bounds("Both actions are locked during a build.");
-    let menu = s.bounds("Approval");
+    let pause = s.bounds("Pause");
     assert!(footer.left() <= lock.left() && lock.right() <= footer.right());
     assert!(footer.top() <= lock.top() && lock.bottom() <= footer.bottom());
-    assert!((footer.right() - menu.right() - px(11.)).abs() <= px(1.));
+    assert!((footer.right() - pause.right() - px(11.)).abs() <= px(1.));
 }
