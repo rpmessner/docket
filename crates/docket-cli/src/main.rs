@@ -286,10 +286,6 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);
     }
-    if args.cmd.path == "connect" {
-        connect::command(&args).map_err(CliError::Stdout)?;
-        return Ok(ExitCode::SUCCESS);
-    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
@@ -314,12 +310,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
-        Job::Inbox => {
-            if json {
-                return Err(usage("docket inbox does not support --json").into());
-            }
-            inbox::run()?;
-        }
+        Job::Inbox if json => return Err(usage("docket inbox does not support --json").into()),
+        Job::Inbox => inbox::run()?,
+        Job::Connect => connect::command(&args).map_err(CliError::Stdout)?,
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;

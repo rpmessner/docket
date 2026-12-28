@@ -5,6 +5,7 @@ pub(crate) enum Job {
     Write,
     Documents,
     Questions,
+    Connect,
     Inbox,
     Window,
 }
@@ -347,7 +348,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Wait and Go to start count, median and p90 by project and job kind; machine-wide idle and unmeasured time. With --by-project, also project totals and first-start statistics. JSON gives whole seconds and groups recorded notice results by grant, filtering them by their recording time."
     ),
     command!(
-        Read,
+        Connect,
         "connect",
         "Connect foreman to docket.",
         "[--schema]",
