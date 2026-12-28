@@ -127,6 +127,7 @@ const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot self ID"),
     (Job::Write, "slot redeem ID fix_round 42 --self --json"),
     (Job::Write, "slot launch-failed ID 42"),
+    (Job::Write, "slot notice 42 --result delivered --json"),
     (Job::Write, "slot release ID"),
 ];
 
