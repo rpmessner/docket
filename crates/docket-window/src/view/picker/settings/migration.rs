@@ -293,7 +293,7 @@ fn table(t: Theme, c: &Comparison) -> Div {
             format!("{} type", template_name(c.template))
         }
     };
-    let after_title = format!("{} settings", template_name(c.template));
+    let after_title = format!("{} settings", template_name(c.settings_template));
     let examples = examples(&Values::of(&c.before), &Values::of(&c.after));
     let checks = ["Small bug fix", "Visual change"]
         .into_iter()
@@ -414,7 +414,11 @@ pub(super) fn comparison(t: Theme, s: &Screen, m: &Migration, cx: &mut Context<S
         };
         content = content.child(card(t).gap_1().border_l_2().border_color(rgb(color))
             .child(title(label)).child(div().child(detail(c)))
-            .when(c.fallback, |d| d.child(muted(t, "We couldn’t read the old type. The current rules fall back to Production, so the settings start there too."))))
+            .when(c.fallback, |d| d.child(muted(t, if c.template == c.settings_template {
+                "We couldn’t read the old type. The current rules fall back to Production, so the settings start there too."
+            } else {
+                "We couldn’t read the old type. The current rules fall back to Production, but your saved settings use a different template."
+            }))))
             .child(table(t, c))
             .child(card(t).child(row().gap_3()
                 .child(div().flex_1().child(if c.can_confirm() {

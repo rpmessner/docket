@@ -6,7 +6,8 @@ use super::{Shell, model, project_type::Types};
 use docket_core::{
     rules::{DesignPick, GoScope, Risk, Template, When},
     settings::{
-        Edit, Error, History, Keep, LastGood, Reading, Saved, Shown, Store, Values,
+        Choice, Edit, Error, History, Keep, LastGood, Reading, Saved, Shown, Store, SyncStatus,
+        Values,
         format::{ChecklistValue, CustomStep, StepPoint},
     },
 };
@@ -15,6 +16,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 mod custom_steps;
@@ -23,6 +25,7 @@ mod examples;
 mod machine;
 mod migration;
 mod say;
+mod setup;
 use machine::{Effect, Event, State};
 use migration::Migration;
 pub(crate) use say::ticket_rule_words;
@@ -81,6 +84,10 @@ pub(crate) struct Screen {
     pub(super) name: String,
     key: String,
     data: PathBuf,
+    checkout_and_registry: Option<(PathBuf, PathBuf)>,
+    pub(super) sync: SyncStatus,
+    pub(super) setup: setup::State,
+    pub(super) sync_job: Option<Arc<()>>,
     pub(super) state: State,
     pub(super) step: Step,
     /// Narrow window: the step's pane is showing instead of the list.
@@ -92,6 +99,8 @@ pub(crate) struct Screen {
     pub(super) base: Values,
     pub(super) saved: Values,
     pub(super) draft: Values,
+    pub(super) saved_rules: Values,
+    pub(super) draft_rules: Values,
     saved_steps: Vec<CustomStep>,
     draft_steps: Vec<CustomStep>,
     saved_install_step: Option<CustomStep>,
@@ -312,6 +321,11 @@ impl Screen {
             name: model::name(root),
             key: key.clone().unwrap_or_default(),
             data: model.data_dir.clone().unwrap_or_default(),
+            checkout_and_registry: super::project_type::main_of(model, root)
+                .zip(model.registry_dir.clone()),
+            sync: SyncStatus::LocalOnly,
+            setup: setup::State::Closed,
+            sync_job: None,
             state: State::Loading,
             step: Step::Go,
             in_step: false,
@@ -327,7 +341,9 @@ impl Screen {
             next_template_version: None,
             base: blank.clone(),
             saved: blank.clone(),
-            draft: blank,
+            draft: blank.clone(),
+            saved_rules: blank.clone(),
+            draft_rules: blank,
             saved_steps: Vec::new(),
             draft_steps: Vec::new(),
             saved_install_step: None,
@@ -366,7 +382,14 @@ impl Screen {
     }
 
     fn store(&self) -> Result<Store, Error> {
-        Store::at(&self.data, &self.key)
+        let store = Store::at(&self.data, &self.key)?;
+        Ok(
+            if let Some((main, registry)) = &self.checkout_and_registry {
+                store.for_checkout(main, registry)
+            } else {
+                store
+            },
+        )
     }
 
     /// Reads the project's settings again and shows what the store says is happening.
@@ -380,6 +403,7 @@ impl Screen {
         if let Some(migration) = &mut self.migration {
             migration.refresh();
         }
+        self.sync = store.sync_status();
         self.preview = None;
         self.last_good = None;
         match store.read(at) {
@@ -393,23 +417,21 @@ impl Screen {
                 self.next_template_version = document.template_update_version();
                 self.changed = document.changed_count();
                 self.base = Values::of(&base);
-                let draft = store.unsaved().and_then(|draft| {
-                    draft.values().map_or(None, |values| {
-                        Some((values, draft.custom_steps, draft.install_step))
-                    })
-                });
+                let draft = store.unsaved();
+                self.saved_rules = match store.example_values(&document, version) {
+                    Ok(values) => values,
+                    Err(_why) => blank(),
+                };
+                self.draft_rules = match &draft {
+                    Some(draft) => match store.example_values(draft, version) {
+                        Ok(values) => values,
+                        Err(_why) => blank(),
+                    },
+                    None => self.saved_rules.clone(),
+                };
                 self.saved_steps = document.custom_steps;
                 self.saved_install_step = document.install_step;
-                (self.draft, self.draft_steps, self.draft_install_step) =
-                    draft.unwrap_or_else(|| {
-                        (
-                            saved.clone(),
-                            self.saved_steps.clone(),
-                            self.saved_install_step.clone(),
-                        )
-                    });
-                self.saved = saved;
-                let event = if store.unsaved().is_some() {
+                let event = if draft.is_some() {
                     if self.state != State::CantRead {
                         self.preview = store.last_preview();
                     }
@@ -421,6 +443,20 @@ impl Screen {
                 } else {
                     Event::SeeViewing
                 };
+                let draft = draft.and_then(|draft| {
+                    draft.values().map_or(None, |values| {
+                        Some((values, draft.custom_steps, draft.install_step))
+                    })
+                });
+                (self.draft, self.draft_steps, self.draft_install_step) =
+                    draft.unwrap_or_else(|| {
+                        (
+                            saved.clone(),
+                            self.saved_steps.clone(),
+                            self.saved_install_step.clone(),
+                        )
+                    });
+                self.saved = saved;
                 self.see(event);
             }
             Reading::Unreadable { last_good, .. } => {
@@ -625,13 +661,15 @@ impl Screen {
     }
 
     /// Write exactly what the preview shows. A failed write keeps the edits.
-    pub(super) fn save(&mut self, why: Option<&str>) {
-        let Some(shown) = &self.preview else { return };
-        if self.history.is_some() {
-            return;
+    pub(super) fn save(&mut self, why: Option<&str>) -> bool {
+        let Some(shown) = &self.preview else {
+            return false;
+        };
+        if self.history.is_some() || self.sync_job.is_some() {
+            return false;
         }
         let Ok(next) = self.allow(Event::Save) else {
-            return;
+            return false;
         };
         debug_assert!(next.effects.contains(&Effect::Write));
         self.state = next.to;
@@ -645,6 +683,7 @@ impl Screen {
                 self.close_custom_step();
                 self.error = None;
                 self.reload();
+                true
             }
             Ok(Saved::Changed(shown)) => {
                 self.see_write(Event::Stale);
@@ -652,8 +691,12 @@ impl Screen {
                 if self.state != State::CantRead {
                     self.present_preview(*shown);
                 }
+                false
             }
-            Err(error) => self.command_failed(&error),
+            Err(error) => {
+                self.command_failed(&error);
+                false
+            }
         }
     }
 
@@ -685,6 +728,9 @@ impl Screen {
     }
 
     pub(super) fn show_history(&mut self) {
+        if let Ok(next) = setup::step(self.setup, setup::Event::Close) {
+            self.setup = next.to;
+        }
         if self.history.take().is_none() {
             if self.state != State::CantRead
                 && self
@@ -766,12 +812,75 @@ fn blank() -> Values {
     }
 }
 
+enum SyncWork {
+    Publish,
+    Answer {
+        version: u32,
+        key: String,
+        choice: Choice,
+    },
+}
+
 impl Shell {
+    fn run_settings_sync(&mut self, work: SyncWork, cx: &mut Context<Self>) {
+        let Some(screen) = &mut self.settings else {
+            return;
+        };
+        if screen.sync_job.is_some()
+            || matches!(
+                screen.sync,
+                SyncStatus::LocalOnly | SyncStatus::NoRepository
+            )
+        {
+            return;
+        }
+        let Ok(store) = screen.store() else {
+            return;
+        };
+        let job = Arc::new(());
+        screen.sync_job = Some(Arc::clone(&job));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    match work {
+                        SyncWork::Publish => Ok(store.sync(now())),
+                        SyncWork::Answer {
+                            version,
+                            key,
+                            choice,
+                        } => store.resolve_sync(version, &key, choice, now()),
+                    }
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                let Some(screen) = &mut shell.settings else {
+                    return;
+                };
+                if !screen
+                    .sync_job
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &job))
+                {
+                    return;
+                }
+                screen.sync_job = None;
+                screen.reload();
+                if let Err(error) = result {
+                    screen.error = Some(error.to_string());
+                }
+                cx.notify();
+            }));
+        })
+        .detach();
+    }
+
     /// The gear: opens the project's settings screen.
     pub(super) fn open_settings(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.picker.menu = None;
         if let Some(model) = &self.model {
             self.settings = Some(Screen::open(model, root));
+            self.run_settings_sync(SyncWork::Publish, cx);
         }
         cx.notify();
     }
@@ -845,7 +954,14 @@ impl Shell {
             .and_then(|s| s.why.as_ref())
             .map(|e| e.read(cx).text.trim().to_owned())
             .filter(|text| !text.is_empty());
-        self.with_settings(cx, |s| s.save(why.as_deref()));
+        if self
+            .settings
+            .as_mut()
+            .is_some_and(|screen| screen.save(why.as_deref()))
+        {
+            self.run_settings_sync(SyncWork::Publish, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn with_settings(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Screen)) {
@@ -863,6 +979,26 @@ impl Shell {
         }
     }
 
+    fn settings_overlay_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(screen) = &self.settings else {
+            return false;
+        };
+        if screen.setup == setup::State::Open {
+            if key == "escape" {
+                self.settings_setup(setup::Event::Close, cx);
+            }
+        } else if screen.migration.as_ref().is_some_and(Migration::comparing) {
+            match key {
+                "escape" => self.with_settings(cx, Migration::back),
+                "enter" => self.change_rule_source(cx, Migration::confirm),
+                _ => {}
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Keys on the settings screen: every control has one.
     pub(crate) fn settings_key(
         &mut self,
@@ -871,15 +1007,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        let Some(screen) = &self.settings else { return };
-        if screen.migration.as_ref().is_some_and(Migration::comparing) {
-            match key {
-                "escape" => self.with_settings(cx, Migration::back),
-                "enter" => self.change_rule_source(cx, Migration::confirm),
-                _ => {}
-            }
+        if self.settings_overlay_key(key, cx) {
             return;
         }
+        let Some(screen) = &self.settings else { return };
         let may_return = screen.migration.as_ref().is_some_and(Migration::may_return);
         if !screen.showing_preview() && screen.history.is_none() && screen.step_form.is_some() {
             self.custom_step_key(event, window, cx);

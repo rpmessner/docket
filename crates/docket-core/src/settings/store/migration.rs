@@ -1,5 +1,7 @@
 //! Preview and commit the switch from a factory type to a project settings document.
-use super::{Error, LastGoodFile, Reading, RuleCopy, Store, read_json, remove, write_json};
+use super::{
+    Error, LastGoodFile, Reading, RuleCopy, Store, VersionFile, read_json, remove, write_json,
+};
 use crate::{
     Repository, Status, config,
     pull::{
@@ -47,6 +49,7 @@ pub struct Comparison {
     pub before: Settings,
     pub after: Settings,
     pub template: Template,
+    pub settings_template: Template,
     pub fallback: bool,
     pub before_paths: Vec<String>,
     pub after_paths: Vec<String>,
@@ -99,6 +102,10 @@ impl Project {
             .ok_or_else(|| invalid("This project's registration could not be read."))
     }
 
+    fn store(&self, key: &str) -> Result<Store, Error> {
+        Ok(Store::at(&self.data, key)?.for_checkout(&self.main, &self.registry))
+    }
+
     fn remaining(&self) -> Result<usize, Error> {
         let keys =
             config::registered_project_keys(&self.registry).map_err(|e| invalid(e.to_string()))?;
@@ -129,7 +136,7 @@ impl Project {
     /// The project or its active settings cannot be read.
     pub fn handler(&self, now: Timestamp) -> Result<Handler, Error> {
         let registration = self.registration()?;
-        let store = Store::at(&self.data, &registration.key)?;
+        let store = self.store(&registration.key)?;
         if template_of(registration.kind.as_deref()).1 {
             return Ok(Handler::Coordinator);
         }
@@ -157,7 +164,7 @@ impl Project {
     /// Refuses a moved project or an unreadable comparison.
     pub fn compare(&self, now: Timestamp) -> Result<Comparison, Error> {
         let registration = self.registration()?;
-        let store = Store::at(&self.data, &registration.key)?;
+        let store = self.store(&registration.key)?;
         if store.follows() {
             return Err(invalid("This project already uses settings."));
         }
@@ -195,7 +202,9 @@ impl Project {
             Reading::Unreadable { reason, .. } => return Err(Error::Unreadable(reason)),
         };
         let mut proposed = original.clone();
-        if proposed.template != template {
+        // A local move must not replace an existing shared template. The owner can
+        // reconcile the type and template explicitly before moving this machine.
+        if proposed.template != template && (!store.shared || version == 0) {
             proposed.template = template;
             proposed.template_version = super::super::format::LATEST_TEMPLATE;
         }
@@ -204,10 +213,7 @@ impl Project {
             .get_or_insert_with(|| before_paths.clone())
             .clone();
         proposed.normalize();
-        let after = proposed
-            .values()
-            .map_err(|e| invalid(e.to_string()))?
-            .settings();
+        let after = store.example_values(&proposed, version)?.settings();
         let before_handler = if fallback {
             Handler::Coordinator
         } else {
@@ -225,6 +231,7 @@ impl Project {
         let mut differences = changed_rules(before, after);
         differences.extend(
             [
+                (template != proposed.template).then_some("Template"),
                 (!proposed.custom_steps.is_empty()).then_some("Custom steps"),
                 proposed.install_step.is_some().then_some("Install command"),
                 (before_paths != after_paths).then_some("Extra protected folders"),
@@ -237,6 +244,7 @@ impl Project {
             before,
             after,
             template,
+            settings_template: proposed.template,
             fallback,
             before_paths,
             after_paths,
@@ -257,7 +265,8 @@ impl Project {
     /// Refuses a difference, a changed preview or a failed write.
     pub fn confirm(&self, shown: &Comparison, now: Timestamp) -> Result<(), Error> {
         let _migration = lock(&self.data.join(super::SETTINGS))?;
-        let store = Store::at(&self.data, &shown.key)?;
+        let store = self.store(&shown.key)?;
+        let _sync = store.sync_lock()?;
         let _settings = store.lock()?;
         let current = self.compare(now)?;
         if !current.can_confirm() || &current != shown {
@@ -272,7 +281,14 @@ impl Project {
         }
         let last = self.remaining()? == 1;
         let tickets = self.builds(&store)?;
-        let version = next_version(current.version)?;
+        let file = switch_version(
+            &store,
+            current.version,
+            current.proposed,
+            "Moved from project type",
+            now,
+        )?;
+        let version = file.number;
         for ticket in &tickets {
             let copy = RuleCopy {
                 format: FORMAT,
@@ -303,19 +319,12 @@ impl Project {
         let mut marker = tempfile::NamedTempFile::new_in(&store.dir)?;
         marker.write_all(b"follows\n")?;
         marker.as_file().sync_all()?;
-        record_switch(
-            &store,
-            version,
-            &current.proposed,
-            "Moved from project type",
-            now,
-            || {
-                marker
-                    .persist_noclobber(store.follows_path())
-                    .map(|_| ())
-                    .map_err(|e| e.error)
-            },
-        )
+        record_switch(&store, file, || {
+            marker
+                .persist_noclobber(store.follows_path())
+                .map(|_| ())
+                .map_err(|e| e.error)
+        })
     }
 
     /// Return this project alone to type, while at least one project is still on type.
@@ -324,7 +333,8 @@ impl Project {
     pub fn return_to_type(&self, now: Timestamp) -> Result<(), Error> {
         let _migration = lock(&self.data.join(super::SETTINGS))?;
         let registration = self.registration()?;
-        let store = Store::at(&self.data, &registration.key)?;
+        let store = self.store(&registration.key)?;
+        let _sync = store.sync_lock()?;
         let _settings = store.lock()?;
         if !store.follows_path().is_file() || self.remaining()? == 0 {
             return Err(invalid(
@@ -340,14 +350,8 @@ impl Project {
             Reading::Readable { version, document } => (version, document),
             Reading::Unreadable { reason, .. } => return Err(Error::Unreadable(reason)),
         };
-        record_switch(
-            &store,
-            next_version(version)?,
-            &document,
-            "Returned to project type",
-            now,
-            || fs::remove_file(store.follows_path()),
-        )
+        let file = switch_version(&store, version, document, "Returned to project type", now)?;
+        record_switch(&store, file, || fs::remove_file(store.follows_path()))
     }
 
     fn builds(&self, store: &Store) -> Result<BTreeSet<String>, Error> {
@@ -381,27 +385,41 @@ impl Project {
     }
 }
 
-fn next_version(version: u32) -> Result<u32, Error> {
-    version
+fn switch_version(
+    store: &Store,
+    previous: u32,
+    document: Document,
+    why: &str,
+    now: Timestamp,
+) -> Result<VersionFile, Error> {
+    let number = previous
         .checked_add(1)
-        .ok_or_else(|| invalid("Too many versions"))
+        .ok_or_else(|| invalid("Too many versions"))?;
+    let sync = store.saved_checkpoint(previous, &document)?;
+    Ok(VersionFile {
+        format: FORMAT,
+        number,
+        at: now.to_string(),
+        by: "owner".to_owned(),
+        why: Some(why.to_owned()),
+        restores: None,
+        document,
+        sync,
+    })
 }
 
 /// Called with the project's edit lock held. Keep the new version and last good copy ready
 /// before changing the marker. If publishing the source fails, keep the previous history.
 fn record_switch(
     store: &Store,
-    version: u32,
-    document: &Document,
-    why: &str,
-    now: Timestamp,
+    file: VersionFile,
     switch_source: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), Error> {
     let path = store.dir.join("last-good.json");
     let previous = read_json::<LastGoodFile>(&path)?;
-    let at = now.to_string();
-    store.write_version_record(version, document, None, Some(why), &at)?;
-    if let Err(error) = store.write_last_good(version, document, at) {
+    let version = file.number;
+    store.write_version_record(&file)?;
+    if let Err(error) = store.write_last_good(version, file.document, file.at) {
         remove(&store.version_path(version))?;
         return Err(error.into());
     }

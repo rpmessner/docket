@@ -74,7 +74,14 @@ impl Store {
         let Ok(store) = Self::open(&project.key) else {
             return None;
         };
-        store.follows().then_some(store)
+        if !store.follows() {
+            return None;
+        }
+        Some(if let Some(dir) = docket_platform::registry_dir() {
+            store.for_checkout(&main, &dir)
+        } else {
+            store
+        })
     }
 
     fn ticket_rules_path(&self, ticket: &str) -> Result<PathBuf, Error> {

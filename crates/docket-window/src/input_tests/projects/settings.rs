@@ -199,6 +199,31 @@ fn the_gear_and_alt_s_both_open_the_screen_and_escape_leaves_it() {
 }
 
 #[test]
+fn repository_setup_copies_commands_and_escape_returns_to_settings() {
+    let (mut s, _) = session(800., "", None);
+    let root = s.dir.path().to_owned();
+    open_settings(&mut s, "alpha");
+    assert!(!s.visible("Private settings repository"));
+    click(&mut s, "Set up the repository");
+    assert!(s.visible("Private settings repository"));
+    click(&mut s, "Copy the connect command");
+    assert_eq!(
+        s.clipboard().as_deref(),
+        Some("docket settings connect '<ssh url>' '<label>' --owner")
+    );
+    click(&mut s, "Copy the sync command");
+    assert_eq!(
+        s.clipboard().as_deref(),
+        Some("docket settings sync --owner")
+    );
+    assert!(!root.join("data/settings").exists());
+    s.list_key("escape");
+    assert!(!s.visible("Private settings repository"));
+    assert!(s.visible("Set up the repository"));
+    assert!(s.visible("Back from settings"));
+}
+
+#[test]
 fn model_defaults_opens_from_the_entry_above_the_projects_filter() {
     let (mut s, _) = session(1600., "", None);
     s.hit("Project picker");

@@ -208,7 +208,14 @@ fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {
     let Ok(store) = crate::settings::Store::open(&project.key) else {
         return None;
     };
-    store.follows().then_some(store)
+    store.follows().then(|| settings_checkout(store, &main))
+}
+
+fn settings_checkout(store: crate::settings::Store, main: &Path) -> crate::settings::Store {
+    match docket_platform::registry_dir() {
+        Some(dir) => store.for_checkout(main, &dir),
+        None => store,
+    }
 }
 
 fn load_factory_policy(
@@ -580,7 +587,7 @@ impl<'a> Store<'a> {
         // The marker is a file the guard keeps agents from writing; no marker, no change.
         let follows = match crate::settings::Store::open(&settings.key) {
             Ok(store) if store.follows() => Some(Follows {
-                settings: store,
+                settings: settings_checkout(store, &main),
                 factory: self.repos.as_deref().and_then(skills_checkout),
                 legacy_protected: settings.protected.clone(),
             }),
@@ -658,6 +665,7 @@ impl<'a> Store<'a> {
         head: PullHead<'_>,
         follows: &Follows,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
+        refresh: bool,
     ) -> Option<merge_settings::SettingsAnswer> {
         let stages = self.type_stages(head.branch, head.oid);
         let (id, _) = stages.as_ref()?;
@@ -672,7 +680,13 @@ impl<'a> Store<'a> {
             Ok(Some(copy)) => Some(copy.values.settings()),
             Ok(None) | Err(_) => None,
         };
-        let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
+        let now = jiff::Timestamp::now();
+        let reading = if refresh {
+            follows.settings.refresh_for_merge(now)
+        } else {
+            follows.settings.cached_merge_reading(now)
+        };
+        let (document, effective) = follows.settings.effective_reading(reading)?;
         let current = effective.values().settings();
         let combined = copy?.stricter(current);
         let Ok(exceptions) = follows.settings.ticket_rules(id) else {
@@ -750,7 +764,9 @@ impl<'a> Store<'a> {
         reason: Verdict,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
     ) -> Result<Allowed, Verdict> {
-        let answer = self.settings_answer(head, follows, changes).ok_or(reason)?;
+        let answer = self
+            .settings_answer(head, follows, changes, true)
+            .ok_or(reason)?;
         match answer.allowance {
             Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
                 allowance,
@@ -773,7 +789,7 @@ impl<'a> Store<'a> {
         let project = self.project_policy();
         let follows = project.follows.as_ref()?;
         let changes = LazyCell::new(changes);
-        let answer = self.settings_answer(head, follows, || &changes)?;
+        let answer = self.settings_answer(head, follows, || &changes, false)?;
         answer.allowance.is_none().then_some(answer.why)
     }
 

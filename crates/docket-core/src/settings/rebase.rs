@@ -78,8 +78,26 @@ pub(super) fn rebase(
     restore: bool,
     choices: &BTreeMap<String, Keep>,
 ) -> Result<Rebased, Unusable> {
+    rebase_with_rules(
+        base,
+        mine,
+        elsewhere,
+        restore,
+        choices,
+        &elsewhere.values()?,
+    )
+}
+
+// Compare the saved documents, but calculate the rule floor using the values in force here.
+pub(super) fn rebase_with_rules(
+    base: &Document,
+    mine: &Document,
+    elsewhere: &Document,
+    restore: bool,
+    choices: &BTreeMap<String, Keep>,
+    remote: &Values,
+) -> Result<Rebased, Unusable> {
     let local = mine.values()?;
-    let remote = elsewhere.values()?;
     let strict = Values::of(&remote.settings().stricter(local.settings()));
     let mut meanwhile = remote.clone();
     let mut target = elsewhere.clone();

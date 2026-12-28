@@ -12,7 +12,7 @@ fn put(path: &Path, text: &str) {
 }
 
 struct Scratch {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     data: PathBuf,
     registry: PathBuf,
     main: PathBuf,
@@ -47,7 +47,7 @@ impl Scratch {
             ),
         );
         Self {
-            _dir: dir,
+            dir,
             data: root.join("data"),
             registry,
             main,
@@ -154,6 +154,87 @@ fn an_unreadable_type_moves_as_production_with_its_extra_folders() {
         Some(vec!["schema/".into(), "release/".into()])
     );
     assert!(!scratch.store("other").follows());
+}
+
+#[test]
+fn shared_edits_sync_without_moving_or_returning_the_other_machine() {
+    use crate::settings::SyncStatus;
+    use std::process::Command;
+
+    let a = Scratch::new("'production'");
+    let b = Scratch::new("'production'");
+    let remote = a.dir.path().join("private.git");
+    assert!(
+        Command::new("git")
+            .args(["init", "--bare", "-q"])
+            .arg(&remote)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let a_project = a.main();
+    let b_project = b.main();
+    let a_store = a_project.store("main").unwrap();
+    let b_store = b_project.store("main").unwrap();
+    a_store
+        .configure_sync(remote.to_str().unwrap(), "studio")
+        .unwrap();
+    b_store
+        .configure_sync(remote.to_str().unwrap(), "laptop")
+        .unwrap();
+
+    a_project
+        .confirm(&a_project.compare(at()).unwrap(), at())
+        .unwrap();
+    assert_eq!(a_store.sync(at()), SyncStatus::Synced);
+    assert_eq!(b_store.sync(at()), SyncStatus::Synced);
+    assert!(!b_store.follows());
+    assert_eq!(
+        b_store.effective_source(at()).unwrap().0.protected_paths,
+        None
+    );
+    b_project
+        .confirm(&b_project.compare(at()).unwrap(), at())
+        .unwrap();
+
+    change(&a_store, Edit::Review(When::Never));
+    assert_eq!(b_store.sync(at()), SyncStatus::Synced);
+    assert!(b_store.follows());
+    assert_eq!(
+        b_store.effective(at()).unwrap().values().review,
+        When::Never
+    );
+    assert_eq!(
+        b_store.effective_source(at()).unwrap().0.protected_paths,
+        Some(vec!["schema/".into(), "release/".into()])
+    );
+
+    a_project.return_to_type(at()).unwrap();
+    change(&b_store, Edit::TryIt(When::Never));
+    assert_eq!(a_store.sync(at()), SyncStatus::Synced);
+    assert!(!a_store.follows());
+    assert!(b_store.follows());
+    let comparison = a_project.compare(at()).unwrap();
+    assert!(comparison.differences.contains(&"Try it"));
+    assert!(comparison.differences.contains(&"Review"));
+    assert!(!comparison.can_confirm());
+
+    change(&b_store, Edit::Template(Template::Personal));
+    assert_eq!(a_store.sync(at()), SyncStatus::Synced);
+    assert_eq!(
+        a_store.effective_source(at()).unwrap().0.template,
+        Template::Personal
+    );
+    assert_eq!(
+        a_project.overview().unwrap(),
+        Overview::UsesType {
+            template: Template::Production,
+            fallback: false
+        },
+    );
+    let shown = a_project.compare(at()).unwrap();
+    assert!(shown.differences.contains(&"Template"));
+    assert!(!shown.can_confirm());
 }
 
 #[test]
