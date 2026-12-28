@@ -12,15 +12,6 @@ type Button = Stateful<Div>;
 type Note = (String, u32);
 const CARRY_PREFIX: &str = "Approval carried from ";
 
-fn inactive(button: Button, t: Theme) -> Button {
-    button
-        .opacity(0.46)
-        .cursor_default()
-        .bg(rgb(t.surface))
-        .border_color(rgb(t.control_border()))
-        .text_color(rgb(t.muted))
-}
-
 fn approved(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Note {
     match receipt {
         Some(Receipt::Telling(target)) => (format!("Telling {target}…"), t.colors[0]),
@@ -221,7 +212,7 @@ fn sent_back_actions(number: u64, row: Div, t: Theme, error: Option<&str>, cx: &
                     ),
             )
             .child(
-                inactive(approve, t)
+                approve
                     .flex_shrink(1.)
                     .min_w_0()
                     .w(px(158.))
@@ -337,7 +328,7 @@ impl Shell {
         let Action::Fix(event) = action else {
             let bad = t.colors[2];
             return (
-                kit::status_receipt(t, "Sent back".into(), bad, None)
+                kit::status_receipt("Sent back".into(), bad, None)
                     .h(px(32.))
                     .border_1()
                     .border_color(gpui::transparent_black())
@@ -445,13 +436,12 @@ impl Shell {
         let button = |face| kit::primary(t, ("approve", p.number), "Approve on Local".into(), face);
         let [wait, good, bad] = t.colors;
         if state == State::Approved {
-            let done =
-                kit::status_receipt(t, "Approved on Local".into(), good, Some(Icon::Approved))
-                    .h(px(32.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .id(("approve", p.number))
-                    .map(crate::hit!("Approved on Local"));
+            let done = kit::status_receipt("Approved on Local".into(), good, Some(Icon::Approved))
+                .h(px(32.))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .id(("approve", p.number))
+                .map(crate::hit!("Approved on Local"));
             let receipt = if self.approval_notice(repo, p).is_some() {
                 None
             } else {
@@ -486,7 +476,7 @@ impl Shell {
                 );
             }
             return (
-                inactive(button(Face::Disabled), t),
+                button(Face::Disabled),
                 ("Design evidence could not be verified".into(), bad),
             );
         }
@@ -512,7 +502,7 @@ impl Shell {
         if let Action::Review(id) = action {
             let id = id.to_owned();
             let url = p.url.clone();
-            let review = kit::secondary(
+            let review = kit::boxed_navigation(
                 t,
                 ("review", p.number),
                 "Review in Questions".into(),
@@ -672,14 +662,11 @@ impl Shell {
                 let (send, note) = self.fix_button(repo, p, state, t, cx);
                 (
                     send,
-                    inactive(
-                        kit::primary(
-                            t,
-                            ("approve", p.number),
-                            "Approve on Local".into(),
-                            Face::Disabled,
-                        ),
+                    kit::primary(
                         t,
+                        ("approve", p.number),
+                        "Approve on Local".into(),
+                        Face::Disabled,
                     ),
                     note,
                 )
@@ -691,14 +678,11 @@ impl Shell {
             | State::Mergeable => {
                 let (approve, note) = self.approval_button(repo, p, state, t, cx);
                 (
-                    inactive(
-                        kit::secondary(
-                            t,
-                            ("send-back", p.number),
-                            "Send back".into(),
-                            Face::Disabled,
-                        ),
+                    kit::secondary(
                         t,
+                        ("send-back", p.number),
+                        "Send back".into(),
+                        Face::Disabled,
                     ),
                     approve,
                     note,

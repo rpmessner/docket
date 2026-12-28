@@ -628,11 +628,9 @@ fn board_and_list_use_shared_borders_selected_wash_and_accent_ids() {
             Theme::default().resolve(Some(Appearance::Dark)).pinned();
     });
     s.draw();
-    // Active tab wears a 2px accent marker.
-    s.assert_ink("Board", |t| t.accent);
-    // Board filter controls use the 3:1 control border.
-    s.assert_ink("Blocked only", Theme::control_border);
-    s.assert_ink("Show Done", Theme::control_border);
+    assert_border_ink(&mut s, "Board", Theme::control_border);
+    assert_border_ink(&mut s, "Blocked only", Theme::control_border);
+    assert_border_ink(&mut s, "Show Done", Theme::control_border);
     // Selecting a Board card paints the accent wash rather than the low-contrast border fill.
     s.hit("test-1.1");
     s.draw();
@@ -640,7 +638,7 @@ fn board_and_list_use_shared_borders_selected_wash_and_accent_ids() {
     // List rows paint accent ticket IDs.
     s.hit("List");
     s.draw();
-    s.assert_ink("List", |t| t.accent);
+    assert_border_ink(&mut s, "List", Theme::control_border);
     s.assert_ink("test-1.1", |t| t.accent);
 }
 
@@ -653,7 +651,7 @@ fn graph_nodes_use_accent_ids_and_shaped_marks() {
     });
     s.graph();
     s.draw();
-    s.assert_ink("Graph", |t| t.accent);
+    assert_border_ink(&mut s, "Graph", Theme::control_border);
     s.assert_ink("node test-1.1 id", |t| t.accent);
 }
 
@@ -743,7 +741,7 @@ fn graph_node_marks_clear_ids_and_pulse_ring_is_concentric() {
 }
 
 #[test]
-fn reader_footer_uses_secondary_buttons_and_status_pill() {
+fn reader_footer_distinguishes_the_key_picker_and_result() {
     let mut s = Session::sized(1198., 920.);
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().theme =
@@ -751,11 +749,10 @@ fn reader_footer_uses_secondary_buttons_and_status_pill() {
     });
     s.hit("test-1.1");
     s.draw();
-    // Closed Approval menu and Chat about this share the Secondary 3:1 control border.
-    s.assert_ink("Approval", Theme::control_border);
-    s.assert_ink("Chat about this", Theme::control_border);
-    // Reader approval status is a rounded tinted Status pill.
-    s.assert_ink("reader Not decided", |t| t.wash(t.needs_you, 15));
+    assert_border_ink(&mut s, "Chat about this", Theme::control_border);
+    s.assert_no_ink("Approval", Theme::control_border);
+    s.assert_ink("reader Not decided", |t| t.needs_you);
+    s.assert_no_ink("reader Not decided", |t| t.wash(t.needs_you, 15));
 }
 
 fn assert_border_ink(session: &mut Session, name: &str, role: impl FnOnce(Theme) -> u32) {

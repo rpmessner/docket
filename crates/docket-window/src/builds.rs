@@ -365,32 +365,27 @@ impl Shell {
         } else {
             title.clone()
         };
-        let visible_limit = match (tight, compact, capacity.limit) {
-            (true, _, _) => "Limit".into(),
-            (false, true, Some(n)) => format!("Limit: {n}"),
-            _ => title.clone(),
+        let (label, value) = match (tight, compact, far, capacity.limit) {
+            (true, _, _, _) => (None, "Limit".into()),
+            (_, true, _, Some(n)) => (Some("Limit:"), n.to_string()),
+            (_, _, true, Some(n)) => (Some("Builds:"), n.to_string()),
+            (_, _, false, Some(n)) => (Some("Limit for all projects:"), n.to_string()),
+            _ => (None, title.clone()),
         };
-        let menu = kit::control(
-            t,
-            "builds",
-            visible_limit,
-            kit::Kind::Menu,
-            t.accent,
-            (state == State::Open).into(),
-        )
-        .map(crate::hit!("build indicator"))
-        .aria_label(title)
-        .when(compact, |b| {
-            b.px(px(if tight {
-                3.
-            } else if compact_global {
-                4.
-            } else {
-                7.
-            }))
-        })
-        .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
-        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into());
+        let menu = kit::dropdown(t, "builds", label, value, (state == State::Open).into())
+            .map(crate::hit!("build indicator"))
+            .aria_label(title)
+            .when(compact, |b| {
+                b.px(px(if tight {
+                    3.
+                } else if compact_global {
+                    4.
+                } else {
+                    7.
+                }))
+            })
+            .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
+            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into());
         let share = self.repo_share(&capacity, compact, fit, t, cx);
         Some(
             div()

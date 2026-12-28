@@ -448,7 +448,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         use crate::kit;
-        let mut controls = kit::group(t);
+        let mut controls = kit::choice_group(t);
         for &state in states {
             controls = controls.child(
                 kit::status(
@@ -473,7 +473,7 @@ impl Shell {
                 })),
             );
         }
-        let mut sorting = kit::group(t);
+        let mut sorting = kit::choice_group(t);
         for (id, name, sort) in [
             ("list-sort-priority", "Priority", Sort::Priority),
             ("list-sort-age", "Age", Sort::Age),

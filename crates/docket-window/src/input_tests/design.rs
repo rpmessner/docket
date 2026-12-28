@@ -519,6 +519,11 @@ fn design_card_at_both_widths() {
         card.click("Review options");
         // Read both colours from the same pinned-font window as the hit targets.
         let s = &mut card.s;
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(1.), px(1.)),
+            ..Default::default()
+        }));
+        s.draw();
         let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
         let t = s.window_theme();
         for (label, color) in [
