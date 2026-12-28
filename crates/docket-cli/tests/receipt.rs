@@ -1076,6 +1076,95 @@ x-house:
             + extra
     }
 
+    fn pull_with_ticket() -> tempfile::TempDir {
+        let dir = typed_setup("personal");
+        put(
+            &dir.path().join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        dir
+    }
+
+    fn cache_records(root: &Path, path: &str) {
+        git(root, &["add", path]);
+        git_out(root, &["commit", "-qm", "record the work"]);
+        git(
+            root,
+            &[
+                "update-ref",
+                "refs/remotes/origin/chore/demo-1-records",
+                "HEAD",
+            ],
+        );
+    }
+
+    fn cache_loop(root: &Path) {
+        cache_records(root, "builds/demo-1/loop.md");
+        fs::remove_dir_all(root.join("builds")).unwrap();
+    }
+
+    #[test]
+    fn owner_approval_counts_on_a_planning_pull_with_no_cached_loop() {
+        let dir = pull_with_ticket();
+        let root = dir.path();
+        cache_records(root, "tickets/demo-1.md");
+        refused(root, true, "missing");
+        receipt(&root.join(".git"), HEAD, HEAD);
+        let decision = show(root, true);
+        assert_eq!(decision.reason, "owner_approved");
+        assert!(decision.approved);
+        assert_eq!(decision.head.as_deref(), Some(HEAD));
+    }
+
+    #[test]
+    fn malformed_cached_loop_entries_refuse_owner_approval() {
+        #[derive(Debug)]
+        enum Entry {
+            Symlink,
+            Tree,
+            InvalidUtf8,
+            UnparseableStage,
+        }
+
+        for entry in [
+            Entry::Symlink,
+            Entry::Tree,
+            Entry::InvalidUtf8,
+            Entry::UnparseableStage,
+        ] {
+            let dir = pull_with_ticket();
+            let root = dir.path();
+            let path = root.join("builds/demo-1/loop.md");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            match entry {
+                Entry::Symlink => symlink("missing.md", &path).unwrap(),
+                Entry::Tree => put(&path.join("file.md"), "not a loop"),
+                Entry::InvalidUtf8 => fs::File::create(&path).unwrap().write_all(&[0xff]).unwrap(),
+                Entry::UnparseableStage => loop_text(root, "- Stage log: {not json\n"),
+            }
+            cache_loop(root);
+            receipt(&root.join(".git"), HEAD, HEAD);
+            let decision = show(root, true);
+            assert_eq!(decision.reason, "review_skipped", "{entry:?}");
+            assert!(!decision.approved, "{entry:?}");
+        }
+    }
+
+    #[test]
+    fn cached_risky_review_skip_refuses_until_review_passes_at_head() {
+        for (entry, reason) in [
+            (String::new(), "review_skipped"),
+            (check("review", HEAD, "pass", "try-it"), "owner_approved"),
+        ] {
+            let dir = pull_with_ticket();
+            let root = dir.path();
+            loop_text(root, &skipped_review_log(&entry));
+            cache_loop(root);
+            receipt(&root.join(".git"), HEAD, HEAD);
+            assert_eq!(show(root, true).reason, reason);
+        }
+    }
+
     // docket-n0r.14: review skipped as not risky, then review applies at the pull request.
     // Matches skills' sk-04s.10 (`closeout.py approved`): the owner's Approve does not override it.
     #[test]
