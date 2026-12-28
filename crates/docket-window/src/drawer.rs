@@ -1,3 +1,5 @@
+pub(super) mod ticket_rules;
+
 use crate::{Shell, epic_progress::EpicProgress, markdown};
 use docket_core::{
     Repository, Status, Ticket, TicketType,
@@ -16,6 +18,7 @@ pub(super) struct Sections {
     blocks: Option<Vec<markdown::Block>>,
     document_path: Option<std::path::PathBuf>,
     listing_failed: bool,
+    ticket_rules: Option<Result<ticket_rules::Card, String>>,
 }
 
 fn read_file(repo: &Repository, id: &str, name: &str) -> io::Result<String> {
@@ -91,6 +94,10 @@ impl Sections {
             blocks,
             document_path,
             listing_failed,
+            ticket_rules: document
+                .is_none()
+                .then(|| ticket_rules::Card::read(&repo.root, &ticket.id))
+                .flatten(),
         }
     }
 }
@@ -112,6 +119,14 @@ impl Shell {
             } else {
                 &[]
             });
+        }
+        if !self.ticket_rule_editor.as_ref().is_some_and(|editor| {
+            self.ticket_id()
+                .zip(self.repo())
+                .is_some_and(|(id, repo)| editor.matches(&repo.root, id))
+                && next.ticket_rules.is_some()
+        }) {
+            self.ticket_rule_editor = None;
         }
         self.drawer = next;
     }
@@ -577,6 +592,13 @@ impl Shell {
                 dates.push_str(date);
             }
             body = body.child(div().text_xs().text_color(rgb(t.muted)).child(text(dates)));
+            let card =
+                self.ticket_rules_card(self.drawer.ticket_rules.as_ref(), repo, ticket, t, cx);
+            let replacing_body = self.ticket_rule_previewing() && card.is_some();
+            body = body.children(card);
+            if replacing_body {
+                return body;
+            }
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }

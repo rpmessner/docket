@@ -74,9 +74,13 @@ pub(super) fn run(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
         },
     };
     let settings = project_settings(&root);
-    let answer = settings
-        .as_ref()
-        .map(|(_, settings)| rules::answer(settings, ticket, pull.as_ref()));
+    let answer = if let Some(store) = docket_core::settings::Store::following(&root) {
+        followed_answer(&store, id, ticket, pull.as_ref())
+    } else {
+        settings
+            .as_ref()
+            .map(|(_, settings)| rules::answer(settings, ticket, pull.as_ref()))
+    };
     let report = Report {
         version: 1,
         project_type: settings.as_ref().map(|(kind, _)| kind.as_str()),
@@ -90,6 +94,28 @@ pub(super) fn run(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
         text(&report).map_err(CliError::Stdout)?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn followed_answer(
+    store: &docket_core::settings::Store,
+    id: &str,
+    ticket: Ticket,
+    pull: Option<&rules::Pull>,
+) -> Option<rules::Answer> {
+    use docket_core::settings::Effective;
+    let (Effective::Current(values) | Effective::LastGood { values, .. }) =
+        store.effective(jiff::Timestamp::now())?;
+    let current = values.settings();
+    let (Ok(copy), Ok(exceptions)) = (store.existing_copy(id), store.ticket_rules(id)) else {
+        return None;
+    };
+    let baseline = copy.map_or(current, |copy| current.stricter(copy.values.settings()));
+    Some(rules::answer_with_exceptions(
+        &baseline,
+        ticket,
+        pull,
+        exceptions.entries(),
+    ))
 }
 
 const fn stage_name(stage: Stage) -> &'static str {
