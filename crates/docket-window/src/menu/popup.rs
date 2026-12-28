@@ -134,7 +134,7 @@ mod tests {
         let mut menu = Menu::default();
         for (key, target) in targets.into_iter().enumerate() {
             for (index, item) in items(target).into_iter().enumerate() {
-                assert_eq!(menu.handle(Input::Open(key, target)), None);
+                assert_eq!(menu.handle(Input::context(key, target)), None);
                 assert_eq!(menu.handle(Input::Hover(index)), None);
                 assert_eq!(menu.highlight(), Some(item.action));
                 let mut row =
@@ -353,7 +353,7 @@ impl Shell {
         if let Some((key, target)) = self.binding(subject, cx) {
             self.popup.anchor = anchor;
             self.popup.scroll = ScrollHandle::new();
-            self.popup.change(Input::Open(key, target));
+            self.popup.change(Input::context(key, target));
             // Keep focus on the invoking control. Capture menu keys at the root.
             self.popup.invoker = w.focused(cx).filter(|_| self.popup.open());
         } else {

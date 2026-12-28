@@ -1,0 +1,366 @@
+//! Floating actions beside an approval row. Pointer and keyboard share the
+//! context menu's navigation model; the trigger keeps keyboard focus.
+use super::{Input, Menu};
+use crate::{
+    Shell, kit,
+    theme::{Icon, Theme},
+};
+use gpui::{
+    Anchor, AnchoredPositionMode, App, Bounds, DispatchPhase, Div, Entity, FocusHandle, Pixels,
+    Role, ScrollDelta, ScrollEvent, SharedString, Stateful, WeakEntity, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px, rgb, size,
+};
+
+type Run = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+
+pub(crate) struct Item {
+    label: &'static str,
+    icon: Icon,
+    choice: Choice,
+    danger: bool,
+}
+
+enum Choice {
+    Available(Run),
+    Refused(&'static str),
+}
+
+impl Item {
+    pub(crate) fn action(
+        label: &'static str,
+        icon: Icon,
+        run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> Self {
+        Self {
+            label,
+            icon,
+            choice: Choice::Available(Box::new(run)),
+            danger: false,
+        }
+    }
+
+    pub(crate) fn refused(label: &'static str, icon: Icon, reason: &'static str) -> Self {
+        Self {
+            label,
+            icon,
+            choice: Choice::Refused(reason),
+            danger: false,
+        }
+    }
+
+    pub(crate) fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub(crate) fn copy(id: &str) -> Self {
+        let id = id.to_owned();
+        Self::action("Copy number", Icon::Clipboard, move |_, _, cx| {
+            docket_platform::copy_text(cx, &id);
+        })
+    }
+}
+
+struct Local {
+    focus: FocusHandle,
+    menu: Menu<(), &'static str>,
+    trigger: Bounds<Pixels>,
+}
+
+type Change = Input<(), &'static str>;
+
+#[derive(IntoElement)]
+struct Trigger {
+    key: SharedString,
+    ticket: String,
+    items: Vec<Item>,
+    theme: Theme,
+    shell: WeakEntity<Shell>,
+}
+
+pub(crate) fn rail(
+    scope: &str,
+    ticket: &str,
+    primary: Div,
+    items: Vec<Item>,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> Div {
+    let line = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap_1()
+        .child(primary);
+    if items.is_empty() {
+        return line;
+    }
+    line.child(Trigger {
+        key: format!("row-menu-{scope}-{ticket}").into(),
+        ticket: ticket.into(),
+        items,
+        theme: t,
+        shell: cx.weak_entity(),
+    })
+}
+
+fn change(
+    state: &Entity<Local>,
+    input: Change,
+    w: &mut Window,
+    cx: &mut App,
+) -> Option<&'static str> {
+    let action = state.update(cx, |state, _| state.menu.handle(input));
+    w.refresh();
+    action.map(|((), label)| label)
+}
+
+#[derive(Clone)]
+struct Actions {
+    state: Entity<Local>,
+    items: Entity<Vec<Item>>,
+    shell: WeakEntity<Shell>,
+}
+
+impl Actions {
+    fn activate(&self, w: &mut Window, cx: &mut App) {
+        if let Some(label) = change(&self.state, Input::Activate, w, cx) {
+            self.items.update(cx, |items, cx| {
+                if let Some(item) = items.iter().find(|item| item.label == label)
+                    && let Choice::Available(run) = &item.choice
+                {
+                    drop(self.shell.update(cx, |shell, cx| run(shell, w, cx)));
+                }
+            });
+        }
+    }
+}
+
+fn face(
+    t: Theme,
+    key: SharedString,
+    ticket: &str,
+    expanded: bool,
+    focus: &FocusHandle,
+) -> Stateful<Div> {
+    let name = format!("More actions for {ticket}");
+    div()
+        .relative()
+        .flex_none()
+        .size(px(32.))
+        .id(key)
+        .map(crate::hit!(name.clone()))
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_expanded(expanded)
+        .track_focus(focus)
+        .key_context("RowMoreActions")
+        .tab_stop(true)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .rounded_md()
+        .text_size(px(19.))
+        .text_color(rgb(t.muted))
+        .hover(|d| d.bg(rgb(t.wash(t.accent, 9))).text_color(rgb(t.foreground)))
+        .focus_visible(|d| kit::ring(d, t))
+        .when(expanded, |d| {
+            d.bg(rgb(t.wash(t.accent, 13))).text_color(rgb(t.accent))
+        })
+        .when(!expanded, |d| {
+            d.tooltip(move |_, cx| {
+                cx.new(|_| crate::connection::Tip("More actions".into(), t))
+                    .into()
+            })
+        })
+        .child("⋯")
+}
+
+impl RenderOnce for Trigger {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = w.use_keyed_state(self.key.clone(), cx, |_, cx| Local {
+            focus: cx.focus_handle().tab_stop(true),
+            menu: Menu::Closed,
+            trigger: Bounds::default(),
+        });
+        let focus = state.read(cx).focus.clone();
+        let rows: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| super::Item {
+                action: item.label,
+                enabled: matches!(item.choice, Choice::Available(_)),
+            })
+            .collect();
+        let expanded = focus.is_focused(w)
+            && matches!(&state.read(cx).menu, Menu::Open { rows: shown, .. } if *shown == rows);
+        let actions = expanded.then(|| Actions {
+            state: state.clone(),
+            items: cx.new(|_| self.items),
+            shell: self.shell,
+        });
+        let keyboard = actions.clone();
+        let mouse = state.clone();
+        let click_rows = rows.clone();
+        face(self.theme, self.key, &self.ticket, expanded, &focus)
+            .on_click(move |_, w, cx| {
+                focus.focus(w, cx);
+                let event = if expanded {
+                    Input::Dismiss
+                } else {
+                    Input::Open((), click_rows.clone())
+                };
+                change(&mouse, event, w, cx);
+                cx.stop_propagation();
+            })
+            .on_key_down(move |e, w, cx| {
+                let key = e.keystroke.key.as_str();
+                if e.is_held && matches!(key, "enter" | "space") {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                let event = match (expanded, key) {
+                    (false, "enter" | "space" | "down") => Input::Open((), rows.clone()),
+                    (true, "escape") => Input::Dismiss,
+                    (true, "down") => Input::Next,
+                    (true, "up") => Input::Previous,
+                    (true, "enter" | "space") => Input::Activate,
+                    (true, "tab") => {
+                        change(&state, Input::Dismiss, w, cx);
+                        return;
+                    }
+                    _ => return,
+                };
+                if matches!(event, Input::Activate) {
+                    if let Some(actions) = &keyboard {
+                        actions.activate(w, cx);
+                    }
+                } else {
+                    change(&state, event, w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            })
+            .when_some(actions, |d, actions| {
+                overlay(d, &actions, &self.ticket, self.theme, cx)
+            })
+    }
+}
+
+fn overlay(
+    anchor: Stateful<Div>,
+    actions: &Actions,
+    ticket: &str,
+    t: Theme,
+    cx: &App,
+) -> Stateful<Div> {
+    let measure = actions.state.clone();
+    let panel = panel(actions, ticket, t, cx);
+    anchor
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), w, cx| {
+                    measure.update(cx, |state, _| state.trigger = bounds);
+                    w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
+                        if phase == DispatchPhase::Capture
+                            && !matches!(e.delta,
+                ScrollDelta::Pixels(delta) if delta.x.abs() < px(1.) && delta.y.abs() < px(1.))
+                        {
+                            change(&measure, Input::Dismiss, w, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(
+            div().absolute().top_0().left_0().w_0().h_0().child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::TopRight)
+                        .position_mode(AnchoredPositionMode::Local)
+                        .attach(
+                            Bounds::new(point(px(0.), px(0.)), size(px(32.), px(32.))),
+                            Anchor::BottomRight,
+                        )
+                        .offset(point(px(0.), px(2.)))
+                        .child(panel),
+                )
+                .with_priority(2),
+            ),
+        )
+}
+
+fn panel(actions: &Actions, ticket: &str, t: Theme, cx: &App) -> Stateful<Div> {
+    let outside = actions.state.clone();
+    let selected = outside.read(cx).menu.highlight();
+    let surface = kit::menu_panel(t)
+        .w(px(202.))
+        .map(crate::hit!(format!("row menu {ticket}")))
+        .id("row-menu-panel")
+        .role(Role::Menu)
+        .aria_label(format!("Actions for {ticket}"))
+        .on_mouse_down_out(move |e, w, cx| {
+            if !outside.read(cx).trigger.contains(&e.position) {
+                change(&outside, Input::Dismiss, w, cx);
+            }
+        });
+    actions
+        .items
+        .read(cx)
+        .iter()
+        .enumerate()
+        .fold(surface, |panel, (i, item)| {
+            let label = item.label;
+            let active = selected == Some(label);
+            let caption = format!("{label} {ticket}");
+            let row = match item.choice {
+                Choice::Available(_) => kit::menu_row(t, item.icon, label.into(), active, None),
+                Choice::Refused(_) => kit::menu_row_disabled(t, item.icon, label.into(), None),
+            }
+            .when(item.danger, |d| d.text_color(rgb(t.colors[2])))
+            .map(crate::hit!(caption.clone()))
+            .id(label)
+            .role(Role::MenuItem)
+            .aria_label(caption);
+            let row = if let Choice::Refused(reason) = item.choice {
+                div()
+                    .child(row.aria_description(format!("Unavailable: {reason}")))
+                    .child(
+                        div()
+                            .ml(px(33.))
+                            .pr_2()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!(reason))
+                            .child(reason),
+                    )
+            } else {
+                let hover = actions.state.clone();
+                let click = actions.clone();
+                div().child(
+                    row.when(active, StatefulInteractiveElement::aria_active_descendant)
+                        .on_mouse_move(move |_, w, cx| {
+                            if hover.read(cx).menu.highlight() != Some(label) {
+                                change(&hover, Input::Hover(i), w, cx);
+                            }
+                        })
+                        .on_click(move |_, w, cx| {
+                            change(&click.state, Input::Hover(i), w, cx);
+                            click.activate(w, cx);
+                            cx.stop_propagation();
+                        }),
+                )
+            };
+            panel
+                .when(item.danger && i > 0, |d| {
+                    d.child(div().mx_1().my_1().h(px(1.)).bg(rgb(t.border)))
+                })
+                .child(row)
+        })
+}

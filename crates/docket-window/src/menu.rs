@@ -1,5 +1,6 @@
 //! Context menu model. Window input and painting live in `popup`.
 mod popup;
+pub(crate) mod row;
 pub(super) use popup::{Popup, Subject, mark};
 
 #[derive(Clone, Copy)]
@@ -65,8 +66,8 @@ pub(super) enum Action {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Item {
-    pub(super) action: Action,
+pub(super) struct Item<A = Action> {
+    pub(super) action: A,
     pub(super) enabled: bool,
 }
 
@@ -167,8 +168,8 @@ docket_fsm::machine! {
     }
 }
 
-pub(super) enum Input<K> {
-    Open(K, Target),
+pub(super) enum Input<K, A = Action> {
+    Open(K, Vec<Item<A>>),
     Next,
     Previous,
     Hover(usize),
@@ -177,38 +178,44 @@ pub(super) enum Input<K> {
     Dismiss,
 }
 
+impl<K> Input<K> {
+    fn context(key: K, target: Target) -> Self {
+        Self::Open(key, items(target))
+    }
+}
+
 /// K identifies the exact target (including checkout and revision). The
 /// caller must invalidate changed targets before routing another input.
 #[derive(Clone, Default)]
-pub(super) enum Menu<K> {
+pub(super) enum Menu<K, A = Action> {
     #[default]
     Closed,
     Open {
         key: K,
-        rows: Vec<Item>,
+        rows: Vec<Item<A>>,
         at: Option<usize>,
     },
 }
 
-fn first_enabled(rows: &[Item]) -> Option<usize> {
+fn first_enabled<A>(rows: &[Item<A>]) -> Option<usize> {
     rows.iter().position(|r| r.enabled)
 }
 
-fn next_enabled(rows: &[Item], i: usize) -> Option<usize> {
+fn next_enabled<A>(rows: &[Item<A>], i: usize) -> Option<usize> {
     (i.saturating_add(1)..rows.len())
         .chain(0..=i)
         .find(|&idx| rows.get(idx).is_some_and(|r| r.enabled))
 }
 
-fn prev_enabled(rows: &[Item], i: usize) -> Option<usize> {
+fn prev_enabled<A>(rows: &[Item<A>], i: usize) -> Option<usize> {
     (0..i)
         .rev()
         .chain((i..rows.len()).rev())
         .find(|&idx| rows.get(idx).is_some_and(|r| r.enabled))
 }
 
-impl<K> Menu<K> {
-    pub(super) fn highlight(&self) -> Option<Action> {
+impl<K, A: Copy> Menu<K, A> {
+    pub(super) fn highlight(&self) -> Option<A> {
         match self {
             Self::Closed => None,
             Self::Open { rows, at, .. } => at
@@ -218,7 +225,7 @@ impl<K> Menu<K> {
         }
     }
 
-    pub(super) fn handle(&mut self, input: Input<K>) -> Option<(K, Action)> {
+    pub(super) fn handle(&mut self, input: Input<K, A>) -> Option<(K, A)> {
         let (state, cursor) = match self {
             Self::Closed => (State::Closed, None),
             Self::Open {
@@ -240,8 +247,7 @@ impl<K> Menu<K> {
         };
         let mut replacement = Self::Closed;
         let event = match input {
-            Input::Open(key, target) => {
-                let rows = items(target);
+            Input::Open(key, rows) => {
                 if rows.is_empty() {
                     Event::Dismiss
                 } else {
@@ -382,7 +388,7 @@ mod tests {
         let mut menu = Menu::default();
         // Caret only, clipboard ready -> Paste highlighted first; Cut/Copy skipped.
         assert_eq!(
-            menu.handle(Input::Open(
+            menu.handle(Input::context(
                 "ed",
                 Target::Editor {
                     has_selection: false,
@@ -404,7 +410,7 @@ mod tests {
 
         // Empty clipboard, text present -> SelectAll highlighted.
         assert_eq!(
-            menu.handle(Input::Open(
+            menu.handle(Input::context(
                 "ed",
                 Target::Editor {
                     has_selection: false,
@@ -418,7 +424,7 @@ mod tests {
 
         // Selection + clipboard -> Cut highlighted first.
         assert_eq!(
-            menu.handle(Input::Open(
+            menu.handle(Input::context(
                 "ed",
                 Target::Editor {
                     has_selection: true,
@@ -432,7 +438,7 @@ mod tests {
 
         // All disabled (empty field + empty clipboard) -> no highlight; Activate keeps open.
         assert_eq!(
-            menu.handle(Input::Open(
+            menu.handle(Input::context(
                 "ed",
                 Target::Editor {
                     has_selection: false,
@@ -453,7 +459,7 @@ mod tests {
     fn activation_follows_wrapped_highlight_and_closes_once() {
         let mut menu = Menu::default();
         assert_eq!(
-            menu.handle(Input::Open("a", Target::Question { evidence: 3 })),
+            menu.handle(Input::context("a", Target::Question { evidence: 3 })),
             None
         );
         assert_eq!(menu.highlight(), Some(Action::Inspect(0)));
@@ -474,10 +480,10 @@ mod tests {
     fn dismiss_and_empty_replacement_never_dispatch_the_old_action() {
         for cancel in [
             Input::Dismiss,
-            Input::Open(2, Target::Question { evidence: 0 }),
+            Input::context(2, Target::Question { evidence: 0 }),
         ] {
             let mut menu = Menu::default();
-            assert_eq!(menu.handle(Input::Open(1, Target::Selection)), None);
+            assert_eq!(menu.handle(Input::context(1, Target::Selection)), None);
             assert_eq!(menu.handle(cancel), None);
             assert!(matches!(menu, Menu::Closed));
             assert_eq!(menu.handle(Input::Activate), None);
@@ -488,11 +494,11 @@ mod tests {
     fn replacement_resets_cursor_and_target() {
         let mut menu = Menu::default();
         assert_eq!(
-            menu.handle(Input::Open(1, Target::Question { evidence: 2 })),
+            menu.handle(Input::context(1, Target::Question { evidence: 2 })),
             None
         );
         assert_eq!(menu.handle(Input::Next), None);
-        assert_eq!(menu.handle(Input::Open(2, Target::Tab)), None);
+        assert_eq!(menu.handle(Input::context(2, Target::Tab)), None);
         assert_eq!(menu.handle(Input::Hover(8)), None);
         assert_eq!(menu.handle(Input::Activate), Some((2, Action::SelectTab)));
     }
