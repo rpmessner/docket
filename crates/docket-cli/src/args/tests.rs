@@ -114,6 +114,8 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings save --why trial --owner"),
     (Job::Write, "settings discard --owner"),
     (Job::Write, "settings restore 1 --owner"),
+    (Job::Write, "settings resolve approve mine --owner"),
+    (Job::Write, "settings template-update --owner"),
     (Job::Write, "settings rule-copy ID"),
 ];
 
@@ -148,6 +150,30 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
     ),
 ];
 
+const TICKET_STATE: &[(Job, &str)] = &[
+    (Job::Read, "ticket-state"),
+    (Job::Read, "ticket-state --all-projects --json"),
+];
+
+#[test]
+fn capacity_report_accepts_bounds_and_project_totals() {
+    let input = [
+        "capacity",
+        "report",
+        "--since",
+        "2026-12-20T16:01:42Z",
+        "--until=2026-12-27T16:01:42Z",
+        "--by-project",
+        "--json",
+    ]
+    .map(str::to_owned);
+    assert!(matches!(parse(&input), Ok(Request::Run(args))
+        if args.cmd.path == "capacity report" && args.json
+            && args.options.get("--since") == Some(&"2026-12-20T16:01:42Z")
+            && args.options.get("--until") == Some(&"2026-12-27T16:01:42Z")
+            && args.options.contains_key("--by-project")));
+}
+
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
@@ -156,6 +182,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SLOTS)
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
+        .chain(TICKET_STATE)
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)

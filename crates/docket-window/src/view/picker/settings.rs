@@ -6,7 +6,7 @@ use super::{Shell, model, project_type::Types};
 use docket_core::{
     rules::{DesignPick, GoScope, Risk, Template, When},
     settings::{
-        Edit, Entry, Reading, Saved, Shown, Store, Values,
+        Edit, Error, History, Keep, LastGood, Reading, Saved, Shown, Store, Values,
         format::{ChecklistValue, CustomStep, StepPoint},
     },
 };
@@ -14,6 +14,7 @@ use gpui::{AppContext, Context, KeyDownEvent, Window};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 mod custom_steps;
@@ -66,14 +67,6 @@ impl Step {
             | Self::Releases => None,
         }
     }
-
-    /// The steps with choices and examples.
-    pub(super) const fn editable(self) -> bool {
-        matches!(
-            self,
-            Self::Go | Self::Design | Self::Review | Self::TryIt | Self::Approve
-        )
-    }
 }
 
 /// The limits the size row offers, in lines.
@@ -89,7 +82,9 @@ pub(crate) struct Screen {
     pub(super) step: Step,
     /// Narrow window: the step's pane is showing instead of the list.
     pub(super) in_step: bool,
+    install_command: InstallCommand,
     pub(super) template: Template,
+    pub(super) next_template_version: Option<u32>,
     /// The template's own values, for "Use this".
     pub(super) base: Values,
     pub(super) saved: Values,
@@ -101,10 +96,9 @@ pub(crate) struct Screen {
     pub(super) versions: u32,
     pub(super) follows: bool,
     pub(super) preview: Option<Shown>,
-    /// Why settings can't be read, when they can't.
-    pub(super) unreadable: Option<String>,
+    pub(super) last_good: Option<LastGood>,
     pub(super) error: Option<String>,
-    pub(super) history: Option<Vec<Entry>>,
+    pub(super) history: Option<Result<History, String>>,
     pub(super) types: Types,
     /// The preview's optional "Why?" field, saved with the version.
     pub(crate) why: Option<gpui::Entity<crate::editor::Editor>>,
@@ -115,6 +109,10 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
+    pub(super) fn showing_preview(&self) -> bool {
+        matches!(self.state, State::Preview | State::Conflict)
+    }
+
     /// The copy a picture is drawn from: a live field belongs to the window's app.
     pub(crate) fn for_picture(&self) -> Self {
         let mut copy = self.clone();
@@ -189,11 +187,10 @@ pub(super) fn options(step: Step) -> Vec<(&'static str, Edit)> {
             ],
             Edit::Approve,
         ),
-        Step::Install
-        | Step::Checks
-        | Step::Releases
-        | Step::BeforePullRequest
-        | Step::AfterMergeSteps => Vec::new(),
+        Step::Install => whens(["Always", "Only for risky changes", "Never"], Edit::Install),
+        Step::Checks | Step::Releases | Step::BeforePullRequest | Step::AfterMergeSteps => {
+            Vec::new()
+        }
     }
 }
 
@@ -214,11 +211,8 @@ pub(super) fn chosen(step: Step, v: &Values) -> usize {
         Step::Review => when(v.review),
         Step::TryIt => when(v.try_it),
         Step::Approve => when(v.approve),
-        Step::Install
-        | Step::Checks
-        | Step::Releases
-        | Step::BeforePullRequest
-        | Step::AfterMergeSteps => 0,
+        Step::Install => when(v.install),
+        Step::Checks | Step::Releases | Step::BeforePullRequest | Step::AfterMergeSteps => 0,
     }
 }
 
@@ -234,11 +228,8 @@ pub(super) fn step_differs(step: Step, a: &Values, b: &Values) -> bool {
                 || a.checklist.ticked != b.checklist.ticked
                 || a.checklist.size_over != b.checklist.size_over
         }
-        Step::Install
-        | Step::Checks
-        | Step::Releases
-        | Step::BeforePullRequest
-        | Step::AfterMergeSteps => false,
+        Step::Install => a.install != b.install,
+        Step::Checks | Step::Releases | Step::BeforePullRequest | Step::AfterMergeSteps => false,
     }
 }
 
@@ -248,6 +239,52 @@ pub(super) const RISKS: [(Risk, &str); 4] = [
     (Risk::NamedFolders, "Named folders"),
     (Risk::NewDependency, "A new outside dependency"),
 ];
+
+#[derive(Clone, Copy)]
+enum InstallCommand {
+    Declared,
+    Unavailable,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallDeclaration {
+    target: String,
+    install: String,
+}
+
+// Dispatch close-out reads this declaration from the committed main checkout, not the worktree files.
+fn install_declaration(root: &Path) -> Option<InstallDeclaration> {
+    let git = |args: &[&str]| {
+        let Ok(out) = Command::new("git").current_dir(root).args(args).output() else {
+            return None;
+        };
+        out.status.success().then_some(out.stdout)
+    };
+    let entry = git(&[
+        "ls-tree",
+        "--full-tree",
+        "--format=%(objectmode) %(objectname)",
+        "HEAD",
+        "--",
+        ".agents/closeout.toml",
+    ])?;
+    let Ok(entry) = std::str::from_utf8(&entry) else {
+        return None;
+    };
+    let (mode, blob) = entry.trim_end().split_once(' ')?;
+    if !matches!(mode, "100644" | "100755") {
+        return None;
+    }
+    let content = git(&["cat-file", "blob", blob])?;
+    let Ok(content) = std::str::from_utf8(&content) else {
+        return None;
+    };
+    let Ok(parsed) = toml::from_str::<InstallDeclaration>(content) else {
+        return None;
+    };
+    (!parsed.target.trim().is_empty() && !parsed.install.trim().is_empty()).then_some(parsed)
+}
 
 impl Screen {
     pub(crate) fn open(model: &model::Model, root: &Path) -> Self {
@@ -262,7 +299,16 @@ impl Screen {
             state: State::Loading,
             step: Step::Go,
             in_step: false,
+            install_command: if key.is_some()
+                && super::project_type::main_of(model, root)
+                    .is_some_and(|main| install_declaration(&main).is_some())
+            {
+                InstallCommand::Declared
+            } else {
+                InstallCommand::Unavailable
+            },
             template: Template::Production,
+            next_template_version: None,
             base: blank.clone(),
             saved: blank.clone(),
             draft: blank,
@@ -273,7 +319,7 @@ impl Screen {
             versions: 0,
             follows: false,
             preview: None,
-            unreadable: None,
+            last_good: None,
             error: None,
             history: None,
             types,
@@ -284,7 +330,6 @@ impl Screen {
         if key.is_some() {
             screen.reload();
         } else {
-            screen.unreadable = Some("Cannot find this project's settings".to_owned());
             screen.see(Event::SeeCantRead);
         }
         screen
@@ -301,30 +346,29 @@ impl Screen {
         machine::step(self.state, event)
     }
 
-    fn store(&self) -> Result<Store, docket_core::settings::Error> {
+    fn store(&self) -> Result<Store, Error> {
         Store::at(&self.data, &self.key)
     }
 
     /// Reads the project's settings again and shows what the store says is happening.
     pub(super) fn reload(&mut self) {
         let Ok(store) = self.store() else {
-            self.unreadable = Some("Cannot find this project's settings".to_owned());
             self.see(Event::SeeCantRead);
             return;
         };
         let at = now();
         self.follows = store.follows();
         self.preview = None;
+        self.last_good = None;
         match store.read(at) {
             Reading::Readable { version, document } => {
                 let (Ok(saved), Ok(base)) = (document.values(), document.base()) else {
-                    self.unreadable = Some("These settings use an unknown template".to_owned());
                     self.see(Event::SeeCantRead);
                     return;
                 };
-                self.unreadable = None;
                 self.versions = version;
                 self.template = document.template;
+                self.next_template_version = document.template_update_version();
                 self.changed = document.changed_count();
                 self.base = Values::of(&base);
                 let draft = store.unsaved().and_then(|draft| {
@@ -336,22 +380,35 @@ impl Screen {
                 (self.draft, self.draft_steps) =
                     draft.unwrap_or_else(|| (saved.clone(), self.saved_steps.clone()));
                 self.saved = saved;
-                let event = match store.phase(at) {
-                    docket_core::settings::Phase::Viewing => Event::SeeViewing,
-                    docket_core::settings::Phase::Unsaved => Event::SeeUnsaved,
-                    docket_core::settings::Phase::Preview => {
-                        self.preview = None;
-                        if let Ok(shown) = store.preview(at) {
-                            self.preview = Some(shown);
-                        }
-                        Event::SeePreview
+                let event = if store.unsaved().is_some() {
+                    if self.state != State::CantRead {
+                        self.preview = store.last_preview();
                     }
-                    docket_core::settings::Phase::CantRead => Event::SeeCantRead,
+                    match &self.preview {
+                        Some(p) if !p.conflicts.is_empty() => Event::SeeConflict,
+                        Some(_) => Event::SeePreview,
+                        None => Event::SeeUnsaved,
+                    }
+                } else {
+                    Event::SeeViewing
                 };
                 self.see(event);
             }
-            Reading::Unreadable { reason, .. } => {
-                self.unreadable = Some(reason);
+            Reading::Unreadable { last_good, .. } => {
+                if let Some(good) = &last_good
+                    && let Ok(saved) = good.document.values()
+                    && let Ok(base) = good.document.base()
+                {
+                    self.versions = good.version;
+                    self.template = good.document.template;
+                    self.changed = good.document.changed_count();
+                    self.base = Values::of(&base);
+                    self.draft = saved.clone();
+                    self.saved = saved;
+                    self.saved_steps.clone_from(&good.document.custom_steps);
+                    self.draft_steps.clone_from(&self.saved_steps);
+                }
+                self.last_good = last_good;
                 self.see(Event::SeeCantRead);
             }
         }
@@ -386,7 +443,7 @@ impl Screen {
                 true
             }
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.command_failed(&error);
                 if edits
                     .iter()
                     .any(|edit| matches!(edit, Edit::CustomSteps { .. }))
@@ -398,9 +455,21 @@ impl Screen {
         }
     }
 
+    pub(super) fn can_choose(&self, step: Step) -> bool {
+        match step {
+            Step::Install => matches!(self.install_command, InstallCommand::Declared),
+            Step::Checks | Step::Releases | Step::BeforePullRequest | Step::AfterMergeSteps => {
+                false
+            }
+            Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => true,
+        }
+    }
+
     /// Choose option `n` of the selected step.
     pub(super) fn choose(&mut self, n: usize) {
-        if let Some((_, edit)) = options(self.step).into_iter().nth(n) {
+        if self.can_choose(self.step)
+            && let Some((_, edit)) = options(self.step).into_iter().nth(n)
+        {
             self.edit(&[edit]);
         }
     }
@@ -460,7 +529,7 @@ impl Screen {
                 self.close_custom_step();
                 self.reload();
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => self.command_failed(&error),
         }
     }
 
@@ -472,15 +541,45 @@ impl Screen {
         match self.store().and_then(|store| store.preview(now())) {
             Ok(shown) => {
                 self.error = None;
-                self.preview = Some(shown);
-                self.state = next.to;
+                self.present_preview(shown);
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => self.command_failed(&error),
         }
     }
 
+    fn present_preview(&mut self, shown: Shown) {
+        self.see(if shown.conflicts.is_empty() {
+            Event::SeePreview
+        } else {
+            Event::SeeConflict
+        });
+        self.preview = Some(shown);
+    }
+
+    fn command_failed(&mut self, error: &Error) {
+        if self
+            .store()
+            .is_ok_and(|store| matches!(store.read(now()), Reading::Unreadable { .. }))
+        {
+            self.reload();
+        } else if self.state == State::Saving {
+            self.see(Event::SaveFailed);
+        }
+        self.error = Some(error.to_string());
+    }
+
     pub(super) fn keep_editing(&mut self) {
-        if let Ok(next) = self.allow(Event::KeepEditing) {
+        if let Some(shown) = self
+            .preview
+            .as_ref()
+            .filter(|p| p.restores.is_some() || p.template_update.is_some())
+        {
+            let restore = shown.restores.is_some();
+            self.discard();
+            if restore && self.state == State::Viewing {
+                self.show_history();
+            }
+        } else if let Ok(next) = self.allow(Event::KeepEditing) {
             self.preview = None;
             self.why = None;
             self.state = next.to;
@@ -489,12 +588,19 @@ impl Screen {
 
     /// Write exactly what the preview shows. A failed write keeps the edits.
     pub(super) fn save(&mut self, why: Option<&str>) {
+        let Some(shown) = &self.preview else { return };
+        if self.history.is_some() {
+            return;
+        }
         let Ok(next) = self.allow(Event::Save) else {
             return;
         };
         debug_assert!(next.effects.contains(&Effect::Write));
         self.state = next.to;
-        match self.store().and_then(|store| store.save(why, now())) {
+        match self
+            .store()
+            .and_then(|store| store.save_shown(shown, why, now()))
+        {
             Ok(Saved::Written { .. }) => {
                 self.see_write(Event::Saved);
                 self.why = None;
@@ -505,14 +611,11 @@ impl Screen {
             Ok(Saved::Changed(shown)) => {
                 self.see_write(Event::Stale);
                 self.reload();
-                self.preview = Some(shown);
-                self.error =
-                    Some("These settings changed since the preview. Check it again.".into());
+                if self.state != State::CantRead {
+                    self.present_preview(*shown);
+                }
             }
-            Err(error) => {
-                self.see_write(Event::SaveFailed);
-                self.error = Some(error.to_string());
-            }
+            Err(error) => self.command_failed(&error),
         }
     }
 
@@ -544,14 +647,66 @@ impl Screen {
     }
 
     pub(super) fn show_history(&mut self) {
-        self.history = match self.history {
-            Some(_) => None,
-            None => Some(
+        if self.history.take().is_none() {
+            if self.state != State::CantRead
+                && self
+                    .store()
+                    .is_ok_and(|store| matches!(store.read(now()), Reading::Unreadable { .. }))
+            {
+                self.reload();
+            }
+            self.history = Some(
                 self.store()
-                    .and_then(|store| store.history())
-                    .unwrap_or_else(|_| Vec::new()),
-            ),
+                    .and_then(|store| store.browse_history(now()))
+                    .map_err(|error| error.to_string()),
+            );
+        }
+    }
+
+    pub(super) fn resolve(&mut self, setting: &str, keep: Keep) {
+        let Ok(next) = self.allow(Event::Resolve) else {
+            return;
         };
+        if self.history.is_some() {
+            return;
+        }
+        debug_assert!(next.effects.contains(&Effect::Resolve));
+        match self
+            .store()
+            .and_then(|store| store.resolve(setting, keep, now()))
+        {
+            Ok(shown) => {
+                self.present_preview(shown);
+                self.error = None;
+            }
+            Err(error) => self.command_failed(&error),
+        }
+    }
+
+    pub(super) fn retry(&mut self) {
+        self.history = None;
+        self.error = None;
+        self.reload();
+    }
+
+    fn begin_special_preview(&mut self, prepare: impl FnOnce(Store) -> Result<Shown, Error>) {
+        let Ok(next) = self.allow(Event::BeginSpecialPreview) else {
+            return;
+        };
+        debug_assert!(next.effects.contains(&Effect::Preview));
+        match self.store().and_then(prepare) {
+            Ok(shown) => {
+                self.history = None;
+                self.error = None;
+                self.present_preview(shown);
+            }
+            Err(error) => {
+                self.command_failed(&error);
+                if self.state == State::CantRead {
+                    self.history = None;
+                }
+            }
+        }
     }
 }
 
@@ -592,6 +747,29 @@ impl Shell {
     /// Open the preview and put the cursor in its "Why?" field.
     pub(super) fn preview_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.with_settings(cx, Screen::show_preview);
+        self.focus_reason(window, cx);
+    }
+
+    pub(super) fn preview_restore(
+        &mut self,
+        version: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_settings(cx, |s| {
+            s.begin_special_preview(|store| store.restore(version, now()));
+        });
+        self.focus_reason(window, cx);
+    }
+
+    pub(super) fn preview_template_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_settings(cx, |s| {
+            s.begin_special_preview(|store| store.preview_template_update(now()));
+        });
+        self.focus_reason(window, cx);
+    }
+
+    fn focus_reason(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let theme = self
             .model
             .as_ref()
@@ -648,8 +826,7 @@ impl Shell {
     ) {
         let key = event.keystroke.key.as_str();
         let Some(screen) = &self.settings else { return };
-        if screen.state != State::Preview && screen.history.is_none() && screen.step_form.is_some()
-        {
+        if !screen.showing_preview() && screen.history.is_none() && screen.step_form.is_some() {
             match key {
                 "escape" => self.with_settings(cx, Screen::close_custom_step),
                 "enter" if crate::editor::focused_spot(window, cx).is_some() => {
@@ -665,7 +842,12 @@ impl Shell {
             return;
         }
         // Typing a reason: only escape and enter belong to the screen.
-        let typing = screen.state == State::Preview
+        let conflict = screen
+            .preview
+            .as_ref()
+            .and_then(|p| p.conflicts.first())
+            .map(|c| c.setting.clone());
+        let typing = screen.showing_preview()
             && screen
                 .why
                 .as_ref()
@@ -673,14 +855,18 @@ impl Shell {
         if typing && !matches!(key, "escape" | "enter") {
             return;
         }
-        let (state, in_step, panel, history, follows, root) = (
+        let (state, preview, in_step, panel, history, follows, root) = (
             screen.state,
+            screen.showing_preview(),
             screen.in_step,
             screen.types.is_open(&screen.root),
             screen.history.is_some(),
             screen.follows,
             screen.root.clone(),
         );
+        if history && !matches!(key, "escape" | "h") {
+            return;
+        }
         match key {
             "escape" => {
                 if panel {
@@ -688,7 +874,7 @@ impl Shell {
                     cx.notify();
                 } else if history {
                     self.with_settings(cx, Screen::show_history);
-                } else if state == State::Preview {
+                } else if preview {
                     self.with_settings(cx, Screen::keep_editing);
                 } else if in_step {
                     self.with_settings(cx, |s| s.in_step = false);
@@ -698,28 +884,153 @@ impl Shell {
             }
             "up" => self.with_settings(cx, |s| s.move_step(false)),
             "down" => self.with_settings(cx, |s| s.move_step(true)),
-            "1" | "2" | "3" => {
+            "1" | "2" if state == State::Conflict => {
+                if let Some(setting) = conflict {
+                    let keep = if key == "1" {
+                        Keep::Elsewhere
+                    } else {
+                        Keep::Mine
+                    };
+                    self.with_settings(cx, |s| s.resolve(&setting, keep));
+                }
+            }
+            "1" | "2" | "3" if !preview => {
                 let n = key.parse::<usize>().map_or(0, |n| n.saturating_sub(1));
                 self.with_settings(cx, |s| s.choose(n));
             }
-            "u" => self.with_settings(cx, Screen::use_template),
-            "a" if screen.step.custom_point().is_some()
-                && !panel
-                && !history
-                && state != State::Preview =>
-            {
+            "u" if !preview => self.with_settings(cx, Screen::use_template),
+            "a" if screen.step.custom_point().is_some() && !panel && !history && !preview => {
                 self.open_custom_step(None, window, cx);
             }
             "tab" => crate::kit::tab_key(event, window, cx),
             "d" => self.with_settings(cx, Screen::discard),
             "h" => self.with_settings(cx, Screen::show_history),
-            "t" if !follows => self.toggle_type(&root, cx),
+            "t" if !follows && state != State::CantRead && !preview => self.toggle_type(&root, cx),
+            "p" if state == State::Viewing && screen.next_template_version.is_some() => {
+                self.preview_template_update(window, cx);
+            }
             "enter" => match state {
                 State::Preview => self.save_settings(cx),
                 State::Unsaved | State::Failed => self.preview_settings(window, cx),
-                State::Loading | State::Viewing | State::Saving | State::CantRead => {}
+                State::CantRead => self.with_settings(cx, Screen::retry),
+                State::Loading | State::Viewing | State::Conflict | State::Saving => {}
             },
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io::Write};
+
+    fn put(path: PathBuf, text: impl AsRef<[u8]>) {
+        fs::File::create_new(path)
+            .unwrap()
+            .write_all(text.as_ref())
+            .unwrap();
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+    }
+
+    fn fixture(declaration: Option<&str>) -> (tempfile::TempDir, Screen) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("harbour-reports");
+        let registry = dir.path().join("registry");
+        fs::create_dir_all(root.join(".agents")).unwrap();
+        fs::create_dir(&registry).unwrap();
+        if let Some(text) = declaration {
+            put(root.join(".agents/closeout.toml"), text);
+        }
+        git(&root, &["init", "-qb", "main"]);
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "Fixture"]);
+        put(
+            registry.join("projects.toml"),
+            format!(
+                "[[repos]]\nkey = 'harbour-reports'\npath = '{}'\ntype = 'production'\n",
+                root.display()
+            ),
+        );
+        let model = model::Model {
+            registry_dir: Some(registry),
+            data_dir: Some(dir.path().join("data")),
+            ..model::Model::default()
+        };
+        let mut screen = Screen::open(&model, &root);
+        assert_eq!(screen.state, State::Viewing, "{:?}", screen.error);
+        screen.select(Step::Install);
+        (dir, screen)
+    }
+
+    #[test]
+    fn install_choices_preview_save_and_reset_against_the_template() {
+        let (_dir, mut screen) = fixture(Some("target = 'local'\ninstall = 'true'\n"));
+        for (index, value, changed) in [
+            (2, When::Never, true),
+            (0, When::Always, false),
+            (1, When::Risky, true),
+        ] {
+            screen.choose(index);
+            assert_eq!(screen.draft.install, value);
+            assert_eq!(chosen(Step::Install, &screen.draft), index);
+            assert_eq!(
+                step_differs(Step::Install, &screen.base, &screen.draft),
+                changed
+            );
+        }
+        screen.show_preview();
+        let shown = screen
+            .preview
+            .as_ref()
+            .expect("install edit opens a preview");
+        assert!(
+            shown.preview.looser.iter().any(|line| {
+                say::line_words(line) == "Install: Always → Only for risky changes"
+            })
+        );
+        screen.save(None);
+        let Reading::Readable { version, document } = screen.store().unwrap().read(now()) else {
+            panic!("saved settings must be readable");
+        };
+        assert_eq!(version, 1);
+        assert_eq!(document.changed_count(), 1);
+        assert_eq!(document.values().unwrap().install, When::Risky);
+        screen.use_template();
+        assert_eq!(screen.draft.install, When::Always);
+        assert!(!step_differs(Step::Install, &screen.base, &screen.draft));
+        assert_eq!(screen.saved.install, When::Risky, "reset is only a draft");
+    }
+
+    #[test]
+    fn install_without_a_command_offers_no_controls_or_keyboard_edits() {
+        for declaration in [None, Some("target = 'local'\ninstall = ' '\n")] {
+            let (_dir, mut screen) = fixture(declaration);
+            screen.choose(1);
+            assert_eq!(screen.unsaved_count(), 0);
+            assert_eq!(
+                screen.step_summary(Step::Install, &screen.draft),
+                "No install command"
+            );
+            assert_eq!(
+                screen.step_description(Step::Install),
+                "This project has no install command. Nothing installs after a merge."
+            );
+            assert!(!screen.can_choose(Step::Install));
         }
     }
 }

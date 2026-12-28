@@ -6,7 +6,7 @@
 
 docket_fsm::machine! {
     states { Viewing, Unsaved, Preview, CantRead }
-    events { Change, Discard, Preview, Save, SaveStale, SaveFailed, Restore }
+    events { Change, Discard, Preview, Save, SaveStale, SaveFailed, Restore, TemplateUpdate }
     effects { WriteDraft, DropDraft, WritePreview, DropPreview, WriteVersion }
     refusals { NothingToPreview, NoPreview, EditsPending, CantRead, NotSaving }
     transitions {
@@ -23,6 +23,7 @@ docket_fsm::machine! {
         Preview + SaveStale => Preview / [WritePreview];
         Preview + SaveFailed => Unsaved / [DropPreview];
         Viewing + Restore => Preview / [WriteDraft, WritePreview];
+        Viewing + TemplateUpdate => Preview / [WriteDraft, WritePreview];
     }
     refuse {
         Viewing + Preview => NothingToPreview;
@@ -30,11 +31,13 @@ docket_fsm::machine! {
         Viewing | Unsaved + SaveStale => NoPreview;
         Viewing | Unsaved | CantRead + SaveFailed => NotSaving;
         Unsaved | Preview + Restore => EditsPending;
+        Unsaved | Preview + TemplateUpdate => EditsPending;
         CantRead + Change => CantRead;
         CantRead + Preview => CantRead;
         CantRead + Save => CantRead;
         CantRead + SaveStale => CantRead;
         CantRead + Restore => CantRead;
+        CantRead + TemplateUpdate => CantRead;
     }
 }
 

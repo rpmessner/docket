@@ -433,10 +433,10 @@ fn a_docket_update_alone_changes_no_project() {
     }
     // A table this docket does not know is unreadable, never replaced by the newest one.
     let mut future = Document::starting("scratch", Template::Production);
-    future.template_version = 2;
+    future.template_version = 999;
     assert_eq!(
         future.values().unwrap_err(),
-        Unusable::TemplateVersion(Template::Production, 2)
+        Unusable::TemplateVersion(Template::Production, 999)
     );
 }
 
@@ -543,6 +543,25 @@ fn a_save_writes_exactly_what_the_last_preview_showed() {
 }
 
 #[test]
+fn a_window_cannot_save_a_preview_replaced_by_another_owner_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    store.change(&[edit("approve=risky")], noon()).unwrap();
+    let first = store.preview(noon()).unwrap();
+    store.change(&[edit("review=never")], noon()).unwrap();
+    store.preview(noon()).unwrap();
+    let Ok(Saved::Changed(current)) = store.save_shown(&first, None, noon()) else {
+        panic!("expected a new preview")
+    };
+    assert_eq!(store.history().unwrap().len(), 0);
+    assert_eq!(current.preview.looser.len(), 2);
+    assert!(matches!(
+        store.save_shown(&current, None, noon()),
+        Ok(Saved::Written { version: 1 })
+    ));
+}
+
+#[test]
 fn a_save_after_the_stored_settings_changed_writes_nothing_and_previews_again() {
     let dir = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
@@ -576,6 +595,49 @@ fn a_save_after_the_stored_settings_changed_writes_nothing_and_previews_again() 
         store.save(Some("now"), noon()).unwrap(),
         Saved::Written { version: 2 }
     ));
+    let Reading::Readable { document, .. } = store.read(noon()) else {
+        panic!()
+    };
+    assert_eq!(document.values().unwrap().go, GoScope::EveryTicket);
+    assert_eq!(document.values().unwrap().approve, When::Risky);
+}
+
+#[test]
+fn overlapping_stale_edits_cannot_be_saved_without_a_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let local = store(dir.path());
+    let remote = store(elsewhere.path());
+    for store in [&local, &remote] {
+        save(store, &["approve=risky"], None, noon());
+    }
+    local.change(&[edit("approve=always")], noon()).unwrap();
+    local.preview(noon()).unwrap();
+    save(&remote, &["approve=never"], None, noon());
+    let path = "settings/projects/scratch/versions/2.json";
+    fs::copy(elsewhere.path().join(path), dir.path().join(path)).unwrap();
+    let Ok(Saved::Changed(shown)) = local.save(None, noon()) else {
+        panic!("expected a fresh preview")
+    };
+    let [conflict] = shown.conflicts.as_slice() else {
+        panic!("expected one overlap")
+    };
+    assert_eq!(conflict.setting, "approve");
+    assert_eq!(conflict.meanwhile, "always");
+    assert!(matches!(local.save(None, noon()), Err(Error::Invalid(_))));
+    assert_eq!(local.history().unwrap().len(), 2);
+    let shown = local
+        .resolve("approve", super::Keep::Elsewhere, noon())
+        .unwrap();
+    assert_eq!(shown.conflicts, []);
+    assert!(
+        matches!(local.effective(noon()), Some(Effective::Current(values)) if values.approve == When::Always)
+    );
+    assert!(matches!(local.save(None, noon()), Err(Error::Invalid(_))));
+    local.discard(noon()).unwrap();
+    assert!(
+        matches!(local.effective(noon()), Some(Effective::Current(values)) if values.approve == When::Never)
+    );
 }
 
 #[test]
@@ -637,6 +699,23 @@ fn unreadable_settings_give_the_last_good_copy_and_its_age() {
         panic!()
     };
     assert_eq!((good.version, good.age_seconds), (1, 9000));
+}
+
+#[test]
+fn a_missing_newest_version_does_not_revert_to_an_older_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    save(&store, &["approve=never"], None, noon());
+    save(&store, &["approve=always"], None, noon());
+    fs::remove_file(dir.path().join("settings/projects/scratch/versions/2.json")).unwrap();
+    assert!(matches!(
+        store.read(noon()).effective(),
+        Some(Effective::LastGood { values, .. }) if values.approve == When::Always
+    ));
+    assert!(matches!(
+        store.restore(1, noon()),
+        Err(Error::Unreadable(_))
+    ));
 }
 
 #[test]
@@ -709,6 +788,52 @@ fn changing_back_to_what_is_stored_leaves_nothing_unsaved() {
         store.preview(noon()),
         Err(Error::Refused(flow::Refused::NothingToPreview))
     ));
+}
+
+#[test]
+fn a_template_update_waits_for_save_and_keeps_explicit_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    save(&store, &["go=every_ticket"], None, noon());
+    let shown = store.preview_template_to(2, noon()).unwrap();
+    assert_eq!(
+        shown
+            .preview
+            .looser
+            .iter()
+            .map(|l| l.setting.as_str())
+            .collect::<Vec<_>>(),
+        ["try_it"]
+    );
+    assert_eq!(store.history().unwrap().len(), 1);
+    assert!(matches!(
+        store.save(None, noon()),
+        Ok(Saved::Written { version: 2 })
+    ));
+    let Reading::Readable { document, .. } = store.read(noon()) else {
+        panic!()
+    };
+    assert_eq!(document.template_version, 2);
+    assert_eq!(
+        document.changed.go,
+        Some(GoScope::EveryTicket),
+        "keep the override even if it now equals the template"
+    );
+    assert_eq!(document.values().unwrap().try_it, When::Risky);
+    assert_eq!(
+        shown
+            .template_update
+            .unwrap()
+            .kept
+            .get("go")
+            .map(String::as_str),
+        Some("every_ticket")
+    );
+    store.change(&[edit("approve=risky")], noon()).unwrap();
+    assert_eq!(
+        store.unsaved().unwrap().changed.go,
+        Some(GoScope::EveryTicket)
+    );
 }
 
 // --- history and restore ---

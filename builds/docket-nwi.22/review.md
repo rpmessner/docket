@@ -1,0 +1,1 @@
+docket-nwi.22 review r1: pass on docs and figures. Note and README checked for private details; figures verified by the builder against D13 output. Publish waits for docket-geg (zbus advisory blocks cargo-deny on main); then a merge round and the same full gate.
