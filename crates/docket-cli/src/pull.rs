@@ -163,6 +163,7 @@ fn notify_finished(url: &str) {
 
 struct Lookup {
     head: String,
+    state: RunPullState,
     reason: Verdict,
     approved_at: Option<String>,
     // The earlier approved head, only with `ApprovalCarried`.
@@ -364,10 +365,15 @@ struct RunPull<'a> {
     ticket: &'a str,
 }
 
+pub(super) enum RunPullState {
+    Open,
+    Closed,
+    Merged { owner_approved: bool },
+}
+
 pub(super) struct RunVerdict {
     pub head: String,
-    pub closed: bool,
-    pub merged: bool,
+    pub state: RunPullState,
     pub approved: bool,
 }
 
@@ -377,9 +383,9 @@ pub(super) fn for_run(
     ticket: &str,
     url: &str,
 ) -> Result<RunVerdict, Verdict> {
-    let (lookup, merged) = lookup_pull(
+    let lookup = lookup_pull(
         url,
-        Some(RunPull {
+        Some(&RunPull {
             root,
             project,
             ticket,
@@ -387,17 +393,16 @@ pub(super) fn for_run(
     )?;
     Ok(RunVerdict {
         head: lookup.head,
-        closed: lookup.reason == Verdict::Closed,
-        merged,
+        state: lookup.state,
         approved: is_approved(lookup.reason),
     })
 }
 
 fn lookup(url: &str) -> Result<Lookup, Verdict> {
-    lookup_pull(url, None).map(|(lookup, _)| lookup)
+    lookup_pull(url, None)
 }
 
-fn lookup_pull(url: &str, run: Option<RunPull<'_>>) -> Result<(Lookup, bool), Verdict> {
+fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> {
     let store = resolve(url)?;
     let fields = live_fields(&store);
     let started = std::time::SystemTime::now();
@@ -475,18 +480,30 @@ fn lookup_pull(url: &str, run: Option<RunPull<'_>>) -> Result<(Lookup, bool), Ve
             .as_ref()
             .map(|open| format!("waiting on {}", open.join(", ")))
     };
-    Ok((
-        Lookup {
-            head: live.head_ref_oid,
-            reason,
-            approved_at,
-            approved_head,
-            blockers,
-            detail,
-            why,
+    Ok(Lookup {
+        state: pull_state(&store, &live, run.is_some()),
+        head: live.head_ref_oid,
+        reason,
+        approved_at,
+        approved_head,
+        blockers,
+        detail,
+        why,
+    })
+}
+
+// This accounts for a completed merge; it cannot authorize a new one.
+fn pull_state(store: &Store<'_>, live: &Live, for_run: bool) -> RunPullState {
+    match live.state.as_str() {
+        "OPEN" => RunPullState::Open,
+        "MERGED" => RunPullState::Merged {
+            owner_approved: for_run
+                && store
+                    .provenance_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
+                    .is_ok(),
         },
-        live.state == "MERGED",
-    ))
+        _ => RunPullState::Closed,
+    }
 }
 
 #[derive(Serialize)]

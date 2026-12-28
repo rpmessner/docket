@@ -447,6 +447,93 @@ fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
 }
 
 #[test]
+fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
+    let machine = Machine::new();
+    let first = machine.ticket("Close before claim");
+    let second = machine.ticket("Next");
+    machine.exec(&["go", &first, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    machine.exec(&["close", &first, "--reason", "No longer needed"]);
+    machine.exec(&["go", &second, "--owner"]);
+    peer.send(&progress(run));
+    peer.refused(RefusalCode::OutOfDate);
+    peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
+    assert_eq!(start(&peer.next()).2, second);
+    let shown: Shown = machine.read(&["show", &first, "--json"]);
+    assert_eq!(shown.status, "closed");
+    peer.disconnect();
+}
+
+#[test]
+fn first_progress_cannot_claim_an_offer_after_go_is_withdrawn() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Withdraw Go");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    // Keep the ticket open so this exercises the Go check, not the status check.
+    fs::rename(
+        machine.root.join(".git/docket/go").join(&ticket),
+        machine.home.join("withdrawn-go"),
+    )
+    .expect("remove the Go mark");
+    let before: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(before.status, "open");
+    peer.send(&progress(run));
+    let refusal = peer.next();
+    let FromDocket::Refusal {
+        code: RefusalCode::OutOfDate,
+        message,
+        ..
+    } = refusal
+    else {
+        panic!("{refusal:?}")
+    };
+    assert!(message.contains("Go no longer covers"), "{message}");
+    peer.apply(&finish(run, "f1", FinishOutcome::Failed, None), "f1");
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_ne!(shown.status, "in_progress");
+    assert!(shown.foreman.is_none());
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 0);
+    peer.disconnect();
+}
+
+#[test]
+fn a_missing_checkout_pin_is_reported_to_foreman() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Missing base ref");
+    git(
+        &machine.root,
+        &["update-ref", "-d", "refs/remotes/origin/main"],
+    );
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let reply = peer.next();
+    let FromDocket::Refusal {
+        code: RefusalCode::Unavailable,
+        message,
+        ..
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert!(message.contains(&ticket), "{message}");
+    assert!(message.contains("branch"), "{message}");
+    peer.send(&progress("no-offer"));
+    peer.refused(RefusalCode::UnknownRun);
+    peer.disconnect();
+}
+
+#[test]
 fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let machine = Machine::new();
     let first = machine.ticket("Stop this");
@@ -670,6 +757,116 @@ fn merge(run: &str, id: &str, head: &str) -> FromForeman {
             commit: head.into(),
         }),
     }
+}
+
+#[test]
+fn an_approved_head_merged_outside_the_run_can_finish_without_new_permission() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("External merge");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    machine.forge();
+    machine.pull(&ticket, NEW_HEAD, "MERGED");
+    machine.approve(OLD_HEAD);
+    peer.apply(&merge(run, "m1", NEW_HEAD), "m1");
+    let stale = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome: AnswerOutcome::OutOfDate,
+        ..
+    } = stale
+    else {
+        panic!("{stale:?}")
+    };
+    peer.ack(&id);
+    peer.send(&finish(run, "f1", FinishOutcome::Merged, Some(NEW_HEAD)));
+    peer.refused(RefusalCode::NotAllowed);
+    machine.approve(NEW_HEAD);
+    peer.apply(&merge(run, "m2", NEW_HEAD), "m2");
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome,
+        commit,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (AnswerOutcome::Merged, Some(NEW_HEAD))
+    );
+    drop(peer);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    assert!(
+        matches!(peer.next(), FromDocket::Answer { id: replayed, outcome: AnswerOutcome::Merged, .. } if replayed == id)
+    );
+    peer.ack(&id);
+    peer.apply(
+        &finish(run, "f2", FinishOutcome::Merged, Some(NEW_HEAD)),
+        "f2",
+    );
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(shown.status, "closed");
+    peer.disconnect();
+}
+
+#[test]
+fn asking_for_more_evidence_signals_the_run_instead_of_leaving_it_waiting() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Ask the owner");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    let ask = FromForeman::Ask {
+        id: "q1".into(),
+        run: run.into(),
+        ask: "source".into(),
+        request: Request::Question(Question {
+            title: "Source".into(),
+            text: "Which source?".into(),
+            options: vec![],
+            evidence: vec![],
+            recommendation: None,
+        }),
+    };
+    peer.apply(&ask, "q1");
+    let [question]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    machine.exec(&[
+        "question",
+        "answer",
+        &question.id,
+        "--owner",
+        "--needs-evidence",
+    ]);
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id, outcome, text, ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, text.as_deref()),
+        (
+            AnswerOutcome::Unanswered,
+            Some("The owner asked for more evidence.")
+        )
+    );
+    peer.ack(&id);
+    peer.apply(&progress_with_id(run, "p2"), "p2");
+    peer.disconnect();
 }
 
 #[test]

@@ -166,14 +166,20 @@ fn serve(
         }
         if polled.elapsed() >= POLL {
             let refresh = refreshed.is_none_or(|at| at.elapsed() >= REFRESH);
-            if let Err(error) = ledger.poll(refresh) {
-                // A write could have failed before or after rename. Never send
-                // a pending frame from memory until we've re-read the ledger.
-                ledger = Ledger::read()?;
-                send(
-                    output,
-                    &refusal(None, RefusalCode::Unavailable, error.to_string()),
-                )?;
+            match ledger.poll(refresh) {
+                Ok(diagnostics) => {
+                    for diagnostic in diagnostics {
+                        send(output, &diagnostic)?;
+                    }
+                }
+                Err(error) => {
+                    // A failed write might have renamed the ledger already.
+                    ledger = Ledger::read()?;
+                    send(
+                        output,
+                        &refusal(None, RefusalCode::Unavailable, error.to_string()),
+                    )?;
+                }
             }
             flush_pending(output, &ledger)?;
             polled = Instant::now();

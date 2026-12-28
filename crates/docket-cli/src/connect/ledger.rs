@@ -3,9 +3,7 @@ use super::{
     run::{self, Effect, Event, State},
 };
 use docket_core::{Repository, slots::reading::Live};
-use docket_wire::connect::{
-    AnswerOutcome, FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request,
-};
+use docket_wire::connect::{FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::PathBuf};
@@ -273,12 +271,13 @@ impl Ledger {
         self.save()
     }
 
-    pub(super) fn poll(&mut self, refresh: bool) -> io::Result<()> {
+    pub(super) fn poll(&mut self, refresh: bool) -> io::Result<Vec<FromDocket>> {
         self.owner_events(refresh)?;
         if refresh {
-            actions::schedule(self)?;
+            actions::schedule(self)
+        } else {
+            Ok(Vec::new())
         }
-        Ok(())
     }
 
     fn owner_events(&mut self, refresh: bool) -> io::Result<()> {
@@ -323,7 +322,7 @@ impl Ledger {
                 continue;
             }
             if let Some(answer) = actions::answer(run, filed) {
-                if answer.outcome == AnswerOutcome::Approved
+                if answer.covers_pin()
                     && let Some(Filed::Merge { approved, .. }) = run.asks.get_mut(&ask)
                 {
                     *approved = true;
@@ -340,7 +339,12 @@ impl Ledger {
 
     /// Called under the same machine lock as legacy slot redemption, after
     /// the rank and its collision evidence have been saved.
-    pub(super) fn offer(&mut self, repo: &Repository, grant: &Live) -> io::Result<bool> {
+    pub(super) fn offer(
+        &mut self,
+        repo: &Repository,
+        grant: &Live,
+        diagnostics: &mut Vec<FromDocket>,
+    ) -> io::Result<bool> {
         if grant.job == docket_core::slots::JobKind::Resume
             && !self.records.runs.values().any(|run| {
                 run.ticket == grant.ticket
@@ -350,6 +354,14 @@ impl Ledger {
                         .is_some_and(|finish| finish.owner_stopped)
             })
         {
+            diagnostics.push(refusal(
+                None,
+                RefusalCode::NotAllowed,
+                format!(
+                    "{}: this resume belongs to the legacy build, not Foreman.",
+                    grant.ticket
+                ),
+            ));
             return Ok(false);
         }
         let Some(ticket) = repo.get(&grant.ticket) else {
@@ -358,8 +370,19 @@ impl Ledger {
         if self.active().any(|(id, _)| id == grant.ticket) {
             return Ok(false);
         }
-        let Ok((checkout, base_commit)) = actions::checkout(repo, grant) else {
-            return Ok(false);
+        let (checkout, base_commit) = match actions::checkout(repo, grant) {
+            Ok(pin) => pin,
+            Err(error) => {
+                diagnostics.push(refusal(
+                    None,
+                    RefusalCode::Unavailable,
+                    format!(
+                        "{}: cannot pin the checkout's work branch: {error}",
+                        grant.ticket
+                    ),
+                ));
+                return Ok(false);
+            }
         };
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
@@ -401,7 +424,14 @@ impl Run {
         let event = match frame {
             FromForeman::Progress { .. } => Event::Progress,
             FromForeman::Ask { .. } => Event::Ask,
-            FromForeman::Finish { .. } => Event::Finish,
+            FromForeman::Finish {
+                outcome: FinishOutcome::Stopped | FinishOutcome::Failed,
+                ..
+            } => Event::Abort,
+            FromForeman::Finish {
+                outcome: FinishOutcome::Done | FinishOutcome::Merged,
+                ..
+            } => Event::Finish,
             FromForeman::Hello { .. } | FromForeman::Ack { .. } => {
                 return Err(Refused::new(RefusalCode::Invalid, "Not a run message."));
             }

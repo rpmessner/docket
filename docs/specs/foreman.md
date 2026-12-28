@@ -41,7 +41,7 @@ Foreman runs `docket connect` as a child process and exchanges one JSON message 
 | `ask` | The run needs the owner. | run, ask, kind (`question`, `pictures` or `merge`), content |
 | `finish` | The run is over. | run, outcome (`merged`, `done`, `stopped` or `failed`), summary, commit. `done` means the work needed no merge, such as research |
 
-A `merge` ask names the pull request and its exact commit. If the owner's approval already covers that commit, docket answers at once. Foreman asks again whenever the commit changes, and merges only on an `approved` answer for the commit it is about to merge.
+A `merge` ask names the pull request and its exact commit. If the owner's approval already covers that commit, docket answers at once. Foreman asks again whenever the commit changes, and merges only on an `approved` answer for the commit it is about to merge. An answer of `merged` says an approved head has already merged; it is not permission to merge again.
 
 ## Rules both sides rely on
 
@@ -56,7 +56,8 @@ A `merge` ask names the pull request and its exact commit. If the owner's approv
 
 | From | Event | To |
 |---|---|---|
-| offered | first `progress` | working |
+| offered | first `progress` while still startable | working |
+| offered | `finish` with `stopped` or `failed` | finished |
 | working | `ask` | waiting |
 | waiting | `answer` delivered | working |
 | offered, working or waiting | owner stops it | stopping |

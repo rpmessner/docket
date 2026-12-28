@@ -13,11 +13,11 @@ use docket_core::{
 use docket_wire::connect::{AnswerOutcome, FinishOutcome, Question, RefusalCode, Request};
 use std::{io, path::PathBuf, process::Command, time::Duration};
 
-pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<()> {
+pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<docket_wire::connect::FromDocket>> {
     let config = Config::read()?;
     let limits = Limits::read(&docket_platform::window_config()?)?;
     if limits.global.is_none() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let Some(repo) = config.repos.iter().find_map(|root| {
         let Ok(repo) = Repository::load(&docket_platform::expand_home(root.clone())) else {
@@ -26,13 +26,15 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<()> {
         repo.prefix()?;
         Some(repo)
     }) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let machine = crate::slots::Machine::load(&repo, &config)?;
     let settings = BuildSettings::new(&limits, &config, machine.caps(&repo));
+    let mut diagnostics = Vec::new();
     machine.offer_to_foreman(&repo, &config, &settings, &mut |project, grant| {
-        ledger.offer(project, grant)
-    })
+        ledger.offer(project, grant, &mut diagnostics)
+    })?;
+    Ok(diagnostics)
 }
 
 pub(super) fn checkout(repo: &Repository, grant: &Live) -> io::Result<(PathBuf, String)> {
@@ -57,7 +59,10 @@ pub(super) fn checkout(repo: &Repository, grant: &Live) -> io::Result<(PathBuf, 
 }
 
 pub(super) fn claim(run: &Run) -> Result<(), Refused> {
+    let config = Config::read()
+        .map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
     edit(run, |repo, ticket| {
+        claimable(&config, repo, &run.ticket)?;
         match ticket.status() {
             Status::Open => {
                 let by_settings = repo.record_started_alone(&run.ticket)?;
@@ -76,6 +81,31 @@ pub(super) fn claim(run: &Run) -> Result<(), Refused> {
         }
         Ok(())
     })
+    .map_err(|mut refusal| {
+        if refusal.code == RefusalCode::Invalid {
+            refusal.code = RefusalCode::OutOfDate;
+        }
+        refusal
+    })
+}
+
+fn claimable(config: &Config, repo: &Repository, ticket: &str) -> io::Result<()> {
+    let live = std::collections::BTreeSet::new();
+    let refused = |reason| io::Error::new(io::ErrorKind::InvalidInput, reason);
+    if repo.go_source(ticket).is_none() {
+        return Err(refused("Go no longer covers the offered ticket."));
+    }
+    if config.is_parked(&repo.root)
+        || repo.unreadable_hold(ticket)
+        || repo.observed_holds(&config.repos).contains_key(ticket)
+        || !repo
+            .ready_go_with_live(None, None, Some(&live))
+            .iter()
+            .any(|ready| ready.id == ticket)
+    {
+        return Err(refused("The offered ticket is no longer startable."));
+    }
+    Ok(())
 }
 
 pub(super) fn stop_reason(run: &Run) -> Option<String> {
@@ -104,16 +134,8 @@ pub(super) fn file(
             }
             let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, &merge.pull)
                 .map_err(pull_refusal)?;
-            if live.merged {
-                return Err(Refused::new(
-                    RefusalCode::OutOfDate,
-                    "This pull request has already merged.",
-                ));
-            }
-            let answer = merge_answer(&live, &merge.commit);
-            let approved = answer
-                .as_ref()
-                .is_some_and(|answer| answer.outcome == AnswerOutcome::Approved);
+            let answer = merge_answer(&live, &merge.commit, false);
+            let approved = answer.as_ref().is_some_and(Answer::covers_pin);
             Ok((
                 Filed::Merge {
                     pull: merge.pull.clone(),
@@ -205,13 +227,16 @@ pub(super) struct Answer {
     pub(super) commit: Option<String>,
 }
 
+impl Answer {
+    pub(super) const fn covers_pin(&self) -> bool {
+        matches!(
+            self.outcome,
+            AnswerOutcome::Approved | AnswerOutcome::Merged
+        )
+    }
+}
+
 pub(super) fn answer(run: &Run, filed: &Filed) -> Option<Answer> {
-    let mut answer = Answer {
-        outcome: AnswerOutcome::Answered,
-        text: None,
-        option: None,
-        commit: None,
-    };
     match filed {
         Filed::Question(id) => {
             let Ok(q) = Questions::open(&run.root).and_then(|store| store.show(id)) else {
@@ -220,49 +245,78 @@ pub(super) fn answer(run: &Run, filed: &Filed) -> Option<Answer> {
             if q.header.ticket.as_deref() != Some(run.ticket.as_str()) {
                 return None;
             }
-            if q.header.status == question::State::Withdrawn {
-                answer.outcome = AnswerOutcome::Withdrawn;
-            } else {
-                if q.header.status != question::State::Answered {
-                    return None;
-                }
-                // The store validates owner-only transitions on replay, including
-                // text and choice records without an explicit role field.
-                match q.header.answer.as_ref()? {
-                    Action::Write(text) => answer.text = Some(text.clone()),
-                    Action::Pick(options) => {
-                        let [option] = options.as_slice() else {
-                            return None;
-                        };
-                        answer.option = Some(option.clone());
-                    }
-                    Action::Accept
-                    | Action::SetAside
-                    | Action::RequestEvidence
-                    | Action::AddEvidence(_)
-                    | Action::Reopen
-                    | Action::Withdraw
-                    | Action::Review(_) => return None,
-                }
-            }
+            question_answer(q.header.status, q.header.answer.as_ref())
         }
-        Filed::Merge { pull, commit, .. } => {
+        Filed::Merge {
+            pull,
+            commit,
+            approved,
+        } => {
             let Ok(live) = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull) else {
                 return None;
             };
-            return merge_answer(&live, commit);
+            merge_answer(&live, commit, *approved)
         }
     }
-    Some(answer)
 }
 
-fn merge_answer(live: &crate::pull::RunVerdict, commit: &str) -> Option<Answer> {
-    let outcome = if live.head != commit || live.closed {
-        AnswerOutcome::OutOfDate
-    } else if live.approved {
-        AnswerOutcome::Approved
+fn question_answer(status: question::State, action: Option<&Action>) -> Option<Answer> {
+    use question::State;
+    let (outcome, text, option) = match status {
+        State::Absent | State::Open | State::SetAside => return None,
+        State::NeedsEvidence => (
+            AnswerOutcome::Unanswered,
+            Some("The owner asked for more evidence.".into()),
+            None,
+        ),
+        State::Withdrawn => (AnswerOutcome::Withdrawn, None, None),
+        State::Answered => match action {
+            Some(Action::Write(text)) => (AnswerOutcome::Answered, Some(text.clone()), None),
+            Some(Action::Pick(options)) if let [option] = options.as_slice() => {
+                (AnswerOutcome::Answered, None, Some(option.clone()))
+            }
+            Some(
+                Action::Accept
+                | Action::Pick(_)
+                | Action::SetAside
+                | Action::RequestEvidence
+                | Action::AddEvidence(_)
+                | Action::Reopen
+                | Action::Withdraw
+                | Action::Review(_),
+            )
+            | None => (
+                AnswerOutcome::Unanswered,
+                Some("The owner's action was not a text answer or single pick.".into()),
+                None,
+            ),
+        },
+    };
+    Some(Answer {
+        outcome,
+        text,
+        option,
+        commit: None,
+    })
+}
+
+fn merge_answer(
+    live: &crate::pull::RunVerdict,
+    commit: &str,
+    previously_approved: bool,
+) -> Option<Answer> {
+    use crate::pull::RunPullState;
+    let outcome = if live.head == commit {
+        match live.state {
+            RunPullState::Merged { owner_approved } if previously_approved || owner_approved => {
+                AnswerOutcome::Merged
+            }
+            RunPullState::Merged { .. } | RunPullState::Closed => AnswerOutcome::OutOfDate,
+            RunPullState::Open if live.approved => AnswerOutcome::Approved,
+            RunPullState::Open => return None,
+        }
     } else {
-        return None;
+        AnswerOutcome::OutOfDate
     };
     Some(Answer {
         outcome,
@@ -312,7 +366,7 @@ pub(super) fn finish<'a>(
             })?;
         let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull)
             .map_err(pull_refusal)?;
-        if !live.merged || live.head != pin {
+        if !matches!(live.state, crate::pull::RunPullState::Merged { .. }) || live.head != pin {
             return Err(Refused::new(
                 RefusalCode::OutOfDate,
                 "The approved pull request has not merged at this head.",
@@ -383,4 +437,24 @@ fn repo_refusal(error: RepositoryError) -> Refused {
         RepositoryError::Io { .. } | RepositoryError::Parse { .. } => RefusalCode::Unavailable,
     };
     Refused::new(code, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, AnswerOutcome, question, question_answer};
+
+    #[test]
+    fn an_owner_confirmation_or_review_is_not_a_protocol_approval() {
+        let review = question::review::Verdict {
+            decision: question::review::Decision::Accept,
+            next: None,
+            comments: Vec::new(),
+        };
+        for action in [Action::Accept, Action::Review(review)] {
+            let answer = question_answer(question::State::Answered, Some(&action))
+                .expect("non-answer signal");
+            assert_eq!(answer.outcome, AnswerOutcome::Unanswered);
+            assert!(!answer.covers_pin());
+        }
+    }
 }
