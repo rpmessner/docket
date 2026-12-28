@@ -672,13 +672,30 @@ impl Facts {
         snapshot: Option<&docket_core::herdr::Snapshot>,
         reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
     ) -> io::Result<Self> {
+        let holds = repo
+            .active_holds(&docket_core::coordinator::Config::read()?.repos)
+            .map_err(io::Error::other)?;
+        Self::read_pickup(repo, snapshot, reviews, holds)
+    }
+
+    pub(super) fn read_passive(
+        repo: &Repository,
+        roots: &[std::path::PathBuf],
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+    ) -> io::Result<Self> {
+        Self::read_pickup(repo, None, reviews, repo.observed_holds(roots))
+    }
+
+    fn read_pickup(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+        holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
+    ) -> io::Result<Self> {
         let terminals = match snapshot {
             Some(observed) => observed.terminals_for(repo),
             None => std::collections::BTreeMap::new(),
         };
-        let holds = repo
-            .active_holds(&docket_core::coordinator::Config::read()?.repos)
-            .map_err(io::Error::other)?;
         let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
         let steps = if docket_core::steps::Steps::may_have_records(&main) {
             docket_core::steps::Steps::open(&main)

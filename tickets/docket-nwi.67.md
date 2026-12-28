@@ -2,7 +2,7 @@
 id: docket-nwi.67
 title: "Record grant notice delivery and response in the slot history"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.66
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #649"
+stage: "end"
 ---
 
 ## For you

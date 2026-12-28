@@ -161,6 +161,7 @@ impl<'a> Lookup<'a> {
             }
             Cause::Date { at } => Target::Date { project, at },
             Cause::Other => Target::Other { project, reason },
+            Cause::Pull { url } => Target::Pull { project, url },
             Cause::Question { id } => Target::Question {
                 ask: TicketRef {
                     project: self.project(id),
