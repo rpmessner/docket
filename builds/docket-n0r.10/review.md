@@ -2,3 +2,4 @@ docket-n0r.10 review r2: pass on its slice. Six states match the pick pixel for 
 docket-n0r.10 review r3: pass. Scratch replay of acceptance 11 failed on the base CLI and passes on the head through the installed skills readers at 71500a8b; no code change; gates stand at f1ad513c.
 docket-n0r.10 review r4: pass. Merge with settings history keeps both; move and return now recorded in History (red then green); six captures still match outside the mock header; gates passed at f58b0315.
 docket-n0r.10 review r5: pass. Merge with #642 keeps Install choices and no-command state beside move/compare/return; only differences from picks are known header text and main's No install command; focused tests, replay and 3 gates at b33cfd7b.
+docket-n0r.10 review r6: pass. Merge with #632 across rules, receipt store, settings store and picker keeps both sides; unreadable exceptions grant nothing; focused tests pass; pictures recaptured.
