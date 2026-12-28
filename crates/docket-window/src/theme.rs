@@ -180,6 +180,32 @@ impl Theme {
             .unwrap_or(self.foreground)
     }
 
+    pub(crate) fn key_fill(self, fill: u32, percent: u32) -> u32 {
+        blend(fill, self.on(fill), percent)
+    }
+
+    pub(crate) fn key_edge(self, fill: u32) -> u32 {
+        let toward = if self.is_light() {
+            self.on(self.background)
+        } else {
+            self.background
+        };
+        let surroundings = [
+            self.background,
+            self.surface,
+            self.chrome,
+            self.well,
+            self.inset_fill(),
+        ];
+        (28..=45)
+            .rev()
+            .map(|n| blend(fill, toward, n))
+            .find(|&edge| {
+                contrast(edge, fill, 1.25) && surroundings.iter().all(|&bg| contrast(edge, bg, 3.0))
+            })
+            .unwrap_or_else(|| self.control_border())
+    }
+
     /// Whether this palette has a light background relative to its foreground.
     pub(crate) fn is_light(self) -> bool {
         light(self.background) > light(self.foreground)
@@ -310,6 +336,15 @@ impl Theme {
             tint
         } else {
             self.surface
+        }
+    }
+
+    pub(crate) fn picker_fill(self, percent: u32) -> u32 {
+        let fill = self.wash(self.accent, percent);
+        if contrast(self.muted, fill, 4.5) {
+            fill
+        } else {
+            self.wash(self.accent, 15)
         }
     }
 
@@ -562,6 +597,8 @@ mod tests {
                 t.wash(t.colors[1], 15),
                 t.wash(t.colors[2], 15),
                 t.wash(t.needs_you, 15),
+                t.picker_fill(14),
+                t.picker_fill(20),
             ];
             for bg in text_fills {
                 assert!(
@@ -595,13 +632,17 @@ mod tests {
                     );
                 }
             }
-            let edge_fills = [t.background, t.surface, t.chrome, t.well, t.inset_fill()];
-            let edge = t.control_border();
-            for bg in edge_fills {
-                assert!(
-                    contrast(edge, bg, 3.0),
-                    "{name}: control border {edge:06x} failed 3:1 on {bg:06x}"
-                );
+            assert_key_ink_contrast(name, t);
+            for (part, edge) in [
+                ("secondary key, field and tab", t.control_border()),
+                ("primary key", t.key_edge(t.accent)),
+            ] {
+                for bg in [t.background, t.surface, t.chrome, t.well, t.inset_fill()] {
+                    assert!(
+                        contrast(edge, bg, 3.0),
+                        "{name}: {part} edge {edge:06x} failed 3:1 on {bg:06x}"
+                    );
+                }
             }
             for bg in [t.background, t.chrome] {
                 assert!(
@@ -610,6 +651,31 @@ mod tests {
                     t.accent
                 );
             }
+        }
+    }
+
+    fn assert_key_ink_contrast(name: &str, t: Theme) {
+        let fills = [
+            ("key", t.foreground, t.surface),
+            ("key hover/press", t.foreground, t.wash(t.accent, 20)),
+            ("busy key", t.foreground, t.wash(t.colors[0], 10)),
+            ("primary", t.on(t.accent), t.accent),
+            (
+                "primary hover",
+                t.on(t.key_fill(t.accent, 8)),
+                t.key_fill(t.accent, 8),
+            ),
+            (
+                "primary press",
+                t.on(t.key_fill(t.accent, 16)),
+                t.key_fill(t.accent, 16),
+            ),
+        ];
+        for (part, ink, fill) in fills {
+            assert!(
+                contrast(ink, fill, 4.5),
+                "{name}: {part} text {ink:06x} failed 4.5:1 on {fill:06x}"
+            );
         }
     }
 

@@ -426,7 +426,6 @@ impl Shell {
             .items_center()
             .child(div().text_color(rgb(t.foreground)).child(copy.title))
             .child(kit::status_receipt(
-                t,
                 copy.pill,
                 tone_color(t, copy.tone),
                 icon,

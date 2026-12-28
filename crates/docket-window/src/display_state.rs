@@ -262,7 +262,9 @@ impl Shell {
         }
         let pickup = model.pickup(&self.pulls, &repo.root, ticket, false, None);
         match pickup.state {
-            Pickup::Held | Pickup::InReview | Pickup::WaitingOnYou => Some(State::Blocked),
+            Pickup::Held | Pickup::Paused | Pickup::InReview | Pickup::WaitingOnYou => {
+                Some(State::Blocked)
+            }
             Pickup::NeedsDesign | Pickup::Map | Pickup::WaitingForUndo => Some(State::Ready),
             Pickup::Building
             | Pickup::TurnEnded
@@ -277,7 +279,10 @@ impl Shell {
     pub(crate) fn stalled_display_count(&self, repo: &Repository) -> usize {
         repo.list(None, None)
             .into_iter()
-            .filter(|ticket| matches!(self.ticket_display(repo, ticket), Display::Stalled(_)))
+            .filter(|ticket| {
+                repo.pause_for(&ticket.id).is_none()
+                    && matches!(self.ticket_display(repo, ticket), Display::Stalled(_))
+            })
             .count()
     }
 }

@@ -121,6 +121,8 @@ fn scores(repo: &Repository) -> BTreeMap<String, Scored> {
 struct Excluded {
     held: usize,
     needs_design: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paused: Option<usize>,
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
@@ -673,11 +675,16 @@ fn queue<'a>(
             *count = count.saturating_add(1);
             continue;
         }
+        if facts.pauses.contains(&ticket.id) && !facts.terminal(ticket) {
+            let count = counts.paused.get_or_insert(0);
+            *count = count.saturating_add(1);
+            continue;
+        }
         let count = match facts.base_pickup(ticket) {
             stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
                 counts.stopped.entry(stopped.key()).or_default()
             }
-            Pickup::Held | Pickup::WaitingForUndo => &mut counts.held,
+            Pickup::Held | Pickup::WaitingForUndo | Pickup::Paused => &mut counts.held,
             // A design round with no terminal starts like a new start.
             Pickup::NeedsDesign
                 if granted.contains(ticket.id.as_str()) && !facts.terminal(ticket) =>

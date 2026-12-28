@@ -68,13 +68,12 @@ impl RequestMenu {
 
 pub(super) fn request_trigger(t: Theme, count: usize, open: bool) -> gpui::Stateful<Div> {
     let noun = if count == 1 { "request" } else { "requests" };
-    kit::control(
+    kit::dropdown(
         t,
         "repo-requests",
+        None,
         format!("{count} repo {noun}"),
-        kit::Kind::Menu,
-        t.accent,
-        kit::State::from(open),
+        open.into(),
     )
     .flex_none()
 }

@@ -6,6 +6,8 @@ use std::{fs, io::ErrorKind, path::Path};
 
 mod holds;
 pub mod message;
+mod pauses;
+pub use pauses::{PauseBuilds, PauseImpact, PauseReceipt};
 pub(crate) mod records;
 pub mod steps;
 pub(crate) mod work_branch;
@@ -161,6 +163,7 @@ impl Repository {
             );
         }
         self.read_holds(&dir.join(paths::HOLD))?;
+        self.read_pauses(&dir.join(paths::PAUSE))?;
         if !self.holds.records.is_empty() {
             self.holds
                 .approvals

@@ -14,6 +14,13 @@ pub(super) enum Choice {
     Move,
 }
 
+#[derive(Default)]
+struct PauseControls {
+    notice: Option<Div>,
+    trigger: Option<gpui::Stateful<Div>>,
+    confirming: bool,
+}
+
 struct Panel<'a> {
     id: &'a str,
     items: &'static [Choice],
@@ -24,6 +31,7 @@ struct Panel<'a> {
     sign: Option<Icon>,
     lock: Option<&'static str>,
     open: bool,
+    pause: PauseControls,
 }
 impl Choice {
     fn label(self) -> &'static str {
@@ -187,6 +195,11 @@ impl Shell {
                 sign,
                 lock,
                 open,
+                pause: PauseControls {
+                    notice: self.pause_notice(repo, ticket, t, cx),
+                    trigger: self.pause_trigger(repo, ticket, t, cx),
+                    confirming: self.pause_question_open(repo, ticket),
+                },
             },
             t,
             cx,
@@ -240,6 +253,7 @@ impl Shell {
                 sign,
                 lock,
                 open: self.machines.reader_menu(id),
+                pause: PauseControls::default(),
             },
             t,
             cx,
@@ -259,24 +273,17 @@ impl Shell {
         let open = *open;
         let remote = far.is_some();
         let menu_id = id.to_string();
-        let button = kit::control(
-            t,
-            "reader-approval",
-            "Approval".into(),
-            kit::Kind::Menu,
-            t.accent,
-            open.into(),
-        )
-        .w(px(132.))
-        .justify_between()
-        .on_click(cx.listener(move |s, _, _, cx| {
-            if remote {
-                s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
-                cx.notify();
-            } else {
-                s.toggle_approval(cx);
-            }
-        }));
+        let button = kit::dropdown(t, "reader-approval", None, "Approval".into(), open.into())
+            .w(px(132.))
+            .justify_between()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if remote {
+                    s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
+                    cx.notify();
+                } else {
+                    s.toggle_approval(cx);
+                }
+            }));
         div()
             .relative()
             .flex_none()
@@ -325,6 +332,7 @@ impl Shell {
             color,
             sign,
             lock,
+            pause,
             ..
         } = panel;
         #[cfg(test)]
@@ -341,6 +349,7 @@ impl Shell {
             .border_t_1()
             .border_color(rgb(t.border))
             .map(crate::hit!("reader footer"))
+            .children(pause.notice)
             .child(
                 div()
                     .flex()
@@ -352,7 +361,7 @@ impl Shell {
                         div()
                             .min_w_0()
                             .mr_auto()
-                            .child(kit::status_receipt(t, label, color, sign).map(crate::hit!(hit)))
+                            .child(kit::status_receipt(label, color, sign).map(crate::hit!(hit)))
                             .when_some(lock, |d, reason| {
                                 d.child(
                                     div()
@@ -362,12 +371,24 @@ impl Shell {
                                 )
                             }),
                     )
-                    // Preserve the existing keyboard path to Approval.
-                    .children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()))
-                    .child(if items.contains(&Choice::Move) {
-                        Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
-                    } else {
-                        trigger
+                    .when(!pause.confirming, |row| {
+                        // Pause follows the existing Approval and Chat tab stops.
+                        row.children(
+                            chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()),
+                        )
+                        .child(if items.contains(&Choice::Move) {
+                            Self::reader_actions(
+                                id,
+                                trigger,
+                                lock.is_some(),
+                                far,
+                                pause.trigger,
+                                t,
+                                cx,
+                            )
+                        } else {
+                            trigger
+                        })
                     }),
             )
             .children(error)
@@ -378,6 +399,7 @@ impl Shell {
         trigger: Div,
         locked: bool,
         far: Option<crate::machines::Work>,
+        pause: Option<gpui::Stateful<Div>>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -409,6 +431,7 @@ impl Shell {
                 }))
             })
             .child(trigger)
+            .children(pause.map(|button| button.tab_index(2)))
     }
 
     fn bind_choice(
