@@ -1031,7 +1031,11 @@ x-house:
         let set = ["ticket-rules", "set", "demo-1", "review=never"];
         let output = docket(root).args(set).output().unwrap();
         assert!(!output.status.success(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Only the owner"));
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("Only the owner")
+        );
         assert!(review_applies_at_pull(root));
         refused(root, true, "review_skipped");
 
