@@ -2,7 +2,7 @@
 id: docket-nwi.66
 title: "Trace why 22 slot grants lapsed unused"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-nwi.63
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #639: grant lapses research"
 stage: "review"
 ---
 

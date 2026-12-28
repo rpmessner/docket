@@ -36,7 +36,7 @@ docket settings sync --owner
 - **Before:** settings lived on one machine only; the merge check read local settings.
 - **After:** two-machine tests through real bare repositories: `another_machine_receives_a_saved_setting`, `concurrent_saves_to_different_settings_reach_both_machines`, `a_concurrent_change_cannot_replace_the_stricter_value`, `offline_save_is_still_saved_and_reaches_the_other_machine_on_retry`, `racing_fast_forward_pushes_leave_both_changes_recoverable`, `merge_without_approve_fetches_stricter_settings_then_uses_the_last_good_copy_offline`, `local_project_never_gets_a_remote_branch`, `every_command_that_changes_settings_is_owner_only_except_the_rule_copy`; window `repository_setup_copies_commands_and_escape_returns_to_settings` and `warning_banners_keep_warm_distinct_fills_and_readable_ink` (4.5:1 contrast). Guard probes through Claude, Pi and agy refuse agent writes. Native clicks: Keep answers only its own question; Try again delivers an offline save. Captures from the real window with made-up machines `studio` and `laptop`; they keep the shipped settings layout and match option A's banners, colours and controls. `scripts/gate.sh` passed at the pinned head. No hosted repository was created or tested.
 
-Captured: 6d5667c93a915a6b199690b05c6a51af145fce8b e15cf3801b07193423382ceb388163993f2f0438
+Captured: 4ee327ac638bc29f68adbd0415397e5e2b64c796 0d177b842feeed05393d0b92dd9359229395f83b
 
 ## Merge Danger
 

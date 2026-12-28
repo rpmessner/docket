@@ -7,3 +7,4 @@ docket-n0r.9 review r8: pass. Merge with #632 keeps ticket rules and sync; setti
 Round 8 (merge after #632) was sent to a fresh builder (t1067) with a scratch brief; its result is report-r8.md.
 docket-n0r.9 recapture: all 11 pictures byte-identical at d2546518/4b4ff26a.
 docket-n0r.9 review r10: pass. Merge with #647 keeps warning_banner and picker_fill; all picture differences are #647's control restyle (rail, footer, button edges), the same on base and head; sync additions unchanged.
+docket-n0r.9 review r11: pass. Merge with #654 keeps custom steps and sync; adds the install command to the sync field list with a regression test (a concurrent review-setting edit could drop it). Picture differences are #654's new step row.
