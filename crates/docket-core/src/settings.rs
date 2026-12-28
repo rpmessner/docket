@@ -17,6 +17,7 @@ pub use rebase::{Conflict, Keep};
 pub use store::{
     Copied, Effective, Entry, Error, History, HistoryRow, LastGood, Phase, Reading, RuleCopy,
     Saved, Shown, Store, TemplateUpdate, guarded_paths,
+    sync::{Choice, Disagreement, SyncStatus},
 };
 
 #[cfg(test)]

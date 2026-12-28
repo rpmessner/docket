@@ -2,7 +2,7 @@
 id: docket-n0r.8
 title: "Add your own steps to a project"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5","sk-04s.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #654: custom project steps"
 stage: "review"
 ---
 

@@ -285,7 +285,11 @@ impl<'a> Args<'a> {
             | "settings template-update"
             | "settings save"
             | "settings discard"
+            | "settings sync"
+            | "settings sync-status"
             | "model-defaults show" => self.words.is_empty(),
+            "settings local" if self.options.contains_key("--save") => self.words.is_empty(),
+            "settings connect" => self.words.len() == 2,
             "model-defaults set" | "ui send" => !self.words.is_empty(),
             "attach" => self.words.len() == 1 && !self.pictures.is_empty(),
             "pull check-body" => self.words.len() >= 4,
@@ -304,9 +308,11 @@ impl<'a> Args<'a> {
                 self.words.len() == 1
                     || (self.words.is_empty() && self.options.contains_key("--title"))
             }
-            "note" | "dep add" | "dep rm" | "slot ask" | "slot withdraw" | "slot launch-failed"
-            | "settings resolve" => self.words.len() == 2,
+            "note" | "dep add" | "dep rm" | "slot ask" | "slot withdraw" | "slot launch-failed" => {
+                self.words.len() == 2
+            }
             "slot redeem" => self.words.len() == 3,
+            "settings resolve" => matches!(self.words.len(), 2 | 3),
             _ => true,
         };
         if !valid {
