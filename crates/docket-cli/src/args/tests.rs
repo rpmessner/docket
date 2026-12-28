@@ -180,6 +180,11 @@ fn capacity_report_accepts_bounds_and_project_totals() {
             && args.options.contains_key("--by-project")));
 }
 
+const CONNECTION: &[(Job, &str)] = &[
+    (Job::Connect, "connect"),
+    (Job::Connect, "connect --schema"),
+];
+
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
@@ -193,6 +198,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(MODEL_DEFAULTS)
         .chain(RULES)
         .chain(PULL_GATE)
+        .chain(CONNECTION)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);

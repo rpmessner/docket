@@ -164,6 +164,7 @@ fn notify_finished(url: &str) {
 
 struct Lookup {
     head: String,
+    state: RunPullState,
     reason: Verdict,
     approved_at: Option<String>,
     // The earlier approved head, only with `ApprovalCarried`.
@@ -499,13 +500,68 @@ pub(super) fn inbox_needs_approval(
     }
 }
 
+struct RunPull<'a> {
+    root: &'a std::path::Path,
+    project: &'a str,
+    ticket: &'a str,
+}
+
+pub(super) enum RunPullState {
+    Open,
+    Closed,
+    Merged { owner_approved: bool },
+}
+
+pub(super) struct RunVerdict {
+    pub head: String,
+    pub state: RunPullState,
+    pub approved: bool,
+}
+
+pub(super) fn for_run(
+    root: &std::path::Path,
+    project: &str,
+    ticket: &str,
+    url: &str,
+) -> Result<RunVerdict, Verdict> {
+    let lookup = lookup_pull(
+        url,
+        Some(&RunPull {
+            root,
+            project,
+            ticket,
+        }),
+    )?;
+    Ok(RunVerdict {
+        head: lookup.head,
+        state: lookup.state,
+        approved: is_approved(lookup.reason),
+    })
+}
+
 fn lookup(url: &str) -> Result<Lookup, Verdict> {
+    lookup_pull(url, None)
+}
+
+fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> {
     let store = resolve(url)?;
     let fields = live_fields(&store);
     let started = std::time::SystemTime::now();
     let live = read_live(&store, url, fields)?;
     if live.url != url {
         return Err(Verdict::WrongPull);
+    }
+    if let Some(run) = run {
+        let tracked = store.tracked_checkout().ok_or(Verdict::WrongPull)?;
+        let root = docket_core::Repository::main_checkout(run.root)
+            .map_err(|_error| Verdict::Unavailable)?;
+        let tracked = docket_core::Repository::main_checkout(tracked)
+            .map_err(|_error| Verdict::Unavailable)?;
+        let ticket =
+            docket_core::pull::recorded::branch_ticket_id(&live.head_ref_name, run.project);
+        if tracked != root || ticket.as_deref() != Some(run.ticket) {
+            return Err(Verdict::WrongPull);
+        }
     }
     let mut blockers = None;
     let mut why = None;
@@ -566,6 +622,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             .map(|open| format!("waiting on {}", open.join(", ")))
     };
     Ok(Lookup {
+        state: pull_state(&store, &live, run.is_some()),
         head: live.head_ref_oid,
         reason,
         approved_at,
@@ -574,6 +631,20 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         detail,
         why,
     })
+}
+
+// This accounts for a completed merge; it cannot authorize a new one.
+fn pull_state(store: &Store<'_>, live: &Live, for_run: bool) -> RunPullState {
+    match live.state.as_str() {
+        "OPEN" => RunPullState::Open,
+        "MERGED" => RunPullState::Merged {
+            owner_approved: for_run
+                && store
+                    .provenance_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
+                    .is_ok(),
+        },
+        _ => RunPullState::Closed,
+    }
 }
 
 #[derive(Serialize)]

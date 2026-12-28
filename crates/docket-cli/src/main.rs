@@ -4,6 +4,7 @@ mod capacity;
 mod catalog;
 mod check;
 mod checkins;
+mod connect;
 mod consumer_contract;
 mod doc;
 mod graph;
@@ -151,7 +152,7 @@ fn require_config() -> io::Result<()> {
 fn warns_about_window(path: &str) -> bool {
     !matches!(
         path,
-        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state"
+        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state" | "connect"
     ) && !path.starts_with("ui ")
 }
 
@@ -313,12 +314,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
-        Job::Inbox => {
-            if json {
-                return Err(usage("docket inbox does not support --json").into());
-            }
-            inbox::run()?;
-        }
+        Job::Inbox if json => return Err(usage("docket inbox does not support --json").into()),
+        Job::Inbox => inbox::run()?,
+        Job::Connect => connect::command(&args).map_err(CliError::Stdout)?,
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;
@@ -503,32 +501,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| refusal(RefusalCode::NotFound, "ticket not found"))?;
-            if args.json {
-                #[derive(serde::Serialize)]
-                struct Shown<'a> {
-                    #[serde(flatten)]
-                    ticket: &'a docket_core::Ticket,
-                    proposal_complete: bool,
-                    visual: Option<&'static str>,
-                    visual_quote: Option<String>,
-                }
-                use docket_core::work_approval::{Visual, check};
-                let proposal = check(ticket);
-                let (visual, visual_quote) = match proposal.visual {
-                    Some(Visual::Yes) => (Some("yes"), None),
-                    Some(Visual::No) => (Some("no"), None),
-                    Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
-                    None => (None, None),
-                };
-                output::json(&Shown {
-                    ticket,
-                    proposal_complete: proposal.gaps.is_empty(),
-                    visual,
-                    visual_quote,
-                })
-            } else {
-                output::ticket(ticket, false)
-            }
+            output::show(&repository, ticket, args.json)
         }
         "ages" => return ages::run(&repository, args),
         "ls" if args.options.contains_key("--ages") => return ages::run(&repository, args),
