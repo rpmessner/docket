@@ -17,8 +17,11 @@
 //! head moved: ask for the new full head with a new ask ID. Merge only with an
 //! `approved` answer for the exact head you pass to the forge. For `answered`,
 //! `text` is free text and `option` is a single choice or picture pick.
-//! `withdrawn` means no option was picked. A run leaves waiting when foreman
-//! acknowledges the answer.
+//! `withdrawn` means no option was picked. `unanswered` reports that the owner
+//! action did not supply text or a pick. `merged` reports a merge that already
+//! happened at the approved pin; it does not authorize a merge. A run leaves
+//! waiting when foreman acknowledges the answer. Use `finish` with `stopped`
+//! or `failed` to decline an offer before sending progress.
 mod schema;
 
 use schema::{Describe, Node};
@@ -185,6 +188,7 @@ words!(RunState {
 
 words!(AnswerOutcome {
     Answered = "answered", Approved = "approved", Withdrawn = "withdrawn", OutOfDate = "out_of_date",
+    Merged = "merged", Unanswered = "unanswered",
 });
 
 words!(RefusalCode {
