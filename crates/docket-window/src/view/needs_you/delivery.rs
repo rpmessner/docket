@@ -112,10 +112,16 @@ impl Shell {
                 title: notice.title.to_owned(),
             };
             let button = activate(
-                kit::boxed_navigation(t, id, "Open decision".into(), kit::State::Rest)
-                    .map(crate::hit!("Open decision"))
-                    .aria_label(format!("Open decision: {}", notice.title))
-                    .flex_none(),
+                kit::navigation_link(
+                    t,
+                    id,
+                    "Open decision".into(),
+                    kit::LinkArrow::Forward,
+                    kit::State::Rest,
+                )
+                .map(crate::hit!("Open decision"))
+                .aria_label(format!("Open decision: {}", notice.title))
+                .flex_none(),
                 cx,
                 move |s, w, cx| {
                     s.review_desk_history(Filter::Done, w, cx);

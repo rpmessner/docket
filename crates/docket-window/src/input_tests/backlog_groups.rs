@@ -113,6 +113,31 @@ fn hide_tickets_folds_one_group_and_keeps_bring_back_epic_visible() {
 }
 
 #[test]
+fn heading_click_folds_and_keyboard_reopens_the_same_group() {
+    if !isolated("heading_click_folds_and_keyboard_reopens_the_same_group") {
+        return;
+    }
+    let mut s = parked_harbor(1198.);
+    let count = s.bounds("backlog group test-1 count 7").center();
+    s.click(count.x.into(), count.y.into());
+    assert!(
+        !s.visible("backlog row test-1.4"),
+        "the count is part of the heading"
+    );
+    s.list_key("shift-tab");
+    s.list_key("tab");
+    for (key, visible) in [("enter", true), ("space", false)] {
+        s.list_key(key);
+        s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        }));
+        s.draw();
+        assert_eq!(s.visible("backlog row test-1.4"), visible, "{key}");
+    }
+    assert!(s.visible("Bring back epic"));
+}
+
+#[test]
 fn bring_back_epic_leaves_an_undo_above_the_remaining_groups() {
     if !isolated("bring_back_epic_leaves_an_undo_above_the_remaining_groups") {
         return;
