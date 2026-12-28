@@ -133,7 +133,6 @@ pub(super) fn history_pane(t: Theme, s: &Screen, cx: &mut Context<Shell>) -> Div
                     kit::LinkArrow::Back,
                     kit::State::Rest,
                 )
-                .px_2()
                 .map(crate::hit!("Back to settings"))
                 .on_click(
                     cx.listener(|shell, _, _, cx| shell.with_settings(cx, Screen::show_history)),

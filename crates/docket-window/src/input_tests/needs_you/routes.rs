@@ -126,6 +126,22 @@ fn split_item_title_is_bounded_and_revealed_on_keyboard_focus() {
 }
 
 #[test]
+fn research_results_link_caption_aligns_with_the_queue_heading() {
+    for (width, compact) in [(658., true), (1600., false)] {
+        let mut s = desk(width, 854., Appearance::Light);
+        sidebar_pictures::seed(&mut s);
+        if compact {
+            s.hit("Decisions");
+        }
+        assert_eq!(
+            s.bounds("link caption Results · 1").left(),
+            s.bounds("Desk queue heading").left(),
+            "Results should start at the queue's content edge at {width}px"
+        );
+    }
+}
+
+#[test]
 fn research_results_have_a_keyboard_return_to_the_queue() {
     let mut s = desk(658., 854., Appearance::Light);
     sidebar_pictures::seed(&mut s);

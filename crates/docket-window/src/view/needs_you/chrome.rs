@@ -188,6 +188,7 @@ impl Shell {
                     kit::LinkArrow::Forward,
                     kit::State::Rest,
                 )
+                .px_2()
                 .map(crate::hit!("Open")),
                 cx,
                 |s, w, cx| s.open_decision_list(s.desk.needs_you.open_kind, w, cx),
@@ -213,17 +214,20 @@ impl Shell {
                     .flex_wrap()
                     .justify_between()
                     .child(heading)
-                    .child(row().gap_1().child(queue).child(activate(
-                        kit::navigation_link(
-                            t,
-                            "desk-history",
-                            "History".into(),
-                            kit::LinkArrow::Forward,
-                            history.into(),
-                        ),
-                        cx,
-                        |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
-                    ))),
+                    .child(
+                        row().gap_1().child(queue).child(activate(
+                            kit::navigation_link(
+                                t,
+                                "desk-history",
+                                "History".into(),
+                                kit::LinkArrow::Forward,
+                                history.into(),
+                            )
+                            .px_2(),
+                            cx,
+                            |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
+                        )),
+                    ),
             )
             .when(history, |bar| {
                 bar.child(
@@ -320,6 +324,7 @@ impl Shell {
                         (active == kind).into(),
                     )
                     .w_full()
+                    .px_2()
                     .justify_start()
                     .aria_selected(active == kind)
                     .map(crate::hit!(format!("desk queue {name}"))),
@@ -443,6 +448,7 @@ impl Shell {
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_sm()
+                            .map(crate::hit!("Desk queue heading"))
                             .child(panel.queue_label()),
                     )
                     .when_some(pull_summary, |heading, summary| {

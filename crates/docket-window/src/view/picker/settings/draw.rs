@@ -326,7 +326,6 @@ impl Shell {
                     kit::LinkArrow::Back,
                     kit::State::Rest,
                 )
-                .px_2()
                 .map(crate::hit!("Back from settings"))
                 .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             )
@@ -714,7 +713,6 @@ impl Shell {
                     kit::LinkArrow::Back,
                     kit::State::Rest,
                 )
-                .px_2()
                 .map(crate::hit!("All steps"))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.with_settings(cx, |screen| {

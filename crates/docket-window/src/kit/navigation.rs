@@ -27,7 +27,6 @@ pub(crate) fn navigation_link(
         .items_center()
         .gap(px(5.))
         .h(px(32.))
-        .px_2()
         .rounded(px(4.))
         .whitespace_nowrap()
         .text_size(px(12.5))
@@ -41,7 +40,13 @@ pub(crate) fn navigation_link(
                 .bg(rgb(t.wash(t.accent, 10)))
         })
         .when(leading, |d| d.child(arrow()))
-        .child(div().min_w_0().truncate().child(label.clone()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .map(crate::hit!(format!("link caption {label}")))
+                .child(label.clone()),
+        )
         .when(!leading, |d| d.child(arrow()))
         .id(id)
         .role(Role::Link)
