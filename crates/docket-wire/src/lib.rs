@@ -5,6 +5,7 @@
 //! Their state replies use `{"state_body": byte_length}` and that many JSON
 //! bytes. A v1 window rejects the request before dispatch. A v1 client can
 //! still receive inline state if it fits, or an upgrade error otherwise.
+pub mod connect;
 mod frame;
 pub mod journal;
 

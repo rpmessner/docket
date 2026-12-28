@@ -98,6 +98,48 @@ mod tests {
         ]
     }
     #[test]
+    fn a_connection_replays_the_question_even_if_it_was_answered_before_the_message_ack() {
+        use docket_core::{
+            Role,
+            ask::{Outcome, Scope},
+            question::{Draft, Kind, Questions},
+        };
+        let repo = Repo::new();
+        let draft = || Draft {
+            ticket: Some("test-1".into()),
+            pull: None,
+            title: "Export format".into(),
+            kind: Kind::Text,
+            options: vec![],
+            recommendation: None,
+            asked_by: None,
+            ask: "Which format?".into(),
+            evidence: vec![],
+        };
+        let store = Questions::open(&repo.cwd).expect("question store");
+        let created = store
+            .file_for_connection(draft(), None, Scope::Many, ("run-1", "format"))
+            .expect("file question");
+        let Outcome::Filed(created) = created else {
+            panic!("{created:?}")
+        };
+        let answer = Action::Write("Use CSV".into());
+        store
+            .change(&created.header.id, answer.clone(), Some(Role::Owner))
+            .expect("owner answer");
+        let reopened = Questions::open(&repo.cwd).expect("reopened question store");
+        let recovered = reopened
+            .file_for_connection(draft(), None, Scope::Many, ("run-1", "format"))
+            .expect("replay question");
+        let Outcome::Reused(recovered) = recovered else {
+            panic!("{recovered:?}")
+        };
+        assert_eq!(recovered.header.id, created.header.id);
+        assert_eq!(recovered.header.answer, Some(answer));
+        assert_eq!(reopened.list().expect("questions").len(), 1);
+    }
+
+    #[test]
     fn an_exact_repeat_returns_the_earlier_answer_without_filing() {
         let repo = Repo::new();
         let original = repo.ok(&ask_text("test-1", "Export format", "Which format?"));
@@ -910,7 +952,17 @@ esac
     fn only_owner_answers() {
         let repo = Repo::new();
         let id = repo.ask();
-        repo.refused(&["answer", &id, "--accept"]);
+        let plain = repo.cmd(&["answer", &id, "--accept"]).output().unwrap();
+        let out = repo
+            .cmd(&["answer", &id, "--accept", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.status, plain.status);
+        assert_eq!(out.stderr, plain.stderr);
+        let refusal: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(refusal["code"], "owner_only");
         assert_eq!(repo.ok(&["show", &id]).header.status, State::Open);
         assert_eq!(
             repo.ok(&["answer", &id, "--owner", "--accept"])

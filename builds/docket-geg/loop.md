@@ -1,0 +1,35 @@
+# Loop: docket-geg
+
+- Build name: docket-geg-zbus-advisory
+- Tickets: docket-geg
+- Worktree: ~/dev/utils/docket-worktrees/docket-geg-zbus-advisory
+- Branch: fix/docket-geg-zbus-advisory
+- Base SHA: 0d061683ebaf2460c65cac62e08e16584f37658c
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-geg/brief.md
+- Report: ~/dev/utils/docket/builds/docket-geg/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-geg.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T16:25:11Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-geg-zbus-advisory --branch fix/docket-geg-zbus-advisory", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T16:25:12Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-geg-zbus-advisory --branch fix/docket-geg-zbus-advisory", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t99h
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T16:25:27Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t99h", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:31:05Z", "kind": "check", "check": "gate", "head": "70d7d1a7df22b24be4a4ba91e22b04295341c034", "result": "pass", "stage": "build", "foreman": "t9bd", "evidence": "builds/docket-geg/gates.json"}
+- Stage log: {"at": "2026-12-27T17:32:00Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 70d7d1a7df22b24be4a4ba91e22b04295341c034", "foreman": "t805", "head": "70d7d1a7df22b24be4a4ba91e22b04295341c034"}
+- Reviewed: ~/dev/utils/docket/builds/docket-geg/report.md at 2026-12-27T17:32:03Z
+- Stage log: {"at": "2026-12-27T17:32:05Z", "kind": "check", "check": "gate", "head": "af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-geg/gates.json", "tested": "70d7d1a7df22b24be4a4ba91e22b04295341c034"}
+- Stage log: {"at": "2026-12-27T17:32:05Z", "kind": "check", "check": "review", "head": "af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-geg/pr.md"}
+- Stage log: {"at": "2026-12-27T17:32:05Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "foreman": "t805", "head": "af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7"}
+- Stage log: {"at": "2026-12-27T17:32:12Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/635 at af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/635", "head": "af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "target": "main", "base": "0d061683ebaf2460c65cac62e08e16584f37658c"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/635", "head": "af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "status": "started"}
+- Stage log: {"at": "2026-12-27T17:33:34Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/635 at af27ba9b77c5f5f81f4e08ffb3a03d0b18e602b7", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:33:56Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/635", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:34:02Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #635: zbus 6.9.0 and a bounded zbus 5 advisory exception; cargo-deny passes", "foreman": "t805"}

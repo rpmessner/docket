@@ -3,20 +3,44 @@
 - Build name: docket-n0r.9-settings-sync
 - Tickets: docket-n0r.9
 - Worktree: ~/dev/utils/docket-worktrees/docket-n0r.9-settings-sync
-- Branch: design/docket-n0r.9-settings-sync
-- Base SHA: 4ec87cbd106159d0ea6c55792b26993bea784f27
-- Coordinator: t805
-- Harness: claude
-- Model: claude-sonnet-5-5
-- Brief: ~/dev/utils/docket/builds/docket-n0r.9/brief.md
-- Report: ~/dev/utils/docket/builds/docket-n0r.9/report.md
-- Fix rounds: 0
+- Branch: feat/docket-n0r.9-settings-sync
+- Base SHA: ba5498a30834db773d2bd0acc1049355d15c9e12
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Rule copy: existing settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.9.json
 - Stage log: {"at": "2026-12-26T00:14:56Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.9-settings-sync --branch design/docket-n0r.9-settings-sync", "foreman": "t805"}
 - Stage log: {"at": "2026-12-26T00:14:57Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.9-settings-sync --branch design/docket-n0r.9-settings-sync", "foreman": "t805"}
-- Design: Design round: mockups only
-- Launch: attempted
-- Terminal: t84v
+- Stage log: {"at": "2026-12-26T00:15:07Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t84v", "foreman": "t805"}
+- Design: docket-n0r.9 docket-q-9f3783d66dae7568 9f517305f8e45737202f52383086d45a6ff6b5dd582d51549eba08b16d0294a1 A: status in the header, question in a banner (mockup)
 - Startup: state=live status=None turn=0
 - Startup: state=live status=working turn=0
-- Stage log: {"at": "2026-12-26T00:15:07Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t84v", "foreman": "t805"}
-- Retiring design tip: 4ec87cbd106159d0ea6c55792b26993bea784f27
+- Stage log: {"at": "2026-12-27T02:27:45Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t8mm", "foreman": "t805", "gate": "design-question"}
+- Stage log: {"at": "2026-12-27T03:33:23Z", "kind": "check", "check": "gate", "head": "9f4ff7a4ab8d4c77ce7e0005b1454dc72fd54e86", "result": "fail", "stage": "build", "foreman": "t8st", "evidence": "builds/docket-n0r.9/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-27T04:29:20Z", "kind": "check", "check": "gate", "head": "68b08d5d4508127b0d775258eb0d0c18576f5d98", "result": "fail", "stage": "build", "foreman": "t8x3", "evidence": "builds/docket-n0r.9/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-27T05:20:23Z", "kind": "check", "check": "gate", "head": "27191759edef292d95970d2f300a2a5ae7a94f87", "result": "pass", "stage": "build", "foreman": "t91k", "evidence": "builds/docket-n0r.9/gates.json"}
+- Stage log: {"at": "2026-12-27T05:21:56Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 27191759edef292d95970d2f300a2a5ae7a94f87", "foreman": "t805", "head": "27191759edef292d95970d2f300a2a5ae7a94f87"}
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-27T05:22:22Z", "kind": "check", "check": "review", "head": "27191759edef292d95970d2f300a2a5ae7a94f87", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-n0r.9/brief-r3.md"}
+- Stage log: {"at": "2026-12-27T05:22:22Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-n0r.9/brief-r3.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T05:48:39Z", "kind": "check", "check": "gate", "head": "26950ab0d37dd6d52534cd7c80ef83846c8e8f20", "result": "pass", "stage": "correct", "foreman": "t951", "evidence": "builds/docket-n0r.9/gates.json"}
+- Stage log: {"at": "2026-12-27T05:49:40Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 26950ab0d37dd6d52534cd7c80ef83846c8e8f20", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-n0r.9/report-r3.md at 2026-12-27T05:49:45Z
+- Stage log: {"at": "2026-12-27T06:03:27Z", "kind": "check", "check": "gate", "head": "1dfd28cc77220d716cec9d87ea99bd0b5fbdd5f2", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-n0r.9/gates.json"}
+- Stage log: {"at": "2026-12-27T06:03:27Z", "kind": "check", "check": "review", "head": "1dfd28cc77220d716cec9d87ea99bd0b5fbdd5f2", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-n0r.9/pr.md"}
+- Stage log: {"at": "2026-12-27T06:03:27Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1dfd28cc77220d716cec9d87ea99bd0b5fbdd5f2", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:03:27Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1dfd28cc77220d716cec9d87ea99bd0b5fbdd5f2", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:03:41Z", "kind": "check", "check": "gate", "head": "79f7d3f597b427c8da3ed54b7ff3147775cd9ba8", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.9/gates.json", "tested": "1dfd28cc77220d716cec9d87ea99bd0b5fbdd5f2"}
+- Stage log: {"at": "2026-12-27T06:03:50Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/633 at 79f7d3f597b427c8da3ed54b7ff3147775cd9ba8", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/633", "head": "79f7d3f597b427c8da3ed54b7ff3147775cd9ba8", "target": "main", "base": "4a4df6388cfc3f5d7df8e9b5819b324373fb0b4b"}}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-n0r.9/brief-r4.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.9/report-r4.md
+- Fix rounds: 2
+- Round HEAD: 79f7d3f597b427c8da3ed54b7ff3147775cd9ba8
+- Previous terminal: t8mm
+- Launch: attempted
+- Terminal: t8mm
+- Startup: state=live status=working turn=4
+- Stage log: {"at": "2026-12-27T16:21:31Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-n0r.9/brief-r4.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T16:21:32Z", "kind": "check", "check": "review", "head": "79f7d3f597b427c8da3ed54b7ff3147775cd9ba8", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-n0r.9/brief-r4.md"}
+- Stage log: {"at": "2026-12-27T16:21:32Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-n0r.9/brief-r4.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:27:32Z", "kind": "check", "check": "gate", "head": "c343238be09185c380baf4baf14f1ae24fa88cf4", "result": "fail", "stage": "correct", "foreman": "t99t", "evidence": "builds/docket-n0r.9/gate-fail-3.log"}

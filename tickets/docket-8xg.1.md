@@ -2,7 +2,7 @@
 id: docket-8xg.1
 title: "Pause an epic or ticket without losing its approval"
 type: feature
-status: deferred
+status: in_progress
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-boo.3"]
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-26
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
@@ -22,7 +23,7 @@ Pause and Resume on a ticket's own page. Nothing new starts while it is paused, 
 On 26 December docket refused to pause blocked tickets, and Move to Backlog would have dropped your approval.
 
 ## Touches
-- A ticket's own page: Pause and Resume beside Approval
+- A ticket's own page: Pause and Resume
 - An owner-only command that does the same
 - Which tickets docket gives a slot to
 - What docket tells coordinators about a ticket
@@ -57,5 +58,11 @@ Decisions 7 to 11, 13, 18, 21, 24 and 25.
 
 Spec: `docs/specs/triage.md`. Design pack: `docs/specs/triage.design.md`. Both approved in docket-q-31b764eee673995b; this breakdown in docket-q-5d97aacdb7750363. Layout B, three columns, picked in docket-q-db5bb66eb61e8e7a.
 
+Where Pause sits on a ticket's own page follows `docs/specs/controls.md`, decision 15: Do first is the button once a ticket is approved, and Pause is behind "⋯". If docket-euh.5 isn't built yet, put it beside Approval and docket-euh.5 moves it.
+
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-27 user: [instruction 2163130f246e] The check run docket-8xg.1 cancelled is still queued. hc kill t1023 ended the terminal, but its processes survived under systemd: timeout pid 672915, closeout.py gate 672917, gate_slot.py 677458 (cwd docket-worktrees/docket-8xg.1-pause). At 20:20 EST it was second in line, so it will soon take a lane for about 14 minutes on a run you said would fail before docket-z06 merges. Please confirm those pids still belong to that gate, then stop only that process tree and check it has left the queue. docket-8xg.1 itself is waiting for docket-z06 to merge; consider recording that as a hold so the board shows the reason. The cause is filed in the skills Backlog.
+- 2026-12-27 user: [instruction 2163130f246e acting] checking pids 672915 672917 677458
+- 2026-12-27 user: [instruction 2163130f246e done] confirmed tree timeout 672915 > closeout gate 672917 > supervise 676811 > gate_slot 677458 (cwd 8xg.1 worktree); killed by pid, none left; held 8xg.1 until z06 merges
+- 2026-12-27 user: Coordinator: per instruction 68e3ebf2f9af, don't merge 8xg.1's new 'paused' pickup until skills confirms go-state.py accepts it (sk-vew's smallest part, after docket-z06 merges; skills t82n will say when it has merged).
