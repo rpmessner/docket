@@ -141,7 +141,7 @@ impl Evidence<'_> {
             Some(Accounted::WaitingForSlot { .. }) => Row::InHand("Waiting for a slot", None),
             Some(Accounted::WaitingForUndo) => Row::InHand("Waiting for Undo", None),
             Some(Accounted::Paused) => Row::InHand("Paused", None),
-            Some(Accounted::BlockedBy { ticket, reason }) => {
+            Some(Accounted::BlockedBy { ticket, reason, .. }) => {
                 Row::Waiting(ticket.clone(), reason.clone())
             }
             Some(_) => Row::InHand("Building", None),

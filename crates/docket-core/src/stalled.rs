@@ -139,6 +139,9 @@ pub enum Accounted {
     BlockedBy {
         ticket: String,
         reason: String,
+        /// The foreign lookup failed, so the blocker could not be confirmed closed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     Stalled {
         root: String,
@@ -548,6 +551,17 @@ impl Evidence<'_> {
     }
 }
 
+fn unreadable_blocker(ticket: &Ticket) -> Option<Accounted> {
+    ticket.blocked_by.iter().find_map(|id| {
+        let error = ticket.foreign_blockers.get(id)?.error.as_ref()?;
+        Some(Accounted::BlockedBy {
+            ticket: id.clone(),
+            reason: format!("could not read blocker {id}"),
+            error: Some(error.clone()),
+        })
+    })
+}
+
 fn waiting(
     repo: &Repository,
     ticket: &Ticket,
@@ -634,6 +648,7 @@ fn waiting(
         first.get_or_insert_with(|| BlockedBy {
             ticket: id.clone(),
             reason,
+            error: None,
         });
     }
     // Local cycles fail loading; cross-repository cycles are diagnostics on the snapshot.
@@ -803,14 +818,16 @@ pub fn account_slotted(
         if returning {
             known.insert(
                 id.clone(),
-                waiting(
-                    repo,
-                    ticket,
-                    &known,
-                    evidence.terminals.is_none(),
-                    &evidence.foreign_asks,
-                    &local_asks,
-                ),
+                unreadable_blocker(ticket).unwrap_or_else(|| {
+                    waiting(
+                        repo,
+                        ticket,
+                        &known,
+                        evidence.terminals.is_none(),
+                        &evidence.foreign_asks,
+                        &local_asks,
+                    )
+                }),
             );
         } else if let Some(value) = early(ticket) {
             known.insert(id.clone(), value);
