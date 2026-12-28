@@ -2,3 +2,4 @@ docket-n0r.9 review r3: pass. Banners, status and setup button now match option 
 
 docket-n0r.9 review r4 (merge round): pass. Both sides kept; Install added to sync with a reproduced-then-passing test (an_install_change_survives_another_machines_review_change). Captures unchanged from r3. Gate blocked only by RUSTSEC-2026-0724; rerun after docket-geg merges.
 docket-n0r.9 review r6: pass. Merge keeps settings history beside sync badges and banners; both resolve forms kept; captures byte-identical to r4 at 02e88714/853f6ba1; gate passed.
+docket-n0r.9 review r7: pass. Merge with #642 keeps the Install row (both states) beside sync badges; Install tests pass; recaptures byte-identical to r6; gate at c389798f.
