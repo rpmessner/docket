@@ -246,14 +246,16 @@ pub(crate) fn one_ask_conflict(ticket: &str, kind: &str, id: &str) -> crate::Cli
             "refused: {ticket} already has open {kind} {id}; withdraw it with \
              `docket {kind} withdraw {id}`, then file one ask that covers both"
         ),
-        code: 2,
+        exit: 2,
+        reason: docket_core::consumer_contract::RefusalCode::AskConflict,
     }
 }
 /// `--one-ask` could not judge the ticket: `ask.py`'s other refusal.
 pub(crate) fn one_ask_refused(reason: &str) -> crate::CliError {
     crate::CliError::Refused {
         message: format!("refused: {reason}"),
-        code: 1,
+        exit: 1,
+        reason: docket_core::consumer_contract::RefusalCode::DocketFailed,
     }
 }
 pub(crate) fn reuse_note(id: &str) -> io::Result<()> {
@@ -546,6 +548,52 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
+pub(super) fn show(repo: &Repository, ticket: &Ticket, json_output: bool) -> io::Result<()> {
+    let foreman = crate::connect::view(repo, &ticket.id).unwrap_or(None);
+    if json_output {
+        #[derive(serde::Serialize)]
+        struct Shown<'a> {
+            #[serde(flatten)]
+            ticket: &'a Ticket,
+            proposal_complete: bool,
+            visual: Option<&'static str>,
+            visual_quote: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            foreman: Option<crate::connect::RunView>,
+        }
+        use docket_core::work_approval::{Visual, check};
+        let proposal = check(ticket);
+        let (visual, visual_quote) = match proposal.visual {
+            Some(Visual::Yes) => (Some("yes"), None),
+            Some(Visual::No) => (Some("no"), None),
+            Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
+            None => (None, None),
+        };
+        return json(&Shown {
+            ticket,
+            proposal_complete: proposal.gaps.is_empty(),
+            visual,
+            visual_quote,
+            foreman,
+        });
+    }
+    self::ticket(ticket, false)?;
+    if let Some(run) = foreman {
+        let connection = if run.connected {
+            "connected"
+        } else {
+            "not connected"
+        };
+        writeln!(
+            io::stdout().lock(),
+            "Foreman ({connection}): {:?} {}",
+            run.state,
+            run.stage.join(" / ")
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn live_labels(
     repo: &Repository,
 ) -> io::Result<Option<std::collections::BTreeSet<String>>> {
@@ -672,13 +720,30 @@ impl Facts {
         snapshot: Option<&docket_core::herdr::Snapshot>,
         reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
     ) -> io::Result<Self> {
+        let holds = repo
+            .active_holds(&docket_core::coordinator::Config::read()?.repos)
+            .map_err(io::Error::other)?;
+        Self::read_pickup(repo, snapshot, reviews, holds)
+    }
+
+    pub(super) fn read_passive(
+        repo: &Repository,
+        roots: &[std::path::PathBuf],
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+    ) -> io::Result<Self> {
+        Self::read_pickup(repo, None, reviews, repo.observed_holds(roots))
+    }
+
+    fn read_pickup(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+        holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
+    ) -> io::Result<Self> {
         let terminals = match snapshot {
             Some(observed) => observed.terminals_for(repo),
             None => std::collections::BTreeMap::new(),
         };
-        let holds = repo
-            .active_holds(&docket_core::coordinator::Config::read()?.repos)
-            .map_err(io::Error::other)?;
         let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
         let steps = if docket_core::steps::Steps::may_have_records(&main) {
             docket_core::steps::Steps::open(&main)

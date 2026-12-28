@@ -2,7 +2,7 @@
 id: docket-8xg
 title: "Triage: choose what goes first, and pause the rest"
 type: epic
-status: deferred
+status: open
 priority: 2
 parent: null
 blocked_by: []

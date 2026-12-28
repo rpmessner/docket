@@ -2,7 +2,7 @@
 id: docket-n0r.7
 title: "Stricter or looser rules for one ticket"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.5"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-27
+close_reason: "Merged in #632"
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-8xg.2
 title: "Put work first in the start order"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.1"]
@@ -54,6 +54,8 @@ Decisions 1 to 6 and 24.
 - [ ] Replaying recent slot history with an empty list changes only the begun-builds-before-P0 cases
 
 Spec: `docs/specs/triage.md`. Design pack: `docs/specs/triage.design.md`. Both approved in docket-q-31b764eee673995b; this breakdown in docket-q-5d97aacdb7750363. Layout B, three columns, picked in docket-q-db5bb66eb61e8e7a.
+
+Where Do first sits on a ticket's own page follows `docs/specs/controls.md`, decision 15: Do first is the button once a ticket is approved, and Pause is behind "⋯". If docket-euh.5 isn't built yet, put it beside Approval and docket-euh.5 moves it.
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
