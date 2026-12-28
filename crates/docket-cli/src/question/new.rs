@@ -63,7 +63,7 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
             "--option" => options.push(value.clone()),
             "--design-options" => once(
                 &mut design_options,
-                serde_json::from_str(value).map_err(io::Error::other)?,
+                serde_json::from_str(value).map_err(|error| usage(&error.to_string()))?,
             )?,
             "--supersedes" => once(&mut supersedes, value.clone())?,
             "--recommendation" | "--recommend" => once(&mut recommendation, value.clone())?,
@@ -76,7 +76,7 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
         return Err(usage("missing question new value").into());
     }
     if requests_pull_approval(title.as_deref(), ask.as_deref(), &evidence) {
-        return Err(usage(super::PULL_REFUSAL).into());
+        return Err(crate::refusal(crate::RefusalCode::NotAllowed, super::PULL_REFUSAL).into());
     }
     let draft = Draft {
         ticket: Some(ticket.ok_or_else(|| usage("missing --ticket"))?),
