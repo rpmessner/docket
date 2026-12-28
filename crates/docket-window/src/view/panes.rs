@@ -153,10 +153,11 @@ impl Shell {
             (
                 "Board",
                 Event::Home,
-                matches!(
-                    self.screen,
-                    State::Dashboard | State::Reading | State::Document
-                ),
+                !self.home_finder()
+                    && matches!(
+                        self.screen,
+                        State::Dashboard | State::Reading | State::Document
+                    ),
             ),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
