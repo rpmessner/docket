@@ -6,3 +6,4 @@ docket-n0r.9 review r7: pass. Merge with #642 keeps the Install row (both states
 docket-n0r.9 review r8: pass. Merge with #632 keeps ticket rules and sync; settings screen unchanged; focused tests, clippy, verify-merge pass at 19f991ba.
 Round 8 (merge after #632) was sent to a fresh builder (t1067) with a scratch brief; its result is report-r8.md.
 docket-n0r.9 recapture: all 11 pictures byte-identical at d2546518/4b4ff26a.
+docket-n0r.9 review r10: pass. Merge with #647 keeps warning_banner and picker_fill; all picture differences are #647's control restyle (rail, footer, button edges), the same on base and head; sync additions unchanged.
