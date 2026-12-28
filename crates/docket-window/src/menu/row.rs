@@ -136,47 +136,6 @@ impl Actions {
     }
 }
 
-fn face(
-    t: Theme,
-    key: SharedString,
-    ticket: &str,
-    expanded: bool,
-    focus: &FocusHandle,
-) -> Stateful<Div> {
-    let name = format!("More actions for {ticket}");
-    div()
-        .relative()
-        .flex_none()
-        .size(px(32.))
-        .id(key)
-        .map(crate::hit!(name.clone()))
-        .role(Role::Button)
-        .aria_label(name)
-        .aria_expanded(expanded)
-        .track_focus(focus)
-        .key_context("RowMoreActions")
-        .tab_stop(true)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .rounded_md()
-        .text_size(px(19.))
-        .text_color(rgb(t.muted))
-        .hover(|d| d.bg(rgb(t.wash(t.accent, 9))).text_color(rgb(t.foreground)))
-        .focus_visible(|d| kit::ring(d, t))
-        .when(expanded, |d| {
-            d.bg(rgb(t.wash(t.accent, 13))).text_color(rgb(t.accent))
-        })
-        .when(!expanded, |d| {
-            d.tooltip(move |_, cx| {
-                cx.new(|_| crate::connection::Tip("More actions".into(), t))
-                    .into()
-            })
-        })
-        .child("⋯")
-}
-
 impl RenderOnce for Trigger {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = w.use_keyed_state(self.key.clone(), cx, |_, cx| Local {
@@ -203,49 +162,56 @@ impl RenderOnce for Trigger {
         let keyboard = actions.clone();
         let mouse = state.clone();
         let click_rows = rows.clone();
-        face(self.theme, self.key, &self.ticket, expanded, &focus)
-            .on_click(move |_, w, cx| {
-                focus.focus(w, cx);
-                let event = if expanded {
-                    Input::Dismiss
-                } else {
-                    Input::Open((), click_rows.clone())
-                };
-                change(&mouse, event, w, cx);
-                cx.stop_propagation();
-            })
-            .on_key_down(move |e, w, cx| {
-                let key = e.keystroke.key.as_str();
-                if e.is_held && matches!(key, "enter" | "space") {
-                    w.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                let event = match (expanded, key) {
-                    (false, "enter" | "space" | "down") => Input::Open((), rows.clone()),
-                    (true, "escape") => Input::Dismiss,
-                    (true, "down") => Input::Next,
-                    (true, "up") => Input::Previous,
-                    (true, "enter" | "space") => Input::Activate,
-                    (true, "tab") => {
-                        change(&state, Input::Dismiss, w, cx);
-                        return;
-                    }
-                    _ => return,
-                };
-                if matches!(event, Input::Activate) {
-                    if let Some(actions) = &keyboard {
-                        actions.activate(w, cx);
-                    }
-                } else {
-                    change(&state, event, w, cx);
-                }
+        kit::row_menu_trigger(
+            self.theme,
+            self.key,
+            format!("More actions for {}", self.ticket),
+            expanded,
+            &focus,
+        )
+        .key_context("RowMoreActions")
+        .on_click(move |_, w, cx| {
+            focus.focus(w, cx);
+            let event = if expanded {
+                Input::Dismiss
+            } else {
+                Input::Open((), click_rows.clone())
+            };
+            change(&mouse, event, w, cx);
+            cx.stop_propagation();
+        })
+        .on_key_down(move |e, w, cx| {
+            let key = e.keystroke.key.as_str();
+            if e.is_held && matches!(key, "enter" | "space") {
                 w.prevent_default();
                 cx.stop_propagation();
-            })
-            .when_some(actions, |d, actions| {
-                overlay(d, &actions, &self.ticket, self.theme, cx)
-            })
+                return;
+            }
+            let event = match (expanded, key) {
+                (false, "enter" | "space" | "down") => Input::Open((), rows.clone()),
+                (true, "escape") => Input::Dismiss,
+                (true, "down") => Input::Next,
+                (true, "up") => Input::Previous,
+                (true, "enter" | "space") => Input::Activate,
+                (true, "tab") => {
+                    change(&state, Input::Dismiss, w, cx);
+                    return;
+                }
+                _ => return,
+            };
+            if matches!(event, Input::Activate) {
+                if let Some(actions) = &keyboard {
+                    actions.activate(w, cx);
+                }
+            } else {
+                change(&state, event, w, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+        })
+        .when_some(actions, |d, actions| {
+            overlay(d, &actions, &self.ticket, self.theme, cx)
+        })
     }
 }
 
@@ -317,16 +283,12 @@ fn panel(actions: &Actions, ticket: &str, t: Theme, cx: &App) -> Stateful<Div> {
         .fold(surface, |panel, (i, item)| {
             let label = item.label;
             let active = selected == Some(label);
-            let caption = format!("{label} {ticket}");
-            let row = match item.choice {
+            let face = match item.choice {
                 Choice::Available(_) => kit::menu_row(t, item.icon, label.into(), active, None),
                 Choice::Refused(_) => kit::menu_row_disabled(t, item.icon, label.into(), None),
             }
-            .when(item.danger, |d| d.text_color(rgb(t.colors[2])))
-            .map(crate::hit!(caption.clone()))
-            .id(label)
-            .role(Role::MenuItem)
-            .aria_label(caption);
+            .when(item.danger, |d| d.text_color(rgb(t.colors[2])));
+            let row = kit::menu_item(face, label, format!("{label} {ticket}"));
             let row = if let Choice::Refused(reason) = item.choice {
                 div()
                     .child(row.aria_description(format!("Unavailable: {reason}")))
