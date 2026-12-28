@@ -11,6 +11,32 @@ mod tests {
     struct Report {
         herdr: Observation,
         projects: Vec<Project>,
+        blocked: Blocked,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Blocked {
+        count: usize,
+        causes: Vec<Group>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Group {
+        kind: String,
+        label: String,
+        backlog: bool,
+        holds_up: usize,
+        tickets: Vec<TicketRef>,
+        ticket: Option<TicketRef>,
+        map: Option<TicketRef>,
+        #[serde(default)]
+        cycle_members: Vec<TicketRef>,
+    }
+
+    #[derive(Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+    struct TicketRef {
+        project: Option<std::path::PathBuf>,
+        id: String,
     }
 
     #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -157,6 +183,109 @@ mod tests {
             "beta-1"
         );
         assert!(projects.next().is_none());
+    }
+
+    fn extra_ticket(root: &Path, id: &str, kind: &str, parent: &str, blockers: &str, labels: &str) {
+        write(
+            &root.join("tickets").join(format!("{id}.md")),
+            format!(
+                "---\nid: {id}\ntitle: {id}\nstatus: open\ntype: {kind}\npriority: 2\nparent: {parent}\nblocked_by: [{blockers}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: [{labels}]\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\nFixture.\n"
+            ),
+        );
+        let go = root.join(".git/docket/go");
+        fs::create_dir_all(&go).unwrap();
+        write(
+            &go.join(id),
+            r#"{"at":"2026-12-25T00:00:00Z","by":"owner"}"#,
+        );
+    }
+
+    #[test]
+    fn blocked_json_groups_loaded_foreign_chains_cycles_planning_and_dates() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let a = root.join("alpha");
+        let b = root.join("beta");
+        project(&a, "alpha");
+        project(&b, "beta");
+        fs::create_dir(root.join("docket")).unwrap();
+        write(
+            &root.join("docket/config.toml"),
+            format!("repos = [{a:?}, {b:?}]\n"),
+        );
+        extra_ticket(&a, "alpha-4", "epic", "null", "", "wayfinder:map");
+        extra_ticket(&a, "alpha-5", "task", "alpha-4", "", "wayfinder:task");
+        extra_ticket(&a, "alpha-6", "task", "null", "beta-6, alpha-3", "");
+        extra_ticket(&b, "beta-6", "task", "null", "beta-2", "");
+        extra_ticket(&a, "alpha-7", "task", "null", "", "");
+        extra_ticket(&a, "alpha-9", "task", "null", "beta-9", "");
+        extra_ticket(&b, "beta-9", "task", "null", "alpha-9", "");
+        let holds = a.join(".git/docket/hold");
+        fs::create_dir_all(&holds).unwrap();
+        let expired = holds.join("alpha-7");
+        let hold = r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait until the window opens","waits_on":"until:2020-12-27T00:00:00Z","recheck":{"reset_at":"2020-12-27T00:00:00Z"}}"#;
+        write(&expired, hold);
+        let all = state(root, root, true);
+        assert_eq!(all.blocked.count, 7);
+        let observed: Vec<_> = all
+            .blocked
+            .causes
+            .iter()
+            .map(|g| (g.kind.as_str(), g.holds_up))
+            .collect();
+        assert_eq!(
+            observed,
+            [("planning", 2), ("ticket", 2), ("cycle", 2), ("date", 1)]
+        );
+        assert!(all.blocked.causes.iter().any(|g| {
+            g.map.as_ref().is_some_and(|map| {
+                map.id == "alpha-4" && map.project.as_deref() == Some(a.as_path())
+            })
+        }));
+        assert!(
+            all.blocked
+                .causes
+                .iter()
+                .any(|g| g.label == "Was due 27 December")
+        );
+        write(
+            &root.join("docket/config.toml"),
+            format!("repos = [{b:?}]\n"),
+        );
+        let one = state(root, &a, false).blocked;
+        assert_eq!(one.count, 5);
+        let circle = one
+            .causes
+            .iter()
+            .find(|group| group.kind == "cycle")
+            .expect("circle crosses back to the current unregistered checkout");
+        assert_eq!(
+            circle
+                .cycle_members
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha-9", "beta-9"]
+        );
+        assert_eq!(circle.holds_up, 1);
+        assert!(one.causes.iter().any(|g| {
+            g.ticket
+                .as_ref()
+                .is_some_and(|t| t.project.as_deref() == Some(b.as_path()) && t.id == "beta-2")
+                && g.backlog
+                && g.holds_up == 1
+        }));
+        for lane in [all.blocked, one] {
+            let mut assigned = std::collections::BTreeSet::new();
+            for group in lane.causes {
+                assert_eq!(group.holds_up, group.tickets.len());
+                for ticket in group.tickets {
+                    assert!(assigned.insert(ticket));
+                }
+            }
+            assert_eq!(lane.count, assigned.len());
+        }
+        assert_eq!(fs::read_to_string(expired).unwrap(), hold);
     }
 
     #[test]

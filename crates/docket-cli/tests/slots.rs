@@ -4840,11 +4840,9 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
         let id = go_design(&home);
-        assert_eq!(
-            pickup(&home, &home, &id),
-            "needs_design",
-            "no read has ranked it yet"
-        );
+        let ready = ready_row(&home, &home, &id);
+        assert_eq!(ready.pickup, "needs_design", "not ranked yet");
+        assert_eq!(ready.why.as_deref(), Some("missing"));
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "design_round");
@@ -4860,6 +4858,123 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             (started.job.as_str(), started.ungranted),
             ("design_round", false)
         );
+    }
+
+    fn correct_visual_change(home: &Path, id: &str) {
+        let body =
+            super::fixtures::proposal().replace("## Visual change\nNo", "## Visual change\nYes");
+        ok(
+            home,
+            home,
+            &["update", id, "--body", &body, "--labels", "design"],
+        );
+    }
+
+    #[test]
+    fn a_queued_new_job_becomes_a_design_round_when_the_ticket_is_corrected() {
+        for already_granted in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[("other-1", "working")]);
+            let id = go(&home, &home, &[]);
+            let before = read(&home, &home);
+            assert_eq!(before.waiting[0].job, "new");
+            let old_grant = if already_granted {
+                herdr(&home, &[]);
+                let shown = read(&home, &home);
+                assert_eq!(shown.granted[0].job, "new");
+                Some(shown.granted[0].id.to_string())
+            } else {
+                None
+            };
+
+            correct_visual_change(&home, &id);
+            if let Some(grant) = old_grant {
+                assert!(
+                    refused(&home, &home, &["slot", "redeem", &id, "new", &grant])
+                        .contains("no matching unused grant")
+                );
+            } else {
+                let waiting = read(&home, &home);
+                assert_eq!(waiting.waiting[0].job, "design_round");
+                assert_eq!(waiting.waiting[0].place, before.waiting[0].place);
+                herdr(&home, &[]);
+            }
+            let shown = read(&home, &home);
+            assert_eq!(shown.next, [id]);
+            assert_eq!(shown.granted[0].job, "design_round");
+            assert_eq!(shown.free, Some(0));
+        }
+    }
+
+    #[test]
+    fn a_lapsed_new_grant_from_case_three_rejoins_as_a_design_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        let ready = ready_row(&home, &home, &id);
+        assert_eq!(ready.pickup, "needs_design");
+        assert_eq!(ready.why.as_deref(), Some("missing"));
+
+        // docket-nwi.66 case 3, through the pause-clearing read: the ticket
+        // now needs a design round but its journal still has the old job.
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for (at, event) in [
+            ("18:15:44", "startable"),
+            ("18:15:44", "waiting"),
+            ("23:31:29", "granted"),
+            ("23:41:29", "lapsed"),
+            ("23:41:56", "seen"),
+        ] {
+            writeln!(history, r#"{{"at":"2026-12-21T{at}Z","event":"{event}","project":"apple","ticket":"{id}","job":"new","go_at":"2026-12-21T05:00:00Z"}}"#).unwrap();
+        }
+
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [id.as_str()]);
+        assert_eq!(shown.granted[0].job, "design_round");
+        assert_eq!(read(&home, &home).granted[0].id, shown.granted[0].id);
+        let saved = lines(&home);
+        assert_eq!(
+            saved.iter().filter(|line| line.event == "lapsed").count(),
+            1
+        );
+        assert_eq!(
+            saved
+                .iter()
+                .filter(|line| line.event == "granted" && line.job == "new")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn design_correction_does_not_change_a_redeemed_launch_until_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        let grant = read(&home, &home).granted[0].id.to_string();
+        ok(&home, &home, &["slot", "redeem", &id, "new", &grant]);
+        correct_visual_change(&home, &id);
+        let shown = read(&home, &home);
+        assert_eq!(shown.launching[0].id.to_string(), grant);
+        assert!(shown.granted.is_empty());
+        assert_eq!(shown.free, Some(0));
+
+        ok(&home, &home, &["slot", "launch-failed", &id, &grant]);
+        assert_eq!(lines(&home).last().unwrap().event, "launch_failed");
+        let next = read(&home, &home);
+        assert_eq!(tickets(&next.granted), [id.as_str()]);
+        assert_eq!(next.granted[0].job, "design_round");
     }
 
     fn design_origin(home: &Path) {

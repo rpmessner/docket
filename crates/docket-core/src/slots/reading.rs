@@ -726,8 +726,18 @@ impl<'a> Open<'a> {
     }
 
     fn stays(&self, id: &str, kind: JobKind) -> bool {
-        self.job(id, kind).is_some()
-            && !(kind == JobKind::DesignRound && self.specified.contains(id))
+        let Some(job) = self.job(id, kind) else {
+            return false;
+        };
+        match kind {
+            JobKind::New => job.kind != JobKind::DesignRound || !self.joins.contains(id),
+            JobKind::DesignRound => !self.specified.contains(id),
+            JobKind::FixRound
+            | JobKind::Resume
+            | JobKind::StepUp
+            | JobKind::AfterPick
+            | JobKind::SelfBuild => true,
+        }
     }
 
     fn access(&self, id: &str, kind: JobKind, joins_now: bool) -> Access {

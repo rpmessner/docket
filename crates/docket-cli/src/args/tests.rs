@@ -156,6 +156,25 @@ const TICKET_STATE: &[(Job, &str)] = &[
 ];
 
 #[test]
+fn capacity_report_accepts_bounds_and_project_totals() {
+    let input = [
+        "capacity",
+        "report",
+        "--since",
+        "2026-12-20T16:01:42Z",
+        "--until=2026-12-27T16:01:42Z",
+        "--by-project",
+        "--json",
+    ]
+    .map(str::to_owned);
+    assert!(matches!(parse(&input), Ok(Request::Run(args))
+        if args.cmd.path == "capacity report" && args.json
+            && args.options.get("--since") == Some(&"2026-12-20T16:01:42Z")
+            && args.options.get("--until") == Some(&"2026-12-27T16:01:42Z")
+            && args.options.contains_key("--by-project")));
+}
+
+#[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
     for &(job, line) in cases()
