@@ -2,6 +2,7 @@
 
 - Project Settings compares the old type with the proposed settings. It names differences and offers **Confirm move** only when they match. An unreadable type uses Production, with the fallback stated in the comparison. A registry that cannot identify the project or its protected folders still blocks the move.
 - Confirm checks the preview again, saves the imported document and extra protected folders, then keeps the old rules for builds already underway. It writes that project's `follows` marker last. **Return to type** removes only that marker while another project still uses its type. After the last move, neither the return control nor the move banner remains. New projects start on Production settings.
+- **With settings sync (#633): a move changes only the machine where you confirm it.** Move, Return to type, the `follows` marker, the running-build copies and protected folders stay local, so no other machine switches rules or loses its Return option. Shared settings (template, custom steps, Install) still sync but take effect only where the project follows settings. Compare blocks a move when the shared template differs from the local type instead of replacing it. The Settings screen now also shows sync's **Saved here only** badge and setup banner above the move controls; the comparison views are unchanged.
 - `docket repo rules` and `docket pull show` use the followed document. `pull show --json` keeps its existing shape. The old source still applies before confirmation. No skills or Foreman files changed.
 
 Tickets: docket-n0r.10
@@ -27,7 +28,7 @@ Open `harbor-maps-followed-never.png` and `ferry-notes-followed-always.png` in t
 
 ## Evidence
 
-Captured: 4ee327ac638bc29f68adbd0415397e5e2b64c796 90d1325394ec1dfc4ac2d555c193f53c1d17b19b
+Captured: 20981c3628badd49137d93188130ec69636087cf 60e7aa4f56c7b17060affb4149fda5df615b2d1c
 
 - Red: `cargo test -p docket-cli --no-default-features --locked --test receipt a_followed_project_merges_by_its_settings` failed at `repo rules must switch with pull show`. The focused core test failed because a Try it difference allowed confirmation. The window input test failed because **Compare before and after** was missing. Logs: `/var/tmp/docket-n0r.10-move-projects/{cli-red2,core-red3,window-red}.log`.
 - Green: 64 CLI receipt tests, 7 move storage tests, and 55 project window tests. The scratch replay checks plain and protected changes, a missing gate, and visual and nonvisual stages for Production, Personal, Prototyping, and an unreadable type. It also drops the old registry's protected folder list after the move and checks that both CLI readers still honor the imported folders. The tests exercised a failed marker write, a stale preview, an offline project, an already-running build, and a restore from before the move.

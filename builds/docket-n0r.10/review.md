@@ -7,3 +7,4 @@ docket-n0r.10 review r7: pass. Merge with #644 keeps facts_with_changes split an
 docket-n0r.10 recapture: all pictures pixel-identical at d2546518/2782b63a.
 docket-n0r.10 recapture 2: pixel-identical at d2546518/374d73f7.
 docket-n0r.10 review r12: pass. Merge with #654 shares one rule read between repo rules and the skipped-review recheck (types use factory policy; moved projects their settings, with no fallback on unreadable rules); an Install command counts as a move difference, with a red-then-green regression test. Picture differences are #654's two new step rows only.
+docket-n0r.10 review r13: pass. Merge with #633: moves stay local to the machine that confirms them; shared settings sync but apply only where followed; Compare blocks on a differing shared template. Two-machine test went red on protected folders crossing machines and Compare losing a shared template, now green. Picture changes are #633's badge and banner.
