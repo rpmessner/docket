@@ -13,7 +13,7 @@ use std::{fs, io, path::Path, time::Duration};
 use yaml_rust2::YamlLoader;
 
 mod gate_carry;
-pub(super) use gate_carry::gate_carries;
+pub(super) use gate_carry::{carried_gate_head, gate_carries};
 
 pub(super) const SKILLS_ORIGIN: &str = "rpmessner/skills";
 
@@ -276,7 +276,7 @@ pub(super) fn verdict(
 }
 
 const STAGE_PREFIX: &str = "- Stage log: ";
-const LIMIT: u64 = 1_048_576;
+pub(super) const LIMIT: u64 = 1_048_576;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -324,6 +324,10 @@ pub(super) struct Stages {
 }
 
 impl Stages {
+    pub(super) const fn has_gate_check(&self) -> bool {
+        self.gate_check.is_some()
+    }
+
     pub(super) fn gate(
         &self,
         head: &str,
@@ -454,6 +458,21 @@ pub(super) fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> 
 }
 
 pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
+    for reference in records_refs(main, id)? {
+        if let Some(text) = committed_blob(main, &reference, path)? {
+            return Ok(Some(text));
+        }
+        // New-route records may have no loop. Keep looking for the older loop, if any;
+        // its review history still matters. A legacy records ref with no loop is unreadable.
+        let gate = super::gate_record::path(id);
+        if committed_blob(main, &reference, &gate)?.is_none() {
+            return Err(io::Error::other("cannot read cached stage log"));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn records_refs(main: &Path, id: &str) -> io::Result<Vec<String>> {
     let stem = format!("refs/remotes/origin/chore/{id}-records");
     let refs = git(
         main,
@@ -466,31 +485,46 @@ pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Opti
         ],
     )
     .ok_or_else(|| io::Error::other("cannot list cached records refs"))?;
-    let reference = refs.lines().find(|name| {
-        *name == stem
-            || name
-                .strip_prefix(&stem)
-                .and_then(|s| s.strip_prefix('-'))
-                .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
-    });
-    reference
-        .map(|reference| {
-            blob(main, reference, path)
-                .ok_or_else(|| io::Error::other("cannot read cached stage log"))
+    Ok(refs
+        .lines()
+        .filter(|name| {
+            *name == stem
+                || name
+                    .strip_prefix(&stem)
+                    .and_then(|s| s.strip_prefix('-'))
+                    .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
         })
-        .transpose()
+        .map(str::to_owned)
+        .collect())
+}
+
+fn blob(repo: &Path, reference: &str, path: &str) -> Option<String> {
+    let Ok(Some(text)) = committed_blob(repo, reference, path) else {
+        return None;
+    };
+    Some(text)
 }
 
 /// Pin the file to the listed regular blob (no symlink or second ref lookup).
-fn blob(repo: &Path, reference: &str, path: &str) -> Option<String> {
-    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])?;
+pub(super) fn committed_blob(
+    repo: &Path,
+    reference: &str,
+    path: &str,
+) -> io::Result<Option<String>> {
+    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])
+        .ok_or_else(|| io::Error::other("cannot list committed records"))?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
     let mut fields = entry.split_whitespace();
     let (Some("100644" | "100755"), Some("blob"), Some(oid)) =
         (fields.next(), fields.next(), fields.next())
     else {
-        return None;
+        return Err(io::Error::other("expected a regular committed record"));
     };
     git(repo, &["cat-file", "blob", oid])
+        .map(Some)
+        .ok_or_else(|| io::Error::other("cannot read committed record"))
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {

@@ -220,6 +220,153 @@ x-house:
         );
     }
 
+    const GATE_PATH: &str = "builds/demo-1/gate-results.json";
+    const RECORDS_REF: &str = "refs/remotes/origin/chore/demo-1-records";
+
+    fn record_gate(root: &Path, head: &str, result: &str) -> std::process::Output {
+        docket(root)
+            .args([
+                "pull",
+                "record-gate",
+                URL,
+                head,
+                result,
+                "cargo test --locked",
+                "touch must-not-run",
+            ])
+            .output()
+            .expect("record gate")
+    }
+
+    fn write_gate(root: &Path, head: &str, result: &str) {
+        let output = record_gate(root, head, result);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<String>(&output.stdout).unwrap(),
+            GATE_PATH
+        );
+        assert!(!root.join("must-not-run").exists());
+    }
+
+    fn commit_gate(root: &Path) {
+        git(root, &["add", GATE_PATH]);
+        git_out(root, &["commit", "-qm", "record gate", "--", GATE_PATH]);
+    }
+
+    #[test]
+    fn committed_gate_record_allows_prototyping_without_a_loop_log() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        refused(root, true, "missing");
+        write_gate(root, HEAD, "pass");
+        refused(root, true, "missing");
+        commit_gate(root);
+        let verdict = show(root, true);
+        assert_eq!(verdict.reason, "type_prototyping");
+        assert_eq!(verdict.head.as_deref(), Some(HEAD));
+        assert_eq!(verdict.approved_at, None);
+
+        let reader = typed_setup("prototyping");
+        let reader = reader.path();
+        let remote = root.to_str().unwrap();
+        let spec = format!("HEAD:{RECORDS_REF}");
+        git(reader, &["fetch", "-q", remote, &spec]);
+        assert!(!reader.join(GATE_PATH).exists());
+        assert_eq!(show(reader, true), verdict);
+    }
+
+    #[test]
+    fn gate_record_refuses_a_stale_pin_and_never_approves_an_unrelated_head() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        assert!(!record_gate(root, OLD, "pass").status.success());
+        assert!(!root.join(GATE_PATH).exists());
+        write_gate(root, HEAD, "pass");
+        commit_gate(root);
+        typed_pull(root, OLD, "");
+        refused(root, true, "missing");
+        write_gate(root, OLD, "fail");
+        commit_gate(root);
+        typed_pull(root, HEAD, "");
+        assert_eq!(show(root, true).reason, "type_prototyping");
+    }
+
+    #[test]
+    fn gate_record_failure_and_unreadable_record_do_not_fall_back_to_a_pass() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        loop_text(root, &check("gate", HEAD, "pass", "publish"));
+        assert_eq!(show(root, true).reason, "type_prototyping");
+        write_gate(root, HEAD, "fail");
+        commit_gate(root);
+        refused(root, true, "missing");
+        put(&root.join(GATE_PATH), "not a gate record");
+        commit_gate(root);
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn gate_record_keeps_review_and_owner_approval_requirements() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        write_gate(root, HEAD, "pass");
+        commit_gate(root);
+        refused(root, true, "missing");
+        loop_text(root, &check("review", HEAD, "pass", "publish"));
+        assert_eq!(show(root, true).reason, "type_personal");
+        project_type(root, "production");
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn gate_record_carries_only_across_clean_merges_that_keep_the_tested_tree() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        git(root, &["branch", "-M", "main"]);
+        git(root, &["checkout", "-qb", "feat/demo-1-work"]);
+        put(&root.join("app.rs"), "pull work\n");
+        git(root, &["add", "app.rs"]);
+        git_out(root, &["commit", "-qm", "pull work"]);
+        let tested = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &tested, "");
+
+        git(root, &["checkout", "-qb", "chore/demo-1-records", "main"]);
+        write_gate(root, &tested, "pass");
+        commit_gate(root);
+        git(root, &["update-ref", RECORDS_REF, "HEAD"]);
+        git(root, &["checkout", "-q", "main"]);
+        git_out(
+            root,
+            &["commit", "--allow-empty", "-qm", "base moves, tree stays"],
+        );
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let carried = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &carried, "");
+        assert_eq!(show(root, true).reason, "type_prototyping");
+        loop_text(root, &check("gate", &carried, "fail", "publish"));
+        refused(root, true, "missing");
+        fs::remove_file(root.join("builds/demo-1/loop.md")).unwrap();
+
+        git(root, &["checkout", "-q", "main"]);
+        put(&root.join("base.rs"), "new base content\n");
+        git(root, &["add", "base.rs"]);
+        git_out(root, &["commit", "-qm", "base moves and tree changes"]);
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let changed = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &changed, "");
+        refused(root, true, "missing");
+    }
+
     fn routing(root: &Path) -> String {
         let output = docket(root)
             .args(["repo", "review-routing", "--json"])

@@ -177,7 +177,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "pull",
         "Check pull approvals and read requests for fixes.",
-        "show <url> | sent-back [url] | pair | unpair | verify-design | check-body",
+        "show <url> | record-gate | sent-back [url] | pair | unpair | verify-design | check-body",
         "Show checks the live pull for configured repositories. Sent-back reads local history.\nPair and unpair manage directed signed-approval pairings on this host.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
@@ -226,6 +226,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
+    ),
+    command!(
+        Write,
+        "pull record-gate",
+        "Record the result of checks run on one pull request head.",
+        "<url> <head> <pass|fail> <command>...",
+        "Run in the ticket repository after the checks. Supply the full live head SHA and quote each command separately. Commands are recorded, not run.\nCommit builds/<ticket>/gate-results.json with the ticket records, separately from the tested head. Pull show reads the main checkout's committed copy or the cached chore/<ticket>-records branch (latest round). Fetch the records branch on other machines. This does not approve the pull request.",
+        &[],
+        [
+            "pull record-gate \"$url\" \"$head\" pass 'cargo test --locked'",
+            "pull record-gate \"$url\" \"$head\" fail 'scripts/gate.sh'"
+        ],
+        "Path to the gate record relative to the checkout root."
     ),
     command!(
         Read,

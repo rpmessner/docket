@@ -104,6 +104,8 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const PULL_GATE: &[(Job, &str)] = &[(Job::Write, "pull record-gate URL HEAD pass command")];
+
 const RULES: &[(Job, &str)] = &[(Job::Read, "repo rules ID --pull URL")];
 
 const SETTINGS: &[(Job, &str)] = &[
@@ -190,6 +192,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)
+        .chain(PULL_GATE)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);

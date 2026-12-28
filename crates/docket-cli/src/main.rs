@@ -238,6 +238,10 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);
     }
+    if args.cmd.path == "pull record-gate" {
+        pull::record_gate(&write::checkout(&args, input)?, &args)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
