@@ -69,6 +69,37 @@ mod tests {
     }
 
     #[test]
+    fn first_carries_cross_project_blockers_and_stops_in_a_cycle() {
+        use std::collections::BTreeMap;
+        let data = tempfile::tempdir().unwrap();
+        fs::File::create(data.path().join("first.json"))
+            .unwrap()
+            .write_all(br#"["test-1","oth-2"]"#)
+            .unwrap();
+        let local = repo(&[
+            blocked("test-1", true, "oth-1"),
+            blocked("test-2", true, "oth-2"),
+        ]);
+        let other = repo(&[
+            blocked("oth-1", true, "test-2"),
+            blocked("oth-2", true, "test-1"),
+        ]);
+        let roots = [local.path().to_path_buf(), other.path().to_path_buf()];
+        let a = Repository::load_with(local.path(), Some(&roots)).unwrap();
+        let b = Repository::load_with(other.path(), Some(&roots)).unwrap();
+        let first = docket_core::first::List::read(data.path()).unwrap();
+        assert_eq!(
+            first.places(&[&a, &b]),
+            BTreeMap::from([
+                ("test-1".into(), 1),
+                ("test-2".into(), 1),
+                ("oth-1".into(), 1),
+                ("oth-2".into(), 1),
+            ])
+        );
+    }
+
+    #[test]
     fn unblock_count_follows_blockers_and_holds_to_depth_three_across_projects() {
         docket_core::herdr::isolate_client(None).expect("no live Herdr");
         let closed = ticket(

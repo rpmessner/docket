@@ -2,7 +2,7 @@ mod blockers;
 pub use blockers::ForeignBlocker;
 mod store;
 pub(crate) use store::work_branch;
-pub use store::{PauseBuilds, PauseImpact, PauseReceipt, message, steps};
+pub use store::{FirstReceipt, PauseBuilds, PauseImpact, PauseReceipt, message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
 pub use write::{
@@ -89,6 +89,7 @@ pub struct Repository {
     unknown: Vec<String>,
     holds: Box<HoldSnapshot>,
     pauses: BTreeMap<String, crate::pause::Pause>,
+    first: crate::first::List,
     hashes: BTreeMap<String, String>,
     parked_epics: Vec<ParkedEpic>,
     pub repo_limit: Option<u32>,
@@ -186,6 +187,9 @@ impl Repository {
         } else {
             Self::local_snapshot(root, None, None)?
         };
+        repo.first = docket_platform::data_dir()
+            .and_then(|data| crate::first::List::read(&data))
+            .unwrap_or_else(|_| crate::first::List::default());
         repo.settle_pauses(roots)?;
         repo.resolve_with(roots);
         Ok(repo)
@@ -369,6 +373,7 @@ impl Repository {
             unknown: Vec::new(),
             holds: Box::default(),
             pauses: BTreeMap::new(),
+            first: crate::first::List::default(),
             hashes,
             parked_epics: Vec::new(),
             repo_limit: None,

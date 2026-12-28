@@ -215,6 +215,7 @@ impl Shell {
         let target = Target::new(repo, ticket);
         if self.pause.advance(Event::Open) {
             self.pause.target = Some(target);
+            self.close_first_preview();
             self.go.menu = None;
             let focus = cx.focus_handle();
             w.focus(&focus, cx);

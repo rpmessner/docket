@@ -334,6 +334,7 @@ fn job(id: &str) -> Job {
         size: Size::Medium,
         go_at: "2026-12-21T08:00:00Z".parse().unwrap(),
         unblocks: 0,
+        first: None,
     }
 }
 

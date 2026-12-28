@@ -21,6 +21,13 @@ struct PauseControls {
     confirming: bool,
 }
 
+#[derive(Default)]
+struct FirstControls {
+    action: Option<Div>,
+    notice: Option<Div>,
+    menu: Option<gpui::Stateful<Div>>,
+}
+
 struct Panel<'a> {
     id: &'a str,
     items: &'static [Choice],
@@ -32,6 +39,7 @@ struct Panel<'a> {
     lock: Option<&'static str>,
     open: bool,
     pause: PauseControls,
+    first: FirstControls,
 }
 impl Choice {
     fn label(self) -> &'static str {
@@ -76,6 +84,7 @@ fn reading(decision: &Decision, t: Theme) -> (String, u32, Option<Icon>) {
 
 impl Shell {
     fn toggle_approval(&mut self, cx: &mut Context<Self>) {
+        self.close_first_preview();
         if self.go.menu.take().is_none() {
             self.go.menu = self.ticket_id().map(str::to_owned);
         }
@@ -200,6 +209,15 @@ impl Shell {
                     trigger: self.pause_trigger(repo, ticket, t, cx),
                     confirming: self.pause_question_open(repo, ticket),
                 },
+                first: FirstControls {
+                    action: self.first_control(repo, ticket, t, cx),
+                    notice: self.first_notice(repo, ticket, t, cx),
+                    menu: if open {
+                        self.first_menu(repo, ticket, t, cx)
+                    } else {
+                        None
+                    },
+                },
             },
             t,
             cx,
@@ -254,13 +272,15 @@ impl Shell {
                 lock,
                 open: self.machines.reader_menu(id),
                 pause: PauseControls::default(),
+                first: FirstControls::default(),
             },
             t,
             cx,
         ))
     }
 
-    fn approval_trigger(panel: &Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
+    fn approval_trigger(panel: &mut Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let first_menu = panel.first.menu.take();
         let Panel {
             id,
             items,
@@ -304,20 +324,23 @@ impl Shell {
                             }
                             cx.notify();
                         }))
-                        .child(Self::approval_items(
-                            id,
-                            items,
-                            *complete,
-                            far.as_ref(),
-                            lock.is_some(),
-                            t,
-                            cx,
-                        )),
+                        .child(
+                            Self::approval_items(
+                                id,
+                                items,
+                                *complete,
+                                far.as_ref(),
+                                lock.is_some(),
+                                t,
+                                cx,
+                            )
+                            .children(first_menu),
+                        ),
                 ))
             })
     }
-    fn approval_panel(&self, panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
-        let trigger = Self::approval_trigger(&panel, t, cx);
+    fn approval_panel(&self, mut panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let trigger = Self::approval_trigger(&mut panel, t, cx);
         let (chat, error) = if panel.far.is_some() {
             self.machines.reader_chat(panel.id, t, cx)
         } else {
@@ -333,8 +356,16 @@ impl Shell {
             sign,
             lock,
             pause,
+            first,
             ..
         } = panel;
+        // In a split reader where the controls need two rows, use the space
+        // beside Chat rather than pushing the ticket body up by a third row.
+        let (first_by_chat, first_after_pause) = if self.decision_width() < 480 {
+            (first.action, None)
+        } else {
+            (None, first.action)
+        };
         #[cfg(test)]
         let hit = format!("reader {label}");
         div()
@@ -350,6 +381,7 @@ impl Shell {
             .border_color(rgb(t.border))
             .map(crate::hit!("reader footer"))
             .children(pause.notice)
+            .children(first.notice)
             .child(
                 div()
                     .flex()
@@ -376,6 +408,7 @@ impl Shell {
                         row.children(
                             chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()),
                         )
+                        .children(first_by_chat)
                         .child(if items.contains(&Choice::Move) {
                             Self::reader_actions(
                                 id,
@@ -386,8 +419,9 @@ impl Shell {
                                 t,
                                 cx,
                             )
+                            .children(first_after_pause)
                         } else {
-                            trigger
+                            trigger.children(first_after_pause)
                         })
                     }),
             )
