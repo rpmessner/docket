@@ -32,7 +32,8 @@ pub enum Event {
     Lapsed,
     Left,
     Seen,
-    /// A change in collision evidence; not a slot transition.
+    /// An observation rather than a slot transition. Also carries grant notices
+    /// so older readers keep these lines in journal-based grant IDs.
     Collision,
     Redeemed,
     Revoked,
@@ -41,8 +42,22 @@ pub enum Event {
     OwnerPaused,
 }
 
-/// One history line. Each carries the job kind and the Go time it ranked with,
-/// so a replay does not depend on Go marks deleted at close.
+/// A route, coordinator-read, or pre-redemption launcher observation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeResult {
+    Delivered,
+    Refused,
+    Failed,
+    NotRouted,
+    Uncertain,
+    Read,
+    LaunchAttempted,
+    LaunchRefused,
+}
+
+/// One history line. Each job transition carries the job kind and Go time it
+/// ranked with, so a replay does not depend on Go marks deleted at close.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WaitLine {
     pub at: Timestamp,
@@ -93,9 +108,12 @@ pub struct WaitLine {
     /// Input pin and identity on an enforced grant or its launch facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<Box<super::admission::AdmissionGrant>>,
-    /// Identity on a grant or launch fact without an admission pin.
+    /// Identity on a grant or launch fact without an admission pin, or on a notice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_id: Option<usize>,
+    /// A grant-linked observation, not a slot transition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_notice: Option<NoticeResult>,
     /// A launcher's explanation, only on an accepted `launch_failed` line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_failure_reason: Option<String>,
@@ -128,9 +146,22 @@ impl WaitLine {
             collision_roster: None,
             admission: None,
             grant_id: None,
+            grant_notice: None,
             launch_failure_reason: None,
             withdrawn: false,
         }
+    }
+
+    pub(super) fn slot_id(&self, index: usize) -> Option<usize> {
+        if !matches!(self.event, Event::Granted | Event::Redeemed) {
+            return None;
+        }
+        self.admission
+            .as_ref()
+            .map(|pin| pin.id)
+            .or(self.grant_id)
+            // Older non-enforced grants had no stored ID.
+            .or_else(|| (self.event == Event::Granted).then(|| index.saturating_add(1)))
     }
 }
 
@@ -437,6 +468,37 @@ impl History {
     /// Fails when the history exists but cannot be read.
     pub fn read_replay_passive(&self) -> io::Result<Vec<WaitLine>> {
         summary::read_passive(&self.dir, &self.path())
+    }
+
+    /// Record one observation on a journaled grant, even if no longer live.
+    /// Returns `None` for an unknown grant without appending or ranking.
+    /// # Errors
+    /// Fails if the machine lock, journal read or append fails.
+    pub fn record_grant_notice(
+        &self,
+        grant_id: usize,
+        result: NoticeResult,
+        wait: Duration,
+    ) -> io::Result<Option<Timestamp>> {
+        let _lock = self.lock(wait)?;
+        let known = self
+            .read_replay_passive()?
+            .iter()
+            .enumerate()
+            .any(|(index, line)| {
+                line.event == Event::Granted && line.slot_id(index) == Some(grant_id)
+            });
+        if !known {
+            return Ok(None);
+        }
+        let at = Timestamp::now();
+        // Like a roster observation, leave the ticket blank: an older reader
+        // counts the line but must not clear a ticket's collision hold.
+        let mut line = WaitLine::new(at, Event::Collision, "", "", JobKind::New);
+        line.grant_id = Some(grant_id);
+        line.grant_notice = Some(result);
+        self.append(&[line])?;
+        Ok(Some(at))
     }
 
     /// Append `lines` in one write. A previous write cut short keeps its own

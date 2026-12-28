@@ -12,7 +12,7 @@ use docket_core::{
     slots::{
         Job, JobKind, Occupied, SlotSettings,
         collision::{self, PullRoster, RosterMark, Target},
-        history::{History, WaitLine},
+        history::{History, NoticeResult, WaitLine},
         inputs, notice,
         reading::{
             self, Action, Allocation, CollisionProject, Reading, Refusal, ReportNeed, Seen, Usage,
@@ -40,6 +40,13 @@ use std::{
 /// Longest wait for another reader's read, rank and append. It covers a full
 /// Herdr snapshot, which is taken under the lock.
 const LOCK_WAIT: Duration = Duration::from_secs(15);
+
+pub(super) fn record_grant_notice(
+    id: usize,
+    result: NoticeResult,
+) -> io::Result<Option<Timestamp>> {
+    machine_history()?.record_grant_notice(id, result, LOCK_WAIT)
+}
 
 #[derive(Clone, Copy)]
 enum Reader<'a> {
