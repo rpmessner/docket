@@ -120,7 +120,7 @@ fn require_config() -> io::Result<()> {
 fn warns_about_window(path: &str) -> bool {
     !matches!(
         path,
-        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state"
+        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state" | "connect"
     ) && !path.starts_with("ui ")
 }
 
@@ -338,6 +338,12 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "repo review-routing" => review_routing(json)?,
         Job::Read if args.cmd.path == "repo rules" => return rules::run(&args),
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
+        Job::Read if args.cmd.path == "connect" => {
+            if !args.words.is_empty() || !args.options.contains_key("--schema") {
+                return Err(usage("expected docket connect --schema").into());
+            }
+            output::json(&docket_wire::connect::schema()).map_err(CliError::Stdout)?;
+        }
         Job::Read if args.cmd.path == "contract" => {
             if !json {
                 return Err(usage("use docket contract --json").into());

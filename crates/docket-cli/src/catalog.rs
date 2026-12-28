@@ -348,6 +348,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "connect",
+        "Connect foreman to docket.",
+        "[--schema]",
+        "Exchange JSON lines over standard input and output. With --schema, print the protocol without connecting.",
+        &[("--schema", "", "Print the versioned JSON Schema.")],
+        ["connect", "connect --schema"],
+        "One JSON message per line, or the JSON Schema."
+    ),
+    command!(
+        Read,
         "contract",
         "Print the versioned contract for Docket's consumers.",
         "--json",
