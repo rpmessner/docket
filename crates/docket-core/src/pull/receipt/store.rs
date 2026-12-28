@@ -9,6 +9,7 @@ use crate::{
     forge::Remote,
     pull::{
         carry::{Carry, GitGraph, NoCarry, carry},
+        gate_record::{self, Outcome},
         merge_settings::{self, SettingsAllowed},
         merge_types::{self, Evidence, FactoryPolicy, Policy, Stages},
         records::FileList,
@@ -64,6 +65,13 @@ struct Follows {
 
 #[cfg(test)]
 mod tests;
+
+const fn gate_outcome(outcome: Outcome) -> Requirement {
+    match outcome {
+        Outcome::Pass => Requirement::Satisfied,
+        Outcome::Fail => Requirement::Unmet,
+    }
+}
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
     let target = match Repository::code_link(path) {
@@ -613,17 +621,87 @@ impl<'a> Store<'a> {
         load_factory_policy(self.repos.as_deref()?, kind, protected)?.into_typed()
     }
 
-    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
-        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)
-        else {
+    fn build_location(&self, branch: &str) -> Option<(PathBuf, String)> {
+        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, branch) else {
             return None;
         };
-        let id = ticket.file_stem()?.to_str()?;
-        let stages = Stages::load(ticket.parent()?.parent()?, id, head_ref_name, head)?;
-        Some((id.to_owned(), stages))
+        let id = ticket.file_stem()?.to_str()?.to_owned();
+        Some((ticket.parent()?.parent()?.to_path_buf(), id))
+    }
+
+    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
+        let (main, id) = self.build_location(head_ref_name)?;
+        let stages = Stages::load(&main, &id, head_ref_name, head)?;
+        Some((id, stages))
+    }
+
+    /// Save coordinator gate evidence for the pinned pull head in the caller's worktree.
+    /// The caller verifies the URL, state, branch and head with the forge before writing.
+    /// # Errors
+    /// The worktree does not belong to the tracked ticket repository, the branch does not
+    /// name a ticket, or the record is invalid or cannot be written.
+    pub fn record_gate(
+        &self,
+        root: &Path,
+        head: PullHead<'_>,
+        outcome: Outcome,
+        commands: &[&str],
+    ) -> io::Result<String> {
+        let Some((main, id)) = self.build_location(head.branch).filter(|_| !self.watched) else {
+            return Err(io::Error::other(
+                "expected a tracked pull branch that names a Docket ticket",
+            ));
+        };
+        if Repository::main_checkout(root).map_err(io::Error::other)? != main {
+            return Err(io::Error::other(
+                "run in the pull request's ticket repository",
+            ));
+        }
+        gate_record::write(root, &main, &id, self.url, head.oid, outcome, commands)
     }
 
     fn gate_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        let Some((main, id)) = self.build_location(head.branch) else {
+            return Requirement::Unreadable;
+        };
+        let Ok(records) = gate_record::Records::load(&main, &id) else {
+            return Requirement::Unreadable;
+        };
+        let result = |oid: &str| {
+            records
+                .for_pull(self.url)
+                .find(|(sha, _)| *sha == oid)
+                .map(|(_, outcome)| outcome)
+        };
+        if let Some(outcome) = result(head.oid) {
+            return gate_outcome(outcome);
+        }
+        let legacy = self.legacy_gate_requirement(head, stages);
+        // An explicit check at the live head takes precedence over a carry from an older head.
+        if legacy != Requirement::Unmet
+            || stages.is_some_and(|(_, stages)| stages.has_gate_check())
+            || records.for_pull(self.url).next().is_none()
+        {
+            return legacy;
+        }
+        let Ok(mut graph) = self.carry_graph(head) else {
+            return Requirement::Unreadable;
+        };
+        match merge_types::carried_gate_head(&mut graph, head.oid, &id, |oid| result(oid).is_some())
+        {
+            Ok(tested) => tested
+                .as_deref()
+                .and_then(result)
+                .map_or(legacy, gate_outcome),
+            Err(_) => Requirement::Unreadable,
+        }
+    }
+
+    fn legacy_gate_requirement(
         &self,
         head: PullHead<'_>,
         stages: Option<&(String, Stages)>,
