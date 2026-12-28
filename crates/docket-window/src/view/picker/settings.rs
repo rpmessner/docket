@@ -24,6 +24,7 @@ mod migration;
 mod say;
 use machine::{Effect, Event, State};
 use migration::Migration;
+pub(crate) use say::ticket_rule_words;
 
 /// The steps the screen lists, in the order it lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

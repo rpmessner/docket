@@ -172,10 +172,8 @@ pub fn project_settings(checkout: &Path, ticket: &str) -> Option<(String, crate:
         let (document, effective) = store.effective_source(jiff::Timestamp::now())?;
         let current = effective.values().settings();
         let settings = match store.existing_copy(ticket) {
-            Ok(Some(copy)) if copy.source == "before_move" => {
-                copy.values.settings().stricter(current)
-            }
-            Ok(_) => current,
+            Ok(Some(copy)) => copy.values.settings().stricter(current),
+            Ok(None) => current,
             Err(_) => return None,
         };
         return Some((words::template(document.template).to_owned(), settings));
@@ -659,6 +657,9 @@ impl<'a> Store<'a> {
         let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
         let current = effective.values().settings();
         let combined = copy?.stricter(current);
+        let Ok(exceptions) = follows.settings.ticket_rules(id) else {
+            return None;
+        };
         let pull = self.followed_facts(
             head,
             follows,
@@ -667,7 +668,7 @@ impl<'a> Store<'a> {
             stages.as_ref(),
             changes(),
         )?;
-        merge_settings::answer(copy, Some(current), ticket, &pull)
+        merge_settings::answer(copy, Some(current), ticket, &pull, exceptions.entries())
     }
 
     fn followed_facts(
@@ -736,6 +737,7 @@ impl<'a> Store<'a> {
             Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
                 allowance,
                 why: answer.why,
+                ticket_rules: answer.ticket_rules,
             })),
             None => Err(reason),
         }

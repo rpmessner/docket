@@ -74,9 +74,20 @@ pub(super) fn run(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
         },
     };
     let settings = project_settings(&root, id);
-    let answer = settings
-        .as_ref()
-        .map(|(_, settings)| rules::answer(settings, ticket, pull.as_ref()));
+    let answer = settings.as_ref().and_then(|(_, baseline)| {
+        let Some(store) = docket_core::settings::Store::following(&root) else {
+            return Some(rules::answer(baseline, ticket, pull.as_ref()));
+        };
+        let Ok(exceptions) = store.ticket_rules(id) else {
+            return None;
+        };
+        Some(rules::answer_with_exceptions(
+            baseline,
+            ticket,
+            pull.as_ref(),
+            exceptions.entries(),
+        ))
+    });
     let report = Report {
         version: 1,
         project_type: settings.as_ref().map(|(kind, _)| kind.as_str()),
