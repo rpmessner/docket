@@ -26,7 +26,8 @@ use std::{
 
 /// The checkpoint's name in the data folder.
 pub const FILE: &str = "wait-history.summary.jsonl";
-const VERSION: u32 = 1;
+// Older readers keep notice lines but omit their payload in a checkpoint.
+const VERSION: u32 = 2;
 const ANCHOR: u64 = 64 * 1024;
 /// A checkpoint is rewritten once this many history bytes follow it.
 pub const REWRITE_AFTER: u64 = 4 * 1024 * 1024;
