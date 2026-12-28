@@ -36,7 +36,7 @@ mod tests {
     fn contract_is_available_without_a_repo() {
         let dir = tempfile::tempdir().unwrap();
         let contract: Contract = json(dir.path(), &["contract", "--json"]);
-        assert_eq!(contract.version, 2);
+        assert_eq!(contract.version, 3);
         assert!(contract.pickup_values.contains(&"granted".into()));
     }
 
@@ -180,7 +180,7 @@ mod tests {
     }
 
     const READY: &[&str] = &["ready", "--go", "--json"];
-    const LAUNCHER_WARNING: &str = "warning: dispatch launcher declares no version; Docket needs consumer contract version 2. Update it to support the command inventory and JSON refusal codes used by dispatch, then have its installer write {\"version\":2} to ~/.config/docket/consumer-contract/launcher.json.";
+    const LAUNCHER_WARNING: &str = "warning: dispatch launcher declares no version; Docket needs consumer contract version 3. Update it to support the command inventory, JSON refusal codes and pause pickup used by dispatch, then have its installer write {\"version\":3} to ~/.config/docket/consumer-contract/launcher.json.";
 
     fn warns_launcher(out: std::process::Output) {
         assert!(out.status.success(), "{out:?}");
@@ -195,10 +195,11 @@ mod tests {
     fn ready_go_accepts_only_the_named_launcher_additions() {
         for (body, warns) in [
             (
-                r#"{"version":2,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
+                r#"{"version":3,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
                 false,
             ),
-            (r#"{"version":2,"issue_chat":true,"unknown":false}"#, true),
+            (r#"{"version":3,"issue_chat":true,"unknown":false}"#, true),
+            (r#"{"version":2}"#, true),
             (r#"{"version":1}"#, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -238,7 +239,7 @@ mod tests {
         init(root);
         // A directory at the stamp path blocks a file replacement, even as root.
         std::fs::create_dir_all(
-            root.join(".local/share/docket/consumer-contract-warnings/launcher-2"),
+            root.join(".local/share/docket/consumer-contract-warnings/launcher-3"),
         )
         .unwrap();
         warns_launcher(run(root, READY));
@@ -254,7 +255,7 @@ mod tests {
         std::fs::create_dir_all(&config).unwrap();
         std::fs::File::create_new(config.join("launcher.json"))
             .unwrap()
-            .write_all(b"{\"version\":2}")
+            .write_all(b"{\"version\":3}")
             .unwrap();
         let legacy = root.join(".local/share/docket/consumer-contract-warnings/guard-hook-1");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
@@ -263,7 +264,7 @@ mod tests {
         assert!(first.status.success(), "{first:?}");
         let warning = String::from_utf8(first.stderr).unwrap();
         assert!(
-            warning.contains("guard hook") && warning.contains("contract version 2"),
+            warning.contains("guard hook") && warning.contains("contract version 3"),
             "{warning}"
         );
         assert!(!warning.contains("dispatch launcher"), "{warning}");

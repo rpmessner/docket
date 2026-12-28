@@ -524,6 +524,7 @@ impl Model {
         self.observe(&store.join("go"));
         self.observe(&store.join("kept"));
         self.observe(&store.join("hold"));
+        self.observe(&store.join(docket_core::store_paths::PAUSE));
         for dir in docket_core::steps::Steps::watch_paths(&main) {
             self.observe(&dir);
         }

@@ -23,6 +23,7 @@ mod layout;
 pub mod onboarding;
 pub mod owner_ops;
 pub mod owner_request;
+pub mod pause;
 pub mod pickup;
 pub mod project_type;
 pub mod provenance;
@@ -49,8 +50,9 @@ pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Repository,
-    RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, PauseBuilds,
+    PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt,
+    Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{

@@ -556,7 +556,12 @@ pub(super) fn stalled(
     let main = Repository::main_checkout(&repo.root)?;
     report(config, &[main], false, |report, snapshot| {
         let owns = output::queue_filter(repo, scope, snapshot)?;
-        human_stalled(report, &owns, io::stdout().lock()).map_err(CliError::Stdout)
+        human_stalled(
+            report,
+            &|id| owns(id) && repo.pause_for(id).is_none(),
+            io::stdout().lock(),
+        )
+        .map_err(CliError::Stdout)
     })
 }
 

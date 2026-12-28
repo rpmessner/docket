@@ -22,7 +22,10 @@ Use `docket repo withdraw` to retract a pending request.
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
 for work approved directly, via an epic or from the owner's message. Never start
-`pickup: waiting_for_undo`. Agents must never grant or revoke
+`pickup: waiting_for_undo` or `pickup: paused`. A `pause` names the ticket or
+epic where the owner set it and the ticket or epic it waits for (`until: null`
+means manual Resume). A pause is not a hold; don't release it. Builds that
+already began can continue, including their finishing rounds. Agents must never grant or revoke
 Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 

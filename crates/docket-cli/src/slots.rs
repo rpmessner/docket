@@ -398,6 +398,42 @@ impl Machine {
         Ok(projects)
     }
 
+    fn prepare_projects<'a>(
+        &'a self,
+        reader: &'a Repository,
+        config: &Config,
+        pulls: &(impl Fn(&Path) -> Pulls + Sync),
+        history: &io::Result<History>,
+        poll: Option<&mut poll::Poll>,
+    ) -> io::Result<(Vec<Project<'a>>, BTreeMap<String, CollisionProject>)> {
+        // Reconciliation may require a fresh forge read. The unlocked history is
+        // only a hint; the actual rank and observation check use the locked read.
+        let (previous, history_len) = history.as_ref().map_or_else(
+            |_| (Cow::default(), None),
+            |history| match poll {
+                Some(poll) => poll.before_git(history).map_or_else(
+                    |_| (Cow::default(), None),
+                    |(rosters, len)| (Cow::Borrowed(rosters), Some(len)),
+                ),
+                None => history.read_replay().map_or_else(
+                    |_| (Cow::default(), None),
+                    |lines| (Cow::Owned(collision::rosters(&lines)), Some(lines.len())),
+                ),
+            },
+        );
+        let mut projects = self.projects(reader, config, pulls, &previous, HoldRead::Active)?;
+        let collision = projects
+            .iter_mut()
+            .filter_map(|project| {
+                let prefix = project.repo.prefix()?.to_owned();
+                let mut evidence = std::mem::take(&mut project.collision);
+                evidence.git.pin_retirements(history_len);
+                Some((prefix, evidence))
+            })
+            .collect();
+        Ok((projects, collision))
+    }
+
     /// Rank on read. Returns the Herdr snapshot taken under the lock, the
     /// reader's facts with it, and what happened to slots.
     /// # Errors
@@ -482,31 +518,8 @@ impl Machine {
         {
             built.insert(ticket.to_owned());
         }
-        // Reconciliation may require a fresh forge read. The unlocked history is
-        // only a hint; the actual rank and observation check use the locked read.
-        let (previous, history_len) = history.as_ref().map_or_else(
-            |_| (Cow::default(), None),
-            |history| match poll.as_deref_mut() {
-                Some(poll) => poll.before_git(history).map_or_else(
-                    |_| (Cow::default(), None),
-                    |(rosters, len)| (Cow::Borrowed(rosters), Some(len)),
-                ),
-                None => history.read_replay().map_or_else(
-                    |_| (Cow::default(), None),
-                    |lines| (Cow::Owned(collision::rosters(&lines)), Some(lines.len())),
-                ),
-            },
-        );
-        let mut projects = self.projects(reader, config, &pulls, &previous, HoldRead::Active)?;
-        let collision: BTreeMap<String, CollisionProject> = projects
-            .iter_mut()
-            .filter_map(|project| {
-                let prefix = project.repo.prefix()?.to_owned();
-                let mut evidence = std::mem::take(&mut project.collision);
-                evidence.git.pin_retirements(history_len);
-                Some((prefix, evidence))
-            })
-            .collect();
+        let (mut projects, collision) =
+            self.prepare_projects(reader, config, &pulls, &history, poll.as_deref_mut())?;
         // The snapshot is taken under the lock, so readers see builds in order.
         let locked = history.and_then(|history| {
             let lock = history.lock(lock_wait)?;
@@ -522,6 +535,12 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((history, lock)) => {
+                for project in &mut projects {
+                    project.facts.pauses = project
+                        .repo
+                        .pauses_for_slots(&config.repos)
+                        .map_err(io::Error::other)?;
+                }
                 let request = RankRequest {
                     coordinator,
                     action,
@@ -800,7 +819,7 @@ fn classify(
     specified: &mut BTreeSet<String>,
 ) -> Option<(Bucket, JobKind)> {
     let terminal = project.facts.terminal(ticket);
-    Some(match project.facts.base_pickup(ticket) {
+    let bucket = match project.facts.base_pickup(ticket) {
         Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
             (Bucket::Startable, JobKind::AfterPick)
         }
@@ -841,8 +860,16 @@ fn classify(
         | Pickup::WaitingForSlot
         | Pickup::Granted
         | Pickup::WaitingForUndo
+        | Pickup::Paused
         | Pickup::Map => return None,
-    })
+    };
+    // Like work in review, a pause is closed to new starts but leaves the
+    // finishing lane open. The ranker still requires proof a build exists.
+    if project.facts.pauses.contains(&ticket.id) {
+        Some((Bucket::Review, bucket.1))
+    } else {
+        Some(bucket)
+    }
 }
 
 impl RankInput {

@@ -26,8 +26,8 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
-that checkout. Update both consumers before installing Docket. Once tested against contract version 2, their
-installers each write a JSON declaration with `"version":2`:
+that checkout. Update both consumers before installing Docket. Once tested against contract version 3, their
+installers each write a JSON declaration with `"version":3`:
 
 | Consumer | File |
 | --- | --- |
@@ -47,8 +47,9 @@ changing the command's result. The scheduled updater has no override. **Waiting 
 means the Dispatch launcher is behind; **Waiting for hook update** means the guard hook is behind.
 The next poll can proceed once the consumer is updated.
 
-For the v2 rollout, put both declarations in place before installing or publishing an install receipt for a v2 build.
-Keep supporting the v1 CLI on machines that have not updated yet. Existing exit codes and stderr diagnostics
+Version 3 adds the `paused` pickup, pause records in `ready --go` and `stalled`, and the `pause` and `resume` commands.
+Put both declarations in place before installing or publishing an install receipt for a v3 build.
+Keep supporting older CLI versions on machines that have not updated yet. Existing exit codes and stderr diagnostics
 are unchanged.
 
 A script command error with explicit `--json` writes `{"code":"…","message":"…"}` to stdout and the existing
