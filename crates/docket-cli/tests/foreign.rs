@@ -1,13 +1,18 @@
 mod support;
 #[cfg(test)]
 mod tests {
-    use serde::{Deserialize, de::IgnoredAny};
+    use serde::Deserialize;
     use std::{collections::BTreeMap, fs, io::Write as _, path::Path, process::Command};
 
     #[derive(Deserialize)]
     struct Stalled {
         tickets: Vec<StalledRow>,
-        go_outside_queue: Vec<IgnoredAny>,
+        go_outside_queue: Vec<OutsideQueue>,
+    }
+
+    #[derive(Deserialize)]
+    struct OutsideQueue {
+        id: String,
     }
 
     #[derive(Deserialize)]
@@ -45,6 +50,17 @@ mod tests {
             .write_all(text.as_bytes())
             .expect("write");
     }
+    fn assert_waiting(report: &Stalled, error: Option<&str>) {
+        let row = &report.tickets[0];
+        assert_eq!(row.id, "aa-1");
+        let account = &row.accounted;
+        assert_eq!(account.kind, "blocked_by", "{account:?}");
+        assert_eq!(account.ticket.as_deref(), Some("bb-1"));
+        assert_eq!(account.error.as_deref(), error);
+        let outside: Vec<_> = report.go_outside_queue.iter().map(|row| &row.id).collect();
+        assert_eq!(outside, Vec::<&String>::new());
+    }
+
     #[test]
     fn foreign_blocker_lifecycle() {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -104,11 +120,7 @@ mod tests {
             }
         };
         assert_not_ready();
-        let open = stalled();
-        let account = &open.tickets[0].accounted;
-        assert_eq!(account.kind, "blocked_by");
-        assert_eq!(account.ticket.as_deref(), Some("bb-1"));
-        assert!(account.error.is_none());
+        assert_waiting(&stalled(), None);
         put(&config, "repos=[]");
         assert!(run(&a, &["check"], false).contains("not configured"));
         assert_eq!(run(&a, &["ready"], true).trim(), "[]");
@@ -127,14 +139,7 @@ mod tests {
         let error = check.foreign_blockers["bb-1"].error.as_str();
         assert!(error.contains("unreadable"), "{error}");
         assert_not_ready();
-        let report = stalled();
-        let row = &report.tickets[0];
-        assert_eq!(row.id, "aa-1");
-        let account = &row.accounted;
-        assert_eq!(account.kind, "blocked_by", "{account:?}");
-        assert_eq!(account.ticket.as_deref(), Some("bb-1"));
-        assert_eq!(account.error.as_deref(), Some(error));
-        assert!(report.go_outside_queue.is_empty());
+        assert_waiting(&stalled(), Some(error));
         fs::rename(&target, b.join("saved")).expect("hide");
         assert!(run(&a, &["check"], false).contains("missing blocker"));
         assert_eq!(run(&a, &["ready"], true).trim(), "[]");

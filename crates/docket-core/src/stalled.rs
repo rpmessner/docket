@@ -549,6 +549,17 @@ impl Evidence<'_> {
     }
 }
 
+fn unreadable_blocker(ticket: &Ticket) -> Option<Accounted> {
+    ticket.blocked_by.iter().find_map(|id| {
+        let error = ticket.foreign_blockers.get(id)?.error.as_ref()?;
+        Some(Accounted::BlockedBy {
+            ticket: id.clone(),
+            reason: format!("could not read blocker {id}"),
+            error: Some(error.clone()),
+        })
+    })
+}
+
 fn waiting(
     repo: &Repository,
     ticket: &Ticket,
@@ -558,16 +569,6 @@ fn waiting(
     local_asks: &[ForeignAsk],
 ) -> Accounted {
     use Accounted::{Asked, BlockedBy, Building, Held, InReview, Stalled};
-    if let Some((id, error)) = ticket.blocked_by.iter().find_map(|id| {
-        let error = ticket.foreign_blockers.get(id)?.error.as_ref()?;
-        Some((id, error))
-    }) {
-        return BlockedBy {
-            ticket: id.clone(),
-            reason: format!("could not read blocker {id}"),
-            error: Some(error.clone()),
-        };
-    }
     let mut first = None;
     for id in &ticket.blocked_by {
         if repo.blocker_closed(ticket, id) {
@@ -786,14 +787,16 @@ pub fn account_slotted(
         if returning {
             known.insert(
                 id.clone(),
-                waiting(
-                    repo,
-                    ticket,
-                    &known,
-                    evidence.terminals.is_none(),
-                    &evidence.foreign_asks,
-                    &local_asks,
-                ),
+                unreadable_blocker(ticket).unwrap_or_else(|| {
+                    waiting(
+                        repo,
+                        ticket,
+                        &known,
+                        evidence.terminals.is_none(),
+                        &evidence.foreign_asks,
+                        &local_asks,
+                    )
+                }),
             );
         } else if let Some(value) = early(ticket) {
             known.insert(id.clone(), value);
