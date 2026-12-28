@@ -1,4 +1,4 @@
-//! Dispatch and guard wire contract. Before removing a pickup spelling,
+//! Consumer wire contract. Before removing a pickup spelling,
 //! publish it as retired for one contract version while it still works.
 
 use serde::{Deserialize, Serialize};
@@ -92,32 +92,18 @@ pub struct Consumer {
     pub must_learn: String,
 }
 
-/// A v1 installer declaration can also contain `"issue_chat": true` and
-/// `"executable": "/absolute/path/to/coordinator-start"`. Only that executable
-/// is declared to accept `--issue TICKET --headless --json`.
+/// An existing issue-chat capability declaration can name the executable that
+/// accepts `--issue TICKET --headless --json`. It does not gate installs.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LauncherDeclaration {
-    pub version: u64,
+    version: u64,
     #[serde(default)]
     issue_chat: bool,
     executable: Option<PathBuf>,
 }
 
 impl LauncherDeclaration {
-    /// The installer declaration path, relative to the user's home in the shipped contract.
-    #[must_use]
-    pub fn path_in(home: &Path) -> Option<PathBuf> {
-        let Ok(contract) = serde_json::from_str::<Contract>(JSON) else {
-            return None;
-        };
-        let launcher = contract
-            .consumers
-            .iter()
-            .find(|consumer| consumer.id == "launcher")?;
-        Some(home.join(&launcher.declaration))
-    }
-
     #[must_use]
     pub fn read(path: &Path) -> Option<Self> {
         const LIMIT: u16 = 8192;
@@ -194,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_lists_the_instruction_verbs() {
+    fn current_contract_lists_the_instruction_verbs() {
         let contract: Contract = serde_json::from_str(JSON).unwrap();
         for verb in [
             "new", "outcome", "stop", "resume", "status", "pending", "check",
@@ -212,6 +198,19 @@ mod tests {
             .insert("instruction new".into(), vec!["--text".into()]);
         released.commands.insert("instruction gone".into(), vec![]);
         assert!(!matches_release(&contract, released));
+    }
+
+    #[test]
+    fn v4_keeps_the_released_guard_hook_as_its_only_consumer() {
+        let contract: Contract = serde_json::from_str(JSON).unwrap();
+        let released = release(3);
+        let guard = released
+            .consumers
+            .into_iter()
+            .find(|c| c.id == "guard-hook");
+        assert_eq!(contract.consumers.len(), 1);
+        assert_eq!(contract.consumers.first(), guard.as_ref());
+        assert_eq!(contract.guard_paths_keys, released.guard_paths_keys);
     }
 
     #[test]

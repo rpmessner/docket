@@ -1,5 +1,5 @@
 use docket_core::{
-    consumer_contract::{Consumer, Contract, JSON, LauncherDeclaration},
+    consumer_contract::{Consumer, Contract, JSON},
     status::today,
 };
 use serde::Deserialize;
@@ -67,12 +67,7 @@ fn warning(
     required: u64,
     day: &str,
 ) -> Option<String> {
-    let path = home.join(&consumer.declaration);
-    let version = if consumer.id == "launcher" {
-        LauncherDeclaration::read(&path).map(|declaration| declaration.version)
-    } else {
-        declared(&path)
-    };
+    let version = declared(&home.join(&consumer.declaration));
     if version.is_some_and(|v| v >= required) {
         return None;
     }
@@ -164,7 +159,7 @@ mod tests {
         let consumer = contract
             .consumers
             .iter()
-            .find(|c| c.id == "launcher")
+            .find(|c| c.id == "guard-hook")
             .unwrap();
         let declaration = home.join(&consumer.declaration);
         let config = declaration.parent().unwrap();

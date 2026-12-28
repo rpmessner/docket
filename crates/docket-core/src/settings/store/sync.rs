@@ -75,7 +75,9 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn of(document: Document, machine: &str, checkpoint: &Checkpoint) -> Self {
+    fn of(mut document: Document, machine: &str, checkpoint: &Checkpoint) -> Self {
+        // These paths come from the machine's type when it moves, not from shared edits.
+        document.protected_paths = None;
         Self {
             format: FORMAT,
             document,
@@ -362,8 +364,10 @@ impl Store {
             let file = self.version_file(version).map_err(Error::Unreadable)?;
             let mut checkpoint = self.checkpoint(&file)?;
             let config = self.sync_config()?.ok_or_else(stale)?;
+            let protected_paths = file.document.protected_paths.clone();
             let mut snapshot = Snapshot::of(file.document, &config.machine, &checkpoint);
             merge::answer(&mut snapshot, key, choice).map_err(|_why| stale())?;
+            snapshot.document.protected_paths = protected_paths;
             checkpoint.disputes = snapshot.disputes;
             checkpoint.origins = snapshot.origins;
             self.write_version(VersionFile {
@@ -441,6 +445,7 @@ impl Store {
             .map(|commit| self.snapshot(&git, commit))
             .transpose()?;
         let base = base.map(|commit| self.snapshot(&git, commit)).transpose()?;
+        let protected_paths = document.protected_paths.clone();
         let local = Snapshot::of(document, &config.machine, &checkpoint);
         let starting = Snapshot::of(
             Document::starting(&self.project, crate::rules::Template::Production),
@@ -476,16 +481,9 @@ impl Store {
             origins: result.origins,
         };
         if result.document != local.document || checkpoint.disputes != local.disputes {
-            self.write_version(VersionFile {
-                format: FORMAT,
-                number: version.checked_add(1).ok_or(Failure::Other)?,
-                at: now.to_string(),
-                by: result.machine,
-                why: Some("Received from settings sync".into()),
-                restores: None,
-                document: result.document,
-                sync: Some(checkpoint.clone()),
-            })?;
+            let mut document = result.document;
+            document.protected_paths = protected_paths;
+            self.write_received(version, now, result.machine, document, checkpoint.clone())?;
         } else if version != 0 {
             write_json(
                 &self.dir.join("sync-point.json"),
@@ -526,9 +524,31 @@ impl Store {
         })
     }
 
+    fn write_received(
+        &self,
+        version: u32,
+        now: Timestamp,
+        machine: String,
+        document: Document,
+        checkpoint: Checkpoint,
+    ) -> Result<(), Failure> {
+        self.write_version(VersionFile {
+            format: FORMAT,
+            number: version.checked_add(1).ok_or(Failure::Other)?,
+            at: now.to_string(),
+            by: machine,
+            why: Some("Received from settings sync".into()),
+            restores: None,
+            document,
+            sync: Some(checkpoint),
+        })?;
+        Ok(())
+    }
+
     fn snapshot(&self, git: &Git, commit: &str) -> Result<Snapshot, Failure> {
-        let snapshot: Snapshot =
+        let mut snapshot: Snapshot =
             serde_json::from_slice(&git.snapshot(commit)?).map_err(|_error| Failure::Other)?;
+        snapshot.document.protected_paths = None;
         if snapshot.format != FORMAT || !machine_ok(&snapshot.machine) {
             return Err(Failure::Other);
         }

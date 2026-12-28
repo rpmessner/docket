@@ -43,6 +43,12 @@ pub fn client_path() -> io::Result<Option<OsString>> {
     .map(Some)
 }
 
+/// Legacy issue-chat declaration. The path is fixed even when `XDG_CONFIG_HOME` is set.
+#[must_use]
+pub fn issue_chat_declaration_path(home: &Path) -> PathBuf {
+    home.join(".config/docket/consumer-contract/launcher.json")
+}
+
 /// Resolve a launcher using the same PATH as the launcher command, without running it.
 #[must_use]
 pub fn resolve_launcher(program: &Path, search_path: &OsStr) -> Option<PathBuf> {

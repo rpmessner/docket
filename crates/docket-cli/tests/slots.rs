@@ -4563,7 +4563,7 @@ esac
     }
 
     #[test]
-    fn enforced_capacity_and_redeem_keep_the_fields_dispatch_reads() {
+    fn enforced_capacity_and_redeem_keep_the_v3_wire_fields() {
         #[derive(Deserialize)]
         struct WithAdmission {
             admission: DispatchFields,
@@ -4599,7 +4599,11 @@ esac
         let regular = collision_ticket(&home, &root, "shared.rs", "0");
         let self_start = collision_ticket(&home, &root, "other.rs", "0");
         let json = |args: &[&str]| ok(&home, &root, args);
-        let contract = serde_json::from_slice(&json(&["contract", "--json"])).unwrap();
+        // The launcher-only rows are no longer in the current inventory. The CLI still emits them.
+        let contract = serde_json::from_str(include_str!(
+            "../../docket-core/tests/fixtures/consumer-contract/3.json"
+        ))
+        .unwrap();
         let grants: Grants = serde_json::from_slice(&json(&["capacity", "--json"])).unwrap();
         let (grant, grant_pin) = grants.granted.into_iter().next().unwrap().split();
         let regular_id = grant_id(&home, &root, &regular);

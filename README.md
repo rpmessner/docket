@@ -26,31 +26,26 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
-that checkout. Update both consumers before installing Docket. Once tested against contract version 3, their
-installers each write a JSON declaration with `"version":3`:
+that checkout. In version 4, only the dotfiles guard hook must declare compatibility. Update
+it before installing Docket or publishing an install receipt. After checking the candidate,
+the guard hook installer writes `{"version":4}` to
+`~/.config/docket/consumer-contract/guard-hook.json`.
 
-| Consumer | File |
-| --- | --- |
-| Dispatch launcher (skills) | `~/.config/docket/consumer-contract/launcher.json` |
-| Guard hook (dotfiles) | `~/.config/docket/consumer-contract/guard-hook.json` |
+Use that path even if `XDG_CONFIG_HOME` is set. A valid declaration is a JSON object with only
+`version`, a positive integer. Missing, unreadable, or invalid files declare nothing. A higher
+version also passes the check. Keep supporting older CLI versions on machines that have not
+updated yet.
 
-Use these fixed paths even if `XDG_CONFIG_HOME` is set; the scheduled job may have a different
-shell environment. A valid declaration is a JSON object with only `version`, a positive integer.
-Missing, unreadable or invalid files declare nothing. A higher declaration also satisfies the
-check; consumers should keep support for older Docket versions still in use.
+If an installer refuses, update the guard hook so it writes the declaration, then retry. To
+proceed despite the warning, pass `--accept-behind guard-hook` to the manual installer.
+`docket ready --go` warns on stderr without changing the command's result. The scheduled
+updater has no override. **Waiting for hook update** clears on the next poll after the guard
+hook declares a compatible version.
 
-If an installer refuses, update the named consumer, let its installer write the declaration,
-then retry. To proceed despite the warning, pass `--accept-behind launcher` or
-`--accept-behind guard-hook` to the manual installer. Repeat the flag to name both consumers.
-`docket ready --go` warns on stderr once per behind consumer and contract version, without
-changing the command's result. The scheduled updater has no override. **Waiting for fork**
-means the Dispatch launcher is behind; **Waiting for hook update** means the guard hook is behind.
-The next poll can proceed once the consumer is updated.
-
-Version 3 adds the `paused` pickup, pause records in `ready --go` and `stalled`, and the `pause` and `resume` commands.
-Put both declarations in place before installing or publishing an install receipt for a v3 build.
-Keep supporting older CLI versions on machines that have not updated yet. Existing exit codes and stderr diagnostics
-are unchanged.
+Version 4 drops the install requirement for the retired consumer and its launcher-only
+inventory entries. The CLI commands and their replies still work as before. Version 3 added
+the `paused` pickup, pause records in `ready --go` and `stalled`, and the `pause` and `resume`
+commands.
 
 A script command error with explicit `--json` writes `{"code":"…","message":"…"}` to stdout and the existing
 diagnostic to stderr. Branch on `code`, not `message`: `no_matching_ask` means a slot withdrawal found
@@ -700,7 +695,7 @@ this window; the other name is the far machine. Its status says what that machin
 | Updating | Building or activating a newer revision. |
 | Ready to relaunch | Staged and verified. Click **Relaunch to update** on that machine. |
 | Waiting for hook update | Needs a live guard update before it can activate. Rechecks on its own. |
-| Waiting for fork | Needs an owner-reviewed fork port. Rechecks on its own. |
+| Waiting for fork | An older update target is waiting on a retired consumer. Contract version 4 and later do not need it. |
 | Waiting for reconnect | Cannot reach the desktop. Shows its last known revision until a fresh check agrees. |
 | Retrying | The last build, check or relaunch failed. The updater retries on its own. |
 | Version unknown | Its report could not be verified, or it is unreachable and has not reported a revision. Retry after reconnecting. |
