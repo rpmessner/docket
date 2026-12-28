@@ -59,7 +59,8 @@ struct ProjectPolicy {
 #[derive(Debug)]
 struct Follows {
     settings: crate::settings::Store,
-    factory: Option<FactoryPolicy>,
+    factory: Option<PathBuf>,
+    legacy_protected: Option<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -125,7 +126,7 @@ fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
         return None;
     };
     let settings = crate::config::project_merge_settings(&main)?;
-    let kind = settings.kind;
+    let kind = settings.kind?;
     let policy = settings
         .protected
         .and_then(|protected| match Config::read() {
@@ -140,6 +141,24 @@ fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
 /// Read the project's ordinary build route without inspecting any pull request.
 #[must_use]
 pub fn review_routing(checkout: &Path) -> ReviewRouting {
+    if let Some(store) = followed_store(checkout) {
+        return store.effective_source(jiff::Timestamp::now()).map_or_else(
+            ReviewRouting::default,
+            |(document, effective)| ReviewRouting {
+                project_type: Some(
+                    crate::settings::format::words::template(document.template).to_owned(),
+                ),
+                needs_review: Some(
+                    crate::rules::answer(
+                        &effective.values().settings(),
+                        crate::rules::Ticket::default(),
+                        None,
+                    )
+                    .applies(crate::rules::Stage::Review),
+                ),
+            },
+        );
+    }
     let Some((kind, policy)) = routing_policy(checkout) else {
         return ReviewRouting::default();
     };
@@ -152,42 +171,59 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
     }
 }
 
-/// The project's settings, as the shared factory's cached default branch gives them for its type.
-/// `None` when the type or the factory table cannot be read.
-#[must_use]
-pub fn project_settings(checkout: &Path) -> Option<(String, crate::rules::Settings)> {
-    let (kind, policy) = routing_policy(checkout)?;
-    Some((kind, policy?.settings()))
-}
-
-/// Resolve a ticket's rule from the project settings and build copy, then apply its exceptions.
-/// Projects not following their settings use the supplied factory settings instead.
-/// `None` means the rule could not be read.
+/// Return the active template or factory type and the ticket's rule answer.
+/// Followed settings use the stricter of the current rules and the build copy, then apply
+/// ticket exceptions. An unreadable followed rule never falls back to the factory type.
 #[must_use]
 pub fn ticket_rule_answer(
     checkout: &Path,
-    factory: Option<&crate::rules::Settings>,
     id: &str,
     ticket: crate::rules::Ticket,
     pull: Option<&crate::rules::Pull>,
-) -> Option<crate::rules::Answer> {
-    use crate::{rules, settings::Effective};
-    let Some(store) = crate::settings::Store::following(checkout) else {
-        return factory.map(|settings| rules::answer(settings, ticket, pull));
+) -> (Option<String>, Option<crate::rules::Answer>) {
+    use crate::{rules, settings::format::words};
+    let Some(store) = followed_store(checkout) else {
+        return match routing_policy(checkout) {
+            Some((kind, Some(policy))) => (
+                Some(kind),
+                Some(rules::answer(&policy.settings(), ticket, pull)),
+            ),
+            _ => (None, None),
+        };
     };
-    let (Effective::Current(values) | Effective::LastGood { values, .. }) =
-        store.effective(jiff::Timestamp::now())?;
-    let current = values.settings();
-    let (Ok(copy), Ok(exceptions)) = (store.existing_copy(id), store.ticket_rules(id)) else {
+    let Some((document, effective)) = store.effective_source(jiff::Timestamp::now()) else {
+        return (None, None);
+    };
+    let current = effective.values().settings();
+    let baseline = match store.existing_copy(id) {
+        Ok(Some(copy)) => copy.values.settings().stricter(current),
+        Ok(None) => current,
+        Err(_) => return (None, None),
+    };
+    let project_type = Some(words::template(document.template).to_owned());
+    let Ok(exceptions) = store.ticket_rules(id) else {
+        return (project_type, None);
+    };
+    let answer = rules::answer_with_exceptions(&baseline, ticket, pull, exceptions.entries());
+    (project_type, Some(answer))
+}
+
+fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {
+    let Ok(main) = super::super::recorded::main_root(checkout) else {
         return None;
     };
-    let baseline = copy.map_or(current, |copy| current.stricter(copy.values.settings()));
-    Some(rules::answer_with_exceptions(
-        &baseline,
-        ticket,
-        pull,
-        exceptions.entries(),
-    ))
+    let project = crate::config::project_merge_settings(&main)?;
+    let Ok(store) = crate::settings::Store::open(&project.key) else {
+        return None;
+    };
+    store.follows().then(|| settings_checkout(store, &main))
+}
+
+fn settings_checkout(store: crate::settings::Store, main: &Path) -> crate::settings::Store {
+    match docket_platform::registry_dir() {
+        Some(dir) => store.for_checkout(main, &dir),
+        None => store,
+    }
 }
 
 fn load_factory_policy(
@@ -559,22 +595,21 @@ impl<'a> Store<'a> {
         // The marker is a file the guard keeps agents from writing; no marker, no change.
         let follows = match crate::settings::Store::open(&settings.key) {
             Ok(store) if store.follows() => Some(Follows {
-                settings: if let Some(dir) = docket_platform::registry_dir() {
-                    store.for_checkout(&main, &dir)
-                } else {
-                    store
-                },
-                factory: settings.protected.clone().and_then(|protected| {
-                    load_factory_policy(self.repos.as_deref()?, &settings.kind, protected)
-                }),
+                settings: settings_checkout(store, &main),
+                factory: self.repos.as_deref().and_then(skills_checkout),
+                legacy_protected: settings.protected.clone(),
             }),
             Ok(_) | Err(_) => None,
         };
         ProjectPolicy {
-            kind: ProjectType::from_kind(&settings.kind),
+            kind: settings
+                .kind
+                .as_deref()
+                .map_or(ProjectType::Unknown, ProjectType::from_kind),
             policy: settings
-                .protected
-                .and_then(|paths| self.load_type_policy(&settings.kind, paths)),
+                .kind
+                .as_deref()
+                .and_then(|kind| self.load_type_policy(kind, settings.protected?)),
             follows,
         }
     }
@@ -729,34 +764,72 @@ impl<'a> Store<'a> {
         } else {
             follows.settings.cached_merge_reading(now)
         };
-        let current = match follows.settings.effective_reading(&reading) {
-            Some(
-                crate::settings::store::Effective::Current(values)
-                | crate::settings::store::Effective::LastGood { values, .. },
-            ) => Some(values.settings()),
-            None => None,
-        };
-        let combined = copy?.stricter(current?);
+        let (document, effective) = follows.settings.effective_reading(reading)?;
+        let current = effective.values().settings();
+        let combined = copy?.stricter(current);
         let Ok(exceptions) = follows.settings.ticket_rules(id) else {
             return None;
         };
-        // The changed files and the protected folders are judged under the combined settings.
-        let changes = changes();
-        let (one_way, named_folders) = follows
-            .factory
-            .as_ref()?
-            .under(combined)
-            .check_changes(changes.body, &changes.files)
-            .facts();
-        let pull = crate::rules::Pull {
+        let pull = self.followed_facts(
+            head,
+            follows,
+            &document,
+            combined,
+            stages.as_ref(),
+            changes(),
+        )?;
+        merge_settings::answer(copy, Some(current), ticket, &pull, exceptions.entries())
+    }
+
+    fn followed_facts(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        document: &crate::settings::Document,
+        settings: crate::rules::Settings,
+        stages: Option<&(String, Stages)>,
+        changes: &PullChanges<'_>,
+    ) -> Option<crate::rules::Pull> {
+        let protected = document
+            .protected_paths
+            .as_ref()
+            .or(follows.legacy_protected.as_ref())?;
+        // Shared protected paths come from the same trusted factory, regardless of template.
+        let (one_way, named_folders) =
+            Policy::followed(follows.factory.as_deref()?, settings, protected.clone())?
+                .check_changes(changes.body, &changes.files)
+                .facts();
+        Some(crate::rules::Pull {
             one_way,
             named_folders,
             new_dependency: merge_settings::touches_dependencies(&changes.files),
             size: merge_settings::changed_lines(&changes.files),
-            gate: self.gate_requirement(head, stages.as_ref()).evidence(),
-            review: self.review_requirement(head, stages.as_ref()).evidence(),
+            gate: self.gate_requirement(head, stages).evidence(),
+            review: self.review_requirement(head, stages).evidence(),
+        })
+    }
+
+    /// Facts under the followed document, if selected. Unreadable followed facts are distinct
+    /// from the legacy route so callers cannot silently substitute type facts.
+    #[must_use]
+    pub fn followed_pull_facts<'b>(
+        &self,
+        head: PullHead<'_>,
+        changes: impl FnOnce() -> PullChanges<'b>,
+    ) -> Option<Result<crate::rules::Pull, Verdict>> {
+        let follows = self.project_policy().follows.as_ref()?;
+        let read = || {
+            let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
+            self.followed_facts(
+                head,
+                follows,
+                &document,
+                effective.values().settings(),
+                self.type_stages(head.branch, head.oid).as_ref(),
+                &changes(),
+            )
         };
-        merge_settings::answer(copy, current, ticket, &pull, exceptions.entries())
+        Some(read().ok_or(Verdict::Unavailable))
     }
 
     /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
@@ -840,14 +913,7 @@ impl<'a> Store<'a> {
             gate: Evidence::Unreadable,
             review: Evidence::Unreadable,
         });
-        let factory = project_settings(&self.checkout);
-        let Some(answer) = ticket_rule_answer(
-            main,
-            factory.as_ref().map(|(_, settings)| settings),
-            id,
-            ticket,
-            Some(&pull),
-        ) else {
+        let (_, Some(answer)) = ticket_rule_answer(&self.checkout, id, ticket, Some(&pull)) else {
             return true;
         };
         let mut review = answer.stages.iter().filter(|s| s.stage == Stage::Review);
