@@ -2,7 +2,7 @@
 id: docket-boo.3
 title: "What each blocked ticket really waits for"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.1"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-26
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you
