@@ -440,19 +440,7 @@ impl Shell {
         let running = self
             .pause_build_reading()
             .map_or(0, |builds| repo.pause_builds(&pause.ticket, &builds));
-        let effect = match (epic, running, until.is_some()) {
-            (true, 0, _) => "No new builds can start, even for tickets added later.",
-            (true, 1, _) => {
-                "No new builds can start, even for tickets added later. The running build will finish."
-            }
-            (true, _, _) => {
-                "No new builds can start, even for tickets added later. Running builds will finish."
-            }
-            (false, 1.., _) => "The build will finish. Your approval stays.",
-            (false, 0, true) => "This ticket can start then without another approval.",
-            (false, 0, false) => "This ticket won’t start. Your approval stays.",
-        };
-        let row = settled(title, detail, effect);
+        let row = settled(title, detail, paused_effect(epic, running, until.is_some()));
         let row = if inherited {
             row.children(
                 receipt
@@ -655,6 +643,21 @@ impl Shell {
                 cx.listener(move |s, _, w, cx| s.choose_pause_until(Some(selected.clone()), w, cx)),
             )
         })))
+    }
+}
+
+fn paused_effect(epic: bool, running: usize, timed: bool) -> &'static str {
+    match (epic, running, timed) {
+        (true, 0, _) => "No new builds can start, even for tickets added later.",
+        (true, 1, _) => {
+            "No new builds can start, even for tickets added later. The running build will finish."
+        }
+        (true, _, _) => {
+            "No new builds can start, even for tickets added later. Running builds will finish."
+        }
+        (false, 1.., _) => "The build will finish. Your approval stays.",
+        (false, 0, true) => "This ticket can start then without another approval.",
+        (false, 0, false) => "This ticket won’t start. Your approval stays.",
     }
 }
 
