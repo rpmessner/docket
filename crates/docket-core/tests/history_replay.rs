@@ -5,7 +5,7 @@ mod tests {
     use docket_core::slots::{
         JobKind,
         collision::{CollisionObservation, CollisionVerdict, Footprint, Target},
-        history::{Event, History, WaitLine, summary},
+        history::{Event, History, NoticeResult, WaitLine, summary},
     };
     use jiff::Timestamp;
     use std::{
@@ -152,6 +152,38 @@ mod tests {
         incoming.append(&other).unwrap();
         fs::rename(incoming.path(), history.path()).unwrap();
         assert_eq!(history.read_replay().unwrap(), other);
+    }
+
+    #[test]
+    fn an_old_checkpoint_cannot_hide_a_grant_notice() {
+        let (dir, history) = history_of(&[line("t-1", Event::Granted)]);
+        // Legacy grants resolve to their one-based journal position.
+        let at = history
+            .record_grant_notice(1, NoticeResult::Delivered, std::time::Duration::ZERO)
+            .unwrap()
+            .unwrap();
+        summary::read(dir.path(), &history.path(), 0).unwrap();
+        let path = dir.path().join(summary::FILE);
+        let saved = fs::read_to_string(&path).unwrap();
+        let header = saved
+            .lines()
+            .next()
+            .unwrap()
+            .replace(r#""version":2"#, r#""version":1"#);
+        // A v1 reader retained the observation line but dropped its new field.
+        let mut rows = history.read().unwrap();
+        rows.last_mut().unwrap().grant_notice = None;
+        let mut checkpoint = fs::File::create(path).unwrap();
+        writeln!(checkpoint, "{header}").unwrap();
+        for row in rows {
+            writeln!(checkpoint, "{}", serde_json::to_string(&row).unwrap()).unwrap();
+        }
+
+        let replay = history.read_replay_passive().unwrap();
+        assert_eq!(replay.len(), 2);
+        assert_eq!(replay[1].at, at);
+        assert_eq!(replay[1].grant_id, Some(1));
+        assert_eq!(replay[1].grant_notice, Some(NoticeResult::Delivered));
     }
 
     #[test]
