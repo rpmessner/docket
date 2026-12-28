@@ -2,7 +2,7 @@
 id: docket-8xg.5
 title: "Triage on another machine's tab"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.3"]

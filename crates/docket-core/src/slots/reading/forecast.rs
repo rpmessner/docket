@@ -28,6 +28,18 @@ pub fn forecast(
     projects: &BTreeMap<String, CollisionProject>,
     approvals: &[Job],
 ) -> BTreeMap<String, Forecast> {
+    forecast_with_managed_runs(history, seen, projects, approvals, &BTreeMap::new())
+}
+
+/// Forecast with the same foreman consumption receipts as the real rank.
+#[must_use]
+pub fn forecast_with_managed_runs(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    projects: &BTreeMap<String, CollisionProject>,
+    approvals: &[Job],
+    managed: &BTreeMap<String, usize>,
+) -> BTreeMap<String, Forecast> {
     let attempts: BuildAttempts<'_> = build_attempts(history, seen, projects);
     let replayed = replay_attempts(history, &attempts);
     approvals
@@ -51,6 +63,10 @@ pub fn forecast(
                 projects,
                 &attempts,
                 replayed.clone(),
+                super::ManagedRuns {
+                    consumed: Some(managed),
+                    coordinator: false,
+                },
             ) else {
                 return None;
             };

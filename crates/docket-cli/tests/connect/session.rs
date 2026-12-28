@@ -1,0 +1,966 @@
+use docket_wire::connect::{
+    AnswerOutcome, FinishOutcome, FromDocket, FromForeman, Merge, OpenRun, Picture, Pictures,
+    Question, RefusalCode, Request, RunState, VERSION,
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{BufRead as _, BufReader, Write as _},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    time::Duration,
+};
+
+const PULL: &str = "https://github.com/demo/app/pull/42";
+const OLD_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NEW_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+struct Machine {
+    _home: tempfile::TempDir,
+    home: PathBuf,
+    root: PathBuf,
+    base: String,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("scratch home");
+        let home = dir.path().canonicalize().expect("canonical home");
+        let root = home.join("project");
+        fs::create_dir_all(&root).expect("checkout folder");
+        git(&root, &["init", "--initial-branch=main", "--quiet"]);
+        git(&root, &["commit", "--allow-empty", "-m", "Base"]);
+        let base = git(&root, &["rev-parse", "HEAD"]);
+        git(&root, &["remote", "add", "origin", "/no-forge/project"]);
+        git(&root, &["update-ref", "refs/remotes/origin/main", &base]);
+        git(
+            &root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        fs::create_dir_all(home.join("bin")).expect("bin folder");
+        super::executable::install(
+            &home.join("bin/hc"),
+            "#!/bin/sh\n[ \"$1\" = ls ] && printf '%s\\n' '{\"terminals\":[]}'\n",
+            0o700,
+        );
+        put(
+            &home.join("docket/config.toml"),
+            &format!(
+                "repos = [{:?}]\n[builds]\nglobal = 1\n",
+                root.display().to_string()
+            ),
+        );
+        let machine = Self {
+            _home: dir,
+            home,
+            root,
+            base,
+        };
+        machine.exec(&["init", "--prefix", "demo"]);
+        machine
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_docket"));
+        command
+            .current_dir(&self.root)
+            .envs(super::support::sandbox(&self.home))
+            .env("HC_TERMINAL_ID", "t1")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.home.join("bin").display()),
+            )
+            .env("TZ", "UTC")
+            .args(args);
+        command
+    }
+
+    fn exec(&self, args: &[&str]) -> Vec<u8> {
+        let out = self.command(args).output().expect("run docket");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    }
+
+    fn read<T: DeserializeOwned>(&self, args: &[&str]) -> T {
+        serde_json::from_slice(&self.exec(args)).expect("JSON response")
+    }
+
+    fn ticket(&self, title: &str) -> String {
+        let ticket: HasId = self.read(&[
+            "new",
+            title,
+            "--body",
+            super::fixtures::proposal(),
+            "--json",
+        ]);
+        ticket.id
+    }
+
+    fn session(&self) -> Peer {
+        // A real foreman need not start in a ticket checkout.
+        Peer::start(self.command(&["connect"]).current_dir(&self.home))
+    }
+
+    fn forge(&self) {
+        git(
+            &self.root,
+            &["remote", "set-url", "origin", "git@github.com:demo/app.git"],
+        );
+        super::executable::install(
+            &self.home.join("bin/gh"),
+            concat!(
+                "#!/bin/sh\ncase \"$1 $2\" in\n",
+                "'pr view') /usr/bin/cat \"$HOME/pull.json\" ;;\n",
+                "'pr list') echo '[]' ;;\n",
+                "*) exit 1 ;;\nesac\n",
+            ),
+            0o700,
+        );
+    }
+
+    fn pull(&self, ticket: &str, head: &str, state: &str) {
+        put(
+            &self.home.join("pull.json"),
+            &format!(
+                r#"{{"url":"{PULL}","state":"{state}","headRefOid":"{head}","headRefName":"feat/{ticket}-work","baseRefName":"main"}}"#
+            ),
+        );
+    }
+
+    fn approve(&self, head: &str) {
+        put(
+            &self
+                .root
+                .join(format!(".git/docket/approvals/demo/app/42/{head}.json")),
+            &format!(
+                r#"{{"version":1,"pull":"{PULL}","head":"{head}","by":"owner","source":"window","at":"2026-12-15T00:00:00Z"}}"#
+            ),
+        );
+    }
+}
+
+fn put(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+    File::create(path)
+        .expect("fixture file")
+        .write_all(text.as_bytes())
+        .expect("fixture content");
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout)
+        .expect("UTF-8 git response")
+        .trim()
+        .to_owned()
+}
+
+#[derive(Deserialize)]
+struct HasId {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Capacity {
+    running: usize,
+    granted: Vec<Grant>,
+}
+
+#[derive(Deserialize)]
+struct Grant {
+    id: usize,
+    ticket: String,
+}
+
+#[derive(Deserialize)]
+struct TicketState {
+    projects: Vec<TicketStateProject>,
+}
+
+#[derive(Deserialize)]
+struct TicketStateProject {
+    tickets: Vec<TicketStateRow>,
+}
+
+#[derive(Deserialize)]
+struct TicketStateRow {
+    id: String,
+    deck: Option<Deck>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Deck {
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Shown {
+    status: String,
+    foreman: Option<ForemanView>,
+}
+
+#[derive(Deserialize)]
+struct ForemanView {
+    connected: bool,
+    stage: Vec<String>,
+}
+
+struct Peer {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: Receiver<FromDocket>,
+}
+
+impl Peer {
+    fn start(command: &mut Command) -> Self {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start docket connect");
+        let input = child.stdin.take();
+        let stdout = child.stdout.take().expect("stdout pipe");
+        let (tx, output) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let frame = serde_json::from_str(&line.expect("connection line"))
+                    .expect("connection frame");
+                if tx.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            input,
+            output,
+        }
+    }
+
+    fn send(&mut self, frame: &FromForeman) {
+        let input = self.input.as_mut().expect("stdin pipe");
+        serde_json::to_writer(&mut *input, frame).expect("send frame");
+        writeln!(input).expect("send frame terminator");
+    }
+
+    fn next(&self) -> FromDocket {
+        self.output
+            .recv_timeout(Duration::from_secs(20))
+            .expect("docket frame")
+    }
+
+    fn hello(&mut self, runs: &[&str]) -> Vec<OpenRun> {
+        self.send(&FromForeman::Hello {
+            version: VERSION,
+            runs: runs.iter().map(|id| (*id).to_owned()).collect(),
+        });
+        let reply = self.next();
+        let FromDocket::Hello {
+            version: VERSION,
+            runs,
+        } = reply
+        else {
+            panic!("expected hello: {reply:?}");
+        };
+        runs
+    }
+
+    fn ack(&mut self, id: &str) {
+        self.send(&FromForeman::Ack { id: id.into() });
+    }
+
+    fn apply(&mut self, frame: &FromForeman, id: &str) {
+        self.send(frame);
+        assert_eq!(self.next(), FromDocket::Ack { id: id.into() });
+    }
+
+    fn refused(&self, code: RefusalCode) {
+        let reply = self.next();
+        assert!(
+            matches!(reply, FromDocket::Refusal { code: got, .. } if got == code),
+            "{reply:?}"
+        );
+    }
+
+    fn disconnect(mut self) {
+        drop(self.input.take());
+        assert!(self.child.wait().expect("wait for docket").success());
+    }
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+fn open(run: &str, ticket: &str, state: RunState) -> [OpenRun; 1] {
+    [OpenRun {
+        run: run.into(),
+        ticket: ticket.into(),
+        state,
+    }]
+}
+
+fn start(frame: &FromDocket) -> (&str, &str, &str, &str) {
+    let FromDocket::Start {
+        id,
+        run,
+        ticket,
+        base_commit,
+        ..
+    } = frame
+    else {
+        panic!("expected start, got {frame:?}");
+    };
+    (id, run, ticket, base_commit)
+}
+
+fn progress(run: &str) -> FromForeman {
+    FromForeman::Progress {
+        id: "p1".into(),
+        run: run.into(),
+        stage: vec!["work".into(), "research".into()],
+        note: "Started".into(),
+    }
+}
+
+fn finish(run: &str, id: &str, outcome: FinishOutcome, commit: Option<&str>) -> FromForeman {
+    FromForeman::Finish {
+        id: id.into(),
+        run: run.into(),
+        outcome,
+        summary: "Work is over.".into(),
+        commit: commit.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_second_connection_and_unsupported_version_receive_refusals() {
+    let machine = Machine::new();
+    let mut first = machine.session();
+    assert_eq!(first.hello(&[]), []);
+    machine.session().refused(RefusalCode::Unavailable);
+    first.disconnect();
+    let mut peer = machine.session();
+    peer.send(&FromForeman::Hello {
+        version: 999,
+        runs: Vec::new(),
+    });
+    peer.refused(RefusalCode::NotAllowed);
+}
+
+#[test]
+fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
+    let machine = Machine::new();
+    let first = machine.ticket("First");
+    let second = machine.ticket("Next");
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    machine.exec(&["go", &first, "--owner"]);
+    let offer = peer.next();
+    let (start_id, run, ticket, base) = start(&offer);
+    assert_eq!((ticket, base), (first.as_str(), machine.base.as_str()));
+    machine.exec(&["go", &second, "--owner"]);
+    drop(peer); // kill docket before the offer is acknowledged
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), open(run, &first, RunState::Offered));
+    assert_eq!(peer.next(), offer);
+    peer.ack(start_id);
+    peer.apply(&progress(run), "p1");
+    peer.disconnect(); // foreman disconnect: Docket must keep the slot
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    assert_eq!(capacity.granted.len(), 0);
+    let shown: Shown = machine.read(&["show", &first, "--json"]);
+    let view = shown.foreman.expect("open run");
+    assert!(!view.connected);
+    assert_eq!(view.stage, ["work", "research"]);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Working));
+    peer.apply(&progress(run), "p1");
+    let ask = FromForeman::Ask {
+        id: "q1".into(),
+        run: run.into(),
+        ask: "source".into(),
+        request: Request::Question(Question {
+            title: "Source".into(),
+            text: "Which source?".into(),
+            options: vec![],
+            evidence: vec![],
+            recommendation: None,
+        }),
+    };
+    peer.apply(&ask, "q1");
+    let questions: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    let [question] = questions;
+    peer.disconnect();
+    machine.exec(&[
+        "question",
+        "answer",
+        &question.id,
+        "--owner",
+        "--text",
+        "The handbook",
+        "--json",
+    ]);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Waiting));
+    peer.apply(&ask, "q1");
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id,
+        ask,
+        text: Some(text),
+        ..
+    } = &answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!((ask.as_str(), text.as_str()), ("source", "The handbook"));
+    drop(peer); // kill docket after sending the result but before acknowledging it
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Waiting));
+    assert_eq!(peer.next(), answer);
+    peer.ack(id);
+    let finished = finish(run, "f1", FinishOutcome::Done, None);
+    peer.apply(&finished, "f1");
+    let ticket: Shown = machine.read(&["show", &first, "--json"]);
+    assert_eq!(ticket.status, "closed");
+    assert!(ticket.foreman.is_none());
+    let next = peer.next();
+    let (_, next_run, next_ticket, _) = start(&next);
+    assert_eq!(next_ticket, second);
+    drop(peer);
+
+    let mut peer = machine.session();
+    assert_eq!(
+        peer.hello(&[run]),
+        open(next_run, &second, RunState::Offered)
+    );
+    assert_eq!(peer.next(), next);
+    peer.apply(&finished, "f1");
+    peer.disconnect();
+}
+
+#[test]
+fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
+    let machine = Machine::new();
+    let first = machine.ticket("Close before claim");
+    let second = machine.ticket("Next");
+    machine.exec(&["go", &first, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    machine.exec(&["close", &first, "--reason", "No longer needed"]);
+    machine.exec(&["go", &second, "--owner"]);
+    peer.send(&progress(run));
+    peer.refused(RefusalCode::OutOfDate);
+    peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
+    assert_eq!(start(&peer.next()).2, second);
+    let shown: Shown = machine.read(&["show", &first, "--json"]);
+    assert_eq!(shown.status, "closed");
+    peer.disconnect();
+}
+
+#[test]
+fn first_progress_cannot_claim_an_offer_after_go_is_withdrawn() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Withdraw Go");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    // Keep the ticket open so this exercises the Go check, not the status check.
+    fs::rename(
+        machine.root.join(".git/docket/go").join(&ticket),
+        machine.home.join("withdrawn-go"),
+    )
+    .expect("remove the Go mark");
+    let before: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(before.status, "open");
+    peer.send(&progress(run));
+    let refusal = peer.next();
+    let FromDocket::Refusal {
+        code: RefusalCode::OutOfDate,
+        message,
+        ..
+    } = refusal
+    else {
+        panic!("{refusal:?}")
+    };
+    assert!(message.contains("Go no longer covers"), "{message}");
+    peer.apply(&finish(run, "f1", FinishOutcome::Failed, None), "f1");
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_ne!(shown.status, "in_progress");
+    assert!(shown.foreman.is_none());
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 0);
+    peer.disconnect();
+}
+
+#[test]
+fn a_missing_checkout_pin_is_reported_to_foreman() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Missing base ref");
+    git(
+        &machine.root,
+        &["update-ref", "-d", "refs/remotes/origin/main"],
+    );
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let reply = peer.next();
+    let FromDocket::Refusal {
+        code: RefusalCode::Unavailable,
+        message,
+        ..
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert!(message.contains(&ticket), "{message}");
+    assert!(message.contains("branch"), "{message}");
+    peer.send(&progress("no-offer"));
+    peer.refused(RefusalCode::UnknownRun);
+    peer.disconnect();
+}
+
+#[test]
+fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
+    let machine = Machine::new();
+    let first = machine.ticket("Stop this");
+    let next = machine.ticket("Next");
+    machine.exec(&["go", &first, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    machine.exec(&["go", &next, "--owner"]);
+    machine.exec(&[
+        "hold",
+        &first,
+        "--waits-on",
+        "instruction:f960114c3a07",
+        "--reason",
+        "Wait here",
+    ]);
+    let stop = peer.next();
+    let FromDocket::Stop {
+        id,
+        run: stopped,
+        reason,
+    } = &stop
+    else {
+        panic!("{stop:?}")
+    };
+    assert_eq!((stopped.as_str(), reason.as_str()), (run, "Wait here"));
+    drop(peer);
+
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    assert_eq!(capacity.granted.len(), 0);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Stopping));
+    assert_eq!(peer.next(), stop);
+    peer.ack(id);
+    peer.send(&progress(run));
+    peer.refused(RefusalCode::OutOfDate);
+    peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
+    let ticket: Shown = machine.read(&["show", &first, "--json"]);
+    assert_eq!(ticket.status, "open");
+    let offer = peer.next();
+    let (id, next_run, ticket, _) = start(&offer);
+    assert_eq!(ticket, next);
+    peer.ack(id);
+    peer.apply(&progress_with_id(next_run, "p2"), "p2");
+    peer.apply(&finish(next_run, "f2", FinishOutcome::Failed, None), "f2");
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 0);
+    assert_eq!(capacity.granted.len(), 0);
+    machine.exec(&["release", &first]);
+    let restarted = peer.next();
+    let (_, resumed_run, ticket, _) = start(&restarted);
+    assert_eq!(ticket, first);
+    assert_ne!(resumed_run, run);
+    peer.disconnect();
+}
+
+#[test]
+fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
+    let machine = Machine::new();
+    machine.forge();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}]\ncollision_enforce = ['demo']\n[builds]\nglobal = 2\n",
+            machine.root.display().to_string()
+        ),
+    );
+    let body = super::fixtures::proposal()
+        .replace("## Touches\n", "## Touches\nPaths:\n- `shared.rs`\n\n");
+    let first: HasId =
+        machine.read(&["new", "First", "--body", &body, "--priority", "0", "--json"]);
+    let second: HasId = machine.read(&[
+        "new",
+        "Second",
+        "--body",
+        &body,
+        "--priority",
+        "1",
+        "--json",
+    ]);
+    machine.exec(&["go", &first.id, "--owner"]);
+    machine.exec(&["go", &second.id, "--owner"]);
+    let previous: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = previous.granted.as_slice() else {
+        panic!("one grant for both overlapping tickets")
+    };
+    assert_eq!(grant.ticket, first.id);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, ticket, _) = start(&offer);
+    assert_eq!(ticket, first.id);
+    drop(peer);
+
+    let history = machine.home.join(".local/share/docket/wait-history.jsonl");
+    let before = fs::read(&history).expect("grant history");
+    let preview: TicketState = machine.read(&["ticket-state", "--json"]);
+    assert_eq!(fs::read(&history).expect("unchanged grant history"), before);
+    let row = preview
+        .projects
+        .into_iter()
+        .flat_map(|project| project.tickets)
+        .find(|row| row.id == first.id)
+        .expect("offered ticket in state report");
+    assert!(
+        row.deck.as_ref().is_none_or(|deck| deck.kind == "unranked"),
+        "the passive preview must not re-offer the consumed grant: {:?}",
+        row.deck
+    );
+
+    let old_launcher = machine
+        .command(&[
+            "slot",
+            "redeem",
+            &first.id,
+            "new",
+            &grant.id.to_string(),
+            "--json",
+        ])
+        .output()
+        .expect("legacy redemption");
+    assert!(!old_launcher.status.success(), "{old_launcher:?}");
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    assert_eq!(capacity.granted.len(), 0);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first.id, RunState::Offered));
+    assert_eq!(peer.next(), offer);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    peer.apply(&finish(run, "f1", FinishOutcome::Done, None), "f1");
+    let next = peer.next();
+    assert_eq!(start(&next).2, second.id);
+    peer.disconnect();
+}
+
+#[test]
+fn pictures_use_the_existing_design_question_and_owner_pick() {
+    let machine = Machine::new();
+    put(
+        &machine.root.join("docket.toml"),
+        "prefix = 'demo'\nlocal_design_pictures = true\n",
+    );
+    git(&machine.root, &["add", "docket.toml"]);
+    git(
+        &machine.root,
+        &["commit", "-m", "Use local design pictures"],
+    );
+    let ticket = machine.ticket("Pick a badge");
+    let before = format!("builds/{ticket}/evidence/before.png");
+    let after = format!("builds/{ticket}/evidence/blue.png");
+    put(&machine.root.join(&before), "fixture");
+    put(&machine.root.join(&after), "fixture");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    let ask = FromForeman::Ask {
+        id: "pics".into(),
+        run: run.into(),
+        ask: "badge".into(),
+        request: Request::Pictures(Pictures {
+            question: Question {
+                title: "Badge".into(),
+                text: "Which badge?".into(),
+                options: vec!["Blue".into(), "Neither".into()],
+                evidence: vec![before.clone(), after.clone()],
+                recommendation: None,
+            },
+            design_options: BTreeMap::from([
+                (
+                    "Blue".into(),
+                    BTreeMap::from([(
+                        "badge".into(),
+                        Picture {
+                            before: Some(before),
+                            after,
+                        },
+                    )]),
+                ),
+                ("Neither".into(), BTreeMap::new()),
+            ]),
+        }),
+    };
+    peer.apply(&ask, "pics");
+    let [question]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    machine.exec(&[
+        "question",
+        "answer",
+        &question.id,
+        "--owner",
+        "--pick",
+        "Blue",
+    ]);
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome,
+        option,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, option.as_deref()),
+        (AnswerOutcome::Answered, Some("Blue"))
+    );
+    peer.ack(&id);
+    peer.disconnect();
+}
+
+fn progress_with_id(run: &str, id: &str) -> FromForeman {
+    FromForeman::Progress {
+        id: id.into(),
+        run: run.into(),
+        stage: vec!["build".into()],
+        note: "Working".into(),
+    }
+}
+
+fn merge(run: &str, id: &str, head: &str) -> FromForeman {
+    FromForeman::Ask {
+        id: id.into(),
+        run: run.into(),
+        ask: id.into(),
+        request: Request::Merge(Merge {
+            pull: PULL.into(),
+            commit: head.into(),
+        }),
+    }
+}
+
+#[test]
+fn an_approved_head_merged_outside_the_run_can_finish_without_new_permission() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("External merge");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    machine.forge();
+    machine.pull(&ticket, NEW_HEAD, "MERGED");
+    machine.approve(OLD_HEAD);
+    peer.apply(&merge(run, "m1", NEW_HEAD), "m1");
+    let stale = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome: AnswerOutcome::OutOfDate,
+        ..
+    } = stale
+    else {
+        panic!("{stale:?}")
+    };
+    peer.ack(&id);
+    peer.send(&finish(run, "f1", FinishOutcome::Merged, Some(NEW_HEAD)));
+    peer.refused(RefusalCode::NotAllowed);
+    machine.approve(NEW_HEAD);
+    peer.apply(&merge(run, "m2", NEW_HEAD), "m2");
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome,
+        commit,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (AnswerOutcome::Merged, Some(NEW_HEAD))
+    );
+    drop(peer);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    assert!(
+        matches!(peer.next(), FromDocket::Answer { id: replayed, outcome: AnswerOutcome::Merged, .. } if replayed == id)
+    );
+    peer.ack(&id);
+    peer.apply(
+        &finish(run, "f2", FinishOutcome::Merged, Some(NEW_HEAD)),
+        "f2",
+    );
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(shown.status, "closed");
+    peer.disconnect();
+}
+
+#[test]
+fn asking_for_more_evidence_signals_the_run_instead_of_leaving_it_waiting() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Ask the owner");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    let ask = FromForeman::Ask {
+        id: "q1".into(),
+        run: run.into(),
+        ask: "source".into(),
+        request: Request::Question(Question {
+            title: "Source".into(),
+            text: "Which source?".into(),
+            options: vec![],
+            evidence: vec![],
+            recommendation: None,
+        }),
+    };
+    peer.apply(&ask, "q1");
+    let [question]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    machine.exec(&[
+        "question",
+        "answer",
+        &question.id,
+        "--owner",
+        "--needs-evidence",
+    ]);
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id, outcome, text, ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, text.as_deref()),
+        (
+            AnswerOutcome::Unanswered,
+            Some("The owner asked for more evidence.")
+        )
+    );
+    peer.ack(&id);
+    peer.apply(&progress_with_id(run, "p2"), "p2");
+    peer.disconnect();
+}
+
+#[test]
+fn a_push_after_approval_needs_a_new_pinned_answer_before_finish() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Change code");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    machine.forge();
+    machine.pull(&ticket, NEW_HEAD, "OPEN");
+    machine.approve(OLD_HEAD);
+    peer.apply(&merge(run, "m1", OLD_HEAD), "m1");
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome,
+        commit,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (AnswerOutcome::OutOfDate, Some(OLD_HEAD))
+    );
+    peer.ack(&id);
+    peer.apply(&merge(run, "m2", NEW_HEAD), "m2");
+    peer.send(&finish(run, "f1", FinishOutcome::Merged, Some(NEW_HEAD)));
+    peer.refused(RefusalCode::NotAllowed);
+    machine.approve(NEW_HEAD);
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id,
+        outcome,
+        commit,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (AnswerOutcome::Approved, Some(NEW_HEAD))
+    );
+    peer.ack(&id);
+    machine.pull(&ticket, NEW_HEAD, "MERGED");
+    peer.apply(
+        &finish(run, "f2", FinishOutcome::Merged, Some(NEW_HEAD)),
+        "f2",
+    );
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(shown.status, "closed");
+    peer.disconnect();
+}
