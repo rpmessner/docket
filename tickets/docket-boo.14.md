@@ -2,7 +2,7 @@
 id: docket-boo.14
 title: "A failed lookup of another project's blocker never makes a ticket stalled or ready"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-28
+close_reason: "Merged in #652: a failed lookup of another project's blocker keeps the ticket blocked"
+stage: "publish"
 ---
 
 ## For you
