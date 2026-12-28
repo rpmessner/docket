@@ -117,6 +117,9 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings resolve approve mine --owner"),
     (Job::Write, "settings template-update --owner"),
     (Job::Write, "settings rule-copy ID"),
+    (Job::Read, "ticket-rules show ID"),
+    (Job::Write, "ticket-rules set ID review=always"),
+    (Job::Write, "ticket-rules clear ID review --owner"),
 ];
 
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
@@ -127,6 +130,7 @@ const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot self ID"),
     (Job::Write, "slot redeem ID fix_round 42 --self --json"),
     (Job::Write, "slot launch-failed ID 42"),
+    (Job::Write, "slot notice 42 --result delivered --json"),
     (Job::Write, "slot release ID"),
 ];
 
@@ -215,6 +219,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "slot"
                 | "registry"
                 | "settings"
+                | "ticket-rules"
                 | "model-defaults"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);

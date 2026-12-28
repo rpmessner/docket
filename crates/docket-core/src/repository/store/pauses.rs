@@ -8,7 +8,7 @@ use crate::{
     store_paths::PAUSE,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -442,12 +442,9 @@ impl Repository {
 
     /// Current running builds in the paused ticket or epic.
     #[must_use]
-    pub fn pause_builds(&self, id: &str, running: &BTreeSet<String>) -> usize {
+    pub fn pause_builds(&self, id: &str, builds: &PauseBuilds) -> usize {
         self.get(id).map_or(0, |ticket| {
-            running
-                .iter()
-                .filter(|other| self.covers(ticket, other))
-                .count()
+            builds.running_in(|member| self.covers(ticket, member))
         })
     }
 
@@ -464,17 +461,17 @@ impl Repository {
             .filter(|ticket| eligible(ticket) && self.covers(target, &ticket.id))
             .map(|ticket| ticket.id.as_str())
             .collect();
-        let mut impact = PauseImpact::default();
+        let mut impact = PauseImpact {
+            finishing: builds.running_in(|id| covered.contains(id)),
+            ..PauseImpact::default()
+        };
         for ticket in self
             .tickets
             .values()
             .filter(|ticket| eligible(ticket) && ticket.ticket_type != TicketType::Epic)
         {
             if covered.contains(ticket.id.as_str()) {
-                if builds.running.contains(&ticket.id) {
-                    impact.finishing = impact.finishing.saturating_add(1);
-                } else if !builds.begun.contains(&ticket.id) && self.pause_for(&ticket.id).is_none()
-                {
+                if !builds.begun.contains(&ticket.id) && self.pause_for(&ticket.id).is_none() {
                     impact.not_starting = impact.not_starting.saturating_add(1);
                 }
             } else if ticket
@@ -491,25 +488,58 @@ impl Repository {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PauseBuilds {
-    pub begun: BTreeSet<String>,
-    pub running: BTreeSet<String>,
+    begun: BTreeSet<String>,
+    running: BTreeMap<String, String>,
 }
 
 impl PauseBuilds {
+    /// Group a running terminal's tickets as one build.
+    #[must_use]
+    pub fn from_live(
+        live: &BTreeSet<String>,
+        terminals: &BTreeMap<String, crate::herdr::Build>,
+    ) -> Self {
+        Self {
+            begun: terminals.keys().chain(live).cloned().collect(),
+            running: live
+                .iter()
+                .map(|id| {
+                    let build = terminals.get(id).map_or(id, |terminal| &terminal.terminal);
+                    (id.clone(), build.clone())
+                })
+                .collect(),
+        }
+    }
+
+    pub fn include_self(&mut self, id: &str) {
+        self.begun.insert(id.to_owned());
+        self.running
+            .entry(id.to_owned())
+            .or_insert_with(|| id.to_owned());
+    }
+
+    fn running_in(&self, covered: impl Fn(&str) -> bool) -> usize {
+        self.running
+            .iter()
+            .filter(|(id, _)| covered(id))
+            .map(|(_, build)| build)
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
     fn observed(
         repo: &Repository,
         snapshot: &crate::herdr::Snapshot,
         lines: &[crate::slots::history::WaitLine],
     ) -> Self {
         use crate::slots::reading::{Standing, standings};
-        let mut builds = Self {
-            running: snapshot.building_ids_for(repo),
-            begun: snapshot.terminals_for(repo).into_keys().collect(),
-        };
+        let mut builds = Self::from_live(
+            &snapshot.building_ids_for(repo),
+            &snapshot.terminals_for(repo),
+        );
         for (id, standing) in standings(lines, jiff::Timestamp::now()) {
             if standing == Standing::SelfBuild {
-                builds.running.insert(id.clone());
-                builds.begun.insert(id);
+                builds.include_self(&id);
             }
         }
         builds
@@ -521,4 +551,24 @@ pub struct PauseImpact {
     pub not_starting: usize,
     pub finishing: usize,
     pub waiting: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PauseBuilds;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn two_tickets_on_one_running_terminal_count_as_one_build() {
+        let builds = PauseBuilds {
+            running: BTreeMap::from([
+                ("app-1".into(), "t1".into()),
+                ("app-2".into(), "t1".into()),
+                ("app-3".into(), "t2".into()),
+            ]),
+            ..PauseBuilds::default()
+        };
+        assert_eq!(builds.running_in(|id| matches!(id, "app-1" | "app-2")), 1);
+        assert_eq!(builds.running_in(|_| true), 2);
+    }
 }

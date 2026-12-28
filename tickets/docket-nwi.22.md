@@ -2,7 +2,7 @@
 id: docket-nwi.22
 title: "Live week check and README"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.11","docket-nwi.12","docket-nwi.13","docket-nwi.16","docket-nwi.17","docket-nwi.18","docket-nwi.19"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #636"
+stage: "end"
 ---
 
 ## For you

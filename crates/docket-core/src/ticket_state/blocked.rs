@@ -40,6 +40,10 @@ pub enum Target<'a> {
     Step {
         ask: TicketRef<'a>,
     },
+    Pull {
+        project: Option<&'a Path>,
+        url: &'a str,
+    },
     Other {
         project: Option<&'a Path>,
         reason: &'a str,
@@ -169,6 +173,7 @@ fn describe<'a>(
         Target::Planning { .. } => "Planning you're doing in chat".into(),
         Target::Owner { reason, .. } | Target::Other { reason, .. } => reason.to_owned(),
         Target::Question { ask } | Target::Step { ask } => ask.id.to_owned(),
+        Target::Pull { .. } => "Review the pull request".into(),
     };
     group
 }
@@ -185,7 +190,8 @@ fn category(target: Target<'_>, by_key: &Catalog<'_, '_>) -> Category {
             Target::Planning { .. }
             | Target::Owner { .. }
             | Target::Question { .. }
-            | Target::Step { .. } => Category::WaitingForYou,
+            | Target::Step { .. }
+            | Target::Pull { .. } => Category::WaitingForYou,
             Target::Date { .. } => Category::DatesAndMachines,
             Target::Other { .. } => Category::OtherReasons,
             Target::Ticket { .. } | Target::Cycle { .. } => Category::OtherWork,
@@ -204,7 +210,7 @@ fn target_order(a: Target<'_>, b: Target<'_>) -> Ordering {
         | Target::Planning { map: ticket }
         | Target::Owner { ticket, .. } => Some(ticket),
         Target::Question { ask } | Target::Step { ask } => Some(ask),
-        Target::Date { .. } | Target::Other { .. } => None,
+        Target::Date { .. } | Target::Pull { .. } | Target::Other { .. } => None,
     };
     match (anchor(a), anchor(b)) {
         (Some(a), Some(b)) => ticket_order(a, b),
@@ -359,6 +365,8 @@ mod tests {
                 cause: None,
                 started_at: None,
                 round: None,
+                conflict: false,
+                deck: None,
             },
             blockers,
         }

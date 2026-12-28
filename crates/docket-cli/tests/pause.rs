@@ -67,6 +67,13 @@ mod tests {
         id
     }
 
+    fn assert_owner_only(refused: &Output) {
+        assert!(!refused.status.success());
+        let reply: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(reply["code"], "owner_only");
+    }
+
     #[test]
     fn owner_can_pause_and_resume_unapproved_work_without_changing_the_ticket() {
         let dir = tempfile::tempdir().unwrap();
@@ -74,15 +81,14 @@ mod tests {
         init(root, "app");
         let id = new(root, &[]);
         let before = command(root, &["show", &id]);
-        let refused = run(root, &["pause", &id]);
-        assert!(!refused.status.success());
+        assert_owner_only(&run(root, &["pause", &id]));
         let file = root.join(".git/docket/pause").join(&id);
         assert!(!file.exists());
         let paused: Pause = read(root, &["pause", &id, "--owner"]);
         assert_eq!(paused.ticket, id);
         assert_eq!(paused.by, docket_core::pause::Owner::Owner);
         assert_eq!(command(root, &["show", &id]), before);
-        assert!(!run(root, &["resume", &id]).status.success());
+        assert_owner_only(&run(root, &["resume", &id]));
         assert!(file.exists());
         command(root, &["resume", &id, "--owner"]);
         assert!(!file.exists());

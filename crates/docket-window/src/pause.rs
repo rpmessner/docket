@@ -199,14 +199,11 @@ impl Shell {
     }
 
     fn pause_build_reading(&self) -> Option<PauseBuilds> {
-        let mut builds = PauseBuilds {
-            running: self.live.clone()?,
-            begun: self.terminals.keys().cloned().collect(),
-        };
+        let mut builds = PauseBuilds::from_live(self.live.as_ref()?, &self.terminals);
         if let Some(crate::SlotReading::Ranked(reading)) = self.ranked_slots() {
-            builds
-                .running
-                .extend(reading.self_builds.iter().map(|build| build.ticket.clone()));
+            for build in &reading.self_builds {
+                builds.include_self(&build.ticket);
+            }
         }
         Some(builds)
     }
@@ -440,9 +437,9 @@ impl Shell {
             |name| format!("{by} until {name} is done."),
         );
         let title = if epic { "Epic paused" } else { "Ticket paused" };
-        let running = self.pause_build_reading().map_or(0, |builds| {
-            repo.pause_builds(&pause.ticket, &builds.running)
-        });
+        let running = self
+            .pause_build_reading()
+            .map_or(0, |builds| repo.pause_builds(&pause.ticket, &builds));
         let effect = match (epic, running, until.is_some()) {
             (true, 0, _) => "No new builds can start, even for tickets added later.",
             (true, 1, _) => {
@@ -457,7 +454,11 @@ impl Shell {
         };
         let row = settled(title, detail, effect);
         let row = if inherited {
-            row
+            row.children(
+                receipt
+                    .filter(|saved| saved.record().is_none())
+                    .map(|saved| undo(saved, target)),
+            )
         } else {
             row.child(
                 div()

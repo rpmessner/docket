@@ -14,6 +14,7 @@ use gpui::{AppContext, Context, KeyDownEvent, Window};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 mod draw;
@@ -21,6 +22,7 @@ mod examples;
 mod machine;
 mod say;
 use machine::{Effect, Event, State};
+pub(crate) use say::ticket_rule_words;
 
 /// The steps the screen lists, in the order it lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,14 +48,6 @@ impl Step {
         Self::Checks,
         Self::Releases,
     ];
-
-    /// The steps with controls; the others only explain.
-    pub(super) const fn editable(self) -> bool {
-        matches!(
-            self,
-            Self::Go | Self::Design | Self::Review | Self::TryIt | Self::Approve
-        )
-    }
 }
 
 /// The limits the size row offers, in lines.
@@ -69,6 +63,7 @@ pub(crate) struct Screen {
     pub(super) step: Step,
     /// Narrow window: the step's pane is showing instead of the list.
     pub(super) in_step: bool,
+    install_command: InstallCommand,
     pub(super) template: Template,
     pub(super) next_template_version: Option<u32>,
     /// The template's own values, for "Use this".
@@ -167,7 +162,8 @@ pub(super) fn options(step: Step) -> Vec<(&'static str, Edit)> {
             ],
             Edit::Approve,
         ),
-        Step::Install | Step::Checks | Step::Releases => Vec::new(),
+        Step::Install => whens(["Always", "Only for risky changes", "Never"], Edit::Install),
+        Step::Checks | Step::Releases => Vec::new(),
     }
 }
 
@@ -188,7 +184,8 @@ pub(super) fn chosen(step: Step, v: &Values) -> usize {
         Step::Review => when(v.review),
         Step::TryIt => when(v.try_it),
         Step::Approve => when(v.approve),
-        Step::Install | Step::Checks | Step::Releases => 0,
+        Step::Install => when(v.install),
+        Step::Checks | Step::Releases => 0,
     }
 }
 
@@ -204,7 +201,8 @@ pub(super) fn step_differs(step: Step, a: &Values, b: &Values) -> bool {
                 || a.checklist.ticked != b.checklist.ticked
                 || a.checklist.size_over != b.checklist.size_over
         }
-        Step::Install | Step::Checks | Step::Releases => false,
+        Step::Install => a.install != b.install,
+        Step::Checks | Step::Releases => false,
     }
 }
 
@@ -214,6 +212,52 @@ pub(super) const RISKS: [(Risk, &str); 4] = [
     (Risk::NamedFolders, "Named folders"),
     (Risk::NewDependency, "A new outside dependency"),
 ];
+
+#[derive(Clone, Copy)]
+enum InstallCommand {
+    Declared,
+    Unavailable,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallDeclaration {
+    target: String,
+    install: String,
+}
+
+// Dispatch close-out reads this declaration from the committed main checkout, not the worktree files.
+fn install_declaration(root: &Path) -> Option<InstallDeclaration> {
+    let git = |args: &[&str]| {
+        let Ok(out) = Command::new("git").current_dir(root).args(args).output() else {
+            return None;
+        };
+        out.status.success().then_some(out.stdout)
+    };
+    let entry = git(&[
+        "ls-tree",
+        "--full-tree",
+        "--format=%(objectmode) %(objectname)",
+        "HEAD",
+        "--",
+        ".agents/closeout.toml",
+    ])?;
+    let Ok(entry) = std::str::from_utf8(&entry) else {
+        return None;
+    };
+    let (mode, blob) = entry.trim_end().split_once(' ')?;
+    if !matches!(mode, "100644" | "100755") {
+        return None;
+    }
+    let content = git(&["cat-file", "blob", blob])?;
+    let Ok(content) = std::str::from_utf8(&content) else {
+        return None;
+    };
+    let Ok(parsed) = toml::from_str::<InstallDeclaration>(content) else {
+        return None;
+    };
+    (!parsed.target.trim().is_empty() && !parsed.install.trim().is_empty()).then_some(parsed)
+}
 
 impl Screen {
     pub(crate) fn open(model: &model::Model, root: &Path) -> Self {
@@ -228,6 +272,14 @@ impl Screen {
             state: State::Loading,
             step: Step::Go,
             in_step: false,
+            install_command: if key.is_some()
+                && super::project_type::main_of(model, root)
+                    .is_some_and(|main| install_declaration(&main).is_some())
+            {
+                InstallCommand::Declared
+            } else {
+                InstallCommand::Unavailable
+            },
             template: Template::Production,
             next_template_version: None,
             base: blank.clone(),
@@ -349,9 +401,19 @@ impl Screen {
         }
     }
 
+    pub(super) fn can_choose(&self, step: Step) -> bool {
+        match step {
+            Step::Install => matches!(self.install_command, InstallCommand::Declared),
+            Step::Checks | Step::Releases => false,
+            Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => true,
+        }
+    }
+
     /// Choose option `n` of the selected step.
     pub(super) fn choose(&mut self, n: usize) {
-        if let Some((_, edit)) = options(self.step).into_iter().nth(n) {
+        if self.can_choose(self.step)
+            && let Some((_, edit)) = options(self.step).into_iter().nth(n)
+        {
             self.edit(&[edit]);
         }
     }
@@ -769,6 +831,121 @@ impl Shell {
                 State::Loading | State::Viewing | State::Conflict | State::Saving => {}
             },
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io::Write};
+
+    fn put(path: PathBuf, text: impl AsRef<[u8]>) {
+        fs::File::create_new(path)
+            .unwrap()
+            .write_all(text.as_ref())
+            .unwrap();
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+    }
+
+    fn fixture(declaration: Option<&str>) -> (tempfile::TempDir, Screen) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("harbour-reports");
+        let registry = dir.path().join("registry");
+        fs::create_dir_all(root.join(".agents")).unwrap();
+        fs::create_dir(&registry).unwrap();
+        if let Some(text) = declaration {
+            put(root.join(".agents/closeout.toml"), text);
+        }
+        git(&root, &["init", "-qb", "main"]);
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "Fixture"]);
+        put(
+            registry.join("projects.toml"),
+            format!(
+                "[[repos]]\nkey = 'harbour-reports'\npath = '{}'\ntype = 'production'\n",
+                root.display()
+            ),
+        );
+        let model = model::Model {
+            registry_dir: Some(registry),
+            data_dir: Some(dir.path().join("data")),
+            ..model::Model::default()
+        };
+        let mut screen = Screen::open(&model, &root);
+        assert_eq!(screen.state, State::Viewing, "{:?}", screen.error);
+        screen.select(Step::Install);
+        (dir, screen)
+    }
+
+    #[test]
+    fn install_choices_preview_save_and_reset_against_the_template() {
+        let (_dir, mut screen) = fixture(Some("target = 'local'\ninstall = 'true'\n"));
+        for (index, value, changed) in [
+            (2, When::Never, true),
+            (0, When::Always, false),
+            (1, When::Risky, true),
+        ] {
+            screen.choose(index);
+            assert_eq!(screen.draft.install, value);
+            assert_eq!(chosen(Step::Install, &screen.draft), index);
+            assert_eq!(
+                step_differs(Step::Install, &screen.base, &screen.draft),
+                changed
+            );
+        }
+        screen.show_preview();
+        let shown = screen
+            .preview
+            .as_ref()
+            .expect("install edit opens a preview");
+        assert!(
+            shown.preview.looser.iter().any(|line| {
+                say::line_words(line) == "Install: Always → Only for risky changes"
+            })
+        );
+        screen.save(None);
+        let Reading::Readable { version, document } = screen.store().unwrap().read(now()) else {
+            panic!("saved settings must be readable");
+        };
+        assert_eq!(version, 1);
+        assert_eq!(document.changed_count(), 1);
+        assert_eq!(document.values().unwrap().install, When::Risky);
+        screen.use_template();
+        assert_eq!(screen.draft.install, When::Always);
+        assert!(!step_differs(Step::Install, &screen.base, &screen.draft));
+        assert_eq!(screen.saved.install, When::Risky, "reset is only a draft");
+    }
+
+    #[test]
+    fn install_without_a_command_offers_no_controls_or_keyboard_edits() {
+        for declaration in [None, Some("target = 'local'\ninstall = ' '\n")] {
+            let (_dir, mut screen) = fixture(declaration);
+            screen.choose(1);
+            assert_eq!(screen.unsaved_count(), 0);
+            assert_eq!(
+                screen.step_summary(Step::Install, &screen.draft),
+                "No install command"
+            );
+            assert_eq!(
+                screen.step_description(Step::Install),
+                "This project has no install command. Nothing installs after a merge."
+            );
+            assert!(!screen.can_choose(Step::Install));
         }
     }
 }

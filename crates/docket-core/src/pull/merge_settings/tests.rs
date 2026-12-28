@@ -38,15 +38,47 @@ fn decide(
     ticket: Ticket,
     pull: &Pull,
 ) -> Option<SettingsAllowed> {
-    let answer = answer(copy, current, ticket, pull)?;
+    let answer = answer(copy, current, ticket, pull, &[])?;
     Some(SettingsAllowed {
         allowance: answer.allowance?,
         why: answer.why,
+        ticket_rules: answer.ticket_rules,
     })
 }
 
 fn allowed(copy: Settings, current: Settings, ticket: Ticket, pull: Pull) -> bool {
     decide(Some(copy), Some(current), ticket, &pull).is_some()
+}
+
+#[test]
+fn merge_names_the_ticket_exception_and_keeps_protected_changes_waiting() {
+    use crate::{
+        rules::{
+            Ticks,
+            exception::{Actor, Choice, Exception},
+        },
+        settings::Direction,
+    };
+    let mut project = approving(When::Always);
+    project.checklist.ticked = Ticks::NONE;
+    let exception = Exception {
+        choice: Choice::Approve(When::Risky),
+        by: Actor::Owner,
+        direction: Direction::Looser,
+    };
+    let verdict = |pull: &Pull| {
+        answer(Some(project), Some(project), bug(), pull, &[exception]).expect("settings answer")
+    };
+    let allowed = verdict(&clean());
+    assert_eq!(allowed.allowance, Some(Allowance::GateAndReview));
+    assert_eq!(allowed.why.ticket_exception, Some(exception));
+    for pull in [
+        with(|p| p.one_way = Fact::Known(true)),
+        with(|p| p.named_folders = Fact::Known(true)),
+        with(|p| p.gate = Evidence::Unmet),
+    ] {
+        assert_eq!(verdict(&pull).allowance, None);
+    }
 }
 
 // Two tables of cases, one per half of the settings.

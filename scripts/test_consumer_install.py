@@ -22,7 +22,7 @@ class ConsumerInstallTests(unittest.TestCase):
         self.app = self.home / 'Applications/Docket.app'
         declarations = self.home / '.config/docket/consumer-contract'
         declarations.mkdir(parents=True)
-        (declarations / 'guard-hook.json').write_text('{"version":1}')
+        (declarations / 'guard-hook.json').write_text('{"version":3}')
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
@@ -40,8 +40,8 @@ class ConsumerInstallTests(unittest.TestCase):
         result = self.linux_install()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dispatch launcher declares no version', result.stderr)
-        self.assertIn('pickup values', result.stderr)
-        self.assertIn('contract version 1', result.stderr)
+        self.assertIn('JSON refusal codes', result.stderr)
+        self.assertIn('contract version 3', result.stderr)
         self.assertIn('launcher.json', result.stderr)
         self.assertEqual(self.cli.read_text(), 'old docket')
 
@@ -72,7 +72,7 @@ class ConsumerInstallTests(unittest.TestCase):
                 self.assertEqual(self.cli.read_text(), 'old docket')
 
     def test_matching_declarations_allow_a_quiet_install(self):
-        (self.home / '.config/docket/consumer-contract/launcher.json').write_text('{"version":1}')
+        (self.home / '.config/docket/consumer-contract/launcher.json').write_text('{"version":3}')
         result = self.linux_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
@@ -81,8 +81,8 @@ class ConsumerInstallTests(unittest.TestCase):
     def test_full_launcher_declaration_allows_a_quiet_install(self):
         declaration = self.home / '.config/docket/consumer-contract/launcher.json'
         executable = '/opt/' + 'directory/' * 30 + 'coordinator-start'
-        declaration.write_text(f'{{"version":1,"issue_chat":true,"executable":"{executable}"}}')
-        self.assertEqual(declaration_version(declaration), 1)
+        declaration.write_text(f'{{"version":3,"issue_chat":true,"executable":"{executable}"}}')
+        self.assertEqual(declaration_version(declaration), 3)
         result = self.linux_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
@@ -101,7 +101,7 @@ class ConsumerInstallTests(unittest.TestCase):
                 return 'fake-revision'
             self.fail(f'install must stop before running {args}')
 
-        with self.assertRaisesRegex(ValueError, 'dispatch launcher.*pickup values'):
+        with self.assertRaisesRegex(ValueError, 'dispatch launcher.*JSON refusal codes'):
             install(self.app, self.cargo_root, run)
         self.assertEqual(self.cli.read_text(), 'old docket')
         self.assertFalse(self.app.exists())

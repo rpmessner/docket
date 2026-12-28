@@ -246,14 +246,16 @@ pub(crate) fn one_ask_conflict(ticket: &str, kind: &str, id: &str) -> crate::Cli
             "refused: {ticket} already has open {kind} {id}; withdraw it with \
              `docket {kind} withdraw {id}`, then file one ask that covers both"
         ),
-        code: 2,
+        exit: 2,
+        reason: docket_core::consumer_contract::RefusalCode::AskConflict,
     }
 }
 /// `--one-ask` could not judge the ticket: `ask.py`'s other refusal.
 pub(crate) fn one_ask_refused(reason: &str) -> crate::CliError {
     crate::CliError::Refused {
         message: format!("refused: {reason}"),
-        code: 1,
+        exit: 1,
+        reason: docket_core::consumer_contract::RefusalCode::DocketFailed,
     }
 }
 pub(crate) fn reuse_note(id: &str) -> io::Result<()> {
@@ -683,13 +685,30 @@ impl Facts {
         snapshot: Option<&docket_core::herdr::Snapshot>,
         reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
     ) -> io::Result<Self> {
+        let holds = repo
+            .active_holds(&docket_core::coordinator::Config::read()?.repos)
+            .map_err(io::Error::other)?;
+        Self::read_pickup(repo, snapshot, reviews, holds)
+    }
+
+    pub(super) fn read_passive(
+        repo: &Repository,
+        roots: &[std::path::PathBuf],
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+    ) -> io::Result<Self> {
+        Self::read_pickup(repo, None, reviews, repo.observed_holds(roots))
+    }
+
+    fn read_pickup(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+        holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
+    ) -> io::Result<Self> {
         let terminals = match snapshot {
             Some(observed) => observed.terminals_for(repo),
             None => std::collections::BTreeMap::new(),
         };
-        let holds = repo
-            .active_holds(&docket_core::coordinator::Config::read()?.repos)
-            .map_err(io::Error::other)?;
         let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
         let steps = if docket_core::steps::Steps::may_have_records(&main) {
             docket_core::steps::Steps::open(&main)

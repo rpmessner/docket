@@ -222,7 +222,11 @@ fn list_holds(
 }
 fn pause_or_resume(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     if !args.options.contains_key("--owner") {
-        return Err(usage("Only the owner may pause or resume work. Use --owner.").into());
+        return Err(crate::refusal(
+            docket_core::consumer_contract::RefusalCode::OwnerOnly,
+            "Only the owner may pause or resume work. Use --owner.",
+        )
+        .into());
     }
     let [id] = args.words.as_slice() else {
         return Err(usage("give one ticket or epic ID").into());
@@ -472,5 +476,5 @@ fn print_score(
 fn existing(repo: &Repository, id: &str) -> io::Result<Ticket> {
     repo.get(id)
         .cloned()
-        .ok_or_else(|| usage("ticket not found"))
+        .ok_or_else(|| crate::refusal(crate::RefusalCode::NotFound, "ticket not found"))
 }

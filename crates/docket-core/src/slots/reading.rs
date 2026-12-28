@@ -432,18 +432,6 @@ fn retain_started(claims: &mut BTreeMap<Target, Footprint>, pin: &AdmissionGrant
         .or_insert_with(|| pin.footprint.clone());
 }
 
-fn replayed_grant_id(line: &WaitLine, index: usize) -> Option<usize> {
-    if !matches!(line.event, Line::Granted | Line::Redeemed) {
-        return None;
-    }
-    line.admission
-        .as_ref()
-        .map(|pin| pin.id)
-        .or(line.grant_id)
-        // Older non-enforced grants had no stored ID.
-        .or_else(|| (line.event == Line::Granted).then(|| index.saturating_add(1)))
-}
-
 fn replay(history: &[WaitLine]) -> Replayed {
     replay_attempts(history, &BuildAttempts::new())
 }
@@ -524,7 +512,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
                 go_at: line.go_at,
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
-                grant_id: replayed_grant_id(line, index),
+                grant_id: line.slot_id(index),
                 reservation: matches!(line.event, Line::Granted | Line::Redeemed)
                     .then(|| line.admission.as_deref().cloned())
                     .flatten(),
