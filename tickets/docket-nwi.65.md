@@ -2,7 +2,7 @@
 id: docket-nwi.65
 title: "Break down full build-slot capacity by what holds each slot"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-nwi.63
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #638: capacity holders research"
 stage: "review"
 ---
 

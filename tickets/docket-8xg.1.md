@@ -2,7 +2,7 @@
 id: docket-8xg.1
 title: "Pause an epic or ticket without losing its approval"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-boo.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-28
+close_reason: "Merged in #659: Pause and Resume tickets and epics without losing approval"
+stage: "end"
 ---
 
 ## For you

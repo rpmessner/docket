@@ -559,7 +559,11 @@ impl<'a> Store<'a> {
         // The marker is a file the guard keeps agents from writing; no marker, no change.
         let follows = match crate::settings::Store::open(&settings.key) {
             Ok(store) if store.follows() => Some(Follows {
-                settings: store,
+                settings: if let Some(dir) = docket_platform::registry_dir() {
+                    store.for_checkout(&main, &dir)
+                } else {
+                    store
+                },
                 factory: settings.protected.clone().and_then(|protected| {
                     load_factory_policy(self.repos.as_deref()?, &settings.kind, protected)
                 }),
@@ -704,6 +708,7 @@ impl<'a> Store<'a> {
         head: PullHead<'_>,
         follows: &Follows,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
+        refresh: bool,
     ) -> Option<merge_settings::SettingsAnswer> {
         let stages = self.type_stages(head.branch, head.oid);
         let (id, _) = stages.as_ref()?;
@@ -718,7 +723,13 @@ impl<'a> Store<'a> {
             Ok(Some(copy)) => Some(copy.values.settings()),
             Ok(None) | Err(_) => None,
         };
-        let current = match follows.settings.effective(jiff::Timestamp::now()) {
+        let now = jiff::Timestamp::now();
+        let reading = if refresh {
+            follows.settings.refresh_for_merge(now)
+        } else {
+            follows.settings.cached_merge_reading(now)
+        };
+        let current = match follows.settings.effective_reading(&reading) {
             Some(
                 crate::settings::store::Effective::Current(values)
                 | crate::settings::store::Effective::LastGood { values, .. },
@@ -758,7 +769,9 @@ impl<'a> Store<'a> {
         reason: Verdict,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
     ) -> Result<Allowed, Verdict> {
-        let answer = self.settings_answer(head, follows, changes).ok_or(reason)?;
+        let answer = self
+            .settings_answer(head, follows, changes, true)
+            .ok_or(reason)?;
         match answer.allowance {
             Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
                 allowance,
@@ -781,7 +794,7 @@ impl<'a> Store<'a> {
         let project = self.project_policy();
         let follows = project.follows.as_ref()?;
         let changes = LazyCell::new(changes);
-        let answer = self.settings_answer(head, follows, || &changes)?;
+        let answer = self.settings_answer(head, follows, || &changes, false)?;
         answer.allowance.is_none().then_some(answer.why)
     }
 
