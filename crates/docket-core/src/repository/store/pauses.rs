@@ -3,6 +3,7 @@ use super::{
 };
 use crate::{
     Role, Ticket, TicketType,
+    first::{self, List, Move},
     pause::{self, Effect, Event, Pause, State},
     slots::{history::History, reading},
     store_paths::PAUSE,
@@ -35,6 +36,69 @@ pub struct PauseReceipt {
     id: String,
     before: Option<Pause>,
     after: Option<Pause>,
+    order: Option<OrderChange>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct OrderChange {
+    before: List,
+    after: List,
+}
+
+impl OrderChange {
+    // Both locks are held. Publish order first so a bad order path cannot
+    // commit a pause. Restore it if publishing the pause fails.
+    fn with_pause<T>(
+        &self,
+        data: &Path,
+        write_pause: impl FnOnce() -> Result<T, RepositoryError>,
+    ) -> Result<T, RepositoryError> {
+        if self.before == self.after {
+            return write_pause();
+        }
+        self.after.save(data).map_err(|error| io(data, error))?;
+        let result = write_pause();
+        if result.is_err() {
+            self.before.save(data).map_err(|error| io(data, error))?;
+        }
+        result
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FirstReceipt {
+    root: PathBuf,
+    id: String,
+    order: OrderChange,
+    resumed: Option<Pause>,
+}
+
+impl FirstReceipt {
+    #[must_use]
+    pub fn resumed(&self) -> bool {
+        self.resumed.is_some()
+    }
+
+    #[must_use]
+    pub fn position(&self) -> Option<(usize, usize)> {
+        Some((
+            self.order.after.index(&self.id)?.saturating_add(1),
+            self.order.after.ids().len(),
+        ))
+    }
+
+    /// # Errors
+    /// Refuses stale receipts, non-owner writes and failed I/O.
+    pub fn undo(&self, role: Role) -> Result<(), RepositoryError> {
+        owner(&self.root, Some(role))?;
+        Repository::change_first(&self.root, &self.id, FirstWrite::Undo(self), &[]).map(|_| ())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FirstWrite<'a> {
+    Move(Move),
+    Undo(&'a FirstReceipt),
 }
 
 impl PauseReceipt {
@@ -78,7 +142,7 @@ fn current(path: &Path, id: &str) -> Result<Option<Pause>, RepositoryError> {
 }
 
 fn eligible(ticket: &Ticket) -> bool {
-    ticket.status() != Status::Closed && !ticket.is_backlogged()
+    first::active(ticket)
 }
 
 impl Repository {
@@ -103,6 +167,11 @@ impl Repository {
         Ok(())
     }
 
+    #[must_use]
+    pub fn first_list(&self) -> &List {
+        &self.first
+    }
+
     /// The closest pause affecting this open ticket, whether approved or not.
     #[must_use]
     pub fn pause_for(&self, id: &str) -> Option<&Pause> {
@@ -113,6 +182,9 @@ impl Repository {
                 && let Some(pause) = self.pauses.get(&ticket.id)
             {
                 return Some(pause);
+            }
+            if ticket.id == id && self.first.index(id).is_some() {
+                return None;
             }
             ticket = self.get(ticket.parent.as_deref()?)?;
         }
@@ -264,6 +336,93 @@ impl Repository {
         Ok(())
     }
 
+    /// Change the owner's First list without changing ticket approval.
+    /// # Errors
+    /// Owner-only; refuses unavailable moves and failed writes.
+    pub fn move_first(
+        root: &Path,
+        id: &str,
+        movement: Move,
+        roots: &[PathBuf],
+        role: Option<Role>,
+    ) -> Result<FirstReceipt, RepositoryError> {
+        owner(root, role)?;
+        Self::change_first(root, id, FirstWrite::Move(movement), roots)
+    }
+
+    fn change_first(
+        root: &Path,
+        id: &str,
+        write: FirstWrite<'_>,
+        roots: &[PathBuf],
+    ) -> Result<FirstReceipt, RepositoryError> {
+        if !valid_id(id) {
+            return Err(invalid(root, "invalid ticket id"));
+        }
+        let root = Self::main_checkout(root)?;
+        let data = docket_platform::data_dir().map_err(|error| io(&root, error))?;
+        let history = History::new(&data);
+        let _slots = history
+            .lock(Duration::from_secs(15))
+            .map_err(|error| io(&data, error))?;
+        let peers: Vec<_> = roots
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+            .filter(|other| *other != root)
+            .flat_map(|other| Self::load_with(&other, Some(roots)))
+            .collect();
+        Self::with_store(&root, |dir| {
+            let path = dir.join(PAUSE).join(id);
+            let mut repo = Self::local_snapshot(&root, None, Some(dir))?;
+            repo.settle_local_pauses_locked(dir)?;
+            let ticket = repo
+                .get(id)
+                .filter(|ticket| eligible(ticket))
+                .ok_or_else(|| {
+                    invalid(&path, "Only open work outside Backlog can be put first.")
+                })?;
+            let mut before = List::read(&data).map_err(|error| io(&data, error))?;
+            let sources: Vec<_> = std::iter::once(&repo).chain(peers.iter()).collect();
+            before.prune(&sources);
+            let direct = repo.pauses.get(id).cloned();
+            let mut after = before.clone();
+            let resumed = match write {
+                FirstWrite::Move(movement) => {
+                    after
+                        .change(id, movement)
+                        .ok_or_else(|| invalid(&path, "That First move is not available."))?;
+                    direct.filter(|_| matches!(movement, Move::Add))
+                }
+                FirstWrite::Undo(receipt) => {
+                    if before != receipt.order.after || direct.is_some() {
+                        return Err(invalid(
+                            &path,
+                            "First or Pause changed. Review it before trying again.",
+                        ));
+                    }
+                    after = receipt.order.before.clone();
+                    after.prune(&sources);
+                    None
+                }
+            };
+            let order = OrderChange { before, after };
+            order.with_pause(&data, || match write {
+                FirstWrite::Move(_) if resumed.is_some() => remove(&path),
+                FirstWrite::Undo(receipt) if let Some(record) = &receipt.resumed => {
+                    repo.persist_pause(ticket, record, &history, &path)
+                }
+                FirstWrite::Move(_) | FirstWrite::Undo(_) => Ok(()),
+            })?;
+            Ok(FirstReceipt {
+                root: root.clone(),
+                id: id.to_owned(),
+                order,
+                resumed,
+            })
+        })
+    }
+
     /// Pause starts for an epic or ticket without changing its approval.
     /// # Errors
     /// Owner-only; refuses inactive tickets, duplicate pauses, unusable conditions and failed writes.
@@ -336,6 +495,7 @@ impl Repository {
             let path = pauses.join(id);
             let mut repo = Self::local_snapshot(&root, None, Some(dir))?;
             repo.settle_local_pauses_locked(dir)?;
+            repo.first = List::read(&data).map_err(|error| io(&data, error))?;
             let ticket = repo
                 .get(id)
                 .ok_or_else(|| invalid(&path, "ticket not found"))?;
@@ -373,19 +533,38 @@ impl Repository {
                     },
                 )
             })?;
-            let after = if step.effects.contains(&Effect::Record)
-                && let Change::Set(until) = change
-            {
-                Some(repo.publish_pause(ticket, until, roots, &history, &path)?)
-            } else {
-                remove(&path)?;
-                None
+            let mut order = OrderChange {
+                before: repo.first.clone(),
+                after: repo.first.clone(),
             };
+            if let Some(previous) = receipt.and_then(|receipt| receipt.order.as_ref()) {
+                if previous.after != order.before {
+                    return Err(invalid(
+                        &path,
+                        "First changed. Review it before trying again.",
+                    ));
+                }
+                order.after = previous.before.clone();
+            } else if matches!(change, Change::Set(_)) {
+                order.after.remove(id);
+            }
+            let after = order.with_pause(&data, || {
+                if step.effects.contains(&Effect::Record)
+                    && let Change::Set(until) = change
+                {
+                    repo.publish_pause(ticket, until, roots, &history, &path)
+                        .map(Some)
+                } else {
+                    remove(&path)?;
+                    Ok(None)
+                }
+            })?;
             Ok(PauseReceipt {
                 root: root.clone(),
                 id: id.to_owned(),
                 before,
                 after,
+                order: (order.before != order.after).then_some(order),
             })
         })
     }
@@ -425,7 +604,18 @@ impl Repository {
             at: jiff::Timestamp::now(),
             until: until.map(str::to_owned),
         };
-        let text = serde_json::to_string(&record).map_err(|e| invalid(path, e.to_string()))?;
+        self.persist_pause(ticket, &record, history, path)?;
+        Ok(record)
+    }
+
+    fn persist_pause(
+        &self,
+        ticket: &Ticket,
+        record: &Pause,
+        history: &History,
+        path: &Path,
+    ) -> Result<(), RepositoryError> {
+        let text = serde_json::to_string(record).map_err(|e| invalid(path, e.to_string()))?;
         let dir = path
             .parent()
             .ok_or_else(|| invalid(path, "Missing pause directory."))?;
@@ -433,11 +623,13 @@ impl Repository {
         Self::publish(path, &text, false, "read-only pause", || {
             let journal = history.path();
             let lines = history.read_replay().map_err(|e| io(&journal, e))?;
-            let now = jiff::Timestamp::from_second(record.at.as_second()).unwrap_or(record.at);
-            let revoke = reading::revoke_paused_starts(&lines, now, |id| self.covers(ticket, id));
+            let now = jiff::Timestamp::now();
+            let now = jiff::Timestamp::from_second(now.as_second()).unwrap_or(now);
+            let revoke = reading::revoke_paused_starts(&lines, now, |id| {
+                self.covers(ticket, id) && (id == ticket.id || self.first.index(id).is_none())
+            });
             history.append(&revoke).map_err(|e| io(&journal, e))
-        })?;
-        Ok(record)
+        })
     }
 
     /// Current running builds in the paused ticket or epic.
@@ -458,7 +650,11 @@ impl Repository {
         let covered: BTreeSet<_> = self
             .tickets
             .values()
-            .filter(|ticket| eligible(ticket) && self.covers(target, &ticket.id))
+            .filter(|ticket| {
+                eligible(ticket)
+                    && self.covers(target, &ticket.id)
+                    && (ticket.id == id || self.first.index(&ticket.id).is_none())
+            })
             .map(|ticket| ticket.id.as_str())
             .collect();
         let mut impact = PauseImpact {
@@ -555,8 +751,32 @@ pub struct PauseImpact {
 
 #[cfg(test)]
 mod tests {
-    use super::PauseBuilds;
+    use super::{List, Move, OrderChange, PauseBuilds, invalid};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn failed_pause_write_keeps_the_original_order() {
+        let data = tempfile::tempdir().unwrap();
+        let mut before = List::default();
+        before.change("app-1", Move::Add).unwrap();
+        before.change("app-2", Move::Add).unwrap();
+        before.save(data.path()).unwrap();
+        let mut after = before.clone();
+        after.remove("app-1");
+        let change = OrderChange {
+            before: before.clone(),
+            after,
+        };
+        assert!(
+            change
+                .with_pause(data.path(), || Err::<(), _>(invalid(
+                    data.path(),
+                    "pause failed"
+                )))
+                .is_err()
+        );
+        assert_eq!(List::read(data.path()).unwrap(), before);
+    }
 
     #[test]
     fn two_tickets_on_one_running_terminal_count_as_one_build() {

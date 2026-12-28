@@ -354,15 +354,16 @@ fn child_rows_align_titles_with_a_shared_status_column() {
 fn reader_footer_aligns_actions_right_with_uniform_gap() {
     use gpui::px;
 
-    // 658px single-pane reader: the actions fit in one flush-right cluster.
+    // A wide single-pane reader fits the actions in one flush-right cluster.
     {
-        let mut s = harbor_session(658., Dark);
+        let mut s = harbor_session(760., Dark);
         let footer = s.bounds("reader footer");
         let status = s.bounds("reader Approved");
         let chat = s.bounds("Chat about this");
         let park = s.bounds("Move to Backlog");
         let menu = s.bounds("Approval");
         let pause = s.bounds("Pause");
+        let first = s.bounds("Do first");
 
         assert!(status.right() < chat.left());
         assert!((chat.center().y - park.center().y).abs() <= px(1.));
@@ -372,18 +373,20 @@ fn reader_footer_aligns_actions_right_with_uniform_gap() {
         let gap_park_menu = menu.left() - park.right();
         assert!(
             (gap_chat_park - gap_park_menu).abs() <= px(1.),
-            "658px: uneven gaps around Chat ({gap_chat_park:?}) vs Approval ({gap_park_menu:?})"
+            "760px: uneven gaps around Chat ({gap_chat_park:?}) vs Approval ({gap_park_menu:?})"
         );
         assert!(
             (gap_chat_park - px(10.)).abs() <= px(1.),
-            "658px: expected 8px gap (+2px borders = 10px), got {gap_chat_park:?}"
+            "760px: expected 8px gap (+2px borders = 10px), got {gap_chat_park:?}"
         );
         assert!((pause.center().y - menu.center().y).abs() <= px(1.));
         assert!((pause.left() - menu.right() - gap_park_menu).abs() <= px(1.));
-        assert!((footer.right() - pause.right() - px(17.)).abs() <= px(1.));
+        assert!((first.center().y - pause.center().y).abs() <= px(1.));
+        assert!((first.left() - pause.right() - gap_park_menu).abs() <= px(1.));
+        assert!((footer.right() - first.right() - px(17.)).abs() <= px(1.));
     }
 
-    // 1198px split reader: Chat aligns on row 1, with the approval and pause actions on row 2.
+    // 1198px split reader: Do first fits beside Chat without adding a third row.
     {
         let mut s = harbor_session(1198., Dark);
         let footer = s.bounds("reader footer");
@@ -392,18 +395,22 @@ fn reader_footer_aligns_actions_right_with_uniform_gap() {
         let park = s.bounds("Move to Backlog");
         let menu = s.bounds("Approval");
         let pause = s.bounds("Pause");
+        let first = s.bounds("Do first");
 
         assert!(status.right() < chat.left());
         assert!((status.center().y - chat.center().y).abs() <= px(1.));
-        assert!(chat.bottom() <= park.top());
+        assert!(chat.right() <= first.left());
+        assert!((chat.center().y - first.center().y).abs() <= px(1.));
+        assert!(first.bottom() <= park.top());
         assert!((park.center().y - menu.center().y).abs() <= px(1.));
+        assert!((pause.center().y - menu.center().y).abs() <= px(1.));
         assert!(
-            (chat.right() - pause.right()).abs() <= px(1.),
-            "1198px: Chat {chat:?} should share right edge with Pause {pause:?}"
+            (pause.right() - first.right()).abs() <= px(1.),
+            "1198px: Pause {pause:?} should share right edge with Do first {first:?}"
         );
         assert!(
-            (footer.right() - pause.right() - px(11.)).abs() <= px(1.),
-            "1198px: Pause {pause:?} should align flush right inside footer {footer:?}"
+            (footer.right() - first.right() - px(11.)).abs() <= px(1.),
+            "1198px: Do first {first:?} should align flush right inside footer {footer:?}"
         );
         assert!(
             (menu.left() - park.right() - px(10.)).abs() <= px(1.),
@@ -535,7 +542,8 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
         let park = s.bounds("Move to Backlog");
         let menu = s.bounds("Approval");
         let pause = s.bounds("Pause");
-        for cell in [receipt, chat, park, menu, pause] {
+        let first = s.bounds("Do first");
+        for cell in [receipt, chat, park, menu, pause, first] {
             assert!(
                 footer.left() <= cell.left()
                     && cell.right() <= footer.right()
@@ -547,9 +555,9 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
         assert!(park.right() <= menu.left());
         assert!((park.center().y - menu.center().y).abs() <= px(1.));
         assert!(
-            (footer.right() - pause.right() - px(if width < 800. { 17. } else { 11. })).abs()
+            (footer.right() - first.right() - px(if width < 800. { 17. } else { 11. })).abs()
                 <= px(1.),
-            "width={width}: Pause {pause:?} not flush right in {footer:?}"
+            "width={width}: Do first {first:?} not flush right in {footer:?}"
         );
     }
 
@@ -564,8 +572,8 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
     s.draw();
     let footer = s.bounds("reader footer");
     let lock = s.bounds("Both actions are locked during a build.");
-    let pause = s.bounds("Pause");
+    let first = s.bounds("Do first");
     assert!(footer.left() <= lock.left() && lock.right() <= footer.right());
     assert!(footer.top() <= lock.top() && lock.bottom() <= footer.bottom());
-    assert!((footer.right() - pause.right() - px(11.)).abs() <= px(1.));
+    assert!((footer.right() - first.right() - px(11.)).abs() <= px(1.));
 }

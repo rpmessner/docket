@@ -215,6 +215,7 @@ mod tests {
                                 .copied()
                                 .unwrap_or(self.run.eligible[&id]),
                         ),
+                        first: None,
                         unblocks: if kind.finishing() {
                             0
                         } else {

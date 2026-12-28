@@ -45,6 +45,7 @@ pub(crate) fn local_evidence_pill(t: theme::Theme) -> gpui::Div {
         .child(theme::Icon::Monitor.draw(11., t.accent))
         .child("On this machine")
 }
+mod first;
 mod journal;
 mod kit;
 mod list;
@@ -141,6 +142,7 @@ struct Shell {
     steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
+    first: first::Panel,
     pause: pause::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
@@ -353,6 +355,7 @@ impl Shell {
             steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
+            first: first::Panel::default(),
             pause: pause::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,

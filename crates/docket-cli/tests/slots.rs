@@ -339,6 +339,52 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_blocked_first_choice_carries_its_blockers_ahead_of_p0_without_taking_a_guarantee() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (a, b, c) = (home.join("a"), home.join("b"), home.join("c"));
+        project(&home, &a, "apple");
+        project(&home, &b, "pear");
+        project(&home, &c, "plum");
+        configure(&home, &[&a, &b, &c], "[builds]\nglobal = 4\n");
+        let busy_a = go(&home, &a, &[]);
+        let busy_b = go(&home, &b, &[]);
+        let ordinary = go(&home, &c, &[]);
+        let urgent = go(&home, &a, &["--priority", "0"]);
+        let leaf = go(&home, &b, &[]);
+        let middle = go(&home, &a, &["--blocked-by", &leaf]);
+        let top = go(&home, &b, &["--blocked-by", &middle]);
+        ok(&home, &b, &["first", &top, "add", "--owner"]);
+        herdr(&home, &[(&busy_a, "working"), (&busy_b, "working")]);
+        let shown = read(&home, &a);
+        assert_eq!(shown.granted.len(), 0);
+        let shared = read(&home, &b).granted;
+        let guaranteed = read(&home, &c).granted;
+        let [grant] = shared.as_slice() else {
+            panic!("expected one shared grant: {shared:?}")
+        };
+        assert_eq!(
+            (grant.ticket.as_str(), grant.slot.as_str()),
+            (leaf.as_str(), "shared")
+        );
+        let [grant] = guaranteed.as_slice() else {
+            panic!("expected one guaranteed grant: {guaranteed:?}")
+        };
+        assert_eq!(
+            (grant.ticket.as_str(), grant.slot.as_str()),
+            (ordinary.as_str(), "guaranteed")
+        );
+        assert!(shown.waiting.iter().any(|wait| wait.ticket == urgent));
+        ok(&home, &b, &["close", &top, "--reason", "Closed"]);
+        drop(read(&home, &a));
+        let next: Vec<String> = serde_json::from_str(
+            &std::fs::read_to_string(home.join(".local/share/docket/first.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(next, Vec::<String>::new());
+    }
+
     /// A project checkout at `root` with ticket prefix `prefix`.
     fn project(home: &Path, root: &Path, prefix: &str) {
         std::fs::create_dir_all(root).unwrap();

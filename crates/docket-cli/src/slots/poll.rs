@@ -226,6 +226,7 @@ mod tests {
                 size: Size::default(),
                 go_at: at,
                 unblocks: 0,
+                first: None,
             })
             .collect();
         let mut last = None;

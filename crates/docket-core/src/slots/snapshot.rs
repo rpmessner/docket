@@ -52,6 +52,8 @@ struct Candidate {
     size: Size,
     go_at: Timestamp,
     unblocks: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first: Option<usize>,
     score: Option<Score>,
     collision_blocked: bool,
     exclusion: Option<Exclusion>,
@@ -194,6 +196,7 @@ impl Inputs<'_> {
                         size: job.size,
                         go_at: job.go_at,
                         unblocks: job.unblocks,
+                        first: job.first,
                         score,
                         collision_blocked: score != Some(Score::Clear),
                         exclusion,
