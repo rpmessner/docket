@@ -439,5 +439,5 @@ fn print_score(
 fn existing(repo: &Repository, id: &str) -> io::Result<Ticket> {
     repo.get(id)
         .cloned()
-        .ok_or_else(|| usage("ticket not found"))
+        .ok_or_else(|| crate::refusal(crate::RefusalCode::NotFound, "ticket not found"))
 }

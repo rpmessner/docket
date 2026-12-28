@@ -2,7 +2,7 @@
 id: docket-p9m.19.4
 title: "Collisions: score one week without blocking builds"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: ["docket-p9m.19.1"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "integrate"
+closed: 2026-12-27
+close_reason: "Score-only week report done: docket 11.89, skills 19.26, dotfiles 0 conflict send-backs per 100 landed; all hypothetical waits censored. Full JSON in builds/docket-p9m.19.4/week-end.json."
+stage: "end"
 ---
 
 ## For you
@@ -41,3 +41,4 @@ No
 - 2026-12-20 user: 2026-12-20 coordinator: week runs 2026-12-20 21:27 UTC to 2026-12-27 21:27 UTC for docket and skills; dotfiles from its first scored grant. Keep this ticket open after the PR merges: the coordinator runs the week-end command in builds/docket-p9m.19.4/report.md and closes it with that report.
 - 2026-12-20 user: 2026-12-20 coordinator: merged as #470. Kept open on purpose: the coordinator runs the score-only week-end report for docket and skills (2026-12-20 21:27 UTC to 2026-12-27) and dotfiles from its first scored grant, with the command in report.md, then closes it.
 - 2026-12-22 user: 2026-12-22 coordinator t5cg: once docket-nwi.44 is merged and installed, and before 2026-12-27T21:27Z, re-hold with: docket hold docket-p9m.19.4 --reason 'Wait for the score-only collision measurement week to end' --waits-on until:2026-12-27T21:27:00Z
+- 2026-12-27 user: Week-end run 2026-12-28T00:13Z, pinned script b2752147 (no problems). Saved as builds/docket-p9m.19.4/week-end.json. Conflict send-backs per 100 landed: docket 17/143 = 11.89 (tip merge 78%), skills 26/135 = 19.26 (83%), dotfiles 0/25 = 0 (24%; window 12-21 to 12-28 from its first grant). Scored grants and starts: docket 378/400, skills 284/234, dotfiles 30/31. Hypothetical waits: none observed clear (all censored: 377, 298 and 29), so the wait savings can't be estimated from this week. The conflict audit has every send-back as an unknown outcome (17, 26 and 0) because no overlap was recorded at start. Earlier p9m.7 baseline: docket 6.45, skills 3.90, dotfiles 0 per 100. Both repos ran more send-backs per landing than that baseline during score-only.

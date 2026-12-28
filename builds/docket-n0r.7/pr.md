@@ -30,10 +30,11 @@ The owner can loosen or tighten one ticket's rules without changing the project'
 
 ## Evidence
 
+Captured: 02e88714d4faddf3f32f05234f6a55849075099d 23b63147dc86d5731c32d7cbf66b22254b0e5f88
+
 - **Before:** no ticket rules; the merge answer used project rules only.
 - **After:** `only_the_owner_can_make_approve_looser`, `owner_approve_exception_applies_to_a_running_build_and_agent_review_is_stricter`, `merge_names_the_ticket_exception_and_keeps_protected_changes_waiting`, `ticket_rules_set_show_and_clear_are_scoped_to_one_ticket`, `card_shows_none_stricter_looser_and_both_in_the_settings_words`, `stale_preview_cannot_overwrite_a_saved_exception`, `agents_cannot_clear_a_ticket_exception` (each failed first). The followed-settings guard probe found no mismatches through Python, shell and Pi. Captures from the real window in a private headless compositor with made-up data; the cards match the picked mockups pixel for pixel apart from the Building spinner frame, and the merge answer's fixture has one real document link. `scripts/gate.sh` and the verify-merge suite passed at the pinned head.
 
-Captured: d02f13f66a3dc0b55b537eb8b63d813c083ed621 b160e80ccd6fd8ac461edb70c5f8dd1ba5d78782
 
 ## Merge Danger
 

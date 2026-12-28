@@ -2,7 +2,7 @@
 id: docket-euh.2
 title: "Links and folds stop looking like buttons"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.1"]

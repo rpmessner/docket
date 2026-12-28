@@ -2,7 +2,7 @@
 id: docket-euh.6
 title: "The same controls on another machine's tab, and a last check"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.2","docket-euh.4","docket-euh.5"]

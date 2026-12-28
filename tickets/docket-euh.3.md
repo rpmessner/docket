@@ -2,7 +2,7 @@
 id: docket-euh.3
 title: "One button and a menu in Backlog and Work approvals"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.1"]

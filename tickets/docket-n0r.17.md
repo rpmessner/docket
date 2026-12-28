@@ -2,7 +2,7 @@
 id: docket-n0r.17
 title: "Skipped-review recheck follows the ticket's own approval rule"
 type: bug
-status: open
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.7"]

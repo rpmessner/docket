@@ -2,7 +2,7 @@
 id: docket-euh.4
 title: "One button and a menu in the Review desk"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.3"]

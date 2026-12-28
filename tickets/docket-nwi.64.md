@@ -2,7 +2,7 @@
 id: docket-nwi.64
 title: "Add time bounds and project totals to docket capacity report"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.22
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-27
+close_reason: "Merged in #640"
+stage: "end"
 ---
 
 ## For you

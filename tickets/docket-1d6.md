@@ -2,7 +2,7 @@
 id: docket-1d6
 title: "Plan controls that look like what they do, with fewer buttons"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Planning done: controls spec and design pack approved (docket-q-5d7ea5343b7721c1); build tickets filed as epic docket-euh (.1 to .6, Backlog); records in PR #643"
 ---
 
 ## For you
@@ -58,3 +58,5 @@ Cause, from `crates/docket-window/src/kit.rs` at 5147a8d6: one function, `face`,
 - 2026-12-27 user: Owner approved the spec and pack (docket-q-5d7ea5343b7721c1) and the six-ticket breakdown (docket-q-7997cd0246ae714d). Filed in Backlog as docket-euh.1 to docket-euh.6 under epic docket-euh. Edited docket-8xg.1 and docket-8xg.2 to match decision 15; both keep their approval through docket-8xg.
 - 2026-12-27 user: [instruction 9e905baea908] The build tickets are filed: epic docket-euh with docket-euh.1 to docket-euh.6, all in Backlog, waiting for the owner to approve the epic. Please include them, and the edits to docket-8xg.1 and docket-8xg.2, in the docs pull request from note 92e4c6ee75f1, then lift the re-scope hold and close docket-1d6. Do not start docket-euh until the owner approves it.
 - 2026-12-27 user: [instruction 9e905baea908 acting] adding euh records to the docs PR
+- 2026-12-27 user: [instruction 92e4c6ee75f1 done] PR #643 opened with controls.md, controls.design.md, triage.design.md, plan.md, docket-1d6 records
+- 2026-12-27 user: [instruction 9e905baea908 done] PR #643 includes docket-euh, euh.1-.6, 8xg.1, 8xg.2; hold released; docket-1d6 closed

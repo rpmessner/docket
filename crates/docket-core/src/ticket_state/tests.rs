@@ -195,6 +195,208 @@ fn failures_and_handoff_precedence() {
 }
 
 #[test]
+fn pulls_take_precedence_in_table_order() {
+    let ready = ready();
+    let approved = Pull::Ready {
+        clock: MergeClock::Owner(at(2000)),
+        conflict: false,
+    };
+    let merge_blocked = Pull::Blocked { ticket: "demo-2" };
+    for (name, facts, expected) in [
+        (
+            "4 before owner wait",
+            Facts {
+                herdr: build(Turn::Working, None),
+                pull: Pull::Waiting {
+                    url: "https://github.com/example/demo/pull/1",
+                },
+                ..ready
+            },
+            (State::Building, "Building"),
+        ),
+        (
+            "5 before 6 when approval no longer covers the head",
+            Facts {
+                herdr: build(Turn::Failed, None),
+                pull: Pull::Waiting {
+                    url: "https://github.com/example/demo/pull/1",
+                },
+                ..ready
+            },
+            (State::Blocked, "Review the pull request"),
+        ),
+        (
+            "unrelated recorded wait still wins",
+            Facts {
+                pull: approved,
+                wait: Some(WAIT),
+                ..ready
+            },
+            (State::Blocked, "Pick a layout"),
+        ),
+        (
+            "6 before 7",
+            Facts {
+                pull: merge_blocked,
+                herdr: build(Turn::Failed, None),
+                ..ready
+            },
+            (State::Stuck, "Build failed"),
+        ),
+        (
+            "7 approved but blocked even with a slot",
+            Facts {
+                pull: merge_blocked,
+                slot: Slot::Granted { at: Some(at(2500)) },
+                ..ready
+            },
+            (State::Blocked, "Waiting for another ticket to merge"),
+        ),
+        (
+            "8 before 9",
+            Facts {
+                pull: approved,
+                slot: Slot::Granted { at: Some(at(2500)) },
+                ..ready
+            },
+            (State::FinishingUp, "Approved"),
+        ),
+        (
+            "4 before 8 when actively changing code",
+            Facts {
+                herdr: build(Turn::Working, None),
+                stage: Some(Stage::Fix),
+                pull: approved,
+                ..ready
+            },
+            (State::Building, "Fixing"),
+        ),
+    ] {
+        let answer = decide(&facts, at(3000));
+        assert_eq!(
+            (answer.state, answer.reason),
+            (Some(expected.0), Some(expected.1)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn names_the_owner_ask_or_the_ticket_that_must_merge_first() {
+    let url = "https://github.com/example/demo/pull/1";
+    let ticket = "demo-2";
+    for (pull, cause) in [
+        (Pull::Waiting { url }, Cause::Pull { url }),
+        (Pull::Blocked { ticket }, Cause::Ticket { id: ticket }),
+    ] {
+        assert_eq!(
+            decide(&Facts { pull, ..ready() }, at(3000)).cause,
+            Some(cause)
+        );
+    }
+}
+
+#[test]
+fn merge_clock_uses_approval_or_opening_not_ongoing_tests() {
+    for (clock, reason) in [
+        (MergeClock::Owner(at(2000)), "Approved"),
+        (MergeClock::Exempt(Some(at(2000))), "Ready to merge"),
+    ] {
+        let facts = Facts {
+            pull: Pull::Ready {
+                clock,
+                conflict: false,
+            },
+            stage: Some(Stage::Integrate),
+            herdr: build(Turn::Working, None),
+            test_running: true,
+            ..ready()
+        };
+        let before = decide(&facts, at(9199));
+        assert_eq!(before.state, Some(State::FinishingUp));
+        let at_limit = decide(&facts, at(9200));
+        assert_eq!(at_limit.state, Some(State::Stuck));
+        assert_eq!(at_limit.reason, Some(reason));
+        assert_eq!(at_limit.started_at, Some(at(2000)));
+    }
+    let unknown_clock = Facts {
+        pull: Pull::Ready {
+            clock: MergeClock::Exempt(None),
+            conflict: true,
+        },
+        ..ready()
+    };
+    let answer = decide(&unknown_clock, at(90000));
+    assert_eq!(answer.state, Some(State::FinishingUp));
+    assert_eq!(answer.started_at, None);
+}
+
+#[test]
+fn grants_and_waits_take_precedence_over_an_ended_build() {
+    let ready = ready();
+    let waiting = Slot::Queued {
+        place: 3,
+        continues: true,
+    };
+    let lapsed = Slot::Lapsed { at: at(2500) };
+    let ended = Facts {
+        herdr: build(Turn::Ended, None),
+        ..ready
+    };
+    assert_rows(&[
+        (
+            "9 granted",
+            Facts {
+                slot: Slot::Granted { at: Some(at(2600)) },
+                ..ended
+            },
+            Some(State::OnDeck),
+            Some("Starting"),
+        ),
+        (
+            "10 lapsed",
+            Facts {
+                slot: lapsed,
+                ..ended
+            },
+            Some(State::Stuck),
+            Some("Got a slot but didn't start"),
+        ),
+        (
+            "11 before 12",
+            Facts {
+                slot: waiting,
+                ..ended
+            },
+            Some(State::OnDeck),
+            Some("Continues a build"),
+        ),
+        (
+            "5 before 9",
+            Facts {
+                slot: Slot::Granted { at: None },
+                wait: Some(WAIT),
+                ..ended
+            },
+            Some(State::Blocked),
+            Some("Pick a layout"),
+        ),
+        (
+            "11 new work",
+            Facts {
+                slot: Slot::Queued {
+                    place: 1,
+                    continues: false,
+                },
+                ..ready
+            },
+            Some(State::OnDeck),
+            Some("Waiting for a slot"),
+        ),
+    ]);
+}
+
+#[test]
 fn approval_dependencies_and_claim_precedence() {
     let ready = ready();
     assert_rows(&[

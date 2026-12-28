@@ -2,7 +2,7 @@
 id: docket-euh.5
 title: "Approve is a plain button on a ticket's own page"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.3"]

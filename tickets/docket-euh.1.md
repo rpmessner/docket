@@ -2,7 +2,7 @@
 id: docket-euh.1
 title: "The new look for buttons, dropdowns and tabs"
 type: feature
-status: deferred
+status: in_progress
 priority: 2
 parent: docket-euh
 blocked_by: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-27
 closed: null
 close_reason: null
+stage: "merge-approval"
 ---
 
 ## For you

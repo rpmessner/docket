@@ -321,11 +321,30 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "capacity report",
         "Report slot waits and idle time from the wait history.",
-        "",
-        "Read only the machine's wait history, so it works after close and outside a repository. Measures: slot wait is from waiting for a slot to its grant; Go to start is from the ticket's Go time to its start; idle minutes are minutes with a free slot while some job was waiting, using the total on the latest granted line. Minutes before any granted line records a total are unmeasured, not idle. Median is the middle value (mean of the two middle values when even); p90 is nearest rank. Groups by project and job kind; idle is machine-wide.",
-        &[],
-        ["capacity report", "capacity report --json"],
-        "Per project and job kind: wait count, median and p90; Go to start count, median and p90, in seconds in JSON. Machine-wide idle and unmeasured seconds."
+        "[--since <time>] [--until <time>] [--by-project]",
+        "Read the machine's wait history without writing to it. With no time bounds, report the whole history. A wait counts at its grant and Go to start counts at its start; their durations can begin before --since. Idle is machine-wide time with a free slot and work waiting, clipped to the window between recorded observations. Time before any grant records a total is unmeasured. Median is the middle value (mean of the two middle values when even); p90 is nearest rank.",
+        &[
+            (
+                "--since",
+                "TIME",
+                "Inclusive start, as an RFC 3339 timestamp."
+            ),
+            (
+                "--until",
+                "TIME",
+                "Exclusive end, as an RFC 3339 timestamp."
+            ),
+            (
+                "--by-project",
+                "",
+                "Also pool samples across each project's job kinds. Show the first qualifying start per ticket, with both Go and start in range."
+            ),
+        ],
+        [
+            "capacity report",
+            "capacity report --since 2026-12-20T16:01:42Z --until 2026-12-27T16:01:42Z --by-project --json"
+        ],
+        "Wait and Go to start count, median and p90 by project and job kind; machine-wide idle and unmeasured time. With --by-project, also project totals and first-start statistics. JSON gives whole seconds and groups recorded notice results by grant, filtering them by their recording time."
     ),
     command!(
         Read,
@@ -1035,6 +1054,62 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Whether a copy was written or existed, its source and settings version."
     ),
     command!(
+        Read,
+        "ticket-rules",
+        "Read or change the rules for one ticket.",
+        "show | set | clear",
+        "Only projects that follow project settings use ticket exceptions.",
+        &[],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules set docket-1 review=always"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Read,
+        "ticket-rules show",
+        "Show this ticket's exceptions.",
+        "<ticket>",
+        "Shows each saved rule, its direction and who set it.",
+        &[],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules show docket-1 --json"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Write,
+        "ticket-rules set",
+        "Save an exception for this ticket.",
+        "<ticket> <setting=value> [--owner]",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design, review, try_it, approve (always|risky|never). Only the owner can make a rule looser. An exception takes effect immediately, including for a running build.",
+        &[("--owner", "", "Required to make a rule looser.")],
+        [
+            "ticket-rules set docket-1 review=always",
+            "ticket-rules set docket-1 approve=never --owner"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Write,
+        "ticket-rules clear",
+        "Put back this ticket's project rule (owner only).",
+        "<ticket> <setting> --owner",
+        "Removes the ticket exception. Other rules are unchanged.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not clear ticket rules."
+        )],
+        [
+            "ticket-rules clear docket-1 approve --owner",
+            "ticket-rules clear docket-1 review --owner --json"
+        ],
+        "The ticket and its remaining exceptions."
+    ),
+    command!(
         Write,
         "project-type",
         "Set this project's merge type (owner only).",
@@ -1165,6 +1240,23 @@ pub(crate) static COMMANDS: &[Command] = &[
             "slot launch-failed app-1 42 --json"
         ],
         "The job returned to waiting."
+    ),
+    command!(
+        Write,
+        "slot notice",
+        "Record what happened to a grant notice or before launch.",
+        "<grant-id> --result <result>",
+        "Appends an observation for a grant in this machine's history, even after expiry or redemption. Delivered means the notice route accepted it; read means a coordinator's capacity read returned the grant. Recording does not take or give back a slot.",
+        &[(
+            "--result",
+            "result",
+            "One of delivered, refused, failed, not-routed, uncertain, read, launch-attempted, launch-refused."
+        )],
+        [
+            "slot notice 42 --result delivered",
+            "slot notice 42 --result read --json"
+        ],
+        "The grant ID, result and recording time."
     ),
     command!(
         Write,

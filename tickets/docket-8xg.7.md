@@ -22,7 +22,7 @@ The 28 code moves you paused on 26 December become real pauses that end when doc
 They are held back by extra blockers today, because docket couldn't pause them.
 
 ## Touches
-- The tickets listed in builds/docket-n0r/pause.md, in four projects
+- The tickets listed in builds/docket-n0r/plan.md, in four projects
 
 ## Leaves alone
 - Your approval on them

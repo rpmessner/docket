@@ -9,7 +9,7 @@ mod tests {
     use docket_core::slots::{
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict, Missing, PullPin},
-        history::{Event as HistoryEvent, History as CollisionHistory, WaitLine},
+        history::{Event as HistoryEvent, History as CollisionHistory, NoticeResult, WaitLine},
     };
     use serde::{Deserialize, Serialize};
     use std::{
@@ -3776,6 +3776,231 @@ esac
     }
 
     #[test]
+    fn slot_notice_appends_one_grant_linked_observation() {
+        #[derive(Deserialize)]
+        struct Receipt {
+            grant_id: usize,
+            result: String,
+            at: jiff::Timestamp,
+        }
+
+        #[derive(Deserialize)]
+        struct JournalNotice {
+            event: String,
+            ticket: String,
+            grant_id: usize,
+            grant_notice: String,
+            at: jiff::Timestamp,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        go(&home, &root, &[]);
+        let grant = read(&home, &root).granted.remove(0);
+        let path = home.join(".local/share/docket/wait-history.jsonl");
+        let before = std::fs::read_to_string(&path).unwrap();
+
+        let earliest = jiff::Timestamp::now();
+        // The caller needs only the machine's data, not a checkout.
+        let id = grant.id.to_string();
+        let receipt: Receipt = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "notice", &id, "--result", "delivered", "--json"],
+        ))
+        .unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        let added = after.strip_prefix(&before).unwrap();
+        assert_eq!(added.lines().count(), 1);
+        let line: JournalNotice = serde_json::from_str(added).unwrap();
+        assert_eq!(line.event, "collision");
+        assert_eq!(line.ticket, "");
+        assert_eq!(line.grant_id, grant.id);
+        assert_eq!(line.grant_notice, "delivered");
+        assert!(line.at >= earliest && line.at <= jiff::Timestamp::now());
+        assert_eq!(receipt.grant_id, grant.id);
+        assert_eq!(receipt.result, "delivered");
+        assert_eq!(receipt.at, line.at);
+        assert_eq!(read(&home, &root).granted[0].id, grant.id);
+
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &grant.ticket, &grant.job, &id],
+        );
+        ok(&home, &home, &["slot", "notice", &id, "--result", "read"]);
+        let state = read(&home, &root);
+        assert_eq!(state.launching[0].id, grant.id);
+        assert!(state.granted.is_empty());
+    }
+
+    #[test]
+    fn slot_notice_refuses_unknown_grants_and_results_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        go(&home, &root, &[]);
+        let grant = read(&home, &root).granted.remove(0);
+        let path = home.join(".local/share/docket/wait-history.jsonl");
+        let before = std::fs::read(&path).unwrap();
+
+        let error = refused(
+            &home,
+            &home,
+            &["slot", "notice", "9999", "--result", "delivered"],
+        );
+        assert!(error.contains("unknown grant ID 9999"), "{error}");
+        let id = grant.id.to_string();
+        let error = refused(
+            &home,
+            &home,
+            &["slot", "notice", &id, "--result", "guessed"],
+        );
+        assert!(error.contains("unknown notice result"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    const NOTICE_SINCE: &str = "2026-12-20T12:00:00Z";
+    const NOTICE_UNTIL: &str = "2026-12-20T12:15:00Z";
+
+    fn seed_notice_history(home: &Path) {
+        use NoticeResult::{Delivered, Read, Refused, Uncertain};
+        use docket_core::slots::JobKind;
+        let line = |at: &str, event, ticket| {
+            WaitLine::new(at.parse().unwrap(), event, "apple", ticket, JobKind::New)
+        };
+        let grant = |at, ticket, id| WaitLine {
+            grant_id: Some(id),
+            total: Some(2),
+            ..line(at, HistoryEvent::Granted, ticket)
+        };
+        let notice = |at, id, result| WaitLine {
+            grant_id: Some(id),
+            grant_notice: Some(result),
+            project: String::new(),
+            ..line(at, HistoryEvent::Collision, "")
+        };
+        CollisionHistory::new(&home.join(".local/share/docket"))
+            .append(&[
+                grant("2026-12-20T11:56:00Z", "apple-1", 42),
+                notice("2026-12-20T11:57:00Z", 42, Refused),
+                notice(NOTICE_SINCE, 42, Delivered),
+                line(NOTICE_SINCE, HistoryEvent::Waiting, "apple-2"),
+                grant("2026-12-20T12:01:00Z", "apple-2", 43),
+                notice("2026-12-20T12:01:00Z", 43, Delivered),
+                notice("2026-12-20T12:02:00Z", 42, Read),
+                WaitLine {
+                    grant_id: Some(42),
+                    ..line("2026-12-20T12:03:00Z", HistoryEvent::Redeemed, "apple-1")
+                },
+                line("2026-12-20T12:11:00Z", HistoryEvent::Lapsed, "apple-2"),
+                notice(NOTICE_UNTIL, 43, Uncertain),
+            ])
+            .unwrap();
+    }
+
+    #[test]
+    fn windowed_capacity_report_distinguishes_delivered_only_from_read_and_redeemed() {
+        use NoticeResult::{Delivered, Read};
+        #[derive(Deserialize)]
+        struct Report {
+            grant_notices: Vec<NoticeRow>,
+            projects: Vec<ProjectTotal>,
+            idle: IdleTotal,
+        }
+
+        #[derive(Deserialize)]
+        struct IdleTotal {
+            idle_secs: i64,
+        }
+
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct NoticeRow {
+            grant_id: usize,
+            project: String,
+            ticket: String,
+            job: String,
+            granted_at: jiff::Timestamp,
+            events: Vec<Observation>,
+        }
+
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct Observation {
+            result: NoticeResult,
+            at: jiff::Timestamp,
+        }
+
+        #[derive(Deserialize)]
+        struct ProjectTotal {
+            project: String,
+            slot_wait: Count,
+        }
+
+        #[derive(Deserialize)]
+        struct Count {
+            count: usize,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        seed_notice_history(&home);
+        let report: Report = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "capacity",
+                "report",
+                "--since",
+                NOTICE_SINCE,
+                "--until",
+                NOTICE_UNTIL,
+                "--by-project",
+                "--json",
+            ],
+        ))
+        .unwrap();
+        let observation = |at: &str, result| Observation {
+            at: at.parse().unwrap(),
+            result,
+        };
+        assert_eq!(
+            report.grant_notices,
+            [
+                NoticeRow {
+                    grant_id: 42,
+                    project: "apple".to_owned(),
+                    ticket: "apple-1".to_owned(),
+                    job: "new".to_owned(),
+                    granted_at: "2026-12-20T11:56:00Z".parse().unwrap(),
+                    events: vec![
+                        observation(NOTICE_SINCE, Delivered),
+                        observation("2026-12-20T12:02:00Z", Read),
+                    ],
+                },
+                NoticeRow {
+                    grant_id: 43,
+                    project: "apple".to_owned(),
+                    ticket: "apple-2".to_owned(),
+                    job: "new".to_owned(),
+                    granted_at: "2026-12-20T12:01:00Z".parse().unwrap(),
+                    events: vec![observation("2026-12-20T12:01:00Z", Delivered)],
+                },
+            ]
+        );
+        assert_eq!(report.projects.len(), 1);
+        assert_eq!(report.projects[0].project, "apple");
+        assert_eq!(report.projects[0].slot_wait.count, 1);
+        assert_eq!(report.idle.idle_secs, 60);
+    }
+
+    #[test]
     fn a_plain_redeemed_slot_survives_replay_until_returned_or_started() {
         #[derive(Deserialize)]
         struct Receipt {
@@ -4036,6 +4261,15 @@ esac
             let before = lines(&home).len();
             let error = refused(&home, &home, &["slot", "withdraw", &fix, job]);
             assert!(error.contains("no matching finishing slot ask"), "{error}");
+            let out = on(&home, &home, &["slot", "withdraw", &fix, job, "--json"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2));
+            assert_eq!(out.stderr, error.as_bytes());
+            let reply: std::collections::BTreeMap<String, String> =
+                serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(reply["code"], "no_matching_ask");
+            assert!(reply["message"].contains(&fix));
             assert_eq!(lines(&home).len(), before);
         }
         assert_eq!(tickets(&read(&home, &home).granted), [&fix]);
@@ -4831,11 +5065,9 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
         let id = go_design(&home);
-        assert_eq!(
-            pickup(&home, &home, &id),
-            "needs_design",
-            "no read has ranked it yet"
-        );
+        let ready = ready_row(&home, &home, &id);
+        assert_eq!(ready.pickup, "needs_design", "not ranked yet");
+        assert_eq!(ready.why.as_deref(), Some("missing"));
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "design_round");
@@ -4851,6 +5083,123 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             (started.job.as_str(), started.ungranted),
             ("design_round", false)
         );
+    }
+
+    fn correct_visual_change(home: &Path, id: &str) {
+        let body =
+            super::fixtures::proposal().replace("## Visual change\nNo", "## Visual change\nYes");
+        ok(
+            home,
+            home,
+            &["update", id, "--body", &body, "--labels", "design"],
+        );
+    }
+
+    #[test]
+    fn a_queued_new_job_becomes_a_design_round_when_the_ticket_is_corrected() {
+        for already_granted in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[("other-1", "working")]);
+            let id = go(&home, &home, &[]);
+            let before = read(&home, &home);
+            assert_eq!(before.waiting[0].job, "new");
+            let old_grant = if already_granted {
+                herdr(&home, &[]);
+                let shown = read(&home, &home);
+                assert_eq!(shown.granted[0].job, "new");
+                Some(shown.granted[0].id.to_string())
+            } else {
+                None
+            };
+
+            correct_visual_change(&home, &id);
+            if let Some(grant) = old_grant {
+                assert!(
+                    refused(&home, &home, &["slot", "redeem", &id, "new", &grant])
+                        .contains("no matching unused grant")
+                );
+            } else {
+                let waiting = read(&home, &home);
+                assert_eq!(waiting.waiting[0].job, "design_round");
+                assert_eq!(waiting.waiting[0].place, before.waiting[0].place);
+                herdr(&home, &[]);
+            }
+            let shown = read(&home, &home);
+            assert_eq!(shown.next, [id]);
+            assert_eq!(shown.granted[0].job, "design_round");
+            assert_eq!(shown.free, Some(0));
+        }
+    }
+
+    #[test]
+    fn a_lapsed_new_grant_from_case_three_rejoins_as_a_design_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        let ready = ready_row(&home, &home, &id);
+        assert_eq!(ready.pickup, "needs_design");
+        assert_eq!(ready.why.as_deref(), Some("missing"));
+
+        // docket-nwi.66 case 3, through the pause-clearing read: the ticket
+        // now needs a design round but its journal still has the old job.
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for (at, event) in [
+            ("18:15:44", "startable"),
+            ("18:15:44", "waiting"),
+            ("23:31:29", "granted"),
+            ("23:41:29", "lapsed"),
+            ("23:41:56", "seen"),
+        ] {
+            writeln!(history, r#"{{"at":"2026-12-21T{at}Z","event":"{event}","project":"apple","ticket":"{id}","job":"new","go_at":"2026-12-21T05:00:00Z"}}"#).unwrap();
+        }
+
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [id.as_str()]);
+        assert_eq!(shown.granted[0].job, "design_round");
+        assert_eq!(read(&home, &home).granted[0].id, shown.granted[0].id);
+        let saved = lines(&home);
+        assert_eq!(
+            saved.iter().filter(|line| line.event == "lapsed").count(),
+            1
+        );
+        assert_eq!(
+            saved
+                .iter()
+                .filter(|line| line.event == "granted" && line.job == "new")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn design_correction_does_not_change_a_redeemed_launch_until_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        let grant = read(&home, &home).granted[0].id.to_string();
+        ok(&home, &home, &["slot", "redeem", &id, "new", &grant]);
+        correct_visual_change(&home, &id);
+        let shown = read(&home, &home);
+        assert_eq!(shown.launching[0].id.to_string(), grant);
+        assert!(shown.granted.is_empty());
+        assert_eq!(shown.free, Some(0));
+
+        ok(&home, &home, &["slot", "launch-failed", &id, &grant]);
+        assert_eq!(lines(&home).last().unwrap().event, "launch_failed");
+        let next = read(&home, &home);
+        assert_eq!(tickets(&next.granted), [id.as_str()]);
+        assert_eq!(next.granted[0].job, "design_round");
     }
 
     fn design_origin(home: &Path) {

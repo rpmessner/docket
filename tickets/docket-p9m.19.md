@@ -2,7 +2,7 @@
 id: docket-p9m.19
 title: "Don't run builds that edit the same files side by side"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Pilot stopped by the owner after the score-only week (docket-q-d6d218323a8a555d): the merges saved didn't justify tasks blocking other tasks. Enforcement never turned on; score-only telemetry and the report script stay. README: nothing changed for a reader."
 stage: "close-out"
 ---
 
