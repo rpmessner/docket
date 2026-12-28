@@ -259,24 +259,17 @@ impl Shell {
         let open = *open;
         let remote = far.is_some();
         let menu_id = id.to_string();
-        let button = kit::control(
-            t,
-            "reader-approval",
-            "Approval".into(),
-            kit::Kind::Menu,
-            t.accent,
-            open.into(),
-        )
-        .w(px(132.))
-        .justify_between()
-        .on_click(cx.listener(move |s, _, _, cx| {
-            if remote {
-                s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
-                cx.notify();
-            } else {
-                s.toggle_approval(cx);
-            }
-        }));
+        let button = kit::dropdown(t, "reader-approval", None, "Approval".into(), open.into())
+            .w(px(132.))
+            .justify_between()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if remote {
+                    s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
+                    cx.notify();
+                } else {
+                    s.toggle_approval(cx);
+                }
+            }));
         div()
             .relative()
             .flex_none()
@@ -352,7 +345,7 @@ impl Shell {
                         div()
                             .min_w_0()
                             .mr_auto()
-                            .child(kit::status_receipt(t, label, color, sign).map(crate::hit!(hit)))
+                            .child(kit::status_receipt(label, color, sign).map(crate::hit!(hit)))
                             .when_some(lock, |d, reason| {
                                 d.child(
                                     div()

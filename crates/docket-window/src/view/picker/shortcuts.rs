@@ -63,16 +63,7 @@ pub(crate) fn projects_button_with(t: Theme, open: bool, running: usize) -> Stat
     } else {
         "Projects".into()
     };
-    kit::control(
-        t,
-        "project-picker",
-        label,
-        kit::Kind::Menu,
-        t.accent,
-        kit::State::Rest,
-    )
-    .aria_expanded(open)
-    .map(crate::hit!("Project picker"))
+    kit::dropdown(t, "project-picker", None, label, open.into()).map(crate::hit!("Project picker"))
 }
 
 pub(crate) fn all_projects_tab(

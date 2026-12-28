@@ -21,10 +21,7 @@ pub(crate) fn decision_tab(
         })
 }
 pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
-    div()
-        .id(label)
-        .map(crate::hit!(label))
-        .cursor_pointer()
+    let slot = div()
         .flex()
         .items_center()
         .gap(gpui::px(7.))
@@ -33,44 +30,40 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .h(gpui::px(35.))
         .rounded_t(gpui::px(9.))
         .text_size(gpui::px(12.5))
-        .text_color(rgb(if active { t.foreground } else { t.muted }))
-        .when(active, |d| {
+        .text_color(rgb(if active { t.foreground } else { t.muted }));
+    if matches!(label, "›" | "‹") {
+        let arrow = if label == "›" {
+            Icon::Right
+        } else {
+            Icon::Left
+        };
+        return slot
+            .id(label)
+            .map(crate::hit!(label))
+            .cursor_pointer()
+            .h(gpui::px(28.))
+            .px(gpui::px(3.))
+            .gap(gpui::px(3.))
+            .rounded(gpui::px(7.))
+            .when(active, |d| d.bg(rgb(t.border)))
+            .hover(|d| d.bg(rgb(t.surface)))
+            .child(arrow.draw(11., t.muted));
+    }
+    crate::kit::page_tab(
+        t,
+        slot.when(active, |d| {
             d.bg(rgb(t.background))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .when(!matches!(label, "›" | "‹"), |d| {
-                    d.relative().child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(gpui::px(2.))
-                            .bg(rgb(t.accent)),
-                    )
-                })
-        })
-        .when(matches!(label, "›" | "‹"), |d| {
-            d.h(gpui::px(28.))
-                .px(gpui::px(3.))
-                .gap(gpui::px(3.))
-                .rounded(gpui::px(7.))
-                .when(active, |d| d.bg(rgb(t.border)))
-        })
-        .hover(|d| d.bg(rgb(t.surface)))
-        .when(matches!(label, "›" | "‹"), |d| {
-            d.child(
-                (if label == "›" {
-                    Icon::Right
-                } else {
-                    Icon::Left
-                })
-                .draw(11., t.muted),
-            )
-        })
-        .when(!matches!(label, "›" | "‹"), |d| d.child(label))
+        }),
+        label,
+        active,
+    )
+    .map(crate::hit!(label))
+    .aria_label(label)
+    .child(label)
 }
 pub(crate) fn tab_row(t: Theme) -> Div {
-    group(t).pb_0()
+    crate::kit::page_tab_track(t, group(t).pb_0())
 }
 
 pub(crate) fn group(t: Theme) -> Div {
@@ -443,12 +436,18 @@ impl Shell {
                 .p_3()
                 .child(
                     row().child(
-                        t.button("question-back", "Back to question".into(), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if s.decision_transition(Event::Back, None).is_ok() {
-                                    cx.notify();
-                                }
-                            })),
+                        crate::kit::boxed_navigation(
+                            t,
+                            "question-back",
+                            "Back to question".into(),
+                            crate::kit::State::Rest,
+                        )
+                        .tab_stop(false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if s.decision_transition(Event::Back, None).is_ok() {
+                                cx.notify();
+                            }
+                        })),
                     ),
                 )
                 .child(crate::scroll_cue::wrap(

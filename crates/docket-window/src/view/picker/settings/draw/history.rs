@@ -126,7 +126,7 @@ pub(super) fn history_pane(t: Theme, s: &Screen, cx: &mut Context<Shell>) -> Div
             .child(title("Settings history"))
             .child(div().flex_1())
             .child(
-                kit::secondary(
+                kit::boxed_navigation(
                     t,
                     "settings-history-back",
                     "‹ Back to settings".into(),
