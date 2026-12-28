@@ -126,72 +126,54 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let locked = super::step(self.withdrawal_state(ticket), super::Event::Start).is_err();
+        use super::reader::Choice;
+        use crate::menu::row;
+        let id = &ticket.id;
+        let reason = match self.build_reading(id) {
+            None => Some("Build state unknown"),
+            Some(true) => Some("Locked during a build"),
+            Some(false) => None,
+        };
         let choices = super::reader::choices(ticket);
-        let mut controls = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(8.))
-            .flex_wrap()
-            .min_w_0();
-        for (label, choice, action) in [
-            (
-                "Remove Go",
-                super::reader::Choice::Remove,
-                Action::Remove(ticket.id.clone()),
-            ),
+        let items = [
             (
                 "Move to Backlog",
-                super::reader::Choice::Move,
-                Action::Park(ticket.id.clone()),
+                Icon::Archive,
+                Choice::Move,
+                Action::Park(id.clone()),
             ),
-        ] {
-            let disabled = locked || !choices.contains(&choice);
-            let key_action = action.clone();
-            let id = SharedString::from(format!("{label} {}", ticket.id));
-            let button = kit::secondary(
-                t,
-                id.clone(),
-                label.into(),
-                if disabled {
-                    kit::State::Disabled
-                } else {
-                    kit::State::Rest
-                },
-            );
-            controls = controls.child(button.when(!disabled, |b| {
-                b.aria_label(id.clone())
-                    .map(crate::hit!(id.to_string()))
-                    .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
-                        if activate(e) {
-                            s.go_action(&key_action, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_click(cx.listener(move |s, _, _, cx| s.go_action(&action, cx)))
-            }));
-        }
-        if locked {
-            let reason = if self.build_reading(&ticket.id).is_none() {
-                "Build state unknown"
+            (
+                "Remove Go",
+                Icon::Error,
+                Choice::Remove,
+                Action::Remove(id.clone()),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, _, choice, _)| choices.contains(choice))
+        .map(|(label, icon, choice, action)| {
+            let entry = if let Some(reason) = reason {
+                row::Item::refused(label, icon, reason)
             } else {
-                "Both actions are locked during a build."
+                row::Item::action(label, icon, move |s, _, cx| s.go_action(&action, cx))
             };
-            controls.child(
-                div()
-                    .text_color(rgb(t.colors[0]))
-                    .map(crate::hit!(format!("locked {}", ticket.id)))
-                    .map(crate::hit!(reason))
-                    .child(reason),
-            )
-        } else if let Some(source) = repo
-            .go_source(&ticket.id)
-            .filter(|source| source.id != ticket.id)
-        {
-            controls.child(format!("Approved through epic {}", source.id))
-        } else {
-            controls
-        }
+            if choice == Choice::Remove {
+                entry.danger()
+            } else {
+                entry
+            }
+        })
+        .collect();
+        let source = repo.go_source(id).filter(|source| source.id != *id);
+        let label =
+            div().children(source.map(|source| format!("Approved through epic {}", source.id)));
+        row::rail(
+            &format!("approved-{}", repo.root.display()),
+            id,
+            label,
+            items,
+            t,
+            cx,
+        )
     }
 }

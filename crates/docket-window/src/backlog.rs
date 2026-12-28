@@ -86,10 +86,8 @@ mod tests {
 
 #[derive(Clone, Copy)]
 enum ActionTier {
-    Primary,
     Secondary,
     DestructiveSecondary,
-    QuietLink,
 }
 
 const ACTION_COLUMN_WIDTH: f32 = 156.;
@@ -489,9 +487,6 @@ impl Shell {
         let key = (place.0.to_owned(), place.1);
         let button_id = SharedString::from(format!("{id}-{label}"));
         let button = match tier {
-            ActionTier::Primary => {
-                crate::kit::primary(t, button_id, label.into(), crate::kit::State::Rest)
-            }
             ActionTier::Secondary => {
                 crate::kit::secondary(t, button_id, label.into(), crate::kit::State::Rest)
             }
@@ -505,23 +500,10 @@ impl Shell {
             )
             .border_color(rgb(t.colors[2]))
             .text_color(rgb(t.colors[2])),
-            ActionTier::QuietLink => crate::kit::control(
-                t,
-                button_id,
-                label.into(),
-                crate::kit::Kind::Link,
-                t.colors[2],
-                crate::kit::State::Rest,
-            )
-            .h(px(26.))
-            .mt(px(2.))
-            .bg(gpui::transparent_black())
-            .border_color(gpui::transparent_black())
-            .text_color(rgb(t.muted)),
         };
         button
             .w_full()
-            .when(matches!(label, "Approve" | "Close as stale"), |b| {
+            .when(label == "Approve", |b| {
                 b.map(crate::hit!(format!("{label} {id}")))
             })
             .map(crate::hit!(format!("{id} {label}")))
@@ -589,7 +571,23 @@ impl Shell {
                             .child(button("Cancel", Event::Cancel)),
                     ),
             ),
-            _ if !with_count => Some(line.child(button("Close epic", Event::Close))),
+            _ if !with_count => {
+                use crate::{menu::row, theme::Icon};
+                let key = (repo.root.clone(), Place::Epic);
+                let target = id.to_owned();
+                let close = row::Item::action("Close epic", Icon::Error, move |s, _, cx| {
+                    s.park_event(key.clone(), &target, Event::Close, cx);
+                })
+                .danger();
+                Some(row::rail(
+                    &format!("finished-{}", repo.root.display()),
+                    id,
+                    div(),
+                    vec![close],
+                    t,
+                    cx,
+                ))
+            }
             _ => Some(
                 line.child(
                     div()
@@ -792,14 +790,19 @@ impl Shell {
         let root = repo.root.clone();
         let id = &row.ticket.id;
         let (actions, note, included) = if pending {
-            self.new_actions(crate::go::Source::Local(repo), row.ticket, true, t, cx)
+            self.new_actions(
+                crate::go::Source::Local(repo),
+                row.ticket,
+                crate::go::ProposalSurface::Backlog,
+                t,
+                cx,
+            )
         } else {
             (self.kept_actions(repo, row.ticket, t, cx), None, None)
         };
         let target = id.clone();
         let epic = row.ticket.ticket_type == docket_core::TicketType::Epic;
         let problem = docket_core::work_approval::incomplete(row.ticket);
-        let inherit = repo.can_use_epic_approval(row.ticket);
         let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
         let reason = row.reason.filter(|r| !pending && *r != "Kept in Backlog");
         let dated = row.parked.filter(|_| !pending);
@@ -875,7 +878,7 @@ impl Shell {
                     .child(actions.flex_none()),
             )
             .when_some(problem, |d, problem| {
-                d.child(self.proposal_notice(&repo.root, &problem, inherit, t, cx))
+                d.child(self.proposal_notice(&repo.root, &problem, t, cx))
             })
     }
 
@@ -904,34 +907,49 @@ impl Shell {
                     ActionTier::DestructiveSecondary,
                 ))
         } else {
-            let approval = |label, event, tier| {
-                if problem.is_some() {
-                    Self::locked_button(&repo.root, id, label, event, t, cx).into_any_element()
-                } else {
-                    button(label, event, tier).into_any_element()
-                }
+            use crate::{menu::row, theme::Icon};
+            let (label, approval) = if inherit {
+                ("Use epic approval", Event::BringBack)
+            } else {
+                ("Approve", Event::MarkGo)
             };
-            actions
-                .when(inherit, |a| {
-                    a.child(approval(
-                        "Use epic approval",
-                        Event::BringBack,
-                        ActionTier::Primary,
-                    ))
-                    .child(approval(
-                        "Approve",
-                        Event::MarkGo,
-                        ActionTier::Secondary,
-                    ))
+            let make = |label, icon, event| {
+                let key = (repo.root.clone(), Backlog);
+                let target = id.clone();
+                row::Item::action(label, icon, move |s, _, cx| {
+                    s.park_event(key.clone(), &target, event, cx);
                 })
-                .when(!inherit, |a| {
-                    a.child(approval("Approve", Event::MarkGo, ActionTier::Primary))
-                })
-                .child(button(
-                    "Close as stale",
-                    Event::Close,
-                    ActionTier::QuietLink,
-                ))
+            };
+            let mut items = Vec::new();
+            if inherit {
+                items.push(if problem.is_some() {
+                    row::Item::refused("Approve on its own", Icon::Check, "Proposal incomplete")
+                } else {
+                    make("Approve on its own", Icon::Check, Event::MarkGo)
+                });
+            }
+            let primary = if problem.is_some() {
+                items.push(Self::ask_for_proposal(&repo.root, id));
+                crate::kit::secondary(
+                    t,
+                    SharedString::from(format!("{id}-{label}")),
+                    label.into(),
+                    crate::kit::State::Disabled,
+                )
+                .map(crate::hit!(format!("backlog {label} {id}")))
+            } else {
+                button(label, approval, ActionTier::Secondary).w_auto()
+            };
+            items.push(row::Item::copy(id));
+            items.push(make("Close as stale", Icon::Error, Event::Close).danger());
+            row::rail(
+                &format!("kept-{}", repo.root.display()),
+                id,
+                div().child(primary),
+                items,
+                t,
+                cx,
+            )
         }
     }
 }

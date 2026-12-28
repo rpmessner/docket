@@ -192,7 +192,7 @@ fn proposal_reflow(width: f32) {
     s.list_key("tab");
     assert!(focused(&mut s, "NewApprove"));
     s.list_key("tab");
-    assert!(focused(&mut s, "NewKeep"));
+    assert!(focused(&mut s, "RowMoreActions"));
 }
 
 #[test]

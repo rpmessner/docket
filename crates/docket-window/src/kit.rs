@@ -1,6 +1,8 @@
 //! Rail controls. GPUI dispatches Enter and Space as clicks on focusable elements.
 use crate::theme::{Icon, Theme};
-use gpui::{Div, ElementId, FontWeight, Role, Stateful, Toggled, div, prelude::*, px, rgb};
+use gpui::{
+    Div, ElementId, FocusHandle, FontWeight, Role, Stateful, Toggled, div, prelude::*, px, rgb,
+};
 
 mod navigation;
 pub(crate) use navigation::{LinkArrow, heading_disclosure, list_disclosure, navigation_link};
@@ -505,6 +507,52 @@ pub(crate) fn disclosure(
         .hover(Styled::underline)
         .focus_visible(Styled::underline)
 }
+pub(crate) fn row_menu_trigger(
+    t: Theme,
+    id: impl Into<ElementId>,
+    name: String,
+    expanded: bool,
+    focus: &FocusHandle,
+) -> Button {
+    div()
+        .relative()
+        .flex_none()
+        .size(px(32.))
+        .id(id)
+        .map(crate::hit!(name.clone()))
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_expanded(expanded)
+        .track_focus(focus)
+        .tab_stop(true)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .rounded_md()
+        .text_size(px(19.))
+        .text_color(rgb(t.muted))
+        .hover(|d| d.bg(rgb(t.wash(t.accent, 9))).text_color(rgb(t.foreground)))
+        .focus_visible(|d| ring(d, t))
+        .when(expanded, |d| {
+            d.bg(rgb(t.wash(t.accent, 13))).text_color(rgb(t.accent))
+        })
+        .when(!expanded, |d| {
+            d.tooltip(move |_, cx| {
+                cx.new(|_| crate::connection::Tip("More actions".into(), t))
+                    .into()
+            })
+        })
+        .child("⋯")
+}
+
+pub(crate) fn menu_item(face: Div, id: impl Into<ElementId>, caption: String) -> Button {
+    face.map(crate::hit!(caption.clone()))
+        .id(id)
+        .role(Role::MenuItem)
+        .aria_label(caption)
+}
+
 pub(crate) fn menu_panel(t: Theme) -> Div {
     div()
         .occlude()

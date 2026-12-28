@@ -89,6 +89,41 @@ impl Work {
             }))
         })
     }
+    pub(crate) fn row_scope(&self, group: &str) -> String {
+        format!("{group}-{:?}-{}", self.target.machine, self.target.project)
+    }
+
+    pub(crate) fn park_item(&self, t: Theme) -> crate::menu::row::Item {
+        self.row_item(
+            "Move to Backlog",
+            crate::theme::Icon::Archive,
+            move |work, s, w, cx| {
+                work.prompt(s, true, t, w, cx);
+            },
+        )
+    }
+
+    pub(crate) fn remove_item(&self) -> crate::menu::row::Item {
+        self.row_item("Remove Go", crate::theme::Icon::Error, |work, s, _, cx| {
+            work.send(s, "clear_go", Args::Empty {}, cx);
+        })
+        .danger()
+    }
+
+    fn row_item(
+        &self,
+        label: &'static str,
+        icon: crate::theme::Icon,
+        run: impl Fn(&Self, &mut Shell, &mut gpui::Window, &mut Context<Shell>) + 'static,
+    ) -> crate::menu::row::Item {
+        use crate::menu::row::Item;
+        if !self.enabled {
+            return Item::refused(label, icon, "Check build state and refresh before acting.");
+        }
+        let work = self.clone();
+        Item::action(label, icon, move |s, w, cx| run(&work, s, w, cx))
+    }
+
     pub(crate) fn send(
         &self,
         shell: &mut Shell,

@@ -91,7 +91,11 @@ fn finished_epic_views() {
                     }),
                     "{width} {tab}"
                 );
-                s.hit("test-1 Close epic");
+                if tab == "Work approvals" {
+                    s.row_action("test-1", "Close epic");
+                } else {
+                    s.hit("test-1 Close epic");
+                }
                 assert!(s.visible("test-1 Confirm"), "{width} {tab}");
                 s.hit("test-1 Cancel");
             }
@@ -168,8 +172,8 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
         assert!(!s.visible("test-2 Close epic"));
         assert!(!s.visible("Approve test-3"));
         assert!(s.bounds("Needs your decision").top() < s.bounds("Approve test-2").top());
-        assert!(s.bounds("Approve test-2").top() < s.bounds("test-3 Close epic").top());
-        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Approve all ready").top());
+        assert!(s.bounds("Approve test-2").top() < s.bounds("More actions for test-3").top());
+        assert!(s.bounds("More actions for test-3").top() < s.bounds("Approve all ready").top());
     }
 }
 

@@ -199,7 +199,7 @@ fn long_proposal_precedes_actions() {
         assert!(load().go_source("atlas-51").is_none());
         let mut s = fixture(width, 510., &[51]);
         s.scroll_at(width - 100., -800.);
-        s.hit("park go atlas-51");
+        s.row_action("atlas-51", "Move to Backlog");
         s.scroll_at(width - 100., -800.);
         s.hit("Park");
         let parked = Repository::load(&s.dir.path().join("alpha")).unwrap();
@@ -264,7 +264,9 @@ fn unseen_changes_refuse_new_and_legacy_approval() {
         assert!(s.visible("Missing: How to check."));
         if id == 54 {
             assert!(!s.visible("Show proposal atlas-54"));
-            assert!(s.visible("Keep in Backlog"));
+            s.hit("More actions for atlas-54");
+            assert!(s.visible("Keep in Backlog atlas-54"));
+            s.list_key("escape");
         } else {
             assert!(!s.visible("Approve all ready"));
         }
@@ -287,7 +289,7 @@ fn mixed_queue_excludes_incomplete_proposals() {
         assert!(s.visible("3 ready · 1 not ready"));
         assert!(s.visible("Missing: Leaves alone, Risk or cost."));
         assert!(!s.visible("mark go atlas-37"));
-        assert!(s.visible("park go atlas-37"));
+        assert!(s.visible("More actions for atlas-37"));
         s.hit("Approve all ready");
         s.hit("Confirm");
         let repo = Repository::load(&s.dir.path().join("alpha")).unwrap();
