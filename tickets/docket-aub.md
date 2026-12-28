@@ -2,7 +2,7 @@
 id: docket-aub
 title: "Wayfinder: a home page that shows what's building, on deck and blocked"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["wayfinder:map"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-26
+close_reason: "Planned and handed to docket-boo: spec docs/specs/home.md and design pack merged in PR #617; breakdown docket-boo.1-.13 filed (docket-q-0ef0f70a6ef8a409); records in PR #618"
 ---
 
 ## For you
@@ -89,3 +89,4 @@ Round 1, all ten recommendations accepted (docket-q-dbb233d3e8d8656d, 2026-12-26
 - 2026-12-26 user: Broken into tickets under docket-boo, in Backlog (docket-q-0ef0f70a6ef8a409): docket-boo.1 to .13 and skills sk-xr6.117. Plan: builds/docket-aub/plan.md.
 - 2026-12-26 user: [instruction 21b3a626c0c9] The breakdown is filed (docket-q-0ef0f70a6ef8a409): epic docket-boo with docket-boo.1 to .13, all in Backlog, and skills sk-xr6.117. Commit the new ticket records and builds/docket-aub/plan.md with the usual records commit, then close docket-aub as planned and handed to docket-boo once the docs pull request for docs/specs/home.md is merged. Start nothing under docket-boo until the owner approves it.
 - 2026-12-26 user: [instruction 21b3a626c0c9 acting] records PR then close docket-aub
+- 2026-12-26 user: [instruction 21b3a626c0c9 done] records PR #618 (tickets + builds incl. builds/docket-aub/plan.md); docket-aub closed after #617 merged; nothing started under docket-boo

@@ -220,7 +220,7 @@ The mockups use docket's colours, type and parts, and the real open tickets from
 | Timeline tab | − removed; + Triage in its place |
 | Still wanted | − from the window |
 | Move to Backlog, Close as stale on a Timeline row | ~ in the menu of the selected card |
-| A ticket's own page | + Do first and Pause beside Approval |
+| A ticket's own page | + Do first as the button once it is approved, and Pause behind "⋯" ([controls.md](controls.md), decision 15) |
 
 ### States
 

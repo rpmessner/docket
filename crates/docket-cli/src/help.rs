@@ -1,4 +1,5 @@
 use crate::catalog::{COMMANDS, Command, Job};
+use docket_core::consumer_contract::RefusalCode;
 use std::io::{self, Write};
 
 pub(super) fn children(parent: &str) -> impl Iterator<Item = &'static Command> + '_ {
@@ -19,11 +20,15 @@ pub(super) fn usage(cmd: Option<&Command>) -> String {
 }
 
 pub(super) fn error(cmd: Option<&Command>, problem: &impl std::fmt::Display) -> io::Error {
+    crate::usage(&diagnostic(cmd, problem))
+}
+
+pub(super) fn diagnostic(cmd: Option<&Command>, problem: &impl std::fmt::Display) -> String {
     let hint = cmd.map_or_else(
         || "docket help".into(),
         |c| format!("docket {} --help", c.path),
     );
-    crate::usage(&format!("{problem}\n{}\nTry: {hint}", usage(cmd)))
+    format!("{problem}\n{}\nTry: {hint}", usage(cmd))
 }
 
 // One row of edit distances. Command names are short, even for long input.
@@ -58,11 +63,14 @@ pub(super) fn lookup(parent: Option<&Command>, word: &str) -> io::Result<&'stati
         return Ok(cmd);
     }
     if let Some(cmd) = children(path).min_by_key(|c| distance(word, name(c))) {
-        return Err(error(
-            parent,
-            &format!(
-                "unknown command '{word}'. Did you mean 'docket {}'?",
-                cmd.path
+        return Err(RefusalCode::UnknownCommand.error(
+            io::ErrorKind::InvalidInput,
+            diagnostic(
+                parent,
+                &format!(
+                    "unknown command '{word}'. Did you mean 'docket {}'?",
+                    cmd.path
+                ),
             ),
         ));
     }

@@ -1,0 +1,1 @@
+docket-boo.3 review r1: pass. Groups partition all 87 blocked tickets in the live run; circle and owner-first rules tested; read-only and additive. PR-cause mapping waits for boo.2's merge round. Gate passed at 7b27f716.

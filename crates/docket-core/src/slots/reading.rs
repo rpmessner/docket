@@ -432,18 +432,6 @@ fn retain_started(claims: &mut BTreeMap<Target, Footprint>, pin: &AdmissionGrant
         .or_insert_with(|| pin.footprint.clone());
 }
 
-fn replayed_grant_id(line: &WaitLine, index: usize) -> Option<usize> {
-    if !matches!(line.event, Line::Granted | Line::Redeemed) {
-        return None;
-    }
-    line.admission
-        .as_ref()
-        .map(|pin| pin.id)
-        .or(line.grant_id)
-        // Older non-enforced grants had no stored ID.
-        .or_else(|| (line.event == Line::Granted).then(|| index.saturating_add(1)))
-}
-
 fn replay(history: &[WaitLine]) -> Replayed {
     replay_attempts(history, &BuildAttempts::new())
 }
@@ -524,7 +512,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
                 go_at: line.go_at,
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
-                grant_id: replayed_grant_id(line, index),
+                grant_id: line.slot_id(index),
                 reservation: matches!(line.event, Line::Granted | Line::Redeemed)
                     .then(|| line.admission.as_deref().cloned())
                     .flatten(),
@@ -726,8 +714,18 @@ impl<'a> Open<'a> {
     }
 
     fn stays(&self, id: &str, kind: JobKind) -> bool {
-        self.job(id, kind).is_some()
-            && !(kind == JobKind::DesignRound && self.specified.contains(id))
+        let Some(job) = self.job(id, kind) else {
+            return false;
+        };
+        match kind {
+            JobKind::New => job.kind != JobKind::DesignRound || !self.joins.contains(id),
+            JobKind::DesignRound => !self.specified.contains(id),
+            JobKind::FixRound
+            | JobKind::Resume
+            | JobKind::StepUp
+            | JobKind::AfterPick
+            | JobKind::SelfBuild => true,
+        }
     }
 
     fn access(&self, id: &str, kind: JobKind, joins_now: bool) -> Access {
@@ -865,6 +863,7 @@ fn observe(
     seen: &Seen<'_>,
     open: &Open<'_>,
     asked: Option<&str>,
+    managed: ManagedRuns<'_>,
 ) -> Vec<WaitLine> {
     let Replayed {
         records,
@@ -923,19 +922,26 @@ fn observe(
                 record.job = kind;
             }
             let turn = turn_evidence(&record, seen, id, working);
-            let fired = event(
-                record.state,
-                Now {
-                    turn,
-                    access: open.access(id, record.job, first_join.is_some() || rejoin),
-                    held: record.holds_self()
-                        && !owner_stopped
-                        && !record.self_finished(done, seen.reports.get(id).copied()),
-                    must_redeem: record.reservation.is_some(),
-                    expires: record.granted.map(|(at, _)| expiry(at)),
-                    at: seen.now,
-                },
-            );
+            // The foreman offer was durably recorded under this machine lock
+            // after the normal rank revalidated this exact grant. It consumes
+            // the grant even if the run finished before the next observation.
+            let fired = if managed.consumed_grant(id, &record) {
+                Some(Event::SelfRedeemed)
+            } else {
+                event(
+                    record.state,
+                    Now {
+                        turn,
+                        access: open.access(id, record.job, first_join.is_some() || rejoin),
+                        held: record.holds_self()
+                            && !owner_stopped
+                            && !record.self_finished(done, seen.reports.get(id).copied()),
+                        must_redeem: record.reservation.is_some(),
+                        expires: record.granted.map(|(at, _)| expiry(at)),
+                        at: seen.now,
+                    },
+                )
+            };
             let fired = fired.or_else(|| {
                 (!working && !done).then_some(())?;
                 owner_stop_event(&mut record, id, open, asked, owner_stopped)
@@ -1384,18 +1390,30 @@ fn live(records: &Records) -> Vec<Live> {
     granted
 }
 
-/// The seen line for the reading coordinator's project, if a pause from an
-/// earlier read is lifted.
-fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
-    let project = seen.coordinator?;
-    let pause = pauses.get_mut(project)?;
-    let Ok(step) = pause::step(pause.state, pause::Event::CoordinatorRead) else {
-        return None;
-    };
-    pause.state = step.to;
-    step.effects
-        .contains(&pause::Effect::LogSeen)
-        .then(|| WaitLine::new(seen.now, Line::Seen, project, &pause.ticket, pause.job))
+/// A read by the project's coordinator lifts a lapse pause from an earlier
+/// read. A connected foreman is the reader for every configured project.
+fn lift(pauses: &mut Pauses, seen: &Seen<'_>, all: bool) -> Vec<WaitLine> {
+    pauses
+        .iter_mut()
+        .filter(|(project, _)| {
+            seen.coordinator == Some(project.as_str())
+                || all
+                    && seen
+                        .settings
+                        .projects
+                        .iter()
+                        .any(|configured| configured.name == **project)
+        })
+        .filter_map(|(project, pause)| {
+            let step = pause::step(pause.state, pause::Event::CoordinatorRead)
+                .into_iter()
+                .next()?;
+            pause.state = step.to;
+            step.effects
+                .contains(&pause::Effect::LogSeen)
+                .then(|| WaitLine::new(seen.now, Line::Seen, project, &pause.ticket, pause.job))
+        })
+        .collect()
 }
 
 /// Why the reader may need to check for a report.
@@ -1444,7 +1462,8 @@ pub fn report_tickets<'a>(
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
     let open = Open::new(seen);
-    let (mut replayed, mut lines) = observed(replay(history), seen, &open, None);
+    let (mut replayed, mut lines) =
+        observed(replay(history), seen, &open, None, ManagedRuns::default());
     refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
     let mut reading = rank_and_report(
         replayed,
@@ -1498,9 +1517,43 @@ pub fn read_with_collisions(
     action: Option<Action<'_>>,
     projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Reading, Refusal> {
+    read_with_managed_runs(history, seen, action, projects, ManagedRuns::default())
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ManagedRuns<'a> {
+    /// Durable receipts keyed by ticket and grant ID.
+    pub consumed: Option<&'a BTreeMap<String, usize>>,
+    /// This foreman reads on behalf of every configured project.
+    pub coordinator: bool,
+}
+
+impl ManagedRuns<'_> {
+    fn consumed_grant(self, ticket: &str, record: &Record) -> bool {
+        record.state == State::Granted
+            && self
+                .consumed
+                .and_then(|grants| grants.get(ticket))
+                .is_some_and(|grant| Some(*grant) == record.grant_id)
+    }
+}
+
+/// Rank with durable foreman consumption receipts keyed by ticket and grant ID.
+/// The caller must have written those receipts after ranking under the same lock.
+/// # Errors
+/// Refuses legacy actions that cannot be applied.
+pub fn read_with_managed_runs(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    action: Option<Action<'_>>,
+    projects: &BTreeMap<String, CollisionProject>,
+    managed: ManagedRuns<'_>,
+) -> Result<Reading, Refusal> {
     let attempts = build_attempts(history, seen, projects);
     let replayed = replay_attempts(history, &attempts);
-    let mut reading = read_prepared(history, seen, action, projects, &attempts, replayed)?;
+    let mut reading = read_prepared(
+        history, seen, action, projects, &attempts, replayed, managed,
+    )?;
     reading.collect_grant_lapses(history);
     Ok(reading)
 }
@@ -1514,13 +1567,14 @@ fn read_prepared(
     projects: &BTreeMap<String, CollisionProject>,
     attempts: &BuildAttempts<'_>,
     replayed: Replayed,
+    managed: ManagedRuns<'_>,
 ) -> Result<Reading, Refusal> {
     let open = Open::new(seen);
     let asked = match action {
         Some(Action::Ask { ticket, .. }) => Some(ticket),
         _ => None,
     };
-    let (mut replayed, mut lines) = observed(replayed, seen, &open, asked);
+    let (mut replayed, mut lines) = observed(replayed, seen, &open, asked, managed);
     let read = CollisionRead {
         projects,
         history,
@@ -1847,9 +1901,10 @@ fn observed(
     seen: &Seen<'_>,
     open: &Open<'_>,
     asked: Option<&str>,
+    managed: ManagedRuns<'_>,
 ) -> (Replayed, Vec<WaitLine>) {
-    let mut lines: Vec<WaitLine> = lift(&mut replayed.pauses, seen).into_iter().collect();
-    lines.extend(observe(&mut replayed, seen, open, asked));
+    let mut lines = lift(&mut replayed.pauses, seen, managed.coordinator);
+    lines.extend(observe(&mut replayed, seen, open, asked, managed));
     (replayed, lines)
 }
 
@@ -2802,7 +2857,7 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
 }
 
 mod forecast;
-pub use forecast::{Forecast, forecast};
+pub use forecast::{Forecast, forecast, forecast_with_managed_runs};
 
 #[cfg(test)]
 mod capacity_model;

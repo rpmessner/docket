@@ -2,7 +2,7 @@
 id: docket-8xg.6
 title: "Triage replaces Timeline"
 type: feature
-status: deferred
+status: open
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.4","docket-8xg.5"]

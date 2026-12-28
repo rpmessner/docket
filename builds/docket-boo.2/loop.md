@@ -1,0 +1,26 @@
+# Loop: docket-boo.2
+
+- Build name: docket-boo.2-pr-state
+- Tickets: docket-boo.2
+- Worktree: ~/dev/utils/docket-worktrees/docket-boo.2-pr-state
+- Branch: feat/docket-boo.2-pr-state
+- Base SHA: 3b2a074c235abd938ca3ba306c6e18086bc645a3
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-boo.2/brief.md
+- Report: ~/dev/utils/docket/builds/docket-boo.2/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-boo.2.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T17:53:24Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-boo.2-pr-state --branch feat/docket-boo.2-pr-state", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:53:24Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-boo.2-pr-state --branch feat/docket-boo.2-pr-state", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9gv
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T17:53:39Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9gv", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T19:18:39Z", "kind": "check", "check": "gate", "head": "22093a63eb9b5941450f10afa808f3505c50b732", "result": "pass", "stage": "build", "foreman": "t9ks", "evidence": "builds/docket-boo.2/gates.json"}
+- Stage log: {"at": "2026-12-27T19:20:20Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 22093a63eb9b5941450f10afa808f3505c50b732", "foreman": "t805", "head": "22093a63eb9b5941450f10afa808f3505c50b732"}
+- Reviewed: ~/dev/utils/docket/builds/docket-boo.2/report.md at 2026-12-27T19:20:23Z

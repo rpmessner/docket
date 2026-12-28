@@ -50,3 +50,4 @@ Spec: docket `docs/specs/home.md`. Design pack: docket `docs/specs/home.design.m
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: Start line agreed with skills (sk-xr6.117): Stage log event row {"kind":"event","event":"check-start","check":"gate","head":<sha>,"stage":…,"foreman":…,"evidence":…}. Matched to the next {"kind":"check","check":"gate","head":<same sha>,"result":pass|fail}. head equals the result row's head (merge commit for publish/regate). No result after 45 minutes means killed.

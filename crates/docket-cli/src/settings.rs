@@ -5,7 +5,7 @@ use crate::{CliError, args::Args, output, usage};
 use docket_core::{
     Repository,
     settings::{
-        Copied, Edit, Effective, Error, Phase, Reading, Saved, Shown, Store, Values,
+        Copied, Edit, Effective, Error, Keep, Phase, Reading, Saved, Shown, Store, Values,
         format::{Document, KEYS, words as w},
     },
 };
@@ -297,7 +297,7 @@ fn print_preview(shown: &Shown, saved: bool, elsewhere: bool, json: bool) -> Res
     }
     let mut out = io::stdout().lock();
     (|| -> io::Result<()> {
-        if elsewhere {
+        if elsewhere || shown.stale {
             writeln!(
                 out,
                 "These settings changed on another machine. Here is the new preview. Nothing was saved."
@@ -305,6 +305,16 @@ fn print_preview(shown: &Shown, saved: bool, elsewhere: bool, json: bool) -> Res
         }
         if let Some(from) = shown.restores {
             writeln!(out, "Going back to version {from}")?;
+        }
+        if let Some(update) = &shown.template_update {
+            writeln!(out, "{}: {} template {} -> {}", shown.project, w::template(update.template), update.from, update.to)?;
+            for (setting, value) in &update.kept {
+                writeln!(out, "  Kept as you set it: {setting} = {value}")?;
+            }
+        }
+        for conflict in &shown.conflicts {
+            writeln!(out, "{}: yours = {}, elsewhere = {}; meanwhile: {}", conflict.setting, conflict.mine, conflict.elsewhere, conflict.meanwhile)?;
+            writeln!(out, "  docket settings resolve {} <mine|elsewhere> --owner", conflict.setting)?;
         }
         if shown.preview.is_empty() {
             writeln!(out, "No setting would change.")?;
@@ -329,10 +339,11 @@ fn print_preview(shown: &Shown, saved: bool, elsewhere: bool, json: bool) -> Res
                 shown.effects.running_builds.join(", ")
             )?;
         }
-        writeln!(
-            out,
-            "Next: docket settings save --owner [--why TEXT], or docket settings discard --owner"
-        )
+        if shown.conflicts.is_empty() {
+            writeln!(out, "Next: docket settings save --owner [--why TEXT], or docket settings discard --owner")
+        } else {
+            writeln!(out, "Choose which values to keep before saving.")
+        }
     })()
     .map_err(CliError::Stdout)
 }
@@ -484,7 +495,7 @@ pub(super) fn run(root: &Path, args: &Args<'_>) -> Result<ExitCode, CliError> {
     let path = args.cmd.path;
     if path == "settings" {
         return Err(usage(
-            "choose one of: show, history, change, preview, save, discard, restore, rule-copy",
+            "choose one of: show, history, change, preview, save, discard, restore, resolve, template-update, rule-copy",
         )
         .into());
     }
@@ -515,6 +526,19 @@ pub(super) fn run(root: &Path, args: &Args<'_>) -> Result<ExitCode, CliError> {
                 .parse::<u32>()
                 .map_err(|error| usage(&format!("{version:?} is not a version number ({error}); docket settings history lists them")))?;
             let shown = store.restore(number, now).map_err(refusal)?;
+            print_preview(&shown, false, false, json)?;
+        }
+        ("settings template-update", []) => {
+            let shown = store.preview_template_update(now).map_err(refusal)?;
+            print_preview(&shown, false, false, json)?;
+        }
+        ("settings resolve", [setting, keep]) => {
+            let keep = match *keep {
+                "mine" => Keep::Mine,
+                "elsewhere" => Keep::Elsewhere,
+                _ => return Err(usage("choose mine or elsewhere").into()),
+            };
+            let shown = store.resolve(setting, keep, now).map_err(refusal)?;
             print_preview(&shown, false, false, json)?;
         }
         ("settings rule-copy", [ticket]) => rule_copy(&store, ticket, json, now)?,

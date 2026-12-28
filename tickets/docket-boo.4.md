@@ -2,7 +2,7 @@
 id: docket-boo.4
 title: "The same words in List, Graph and the open ticket"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.2","docket-boo.3"]

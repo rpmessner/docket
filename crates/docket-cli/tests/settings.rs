@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 
 /// `docket settings` against a scratch project in a temporary HOME. Every path comes from the
@@ -99,6 +100,59 @@ mod tests {
             .unwrap()
             .write_all(bytes.as_ref())
             .unwrap();
+    }
+
+    #[test]
+    fn ticket_rules_set_show_and_clear_are_scoped_to_one_ticket() {
+        use docket_core::rules::exception::{Actor, Exception};
+        #[derive(Deserialize)]
+        struct Created {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        struct Rules {
+            exceptions: Vec<Exception>,
+        }
+        let s = Scratch::new();
+        fs::create_dir_all(s.project_dir()).unwrap();
+        put(s.project_dir().join("follows"), b"follows\n");
+        s.save(&["review=risky"]);
+        let new_ticket = || {
+            let result = s.run(&["new", "Test ticket", "--body", super::fixtures::proposal()]);
+            assert!(result.status.success(), "{result:?}");
+            serde_json::from_slice::<Created>(&result.stdout)
+                .unwrap()
+                .id
+        };
+        let id = new_ticket();
+        let other = new_ticket();
+        let loose = ["ticket-rules", "set", &id, "approve=never"];
+        assert!(
+            s.refused(&loose)
+                .contains("Only the owner can make this rule looser.")
+        );
+        for args in [
+            vec!["ticket-rules", "set", &id, "approve=never", "--owner"],
+            vec!["ticket-rules", "set", &id, "review=always"],
+        ] {
+            let result = s.run(&args);
+            assert!(result.status.success(), "{result:?}");
+        }
+        let show = |id| {
+            let result = s.run(&["ticket-rules", "show", id]);
+            assert!(result.status.success(), "{result:?}");
+            serde_json::from_slice::<Rules>(&result.stdout)
+                .unwrap()
+                .exceptions
+        };
+        assert_eq!(
+            show(&id).iter().map(|e| e.by).collect::<Vec<_>>(),
+            [Actor::Agent, Actor::Owner]
+        );
+        assert_eq!(show(&other), []);
+        let clear = ["ticket-rules", "clear", &id, "approve", "--owner"];
+        assert!(s.run(&clear).status.success());
+        assert_eq!(show(&id).len(), 1);
     }
 
     struct Scratch {
@@ -305,6 +359,8 @@ mod tests {
             &["settings", "save"],
             &["settings", "discard"],
             &["settings", "restore", "1"],
+            &["settings", "resolve", "approve", "mine"],
+            &["settings", "template-update"],
         ] {
             assert!(s.refused(args).contains("--owner"), "{args:?}");
         }
@@ -322,6 +378,8 @@ mod tests {
             "settings save",
             "settings discard",
             "settings restore",
+            "settings resolve",
+            "settings template-update",
         ] {
             assert!(
                 guard.owner_commands.iter().any(|c| c == command),
