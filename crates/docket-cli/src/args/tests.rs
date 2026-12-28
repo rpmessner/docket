@@ -104,6 +104,8 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const PULL_GATE: &[(Job, &str)] = &[(Job::Write, "pull record-gate URL HEAD pass command")];
+
 const PAUSES: &[(Job, &str)] = &[
     (Job::Write, "pause ID --until OTHER --owner"),
     (Job::Write, "resume ID --owner"),
@@ -122,6 +124,14 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Write, "settings resolve approve mine --owner"),
     (Job::Write, "settings template-update --owner"),
     (Job::Write, "settings rule-copy ID"),
+    (
+        Job::Write,
+        "settings connect ssh://git@example.test/private studio --owner",
+    ),
+    (Job::Write, "settings sync --owner"),
+    (Job::Read, "settings sync-status"),
+    (Job::Write, "settings resolve 2 approve first --owner"),
+    (Job::Write, "settings local approve=always --owner"),
     (Job::Read, "ticket-rules show ID"),
     (Job::Write, "ticket-rules set ID review=always"),
     (Job::Write, "ticket-rules clear ID review --owner"),
@@ -201,6 +211,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)
+        .chain(PULL_GATE)
         .chain(CONNECTION)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();

@@ -55,9 +55,129 @@ fn history_takes_the_details_pane_and_restore_appends_only_after_save() {
 /// Open alpha's settings and walk down to the Approve step.
 fn approve_step(s: &mut Session) {
     open_settings(s, "alpha");
-    for _ in 0..4 {
+    for _ in 0..5 {
         s.list_key("down");
     }
+}
+
+fn custom_step_text(s: &mut Session, label: &str, text: &str) {
+    use gpui::EntityInputHandler;
+    click(s, &format!("Custom step field {label}"));
+    s.app
+        .update_window(s.handle.into(), |_, window, cx| {
+            let (_, editor) =
+                crate::editor::focused_spot(window, cx).expect("focused custom step field");
+            editor.update(cx, |editor, cx| {
+                editor.select_all(cx);
+                editor.replace_text_in_range(None, text, window, cx);
+            });
+        })
+        .expect("type custom step field");
+    s.draw();
+}
+
+#[test]
+fn install_choices_appear_only_after_saving_a_replacement() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Settings step Install");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Settings step Custom steps");
+    click(&mut s, "Replace with a step");
+    custom_step_text(&mut s, "Name", "Install reports");
+    custom_step_text(&mut s, "Command", "./scripts/install-reports");
+    click(&mut s, "Add to draft");
+    click(&mut s, "Settings step Install");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Stricter: starts now"));
+    click(&mut s, "Save settings");
+    assert!(s.visible("Choose Only for risky changes"));
+    click(&mut s, "Choose Only for risky changes");
+    click(&mut s, "Preview and save");
+    click(&mut s, "Save settings");
+    let dir = store_dir(s.dir.path()).expect("settings store");
+    let saved = fs::read_to_string(dir.join("versions/2.json")).expect("version 2");
+    assert!(saved.contains("\"install\": \"risky\""));
+    assert!(saved.contains("\"install_step\""));
+    assert!(!saved.contains("\"custom_steps\""));
+}
+
+#[test]
+fn custom_steps_stay_in_the_draft_until_preview_and_save() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Settings step Before the pull request");
+    click(&mut s, "Add a step");
+    custom_step_text(&mut s, "Name", "Build samples");
+    custom_step_text(&mut s, "Command", "./scripts/build-samples");
+    custom_step_text(&mut s, "Time limit (seconds)", "0");
+    assert!(s.visible("Enter a whole number greater than 0."));
+    s.list_key("enter");
+    assert!(s.visible("Add to draft"));
+    assert!(!s.visible("Preview and save"));
+    custom_step_text(&mut s, "Time limit (seconds)", "300");
+    click(&mut s, "Add to draft");
+    assert!(s.visible("Edit custom step 1"));
+    assert_eq!(saved_versions(s.dir.path()), 0);
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Stricter: starts now"));
+    click(&mut s, "Save settings");
+    assert_eq!(saved_versions(s.dir.path()), 1);
+    let dir = store_dir(s.dir.path()).expect("settings store");
+    let saved = fs::read_to_string(dir.join("versions/1.json")).expect("version 1");
+    assert!(saved.contains("./scripts/build-samples"));
+
+    click(&mut s, "Edit custom step 1");
+    custom_step_text(&mut s, "Command", "./scripts/check-samples");
+    click(&mut s, "Apply to draft");
+    assert!(
+        fs::read_to_string(dir.join("draft.json"))
+            .unwrap()
+            .contains("./scripts/check-samples")
+    );
+    click(&mut s, "Use custom steps template");
+    assert!(!s.visible("Edit custom step 1"));
+    click(&mut s, "Discard changes");
+    assert!(s.visible("Edit custom step 1"));
+    click(&mut s, "Remove custom step 1");
+    assert!(s.visible("Add a step"));
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Looser: only for builds that start later"));
+    click(&mut s, "Save settings");
+    let saved = fs::read_to_string(dir.join("versions/2.json")).expect("version 2");
+    assert!(!saved.contains("custom_steps"));
+}
+
+#[test]
+fn moving_is_explicit_and_return_disappears_after_the_last_move() {
+    let (mut s, _) = session(1200., "type = 37", None);
+    let data = s.dir.path().join("data");
+    let alpha = Store::at(&data, "alpha").unwrap();
+    let beta = Store::at(&data, "beta").unwrap();
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Compare before and after");
+    assert!(s.visible("Confirm move"));
+    assert!(!alpha.follows());
+    s.list_key("escape");
+    assert!(s.visible("Compare before and after"));
+    click(&mut s, "Compare before and after");
+    click(&mut s, "Confirm move");
+    assert!(s.visible("Return to type"));
+    assert!(alpha.follows());
+    assert!(!beta.follows());
+    click(&mut s, "Return to type");
+    assert!(!alpha.follows());
+    click(&mut s, "Compare before and after");
+    click(&mut s, "Confirm move");
+    click(&mut s, "Back from settings");
+    open_settings(&mut s, "beta");
+    click(&mut s, "Compare before and after");
+    assert!(s.visible("Production fallback"));
+    click(&mut s, "Confirm move");
+    assert!(beta.follows());
+    assert!(!s.visible("Return to type"));
+    assert!(!s.visible("Compare before and after"));
 }
 
 #[test]
@@ -76,6 +196,31 @@ fn the_gear_and_alt_s_both_open_the_screen_and_escape_leaves_it() {
     assert!(s.visible("Back from settings"));
     click(&mut s, "Back from settings");
     assert!(!s.visible("Back from settings"));
+}
+
+#[test]
+fn repository_setup_copies_commands_and_escape_returns_to_settings() {
+    let (mut s, _) = session(800., "", None);
+    let root = s.dir.path().to_owned();
+    open_settings(&mut s, "alpha");
+    assert!(!s.visible("Private settings repository"));
+    click(&mut s, "Set up the repository");
+    assert!(s.visible("Private settings repository"));
+    click(&mut s, "Copy the connect command");
+    assert_eq!(
+        s.clipboard().as_deref(),
+        Some("docket settings connect '<ssh url>' '<label>' --owner")
+    );
+    click(&mut s, "Copy the sync command");
+    assert_eq!(
+        s.clipboard().as_deref(),
+        Some("docket settings sync --owner")
+    );
+    assert!(!root.join("data/settings").exists());
+    s.list_key("escape");
+    assert!(!s.visible("Private settings repository"));
+    assert!(s.visible("Set up the repository"));
+    assert!(s.visible("Back from settings"));
 }
 
 #[test]

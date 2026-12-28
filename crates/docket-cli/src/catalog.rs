@@ -178,7 +178,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "pull",
         "Check pull approvals and read requests for fixes.",
-        "show <url> | sent-back [url] | pair | unpair | verify-design | check-body",
+        "show <url> | record-gate | sent-back [url] | pair | unpair | verify-design | check-body",
         "Show checks the live pull for configured repositories. Sent-back reads local history.\nPair and unpair manage directed signed-approval pairings on this host.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
@@ -227,6 +227,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
+    ),
+    command!(
+        Write,
+        "pull record-gate",
+        "Record the result of checks run on one pull request head.",
+        "<url> <head> <pass|fail> <command>...",
+        "Run in the ticket repository after the checks. Supply the full live head SHA and quote each command separately. Commands are recorded, not run.\nCommit builds/<ticket>/gate-results.json with the ticket records, separately from the tested head. Pull show reads the main checkout's committed copy or the cached chore/<ticket>-records branch (latest round). Fetch the records branch on other machines. This does not approve the pull request.",
+        &[],
+        [
+            "pull record-gate \"$url\" \"$head\" pass 'cargo test --locked'",
+            "pull record-gate \"$url\" \"$head\" fail 'scripts/gate.sh'"
+        ],
+        "Path to the gate record relative to the checkout root."
     ),
     command!(
         Read,
@@ -931,8 +944,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "settings",
         "Show, change, preview, save and restore this project's settings (owner only to change).",
-        "show | history | change | preview | save | discard | restore | rule-copy",
-        "Settings start from a template and record only what differs. A change is staged, previewed (stricter now, looser for builds that start later) and then saved as a new version with who, when and why. Settings live on this machine only, under docket's data folder, which agents cannot write. No project follows them yet: nothing here changes how a project behaves today.",
+        "show | history | change | preview | save | discard | restore | resolve | template-update | rule-copy | connect | sync | sync-status | local",
+        "Settings start from a template and record only what differs. A change is staged, previewed and saved. Shared projects can sync through the owner's private Git repository. Settings for projects registered only on this machine, and machine exceptions, stay local. Saving does not change how a project behaves on a machine until it follows settings there.",
         &[],
         ["settings show", "settings history --json"],
         "The project's settings, or the state of its edits."
@@ -1029,14 +1042,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "settings resolve",
         "Choose which value to keep after settings changed elsewhere (owner only).",
-        "<setting> <mine|elsewhere> --owner",
-        "Updates the preview without saving. Until a choice is saved, the stricter rules apply to the overlap.",
+        "(<setting> <mine|elsewhere> | <version> <setting> <first|second>) --owner",
+        "Use mine or elsewhere to update a local preview without saving. For a two-machine disagreement, use the version, setting key and side from settings sync-status. A stale question is refused. Until a choice is saved, the stricter rules apply to the overlap.",
         &[("--owner", "", "Required. Agents must not change settings.")],
         [
             "settings resolve approve mine --owner",
-            "settings resolve approve elsewhere --owner --json"
+            "settings resolve 3 approve second --owner --json"
         ],
-        "A new preview and any choices still needed."
+        "A new local preview or the updated sync status."
     ),
     command!(
         Write,
@@ -1119,6 +1132,60 @@ pub(crate) static COMMANDS: &[Command] = &[
             "ticket-rules clear docket-1 review --owner --json"
         ],
         "The ticket and its remaining exceptions."
+    ),
+    command!(
+        Write,
+        "settings connect",
+        "Connect this machine to the owner's private settings repository.",
+        "<private-git-url> <machine-label> --owner",
+        "Create an empty private Git repository first. Give each machine a different display label, and use the same repository on each. This command saves the connection only; use settings sync from a shared project to try it.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings connect ssh://git@example.test/private-settings studio --owner",
+            "settings connect ssh://git@example.test/private-settings laptop --owner --json"
+        ],
+        "Whether the connection was saved. Does not print the private URL."
+    ),
+    command!(
+        Write,
+        "settings sync",
+        "Receive and publish this project's saved settings (owner only).",
+        "--owner",
+        "Retries sync without answering disagreements. A local-only project never publishes anything.",
+        &[("--owner", "", "Required. Agents must not publish settings.")],
+        ["settings sync --owner", "settings sync --owner --json"],
+        "Sync status and any settings to decide."
+    ),
+    command!(
+        Read,
+        "settings sync-status",
+        "Show whether settings reached your other machines.",
+        "",
+        "Reads only. Shows the saved status, each unanswered disagreement, and any last-good fallback after a failed fetch.",
+        &[],
+        ["settings sync-status", "settings sync-status --json"],
+        "Version 1 status, with machine labels, both values, and the value in force for a disagreement."
+    ),
+    command!(
+        Write,
+        "settings local",
+        "List, preview or save exceptions for this machine only (owner only).",
+        "[<setting=value>...] [--save] --owner",
+        "No arguments lists the current exceptions. Give setting=value to preview an exception, or setting=shared to remove one. Use --save separately to install the preview. Exceptions are never sent to other machines.",
+        &[
+            (
+                "--owner",
+                "",
+                "Required. Agents must not change exceptions."
+            ),
+            ("--save", "", "Apply the last preview.")
+        ],
+        [
+            "settings local --owner",
+            "settings local approve=always --owner",
+            "settings local --save --owner"
+        ],
+        "Local values or a preview of the changes."
     ),
     command!(
         Write,

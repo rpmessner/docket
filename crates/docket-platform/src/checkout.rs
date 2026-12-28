@@ -91,6 +91,26 @@ pub fn remote_url_using(root: &Path, command: impl Fn() -> Command) -> Option<St
     ])
 }
 
+/// Path to an empty input or discarded output for a subprocess configuration.
+#[cfg(unix)]
+pub const NULL_DEVICE: &str = "/dev/null";
+#[cfg(not(unix))]
+pub const NULL_DEVICE: &str = "NUL";
+
+/// Create a subprocess's state directory. New directories are accessible only to the OS user.
+/// # Errors
+/// Returns failure to create the directory or any missing ancestors.
+pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
+    let mut dir = std::fs::DirBuilder::new();
+    dir.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        dir.mode(0o700);
+    }
+    dir.create(path)
+}
+
 fn drain(
     pipe: impl Read + Send + 'static,
     limit: u64,

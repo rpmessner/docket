@@ -2,7 +2,7 @@
 id: docket-n0r.9
 title: "Settings reach your other machines"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.2","docket-n0r.5"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-28
+close_reason: "Merged in #633: settings sync across machines"
+stage: "end"
 ---
 
 ## For you

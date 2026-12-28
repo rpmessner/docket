@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_wait_requires_a_resolved_go_blocker() {
+    fn foreign_wait_distinguishes_failed_reads_from_backlog_and_cycles() {
         let local = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let base = include_str!("fixtures/canonical.ticket");
@@ -92,7 +92,11 @@ mod tests {
             let repo = Repository::load_with(local.path(), Some(roots)).unwrap();
             account(&repo, &Evidence::default())
         };
-        assert!(matches!(read(&[])["test-1"], Accounted::Stalled { .. }));
+        assert!(matches!(
+            &read(&[])["test-1"],
+            Accounted::BlockedBy { ticket, error: Some(error), .. }
+            if ticket == "other-1" && error.contains("not configured")
+        ));
         let roots = [other.path().to_owned()];
         assert!(
             matches!(&read(&roots)["test-1"], Accounted::Stalled { root, why }
@@ -187,7 +191,7 @@ mod tests {
         ] {
             let got = accounted(&repo, &[named]);
             assert!(
-                matches!(&got, Accounted::BlockedBy { ticket, reason }
+                matches!(&got, Accounted::BlockedBy { ticket, reason, .. }
                     if ticket == "other-1" && reason.contains("other-")),
                 "{got:?}"
             );
@@ -307,7 +311,7 @@ mod tests {
             let q = local_question(dir.path(), *ticket, evidence);
             let got = local(&repo, std::slice::from_ref(&q), &[]);
             assert!(
-                matches!(&got, Accounted::BlockedBy { ticket, reason }
+                matches!(&got, Accounted::BlockedBy { ticket, reason, .. }
                     if ticket == "test-2" && reason == &format!("waiting for {}", q.header.id)),
                 "{got:?}"
             );
@@ -522,7 +526,7 @@ mod tests {
         }
         assert!(matches!(
             &rows["test-2"],
-            Accounted::BlockedBy { ticket, reason } if ticket == "test-1" && reason.contains("stalled")
+            Accounted::BlockedBy { ticket, reason, .. } if ticket == "test-1" && reason.contains("stalled")
         ));
         assert_eq!(
             evidence.ledger_row(

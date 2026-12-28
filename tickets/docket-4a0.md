@@ -2,7 +2,7 @@
 id: docket-4a0
 title: "Check lanes stay shut while the machine is half idle"
 type: bug
-status: in_progress
+status: closed
 priority: 0
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-28
+close_reason: "Merged in #651: gate slots from processor use"
+stage: "review"
 ---
 
 ## For you

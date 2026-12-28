@@ -1,17 +1,26 @@
 //! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
 //! and a bar for what to do with unsaved edits.
 use super::{
-    RISKS, SIZE_LIMITS, Screen, Step, chosen, examples::examples, machine::State, options,
-    step_differs, template_name,
+    RISKS, SIZE_LIMITS, Screen, Step, SyncWork, chosen,
+    examples::examples,
+    machine::State,
+    migration::{self, Migration},
+    options, setup, step_differs, template_name,
 };
-use crate::view::picker::{Shell, Theme, kit, row, stack};
+use crate::{
+    theme::WarningTone,
+    view::picker::{Shell, Theme, kit, row, stack},
+};
 use docket_core::{
     rules::{Risk, When},
-    settings::{Direction, Edit, Values},
+    settings::{
+        Choice, Direction, Disagreement, Edit, SyncStatus, Values, store::migration::Overview,
+    },
 };
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
 mod changes;
+mod custom_steps;
 mod history;
 use history::title;
 
@@ -38,14 +47,38 @@ fn quiet_pill(t: Theme, text: &str) -> Div {
         .child(text.to_owned())
 }
 
-fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
+struct SyncEmphasisFont(&'static str);
+impl gpui::Global for SyncEmphasisFont {}
+
+// Linux can resolve two weights of the bundled variable face to the same glyphs.
+fn sync_emphasis(cx: &mut Context<Shell>) -> Div {
+    if !cx.has_global::<SyncEmphasisFont>() {
+        let ui = crate::theme::ui_font(cx);
+        let system = cx.text_system();
+        let family = [ui, "Liberation Sans", "Noto Sans", "DejaVu Sans"]
+            .into_iter()
+            .find(|family| {
+                let normal = gpui::font(*family);
+                let mut bold = normal.clone();
+                bold.weight = FontWeight::BOLD;
+                system.resolve_font(&normal) != system.resolve_font(&bold)
+            })
+            .unwrap_or(ui);
+        cx.set_global(SyncEmphasisFont(family));
+    }
+    div()
+        .font_family(cx.global::<SyncEmphasisFont>().0)
+        .font_weight(FontWeight::BOLD)
+}
+
+pub(super) fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(px(12.))
         .text_color(rgb(t.muted))
         .child(text.into())
 }
 
-fn card(t: Theme) -> Div {
+pub(super) fn card(t: Theme) -> Div {
     stack()
         .p_3()
         .rounded_md()
@@ -54,7 +87,7 @@ fn card(t: Theme) -> Div {
         .border_color(rgb(t.border))
 }
 
-fn heading(t: Theme, text: &str) -> Div {
+pub(super) fn heading(t: Theme, text: &str) -> Div {
     div()
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -104,8 +137,10 @@ pub(super) const fn step_label(step: Step) -> &'static str {
         Step::Design => "Design",
         Step::Review => "Review",
         Step::TryIt => "Try it",
+        Step::BeforePullRequest => "Before the pull request",
         Step::Approve => "Approve",
         Step::Install => "Install",
+        Step::AfterMergeSteps => "Custom steps",
         Step::Checks => "Checks",
         Step::Releases => "Releases",
     }
@@ -117,7 +152,13 @@ const fn blurb(step: Step) -> &'static str {
         Step::Design => "Pictures you pick between before a visual change is built.",
         Step::Review => "A second read of the finished change, and fixing what it finds.",
         Step::TryIt => "The change runs and is recorded so you can try it before you Approve.",
+        Step::BeforePullRequest => {
+            "If a step fails, the pull request doesn’t open and the build goes back for a fix."
+        }
         Step::Approve => "When a pull request waits for your Approve.",
+        Step::AfterMergeSteps => {
+            "If a step fails, the merge stays, the ticket stays open, and Docket tells you."
+        }
         Step::Install => {
             "When to install after a merge. Risky changes use the checklist under Approve."
         }
@@ -136,7 +177,13 @@ const fn list_note(step: Step) -> &'static str {
         Step::Install => "No install command",
         Step::Checks => "Shows what happens today",
         Step::Releases => "Nothing is released yet",
-        Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => "",
+        Step::Go
+        | Step::Design
+        | Step::Review
+        | Step::TryIt
+        | Step::Approve
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => "",
     }
 }
 
@@ -144,9 +191,14 @@ const GROUPS: [(&str, &[Step]); 4] = [
     ("BEFORE THE BUILD", &[Step::Go, Step::Design]),
     (
         "AFTER THE BUILD",
-        &[Step::Review, Step::TryIt, Step::Approve],
+        &[
+            Step::Review,
+            Step::TryIt,
+            Step::BeforePullRequest,
+            Step::Approve,
+        ],
     ),
-    ("AFTER THE MERGE", &[Step::Install]),
+    ("AFTER THE MERGE", &[Step::Install, Step::AfterMergeSteps]),
     ("NOT YET HERE", &[Step::Checks, Step::Releases]),
 ];
 
@@ -181,15 +233,27 @@ impl Shell {
         let Some(s) = self.settings.clone() else {
             return div();
         };
+        if let Some(m) = &s.migration
+            && m.comparing()
+        {
+            return migration::comparison(t, &s, m, cx);
+        }
         let wide = self.size.width >= px(900.);
-        let short = self.size.height < px(640.);
+        let short = self.size.height < px(640.) && s.step.custom_point().is_none();
         let unreadable = s.state == State::CantRead;
         let has_values = !unreadable || s.last_good.is_some();
         let show_list =
             has_values && (wide || (!s.in_step && s.history.is_none() && !s.showing_preview()));
         let show_pane =
             s.history.is_some() || (has_values && (wide || s.in_step || s.showing_preview()));
-        let mut main = row().min_h_0().items_start().gap_4().p_4();
+        let compact = short && !matches!(s.sync, SyncStatus::Synced);
+        let mut main = row()
+            .min_h_0()
+            .items_start()
+            .gap_4()
+            .px_4()
+            .when(compact, Styled::py_1)
+            .when(!compact, Styled::py_4);
         if short {
             // Columns take the height left over and clip what does not fit, so the
             // first example under the options stays on screen.
@@ -203,18 +267,30 @@ impl Shell {
         if show_pane {
             main = main.child(Self::pane_column(t, &s, wide, short, cx));
         }
-        stack()
+        let layout = stack()
             .gap_0()
             .flex_1()
             .min_h_0()
             .w_full()
             .bg(rgb(t.background))
-            .child(Self::settings_header(t, &s, wide, cx))
+            .child(Self::settings_header(t, &s, wide, short && wide, cx))
+            .children(Self::settings_sync_banner(t, &s, short && wide, cx));
+        if s.setup == setup::State::Open {
+            return layout.child(setup::panel(t, cx));
+        }
+        layout
             .children(
                 (!s.follows && !unreadable)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
                     .flatten(),
             )
+            .children(s.migration.as_ref().and_then(|m| {
+                if unreadable || s.showing_preview() || short && wide {
+                    None
+                } else {
+                    migration::status(t, m, cx)
+                }
+            }))
             .when(unreadable, |d| d.child(history::read_warning(t, &s, cx)))
             .child(if short && s.history.is_none() && !s.showing_preview() {
                 main.flex_1().into_any_element()
@@ -233,9 +309,77 @@ impl Shell {
             })
     }
 
-    fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
-        // A project without settings shows "Starts from <type>" in its type row, so the
-        // summary there only counts changes.
+    fn settings_header(
+        t: Theme,
+        s: &Screen,
+        wide: bool,
+        inline_status: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let view = s.migration.as_ref().and_then(|m| m.overview);
+        let handler = s
+            .migration
+            .as_ref()
+            .map(|m| migration::handler_name(m.handler));
+        row()
+            .px_4()
+            .py_3()
+            .gap_3()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(
+                kit::boxed_navigation(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
+                    .when(view.is_none(), Styled::px_2)
+                    .map(crate::hit!("Back from settings"))
+                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            )
+            .child(
+                stack()
+                    .gap_0()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_ellipsis()
+                            .child(format!("Settings · {}", s.name)),
+                    )
+                    .child(Self::settings_source_row(t, s, view, cx)),
+            )
+            .child(div().flex_1())
+            .children(s.migration.as_ref().and_then(|m| {
+                (inline_status && s.state != State::CantRead && !s.showing_preview())
+                    .then(|| migration::inline_status(t, m, cx))
+                    .flatten()
+            }))
+            .when(wide, |d| {
+                d.child(muted(
+                    t,
+                    format!("{} runs builds", handler.unwrap_or("The coordinator")),
+                ))
+            })
+            .when(s.state != State::CantRead, |d| {
+                d.child(Self::settings_sync_badge(t, &s.sync, cx))
+            })
+            .child(
+                kit::boxed_navigation(
+                    t,
+                    "settings-history",
+                    "History".into(),
+                    s.history.is_some().into(),
+                )
+                .px_2()
+                .map(crate::hit!("Settings history"))
+                .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::show_history))),
+            )
+    }
+
+    fn settings_source_row(
+        t: Theme,
+        s: &Screen,
+        view: Option<Overview>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let count = if s.changed == 0 {
             "Nothing changed".to_string()
         } else {
@@ -252,66 +396,284 @@ impl Shell {
         } else {
             count
         };
-        let root = s.root.clone();
+        let source = Self::type_source(s, view);
+        let show_type = !s.follows && s.state != State::CantRead && !s.showing_preview();
+        let viewing = s.state == State::Viewing && s.history.is_none();
         row()
-            .px_4()
-            .py_3()
-            .gap_3()
-            .border_b_1()
-            .border_color(rgb(t.border))
-            .child(
-                kit::boxed_navigation(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
-                    .px_2()
-                    .map(crate::hit!("Back from settings"))
-                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            .gap_2()
+            .items_center()
+            .when(show_type, |d| {
+                d.child(Self::type_row(t, s, source.as_deref(), cx))
+            })
+            .when(!show_type || source.is_none(), |d| d.child(muted(t, line)))
+            .when(
+                viewing && matches!(view, Some(Overview::MayReturn { .. })),
+                |d| {
+                    d.child(
+                        kit::secondary(t, "move-return", "Return to type".into(), kit::State::Rest)
+                            .px_2()
+                            .map(crate::hit!("Return to type"))
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.change_rule_source(cx, Migration::return_to_type);
+                            })),
+                    )
+                },
             )
+            .when(viewing && s.next_template_version.is_some(), |d| {
+                d.child(
+                    kit::secondary(
+                        t,
+                        "settings-template-update",
+                        "Preview template update".into(),
+                        kit::State::Rest,
+                    )
+                    .px_2()
+                    .map(crate::hit!("Preview template update"))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.preview_template_update(w, cx);
+                    })),
+                )
+            })
+    }
+
+    fn type_source(s: &Screen, overview: Option<Overview>) -> Option<String> {
+        let Some(Overview::UsesType { template, fallback }) = overview else {
+            return None;
+        };
+        let name = s.types.type_name(&s.root);
+        Some(match (name, fallback) {
+            (Some(name), _) => format!("Uses {name} type"),
+            (None, false) => format!("Uses {} type", template_name(template)),
+            (None, true) => "Uses type · Type could not be read".to_owned(),
+        })
+    }
+
+    fn settings_sync_badge(t: Theme, status: &SyncStatus, cx: &mut Context<Self>) -> Div {
+        let (label, color) = match status {
+            SyncStatus::Synced => ("Synced".into(), t.colors[1]),
+            SyncStatus::Disagree { settings, .. } => {
+                let count = settings.len();
+                let name = if count == 1 { "setting" } else { "settings" };
+                (
+                    format!("{count} {name} to decide"),
+                    t.warning_banner(WarningTone::Orange).ink,
+                )
+            }
+            SyncStatus::LocalOnly
+            | SyncStatus::NoRepository
+            | SyncStatus::Pending
+            | SyncStatus::Offline
+            | SyncStatus::SyncFailed => (
+                "Saved here only".into(),
+                t.warning_banner(WarningTone::Amber).ink,
+            ),
+        };
+        row()
+            .flex_none()
+            .gap_1p5()
+            .text_size(px(12.))
+            .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+            .child(sync_emphasis(cx).child(label))
+    }
+
+    fn settings_sync_banner(
+        t: Theme,
+        s: &Screen,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if s.state == State::CantRead {
+            return None;
+        }
+        let (title, detail, tone) = match &s.sync {
+            SyncStatus::Synced => return None,
+            SyncStatus::LocalOnly => (
+                "Settings stay on this machine",
+                "This project is registered on this machine only.",
+                WarningTone::Amber,
+            ),
+            SyncStatus::NoRepository => (
+                "Settings stay on this machine",
+                "Settings stay on this machine until you create the private repository.",
+                WarningTone::Amber,
+            ),
+            SyncStatus::Pending => (
+                "Saved here. Not on your other machines yet.",
+                "Try again to send these settings to your other machines.",
+                WarningTone::Amber,
+            ),
+            SyncStatus::Offline => (
+                "Saved here. Not on your other machines yet.",
+                "Try again when this machine is back online.",
+                WarningTone::Amber,
+            ),
+            SyncStatus::SyncFailed => (
+                "Couldn't reach your other machines",
+                "Saved here; they'll sync when this works again.",
+                WarningTone::Amber,
+            ),
+            SyncStatus::Disagree { .. } => (
+                "Two machines changed the same settings",
+                "The stricter value applies until you choose which to keep.",
+                WarningTone::Orange,
+            ),
+        };
+        let action = if s.sync_job.is_some() {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        let copy = if compact {
+            row().gap_2()
+        } else {
+            stack().gap_0()
+        };
+        let colors = t.warning_banner(tone);
+        let mut banner = stack()
+            .gap_2()
+            .px_3()
+            .when(compact, Styled::py_0p5)
+            .when(!compact, Styled::py_2)
+            .border_l_2()
+            .border_color(rgb(colors.ink))
+            .rounded_md()
+            .bg(rgb(colors.fill))
+            .child(
+                row()
+                    .gap_3()
+                    .child(
+                        copy.min_w_0()
+                            .flex_1()
+                            .child(sync_emphasis(cx).text_color(rgb(colors.ink)).child(title))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(colors.detail))
+                                    .child(detail),
+                            ),
+                    )
+                    .children(Self::settings_sync_action(t, s, action, compact, cx)),
+            );
+        if let SyncStatus::Disagree { version, settings } = &s.sync {
+            for question in settings {
+                banner = banner.child(Self::settings_sync_question(
+                    t, question, *version, action, cx,
+                ));
+            }
+        }
+        Some(
+            div()
+                .id("settings-sync-banner")
+                .mx_4()
+                .when(compact, Styled::mt_1)
+                .when(!compact, Styled::mt_3)
+                .flex_none()
+                .max_h(if compact { px(112.) } else { px(226.) })
+                .overflow_y_scroll()
+                .child(banner),
+        )
+    }
+
+    fn settings_sync_action(
+        t: Theme,
+        s: &Screen,
+        action: kit::State,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        match &s.sync {
+            SyncStatus::NoRepository => Some(
+                kit::secondary(
+                    t,
+                    "settings-sync-setup",
+                    "Set up the repository".into(),
+                    (s.setup == setup::State::Open).into(),
+                )
+                .when(compact, |button| button.h(px(24.)))
+                .map(crate::hit!("Set up the repository"))
+                .on_click(
+                    cx.listener(|shell, _, _, cx| shell.settings_setup(setup::Event::Open, cx)),
+                ),
+            ),
+            SyncStatus::Pending | SyncStatus::Offline | SyncStatus::SyncFailed => Some(
+                kit::secondary(t, "settings-sync-retry", "Try again".into(), action)
+                    .map(crate::hit!("Retry settings sync"))
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.run_settings_sync(SyncWork::Publish, cx);
+                    })),
+            ),
+            SyncStatus::LocalOnly | SyncStatus::Synced | SyncStatus::Disagree { .. } => None,
+        }
+    }
+
+    fn settings_sync_question(
+        t: Theme,
+        question: &Disagreement,
+        version: u32,
+        action: kit::State,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let buttons = [
+            (&question.first_machine, Choice::First),
+            (&question.second_machine, Choice::Second),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(side, (machine, choice))| {
+            let key = question.key.clone();
+            kit::secondary(
+                t,
+                (
+                    gpui::SharedString::from(format!("settings-keep-{key}")),
+                    side,
+                ),
+                format!("Keep {machine}'s"),
+                action,
+            )
+            .map(crate::hit!(format!(
+                "Keep {machine}'s {} setting",
+                question.setting
+            )))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.run_settings_sync(
+                    SyncWork::Answer {
+                        version,
+                        key: key.clone(),
+                        choice,
+                    },
+                    cx,
+                );
+            }))
+        });
+        row()
+            .flex_wrap()
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(t.border))
+            .pt_2()
             .child(
                 stack()
+                    .flex_1()
+                    .min_w(px(200.))
                     .gap_0()
-                    .min_w_0()
                     .child(
                         div()
-                            .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("Settings · {}", s.name)),
+                            .child(question.setting.clone()),
                     )
-                    .child(
-                        row()
-                            .gap_2()
-                            .items_center()
-                            .when(!s.follows && s.state != State::CantRead, |d| d.child(Self::type_row(t, s, &root, cx)))
-                            .child(muted(t, line))
-                            .when(s.next_template_version.is_some() && s.state == State::Viewing && s.history.is_none(), |d| d.child(
-                                kit::secondary(t, "settings-template-update", "Preview template update".into(), kit::State::Rest)
-                                    .px_2()
-                                    .map(crate::hit!("Preview template update"))
-                                    .on_click(cx.listener(|s, _, w, cx| s.preview_template_update(w, cx))),
-                            )),
-                    ),
+                    .child(muted(
+                        t,
+                        format!(
+                            "{}: {} · {}: {} · Applies now: {}",
+                            question.first_machine,
+                            question.first_value,
+                            question.second_machine,
+                            question.second_value,
+                            question.applies
+                        ),
+                    )),
             )
-            .child(div().flex_1())
-            .child(muted(
-                t,
-                match (wide, s.versions > 0) {
-                    (true, true) => {
-                        "The coordinator runs builds here \u{b7} Saved here. Not on your other machines yet."
-                    }
-                    (true, false) => "The coordinator runs builds here",
-                    (false, true) => "Saved here. Not on your other machines yet.",
-                    (false, false) => "",
-                },
-            ))
-            .child(
-                kit::boxed_navigation(
-                    t,
-                    "settings-history",
-                    "History".into(),
-                    s.history.is_some().into(),
-                )
-                .px_2()
-                .map(crate::hit!("Settings history"))
-                .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::show_history))),
-            )
+            .children(buttons)
     }
 
     fn steps_list(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
@@ -334,8 +696,15 @@ impl Shell {
             for step in steps {
                 let step = *step;
                 let on = wide && s.step == step;
-                let differs = s.can_choose(step) && step_differs(step, &s.base, values);
-                let summary = s.step_summary(step, values);
+                let (summary, differs) = if let Some(point) = step.custom_point() {
+                    let count = super::custom_steps::at(&s.draft_steps, point).count();
+                    (custom_steps::count_label(count), count > 0)
+                } else {
+                    (
+                        s.step_summary(step, values).to_owned(),
+                        s.can_choose(step) && step_differs(step, &s.base, values),
+                    )
+                };
                 list = list.child(
                     row()
                         .id((
@@ -367,14 +736,25 @@ impl Shell {
                 );
             }
         }
-        list.when(!read_only, |d| d.child(muted(
-            t,
-            "Select, prepare, build, publish, merge and close-out always run. The coordinator runs builds here.",
-        ).pt_2()))
+        list.when(!read_only, |d| {
+            d.child(
+                muted(
+                    t,
+                    "Select, prepare, build, publish, merge and close-out always run.",
+                )
+                .pt_2(),
+            )
+        })
     }
 
     fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
-        let mut col = stack().gap_3().flex_1().min_w_0().max_w(px(820.));
+        let compact = short && !matches!(s.sync, SyncStatus::Synced);
+        let mut col = stack()
+            .flex_1()
+            .min_w_0()
+            .max_w(px(820.))
+            .when(compact, Styled::gap_2)
+            .when(!compact, Styled::gap_3);
         if short {
             col = col.min_h_0();
         }
@@ -395,7 +775,10 @@ impl Shell {
                 .px_2()
                 .map(crate::hit!("All steps"))
                 .on_click(cx.listener(|s, _, _, cx| {
-                    s.with_settings(cx, |screen| screen.in_step = false);
+                    s.with_settings(cx, |screen| {
+                        screen.in_step = false;
+                        screen.close_custom_step();
+                    });
                 })),
             );
         }
@@ -405,12 +788,16 @@ impl Shell {
         if s.state == State::Loading {
             return col.child(muted(t, "Loading settings\u{2026}"));
         }
+        let pane = Self::step_pane(t, s, compact, cx);
         col = col.child(if short {
-            Self::step_pane(t, s, cx).min_h_0().overflow_hidden()
+            pane.min_h_0()
+                .id("settings-short-options")
+                .overflow_y_scroll()
+                .into_any_element()
         } else {
             // The column scrolls, so the pane keeps its height instead of shrinking under the
             // examples below it.
-            Self::step_pane(t, s, cx).flex_none()
+            pane.flex_none().into_any_element()
         });
         if s.can_choose(s.step) {
             col = col.child(Self::what_will_happen(t, s, short).flex_none());
@@ -418,10 +805,14 @@ impl Shell {
         col
     }
 
-    fn step_pane(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+    fn step_pane(t: Theme, s: &Screen, compact: bool, cx: &mut Context<Self>) -> Div {
         let step = s.step;
+        if let Some(point) = step.custom_point() {
+            return custom_steps::pane(t, s, point, cx);
+        }
         let mut pane = card(t)
-            .gap_3()
+            .when(compact, Styled::gap_1)
+            .when(!compact, Styled::gap_3)
             .child(
                 div()
                     .text_size(px(16.))
@@ -596,9 +987,9 @@ impl Shell {
 
     fn what_will_happen(t: Theme, s: &Screen, short: bool) -> Div {
         let all = if s.step == Step::Install {
-            super::examples::install_examples(&s.saved, &s.draft)
+            super::examples::install_examples(&s.saved_rules, &s.draft_rules)
         } else {
-            examples(&s.saved, &s.draft)
+            examples(&s.saved_rules, &s.draft_rules)
         };
         let hidden = if short {
             all.len().saturating_sub(1)
@@ -879,19 +1270,21 @@ impl Shell {
                 t,
                 save,
                 s.state == State::Saving,
-                blocked,
+                blocked || s.sync_job.is_some(),
                 cx,
             ))
     }
 
     /// "Starts from <type>" and the control that changes it, for a project no settings drive yet.
-    fn type_row(t: Theme, s: &Screen, root: &std::path::Path, cx: &mut Context<Self>) -> Div {
-        let root_owned = root.to_path_buf();
+    fn type_row(t: Theme, s: &Screen, source: Option<&str>, cx: &mut Context<Self>) -> Div {
+        let root = &s.root;
+        let root_owned = root.clone();
         let open = s.types.is_open(root);
+        let text = || source.map_or_else(|| s.types.label(root), str::to_owned);
         let mut line = row().gap_2().child(
-            muted(t, s.types.label(root))
+            muted(t, text())
                 .id("settings-starts-from")
-                .map(crate::hit!(s.types.label(root))),
+                .map(crate::hit!(text())),
         );
         if s.types.can_change(root) {
             line = line.child(

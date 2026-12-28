@@ -13,7 +13,7 @@ use std::{fs, io, path::Path, time::Duration};
 use yaml_rust2::YamlLoader;
 
 mod gate_carry;
-pub(super) use gate_carry::gate_carries;
+pub(super) use gate_carry::{carried_gate_head, gate_carries};
 
 pub(super) const SKILLS_ORIGIN: &str = "rpmessner/skills";
 
@@ -24,7 +24,7 @@ pub(super) struct Policy {
 }
 
 #[derive(Debug)]
-pub(super) struct FactoryPolicy {
+pub(crate) struct FactoryPolicy {
     policy: Policy,
 }
 
@@ -35,7 +35,7 @@ fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
     if !reference.starts_with("refs/remotes/origin/") {
         return None;
     }
-    let Ok(Some(text)) = blob(skills, reference, "factory/factory.yaml") else {
+    let Ok(Some(text)) = committed_blob(skills, reference, "factory/factory.yaml") else {
         return None;
     };
     let Ok(mut docs) = YamlLoader::load_from_str(&text) else {
@@ -134,7 +134,7 @@ pub(crate) fn factory_types(skills: &Path) -> Option<Vec<MergeType>> {
 }
 
 impl FactoryPolicy {
-    pub(super) fn load(skills: &Path, kind: &str, mut protected: Vec<String>) -> Option<Self> {
+    pub(crate) fn load(skills: &Path, kind: &str, protected: Vec<String>) -> Option<Self> {
         let doc = factory_doc(skills)?;
         let config = &doc["x-house"]["merge-types"];
         let rule = &config["types"][kind];
@@ -144,30 +144,13 @@ impl FactoryPolicy {
             return None;
         }
         let settings = Settings::from_factory_type(owner_approve, rule["review"].as_bool()?);
-        for path in config["protectedPaths"].as_vec()? {
-            protected.push(path.as_str()?.to_owned());
-        }
-        protected
-            .iter()
-            .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
-            .then_some(Self {
-                policy: Policy {
-                    settings,
-                    protected,
-                },
-            })
+        Some(Self {
+            policy: Policy::with_shared_paths(config, settings, protected)?,
+        })
     }
 
-    pub(super) const fn settings(&self) -> Settings {
+    pub(crate) const fn settings(&self) -> Settings {
         self.policy.settings
-    }
-
-    /// The same protected folders, judged under the project's own settings.
-    pub(super) fn under(&self, settings: Settings) -> Policy {
-        Policy {
-            settings,
-            protected: self.policy.protected.clone(),
-        }
     }
 
     pub(super) fn into_typed(self) -> Option<Policy> {
@@ -180,6 +163,29 @@ impl FactoryPolicy {
 }
 
 impl Policy {
+    pub(super) fn followed(
+        skills: &Path,
+        settings: Settings,
+        protected: Vec<String>,
+    ) -> Option<Self> {
+        let doc = factory_doc(skills)?;
+        Self::with_shared_paths(&doc["x-house"]["merge-types"], settings, protected)
+    }
+
+    fn with_shared_paths(
+        config: &yaml_rust2::Yaml,
+        settings: Settings,
+        mut protected: Vec<String>,
+    ) -> Option<Self> {
+        for path in config["protectedPaths"].as_vec()? {
+            protected.push(path.as_str()?.to_owned());
+        }
+        valid_paths(&protected).then_some(Self {
+            settings,
+            protected,
+        })
+    }
+
     pub(super) fn needs_review(&self) -> bool {
         rules::answer(&self.settings, Ticket::default(), None).applies(Stage::Review)
     }
@@ -231,6 +237,12 @@ impl Policy {
     }
 }
 
+pub(crate) fn valid_paths(paths: &[String]) -> bool {
+    paths
+        .iter()
+        .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
+}
+
 fn path_valid(path: &str) -> bool {
     path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
@@ -278,7 +290,7 @@ pub(super) fn verdict(
 }
 
 const STAGE_PREFIX: &str = "- Stage log: ";
-const LIMIT: u64 = 1_048_576;
+pub(super) const LIMIT: u64 = 1_048_576;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -326,6 +338,10 @@ pub(super) struct Stages {
 }
 
 impl Stages {
+    pub(super) const fn has_gate_check(&self) -> bool {
+        self.gate_check.is_some()
+    }
+
     pub(super) fn gate(
         &self,
         head: &str,
@@ -456,6 +472,17 @@ pub(super) fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> 
 }
 
 pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
+    for reference in records_refs(main, id)? {
+        if let Some(text) = committed_blob(main, &reference, path)? {
+            return Ok(Some(text));
+        }
+        // A records ref may have no loop. Keep looking for an older loop because
+        // its review history still matters.
+    }
+    Ok(None)
+}
+
+pub(super) fn records_refs(main: &Path, id: &str) -> io::Result<Vec<String>> {
     let stem = format!("refs/remotes/origin/chore/{id}-records");
     let refs = git(
         main,
@@ -468,18 +495,25 @@ pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Opti
         ],
     )
     .ok_or_else(|| io::Error::other("cannot list cached records refs"))?;
-    let reference = refs.lines().find(|name| {
-        *name == stem
-            || name
-                .strip_prefix(&stem)
-                .and_then(|s| s.strip_prefix('-'))
-                .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
-    });
-    reference.map_or(Ok(None), |reference| blob(main, reference, path))
+    Ok(refs
+        .lines()
+        .filter(|name| {
+            *name == stem
+                || name
+                    .strip_prefix(&stem)
+                    .and_then(|s| s.strip_prefix('-'))
+                    .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
+        })
+        .map(str::to_owned)
+        .collect())
 }
 
 /// Pin the file to the listed regular blob (no symlink or second ref lookup).
-fn blob(repo: &Path, reference: &str, path: &str) -> io::Result<Option<String>> {
+pub(super) fn committed_blob(
+    repo: &Path,
+    reference: &str,
+    path: &str,
+) -> io::Result<Option<String>> {
     let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])
         .ok_or_else(|| io::Error::other("cannot list cached tree entry"))?;
     if entry.is_empty() {

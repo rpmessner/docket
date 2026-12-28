@@ -184,6 +184,215 @@ fn a_template_switch_is_judged_on_what_it_changes() {
     assert_eq!(shown.stricter.len(), 0);
 }
 
+#[test]
+fn a_saved_install_replacement_uses_the_install_policy_and_is_not_a_generic_step() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let point = StepPoint::AfterMerge;
+    let install = step("./scripts/install", point, 300);
+    let extra = step("./scripts/smoke", point, 30);
+    assert_eq!(
+        store
+            .change(
+                &[
+                    Edit::ReplaceInstall {
+                        from: None,
+                        step: install.clone()
+                    },
+                    Edit::CustomSteps {
+                        point,
+                        from: vec![],
+                        to: vec![extra.clone()]
+                    },
+                    Edit::Install(When::Risky),
+                ],
+                noon()
+            )
+            .unwrap(),
+        Phase::Unsaved
+    );
+    assert_eq!(
+        store.unsaved().unwrap().install_step.as_ref(),
+        Some(&install)
+    );
+    let Copied::Saved(before) = store.rule_copy("scratch-1", noon()).unwrap() else {
+        panic!("expected a rule copy")
+    };
+    assert_eq!(before.install_step, None);
+    let shown = store.preview(noon()).unwrap();
+    assert!(
+        shown
+            .preview
+            .stricter
+            .iter()
+            .any(|line| line.setting == "install_step")
+    );
+    assert!(matches!(
+        store.save(None, noon()),
+        Ok(Saved::Written { version: 1 })
+    ));
+    let Copied::Saved(after) = store.rule_copy("scratch-2", noon()).unwrap() else {
+        panic!("expected a rule copy")
+    };
+    assert_eq!(after.values.install, When::Risky);
+    assert_eq!(after.install_step, Some(install));
+    assert_eq!(after.custom_steps, [extra]);
+    let wire = serde_json::to_string(&after).unwrap();
+    assert_eq!(wire.matches("./scripts/install").count(), 1);
+    assert!(wire.contains("\"install_step\":{"));
+}
+
+#[test]
+fn a_custom_step_is_previewed_before_it_is_saved() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let point = StepPoint::BeforePullRequest;
+    let build = step("./scripts/build-samples", point, 300);
+    assert_eq!(
+        store
+            .change(
+                &[Edit::CustomSteps {
+                    point,
+                    from: vec![],
+                    to: vec![build.clone()]
+                }],
+                noon()
+            )
+            .unwrap(),
+        Phase::Unsaved,
+    );
+    assert_eq!(
+        store.unsaved().unwrap().custom_steps.as_slice(),
+        std::slice::from_ref(&build)
+    );
+    let Reading::Readable { document, .. } = store.read(noon()) else {
+        panic!("expected readable settings");
+    };
+    assert_eq!(document.custom_steps.len(), 0);
+    let shown = store.preview(noon()).unwrap();
+    assert_eq!(shown.preview.stricter.len(), 1);
+    assert!(
+        shown.preview.stricter[0]
+            .after
+            .contains("./scripts/build-samples")
+    );
+    assert!(matches!(
+        store.save(None, noon()),
+        Ok(Saved::Written { version: 1 })
+    ));
+    let Reading::Readable { document, .. } = store.read(noon()) else {
+        panic!("expected readable settings");
+    };
+    assert_eq!(document.custom_steps, [build]);
+}
+
+#[test]
+fn a_step_edit_checks_its_own_point_without_touching_the_other_point() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let before = StepPoint::BeforePullRequest;
+    let after = StepPoint::AfterMerge;
+    let build = step("make samples", before, 300);
+    let install = step("make demo", after, 60);
+    for (point, step) in [(before, build.clone()), (after, install.clone())] {
+        store
+            .change(
+                &[Edit::CustomSteps {
+                    point,
+                    from: vec![],
+                    to: vec![step],
+                }],
+                noon(),
+            )
+            .unwrap();
+    }
+    assert!(matches!(
+        store.change(
+            &[Edit::CustomSteps {
+                point: before,
+                from: vec![],
+                to: vec![]
+            }],
+            noon()
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(
+        store.unsaved().unwrap().custom_steps,
+        [build.clone(), install.clone()]
+    );
+    store
+        .change(
+            &[Edit::CustomSteps {
+                point: before,
+                from: vec![build],
+                to: vec![],
+            }],
+            noon(),
+        )
+        .unwrap();
+    assert_eq!(store.unsaved().unwrap().custom_steps, [install]);
+}
+
+#[test]
+fn removing_the_only_new_step_clears_the_unneeded_draft() {
+    let data = tempfile::tempdir().unwrap();
+    let store = store(data.path());
+    let point = StepPoint::BeforePullRequest;
+    let build = step("make samples", point, 300);
+    store
+        .change(
+            &[Edit::CustomSteps {
+                point,
+                from: vec![],
+                to: vec![build.clone()],
+            }],
+            noon(),
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .change(
+                &[Edit::CustomSteps {
+                    point,
+                    from: vec![build],
+                    to: vec![]
+                }],
+                noon()
+            )
+            .unwrap(),
+        Phase::Viewing
+    );
+    assert!(store.unsaved().is_none());
+}
+
+#[test]
+fn the_preview_counts_editing_a_step_name_as_a_change_to_that_step() {
+    let mut before = document(&[]);
+    before
+        .custom_steps
+        .push(step("make samples", StepPoint::BeforePullRequest, 300));
+    let mut after = before.clone();
+    after.custom_steps[0].name = "Build changed samples".into();
+    let shown = preview(&before, &after).unwrap();
+    assert_eq!(shown.stricter.len(), 0);
+    assert_eq!(shown.looser.len(), 1);
+    assert!(shown.looser[0].after.contains("Build changed samples"));
+}
+
+#[test]
+fn the_preview_counts_an_added_step_even_if_another_step_has_the_same_name() {
+    let point = StepPoint::BeforePullRequest;
+    let build = step("make samples", point, 300);
+    let mut before = document(&[]);
+    before.custom_steps.push(build.clone());
+    let mut after = before.clone();
+    after.custom_steps.push(build);
+    let shown = preview(&before, &after).unwrap();
+    assert_eq!(shown.stricter.len(), 1);
+    assert_eq!(shown.looser.len(), 0);
+}
+
 // --- the stored format ---
 
 #[test]

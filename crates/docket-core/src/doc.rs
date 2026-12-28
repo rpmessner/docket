@@ -1,4 +1,8 @@
+mod custom_step_results;
 mod loop_record;
+pub use custom_step_results::{
+    Outcome as StepOutcome, ResultPoint as StepResultPoint, StepResult, read_step_results,
+};
 pub(crate) use loop_record::BuildIdentity;
 pub use loop_record::{LoopRecord, StageMove, read_loop, read_loop_in, take_over};
 

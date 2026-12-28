@@ -111,7 +111,8 @@ impl Fixture {
                 follows: follow.then(|| Follows {
                     settings: crate::settings::Store::at(&temp.path().join("data"), "proj")
                         .unwrap(),
-                    factory: FactoryPolicy::load(&root, "personal", Vec::new()),
+                    factory: Some(root.clone()),
+                    legacy_protected: Some(Vec::new()),
                 }),
             })
             .unwrap();
@@ -514,6 +515,82 @@ fn unreadable_settings_follow_the_last_good_copy() {
     // With nothing readable at all, it waits.
     fs::remove_file(fixture.settings_dir().join("last-good.json")).unwrap();
     assert!(waits(&fixture.follows_verdict("src/app.rs")));
+}
+
+#[test]
+fn merge_without_approve_fetches_stricter_settings_then_uses_the_last_good_copy_offline() {
+    let mut fixture = Fixture::following();
+    let registry = fixture.temp.path().join("registry");
+    fs::create_dir(&registry).unwrap();
+    put(
+        registry.join("projects.toml"),
+        &format!(
+            "[[repos]]\nkey = 'proj'\npath = {:?}\n",
+            fixture.temp.path()
+        ),
+    );
+    let local = fixture
+        .settings()
+        .for_checkout(fixture.temp.path(), &registry);
+    let other = crate::settings::Store::at(&fixture.data().join("other-machine"), "proj")
+        .unwrap()
+        .for_checkout(fixture.temp.path(), &registry);
+    let remote = tempfile::tempdir_in("/var/tmp").unwrap();
+    git(remote.path(), &["init", "--bare", "--quiet"]);
+    let url = remote.path().to_str().unwrap();
+    local.configure_sync(url, "studio").unwrap();
+    other.configure_sync(url, "laptop").unwrap();
+    fixture
+        .store
+        .type_policy
+        .get_mut()
+        .unwrap()
+        .follows
+        .as_mut()
+        .unwrap()
+        .settings = local;
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.finished();
+    let local = &fixture
+        .store
+        .type_policy
+        .get()
+        .unwrap()
+        .follows
+        .as_ref()
+        .unwrap()
+        .settings;
+    let now = jiff::Timestamp::now();
+    assert_eq!(local.sync(now), crate::settings::SyncStatus::Synced);
+    assert_eq!(other.refresh_sync(now), crate::settings::SyncStatus::Synced);
+    assert!(allowed_by_settings(&fixture.follows_verdict("src/app.rs")));
+    other
+        .change(
+            &[crate::settings::Edit::Approve(crate::rules::When::Always)],
+            now,
+        )
+        .unwrap();
+    other.preview(now).unwrap();
+    other.save(None, now).unwrap();
+    // Ask the verdict once; the stricter setting on the other machine has not been received locally yet.
+    let pull = PullHead::new(HEAD, BRANCH, "main");
+    let verdict = || {
+        fixture.store.merge_verdict(
+            pull,
+            || panic!("not linked"),
+            || None,
+            &[],
+            || file("src/app.rs"),
+        )
+    };
+    assert!(waits(&verdict()));
+    fs::remove_file(remote.path().join("HEAD")).unwrap();
+    assert!(waits(&verdict()));
+    assert!(matches!(
+        local.cached_merge_reading(now).effective(),
+        Some(crate::settings::Effective::LastGood { .. })
+    ));
 }
 
 #[test]

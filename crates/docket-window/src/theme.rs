@@ -80,7 +80,20 @@ pub(super) struct Theme {
     pub muted: u32,
     pub closed: u32,
     pub colors: [u32; 3],
+    warning_tones: [u32; 2],
     pinned: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum WarningTone {
+    Amber,
+    Orange,
+}
+
+pub(super) struct WarningBanner {
+    pub fill: u32,
+    pub ink: u32,
+    pub detail: u32,
 }
 impl Default for Theme {
     fn default() -> Self {
@@ -97,6 +110,7 @@ impl Default for Theme {
             muted: 0,
             closed: 0,
             colors: [0x00f9_e2af, 0x00a6_e3a1, 0x00f3_8ba8],
+            warning_tones: [0x00e5_a62e, 0x00ef_9857],
             pinned: false,
         }
         .with_hierarchy()
@@ -154,6 +168,7 @@ impl Theme {
                 muted: 0,
                 closed: 0,
                 colors: [0x0083_4800, 0x0019_612d, 0x00ac_173c],
+                warning_tones: [0x00df_8e1d, 0x00d8_4e2b],
                 pinned: false,
             }
             .with_hierarchy()
@@ -339,6 +354,29 @@ impl Theme {
         }
     }
 
+    /// Tint with the unadjusted theme hue, then find readable ink for the banner and dot.
+    pub(super) fn warning_banner(self, tone: WarningTone) -> WarningBanner {
+        let [amber, orange] = self.warning_tones;
+        let hue = match tone {
+            WarningTone::Amber => amber,
+            WarningTone::Orange => orange,
+        };
+        let (fill, target) = if self.is_light() {
+            (blend(blend(self.background, 0x00ff_ffff, 60), hue, 20), 0)
+        } else {
+            (blend(self.background, hue, 14), 0x00ff_ffff)
+        };
+        let (fill, ink) = (0..=100)
+            .map(|amount| blend(hue, target, amount))
+            .find(|&ink| contrast(ink, fill, 4.5) && contrast(ink, self.background, 4.5))
+            .map_or((self.background, self.foreground), |ink| (fill, ink));
+        let detail = [self.muted, self.foreground, ink]
+            .into_iter()
+            .find(|&text| contrast(text, fill, 4.5))
+            .unwrap_or(ink);
+        WarningBanner { fill, ink, detail }
+    }
+
     pub(crate) fn picker_fill(self, percent: u32) -> u32 {
         let fill = self.wash(self.accent, percent);
         if contrast(self.muted, fill, 4.5) {
@@ -391,6 +429,10 @@ impl Theme {
                 color("yellow", building),
                 color("green", ready),
                 color("red", blocked),
+            ],
+            warning_tones: [
+                color("yellow", fallback.warning_tones[0]),
+                color("orange", fallback.warning_tones[1]),
             ],
             ..fallback
         }
@@ -564,6 +606,26 @@ mod tests {
             }
             for fill in [theme.accent, theme.identity] {
                 assert!(contrast(theme.on(fill), fill, 4.5));
+            }
+        }
+    }
+
+    #[test]
+    fn warning_banners_keep_warm_distinct_fills_and_readable_ink() {
+        for theme in [
+            Theme::default(),
+            Theme::default().resolve(Some(docket_platform::Appearance::Light)),
+        ] {
+            let amber = theme.warning_banner(WarningTone::Amber);
+            let orange = theme.warning_banner(WarningTone::Orange);
+            assert_ne!(amber.fill, orange.fill);
+            assert_ne!(amber.ink, orange.ink);
+            for banner in [amber, orange] {
+                let [_, red, _, blue] = banner.fill.to_be_bytes();
+                assert!(red > blue, "expected a warm fill, got #{:06x}", banner.fill);
+                assert!(contrast(banner.ink, theme.background, 4.5));
+                assert!(contrast(banner.ink, banner.fill, 4.5));
+                assert!(contrast(banner.detail, banner.fill, 4.5));
             }
         }
     }

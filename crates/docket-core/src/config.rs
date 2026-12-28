@@ -154,10 +154,29 @@ fn is_project(repo: &Registration, main: &Path) -> bool {
     })
 }
 
+/// Local-only projects (defined only in `projects.local.toml`) must not be published.
+pub(crate) fn shared_settings_project(main: &Path, dir: &Path, key: &str) -> bool {
+    let Ok(main) = main.canonicalize() else {
+        return false;
+    };
+    let Ok(Some(shared)) = read::<Registry>(&dir.join(REGISTRY_FILES[0])) else {
+        return false;
+    };
+    let Ok(Some(repos)) = registry(Some(dir)) else {
+        return false;
+    };
+    shared.repos.iter().filter(|repo| repo.key == key).count() == 1
+        && repos
+            .iter()
+            .filter(|repo| is_project(repo, &main))
+            .map(|repo| repo.key.as_str())
+            .eq([key])
+}
+
 pub(crate) struct ProjectMergeSettings {
     /// The registry key, which names the project's settings on this machine.
     pub key: String,
-    pub kind: String,
+    pub kind: Option<String>,
     pub protected: Option<Vec<String>>,
 }
 
@@ -166,19 +185,37 @@ pub(crate) fn project_merge_settings(main: &Path) -> Option<ProjectMergeSettings
     read_project_merge_settings(main, docket_platform::registry_dir().as_deref())
 }
 
-fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<ProjectMergeSettings> {
-    let Ok(Some(repos)) = registry(dir) else {
+pub(crate) fn registered_project_keys(
+    dir: &Path,
+) -> Result<std::collections::BTreeSet<String>, RepositoryError> {
+    Ok(registry(Some(dir))?
+        .unwrap_or_default()
+        .into_iter()
+        // A temporarily offline checkout still has to be moved explicitly.
+        .filter(|repo| repo.path.as_ref().is_some_and(|path| path.is_absolute()))
+        .map(|repo| repo.key)
+        .collect())
+}
+
+pub(crate) fn read_project_merge_settings(
+    main: &Path,
+    dir: Option<&Path>,
+) -> Option<ProjectMergeSettings> {
+    let Ok(Some(mut repos)) = registry(dir) else {
         return None;
     };
-    let mut matches = repos.into_iter().filter(|repo| is_project(repo, main));
-    let repo = matches.next()?;
-    if matches.next().is_some() {
+    let index = repos.iter().position(|repo| is_project(repo, main))?;
+    let repo = repos.swap_remove(index);
+    if repos
+        .iter()
+        .any(|other| other.key == repo.key || is_project(other, main))
+    {
         return None;
     }
     let kind = match repo.project_type {
-        None => "production".to_owned(),
-        Some(toml::Value::String(kind)) => kind,
-        Some(_) => return None,
+        None => Some("production".to_owned()),
+        Some(toml::Value::String(kind)) => Some(kind),
+        Some(_) => None,
     };
     let protected = match repo.protected_paths {
         None => Some(Vec::new()),
@@ -206,6 +243,22 @@ mod merge_settings_tests {
     use std::io::Write as _;
 
     #[test]
+    fn only_shared_registry_keys_can_send_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let shared = temp.path().join("shared");
+        let local = temp.path().join("local");
+        fs::create_dir(&shared).unwrap();
+        fs::create_dir(&local).unwrap();
+        let mut file = fs::File::create(temp.path().join("projects.toml")).unwrap();
+        writeln!(file, "[[repos]]\nkey = 'shared'").unwrap();
+        let mut file = fs::File::create(temp.path().join("projects.local.toml")).unwrap();
+        writeln!(file, "[[repos]]\nkey = 'shared'\npath = {shared:?}\n[[repos]]\nkey = 'local'\npath = {local:?}").unwrap();
+        assert!(shared_settings_project(&shared, temp.path(), "shared"));
+        assert!(!shared_settings_project(&local, temp.path(), "local"));
+        assert!(!shared_settings_project(&local, temp.path(), "shared"));
+    }
+
+    #[test]
     fn readable_type_is_independent_of_the_protected_paths_setting() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -221,13 +274,13 @@ mod merge_settings_tests {
 
         assert!(read().is_none());
         write(&entry);
-        assert_eq!(read().unwrap().kind, "production");
+        assert_eq!(read().unwrap().kind.as_deref(), Some("production"));
         write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
         let settings = read().unwrap();
-        assert_eq!(settings.kind, "personal");
+        assert_eq!(settings.kind.as_deref(), Some("personal"));
         assert!(settings.protected.is_none());
         write(&format!("{entry}type = 1\n"));
-        assert!(read().is_none());
+        assert!(read().unwrap().kind.is_none());
         write("not valid TOML");
         assert!(read().is_none());
     }

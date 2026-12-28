@@ -9,9 +9,12 @@
 //!     last-good.json      the newest copy known to be readable, with when it was made
 //!     draft.json          unsaved edits (the target document and the version they started from)
 //!     preview.json        the last preview: the exact document a save will write
+//!     machine-exceptions*.json  this machine's exceptions and their preview, never synced
+//!     sync-{point,status}.json   local checkpoint and last transport observation
+//! <data>/settings/sync/   private repository connection, lock and bare Git cache
 //! <data>/rule-copies/<project>/<ticket>.json   a build's rules, saved once at its start
 //! <data>/releases/                              reserved: release records (a later part)
-//! <config>/settings-local/                      reserved: this machine's exceptions
+//! <config>/settings-local/                      reserved guarded location
 //! ```
 use super::{
     flow::{self, Effect, Event, Refused, State},
@@ -30,6 +33,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub mod migration;
+pub mod sync;
 mod ticket_rules;
 
 pub use ticket_rules::{RuleChange, RulePreview, TicketRules};
@@ -39,9 +44,9 @@ const RULE_COPIES: &str = "rule-copies";
 const RELEASES: &str = "releases";
 const LOCAL: &str = "settings-local";
 
-/// Said with every preview: no project reads these settings yet.
+/// Said on previews for projects that still use a type.
 pub const NOT_FOLLOWED: &str =
-    "No project follows these settings yet, so no pull request or build changes behaviour.";
+    "This project still uses its type, so saving these settings does not change how it works.";
 
 /// Every settings path, absolute: the settings store, rule copies, release records and this
 /// machine's exceptions. Everything at or under each is protected from agents.
@@ -112,6 +117,8 @@ struct VersionFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restores: Option<u32>,
     document: Document,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sync: Option<sync::Checkpoint>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -225,6 +232,15 @@ pub enum Effective {
         values: Values,
         age_seconds: i64,
     },
+}
+
+impl Effective {
+    #[must_use]
+    pub fn values(&self) -> &Values {
+        match self {
+            Self::Current(values) | Self::LastGood { values, .. } => values,
+        }
+    }
 }
 
 impl Reading {
@@ -370,6 +386,8 @@ pub struct RuleCopy {
     pub values: Values,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_steps: Vec<CustomStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_step: Option<CustomStep>,
 }
 
 #[derive(Clone, Debug)]
@@ -388,6 +406,8 @@ pub struct Store {
     project: String,
     dir: PathBuf,
     copies: PathBuf,
+    sync_home: PathBuf,
+    shared: bool,
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
@@ -445,6 +465,8 @@ impl Store {
             project: project.to_owned(),
             dir: data.join(SETTINGS).join("projects").join(project),
             copies: data.join(RULE_COPIES).join(project),
+            sync_home: data.join(SETTINGS).join("sync"),
+            shared: false,
         })
     }
 
@@ -588,36 +610,68 @@ impl Store {
     /// If current settings are unreadable, only the last good copy is trusted.
     #[must_use]
     pub fn effective(&self, now: Timestamp) -> Option<Effective> {
-        let reading = self.read(now);
-        match &reading {
+        self.effective_source(now).map(|(_, effective)| effective)
+    }
+
+    /// Read the document's metadata and its effective rules from the same settings read.
+    pub(crate) fn effective_source(&self, now: Timestamp) -> Option<(Document, Effective)> {
+        self.effective_reading(self.read_for_rules(now))
+    }
+
+    pub(crate) fn effective_reading(&self, reading: Reading) -> Option<(Document, Effective)> {
+        match reading {
             Reading::Readable { version, document } => {
-                match self.current_values(*version, document) {
-                    Ok(values) => Some(Effective::Current(values)),
-                    Err(_) => None,
-                }
+                let Ok(values) = self.current_values(version, &document) else {
+                    return None;
+                };
+                Some((document, Effective::Current(values)))
             }
-            Reading::Unreadable { .. } => reading.effective(),
+            Reading::Unreadable { last_good, .. } => {
+                let good = last_good?;
+                let Ok(values) = good.document.values() else {
+                    return None;
+                };
+                Some((
+                    good.document,
+                    Effective::LastGood {
+                        values,
+                        age_seconds: good.age_seconds,
+                    },
+                ))
+            }
         }
     }
 
-    fn current_values(&self, version: u32, stored: &Document) -> Result<Values, Error> {
-        if let Some(draft) = self.draft() {
-            let base = self.draft_base(&draft)?;
-            if version != draft.base_version || *stored != base {
-                let plan = rebase::rebase(
-                    &base,
-                    &draft.document,
-                    stored,
-                    draft.restores.is_some(),
-                    &BTreeMap::new(),
-                )
-                .map_err(|error| Error::Unreadable(error.to_string()))?;
-                return Ok(plan.meanwhile);
-            }
-        }
-        stored
+    fn current_values(&self, version: u32, rules: &Document) -> Result<Values, Error> {
+        let values = rules
             .values()
-            .map_err(|error| Error::Unreadable(error.to_string()))
+            .map_err(|error| Error::Unreadable(error.to_string()))?;
+        let Some(draft) = self.draft() else {
+            return Ok(values);
+        };
+        let base = self.draft_base(&draft)?;
+        // A machine exception is not a newer saved edit. Detect overlap against the
+        // saved document for this immutable version, not the overlaid rules.
+        let stored = if version == 0 {
+            Document::starting(&self.project, Template::Production)
+        } else {
+            let file = self.version_file(version).map_err(Error::Unreadable)?;
+            self.document_of(version, &file.document)
+                .map_err(Error::Unreadable)?
+        };
+        if version == draft.base_version && stored == base {
+            return Ok(values);
+        }
+        let plan = rebase::rebase_with_rules(
+            &base,
+            &draft.document,
+            &stored,
+            draft.restores.is_some(),
+            &BTreeMap::new(),
+            &values,
+        )
+        .map_err(|error| Error::Unreadable(error.to_string()))?;
+        Ok(plan.meanwhile)
     }
 
     fn draft(&self) -> Option<DraftFile> {
@@ -712,8 +766,17 @@ impl Store {
                 .map_err(|e| Error::Invalid(e.to_string()))?;
         }
         target.values().map_err(|e| Error::Invalid(e.to_string()))?;
-        if &target == document && draft.is_none() {
-            return Ok(Phase::Viewing);
+        if &target == document {
+            if draft.is_none() {
+                return Ok(Phase::Viewing);
+            }
+            if edits
+                .iter()
+                .any(|edit| matches!(edit, Edit::CustomSteps { .. } | Edit::ReplaceInstall { .. }))
+            {
+                self.drop_edits(self.run(&reading, Event::Discard)?)?;
+                return Ok(Phase::Viewing);
+            }
         }
         // A restore keeps saying so only while its document is untouched.
         write_json(
@@ -889,10 +952,22 @@ impl Store {
     /// # Errors
     /// Refused without a preview or while settings can't be read; a failed write keeps the edits.
     pub fn save(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
+        let result = self.save_local(why, now)?;
+        if matches!(result, Saved::Written { .. }) {
+            let _status = self.sync(now);
+        }
+        Ok(result)
+    }
+
+    /// Save locally, leaving publication to the caller.
+    /// # Errors
+    /// The same local save errors as [`Self::save`].
+    pub fn save_local(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
         self.save_preview(None, why, now)
     }
 
     /// Saves only the preview this window actually showed, not another window's draft.
+    /// Publication is left to the caller's background sync.
     /// # Errors
     /// No preview, unreadable settings, unresolved choices or a failed write.
     pub fn save_shown(
@@ -910,7 +985,8 @@ impl Store {
         why: Option<&str>,
         now: Timestamp,
     ) -> Result<Saved, Error> {
-        let _lock = self.lock()?;
+        let _sync = self.sync_lock()?;
+        let _edit = self.lock()?;
         let reading = self.read(now);
         let (Reading::Readable { version, document }, Some(file), Some(draft)) =
             (&reading, self.stored_preview(), self.draft())
@@ -940,7 +1016,20 @@ impl Store {
             ));
         }
         let number = version.saturating_add(1);
-        let written = self.write_version(number, &file, why, now);
+        let sync = self.saved_checkpoint(*version, &file.document)?;
+        let written = self.write_version(VersionFile {
+            format: FORMAT,
+            number,
+            at: now.to_string(),
+            by: "owner".to_owned(),
+            why: why
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned),
+            restores: file.restores,
+            document: file.document,
+            sync,
+        });
         if let Err(error) = written {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 // Another save won the race between the read and the write.
@@ -960,31 +1049,28 @@ impl Store {
         Ok(Saved::Written { version: number })
     }
 
-    fn write_version(
+    fn saved_checkpoint(
         &self,
-        number: u32,
-        file: &PreviewFile,
-        why: Option<&str>,
-        now: Timestamp,
-    ) -> io::Result<()> {
-        let at = now.to_string();
-        let document = file.document.clone();
-        write_json(
-            &self.version_path(number),
-            &VersionFile {
-                format: FORMAT,
-                number,
-                at: at.clone(),
-                by: "owner".to_owned(),
-                why: why
-                    .map(str::trim)
-                    .filter(|w| !w.is_empty())
-                    .map(str::to_owned),
-                restores: file.restores,
-                document: document.clone(),
-            },
-            false,
-        )?;
+        version: u32,
+        document: &Document,
+    ) -> Result<Option<sync::Checkpoint>, Error> {
+        if !self.shared || version == 0 {
+            return Ok(None);
+        }
+        let previous = self.version_file(version).map_err(Error::Unreadable)?;
+        self.checkpoint_for_save(&previous, document).map(Some)
+    }
+
+    fn write_version(&self, file: VersionFile) -> io::Result<()> {
+        self.write_version_record(&file)?;
+        self.write_last_good(file.number, file.document, file.at)
+    }
+
+    fn write_version_record(&self, file: &VersionFile) -> io::Result<()> {
+        write_json(&self.version_path(file.number), file, false)
+    }
+
+    fn write_last_good(&self, number: u32, document: Document, at: String) -> io::Result<()> {
         write_json(
             &self.dir.join("last-good.json"),
             &LastGoodFile {
@@ -1044,10 +1130,13 @@ impl Store {
         let Reading::Readable { version, document } = &reading else {
             return Err(Error::Refused(Refused::CantRead));
         };
-        let old = self
+        let mut old = self
             .version_file(number)
             .and_then(|file| self.document_of(number, &file.document))
             .map_err(Error::Invalid)?;
+        // The move imports protected folders independently of settings edits. Restoring an
+        // earlier edit must not discard that import when the old document predates the move.
+        old.protected_paths.clone_from(&document.protected_paths);
         if &old == document {
             return Err(Error::Invalid(format!(
                 "Version {number} has the same settings as the current version {version}."
@@ -1132,21 +1221,25 @@ impl Store {
     /// Where the build's rule copy is (or would be) kept.
     #[must_use]
     pub fn copy_path(&self, ticket: &str) -> PathBuf {
-        self.copies.join(format!("{ticket}.json"))
+        match migration::cutover_path(self, ticket) {
+            Ok(Some(path)) => path,
+            Ok(None) | Err(_) => self.copies.join(format!("{ticket}.json")),
+        }
     }
 
     /// The marker that says this project's merges follow its settings: the file `follows` in
-    /// the project's settings folder, which the guard already protects. Only its presence
-    /// counts; docket-n0r.10 writes `follows\n` when the owner switches the project over.
+    /// the project's settings folder, which the guard already protects. It is published last,
+    /// after storing the imported document and the copies for builds already underway.
     #[must_use]
     pub fn follows_path(&self) -> PathBuf {
         self.dir.join("follows")
     }
 
-    /// Whether this project's merges follow its settings. Without the marker nothing changes.
+    /// Whether this project uses settings. After the last move, new projects also use settings
+    /// and start from Production.
     #[must_use]
     pub fn follows(&self) -> bool {
-        self.follows_path().is_file()
+        self.follows_path().is_file() || migration::finished(self)
     }
 
     /// The build's rule copy if it has one. Unlike `rule_copy` this never creates one, so a
@@ -1159,7 +1252,12 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        read_json::<RuleCopy>(&self.copy_path(ticket))
+        if let Some(path) = migration::cutover_path(self, ticket)? {
+            return read_json::<RuleCopy>(&path)?.map(Some).ok_or_else(|| {
+                Error::Unreadable("this build's pre-move rules are missing".to_owned())
+            });
+        }
+        read_json::<RuleCopy>(&self.copies.join(format!("{ticket}.json")))
             .map_err(|e| Error::Unreadable(format!("this build's rule copy can't be read: {e}")))
     }
 
@@ -1174,17 +1272,12 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        let path = self.copy_path(ticket);
-        match read_json::<RuleCopy>(&path) {
-            Ok(Some(copy)) => return Ok(Copied::Existing(copy)),
-            Ok(None) => {}
-            Err(e) => {
-                return Err(Error::Unreadable(format!(
-                    "this build's rule copy exists and can't be read: {e}"
-                )));
-            }
+        let _lock = self.lock()?;
+        if let Some(copy) = self.existing_copy(ticket)? {
+            return Ok(Copied::Existing(copy));
         }
-        let (version, document, source) = match self.read(now) {
+        let path = self.copy_path(ticket);
+        let (version, document, source) = match self.read_for_rules(now) {
             Reading::Readable {
                 version: 0,
                 document,
@@ -1215,6 +1308,7 @@ impl Store {
             source: source.to_owned(),
             values,
             custom_steps: document.custom_steps,
+            install_step: document.install_step,
         };
         match write_json(&path, &copy, false) {
             Ok(()) => Ok(Copied::Saved(copy)),

@@ -220,6 +220,153 @@ x-house:
         );
     }
 
+    const GATE_PATH: &str = "builds/demo-1/gate-results.json";
+    const RECORDS_REF: &str = "refs/remotes/origin/chore/demo-1-records";
+
+    fn record_gate(root: &Path, head: &str, result: &str) -> std::process::Output {
+        docket(root)
+            .args([
+                "pull",
+                "record-gate",
+                URL,
+                head,
+                result,
+                "cargo test --locked",
+                "touch must-not-run",
+            ])
+            .output()
+            .expect("record gate")
+    }
+
+    fn write_gate(root: &Path, head: &str, result: &str) {
+        let output = record_gate(root, head, result);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<String>(&output.stdout).unwrap(),
+            GATE_PATH
+        );
+        assert!(!root.join("must-not-run").exists());
+    }
+
+    fn commit_gate(root: &Path) {
+        git(root, &["add", GATE_PATH]);
+        git_out(root, &["commit", "-qm", "record gate", "--", GATE_PATH]);
+    }
+
+    #[test]
+    fn committed_gate_record_allows_prototyping_without_a_loop_log() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        refused(root, true, "missing");
+        write_gate(root, HEAD, "pass");
+        refused(root, true, "missing");
+        commit_gate(root);
+        let verdict = show(root, true);
+        assert_eq!(verdict.reason, "type_prototyping");
+        assert_eq!(verdict.head.as_deref(), Some(HEAD));
+        assert_eq!(verdict.approved_at, None);
+
+        let reader = typed_setup("prototyping");
+        let reader = reader.path();
+        let remote = root.to_str().unwrap();
+        let spec = format!("HEAD:{RECORDS_REF}");
+        git(reader, &["fetch", "-q", remote, &spec]);
+        assert!(!reader.join(GATE_PATH).exists());
+        assert_eq!(show(reader, true), verdict);
+    }
+
+    #[test]
+    fn gate_record_refuses_a_stale_pin_and_never_approves_an_unrelated_head() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        assert!(!record_gate(root, OLD, "pass").status.success());
+        assert!(!root.join(GATE_PATH).exists());
+        write_gate(root, HEAD, "pass");
+        commit_gate(root);
+        typed_pull(root, OLD, "");
+        refused(root, true, "missing");
+        write_gate(root, OLD, "fail");
+        commit_gate(root);
+        typed_pull(root, HEAD, "");
+        assert_eq!(show(root, true).reason, "type_prototyping");
+    }
+
+    #[test]
+    fn gate_record_failure_and_unreadable_record_do_not_fall_back_to_a_pass() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        loop_text(root, &check("gate", HEAD, "pass", "publish"));
+        assert_eq!(show(root, true).reason, "type_prototyping");
+        write_gate(root, HEAD, "fail");
+        commit_gate(root);
+        refused(root, true, "missing");
+        put(&root.join(GATE_PATH), "not a gate record");
+        commit_gate(root);
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn gate_record_keeps_review_and_owner_approval_requirements() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        write_gate(root, HEAD, "pass");
+        commit_gate(root);
+        refused(root, true, "missing");
+        loop_text(root, &check("review", HEAD, "pass", "publish"));
+        assert_eq!(show(root, true).reason, "type_personal");
+        project_type(root, "production");
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn gate_record_carries_only_across_clean_merges_that_keep_the_tested_tree() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        git(root, &["branch", "-M", "main"]);
+        git(root, &["checkout", "-qb", "feat/demo-1-work"]);
+        put(&root.join("app.rs"), "pull work\n");
+        git(root, &["add", "app.rs"]);
+        git_out(root, &["commit", "-qm", "pull work"]);
+        let tested = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &tested, "");
+
+        git(root, &["checkout", "-qb", "chore/demo-1-records", "main"]);
+        write_gate(root, &tested, "pass");
+        commit_gate(root);
+        git(root, &["update-ref", RECORDS_REF, "HEAD"]);
+        git(root, &["checkout", "-q", "main"]);
+        git_out(
+            root,
+            &["commit", "--allow-empty", "-qm", "base moves, tree stays"],
+        );
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let carried = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &carried, "");
+        assert_eq!(show(root, true).reason, "type_prototyping");
+        loop_text(root, &check("gate", &carried, "fail", "publish"));
+        refused(root, true, "missing");
+        fs::remove_file(root.join("builds/demo-1/loop.md")).unwrap();
+
+        git(root, &["checkout", "-q", "main"]);
+        put(&root.join("base.rs"), "new base content\n");
+        git(root, &["add", "base.rs"]);
+        git_out(root, &["commit", "-qm", "base moves and tree changes"]);
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let changed = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &changed, "");
+        refused(root, true, "missing");
+    }
+
     fn routing(root: &Path) -> String {
         let output = docket(root)
             .args(["repo", "review-routing", "--json"])
@@ -282,6 +429,8 @@ x-house:
         setting: String,
         value: String,
         risks: Vec<serde::de::IgnoredAny>,
+        #[serde(rename = "ticket_exception")]
+        _ticket_exception: Option<serde::de::IgnoredAny>,
     }
 
     #[derive(serde::Deserialize)]
@@ -290,6 +439,10 @@ x-house:
     }
 
     fn rules(root: &Path) -> Rules {
+        read_rules(root, &[])
+    }
+
+    fn read_rules(root: &Path, options: &[&str]) -> Rules {
         let ticket_file = root.join("tickets/demo-1.md");
         if !ticket_file.exists() {
             fs::create_dir_all(root.join("tickets")).unwrap();
@@ -297,6 +450,7 @@ x-house:
         }
         let output = docket(root)
             .args(["repo", "rules", "demo-1", "--json"])
+            .args(options)
             .output()
             .expect("rules");
         assert!(output.status.success(), "{output:?}");
@@ -890,7 +1044,7 @@ x-house:
         fs::create_dir_all(root.join("tickets")).unwrap();
         put(
             &root.join("tickets/demo-1.md"),
-            "---\nid: demo-1\ntitle: \"Work\"\ntype: bug\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\n## Visual change\n\nNo\n",
+            "---\nid: demo-1\ntitle: \"Work\"\ntype: bug\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\n## Visual change\n\nYes\n",
         );
         loop_text(
             root,
@@ -907,7 +1061,7 @@ x-house:
                 .expect("settings");
             assert!(output.status.success(), "{args:?}: {output:?}");
         };
-        owner(&["settings", "change", "approve=never"]);
+        owner(&["settings", "change", "approve=never", "try_it=never"]);
         owner(&["settings", "preview"]);
         owner(&["settings", "save", "--why", "trial"]);
         let copy = docket(root)
@@ -916,13 +1070,25 @@ x-house:
             .expect("rule-copy");
         assert!(copy.status.success(), "{copy:?}");
 
+        let owner_needed = || rules(root).answer.unwrap().approval.owner_needed;
         // No marker: today's rules, exactly.
+        assert!(owner_needed());
         assert_eq!(show(root, true).reason, "missing");
         // The marker is presence only; docket-n0r.10 writes `follows\n`.
         put(
             &root.join("docket/settings/projects/app/follows"),
             "follows\n",
         );
+        assert!(!owner_needed(), "repo rules must switch with pull show");
+        let trial = rules(root)
+            .answer
+            .unwrap()
+            .stages
+            .into_iter()
+            .find(|s| s.stage == "try-it")
+            .unwrap();
+        assert!(!trial.applies);
+        assert_eq!(trial.why.value, "never");
         let decision = show(root, true);
         assert_eq!(decision.reason, "settings_allowed");
         assert!(decision.approved);
@@ -933,6 +1099,119 @@ x-house:
         owner(&["settings", "preview"]);
         owner(&["settings", "save", "--why", "tighten"]);
         assert_eq!(show(root, true).reason, "missing");
+    }
+
+    fn move_pull_cases(root: &Path, kind: &str, production: bool, moved: bool, log: &str) {
+        for changed in ["src/app.rs", "schema/table.txt"] {
+            put(
+                &root.join("files.json"),
+                &format!(r#"[{{"filename":"{changed}"}}]"#),
+            );
+            let allowed = !production && changed == "src/app.rs";
+            let verdict = show(root, true);
+            assert_eq!(
+                verdict.approved, allowed,
+                "{kind}: {changed}, moved={moved}: {verdict:?}"
+            );
+            if allowed && moved {
+                assert_eq!(verdict.reason, "settings_allowed");
+            } else if !allowed {
+                assert_eq!(verdict.reason, "missing");
+            }
+        }
+        loop_text(root, &stage("build", "publish", HEAD));
+        put(&root.join("files.json"), r#"[{"filename":"src/app.rs"}]"#);
+        assert_eq!(show(root, true).reason, "missing", "gate missing ({kind})");
+        loop_text(root, log);
+    }
+
+    #[test]
+    fn a_move_preserves_type_stage_and_pull_answers() {
+        for (kind, production) in [
+            ("'production'", true),
+            ("'personal'", false),
+            ("'prototyping'", false),
+            ("37", true),
+        ] {
+            let dir = typed_setup("production");
+            let root = dir.path().canonicalize().unwrap();
+            let data = root.join("docket");
+            let checkout = &root;
+            put(
+                &data.join("projects.toml"),
+                &format!(
+                    "[[repos]]\nkey = 'app'\npath = {root:?}\ntype = {kind}\nprotected_paths = ['schema/']\n"
+                ),
+            );
+            let log = stage("build", "review", HEAD)
+                + &stage("review", "publish", HEAD)
+                + &check("gate", HEAD, "pass", "publish")
+                + &check("review", HEAD, "pass", "try-it");
+            loop_text(checkout, &log);
+            let write_ticket = |visual: &str| {
+                put(
+                    &root.join("tickets/demo-1.md"),
+                    &format!(
+                        "{}\n## Visual change\n\n{visual}\n",
+                        ticket("demo-1", "open", "")
+                    ),
+                );
+            };
+            write_ticket("No");
+            move_pull_cases(checkout, kind, production, false, &log);
+            let stages = |visual| {
+                write_ticket(visual);
+                rules(checkout).answer.map(|answer| {
+                    answer
+                        .stages
+                        .into_iter()
+                        .filter(|s| s.applies)
+                        .map(|s| s.stage)
+                        .collect::<Vec<_>>()
+                })
+            };
+            let before = [stages("No"), stages("Yes")];
+            let project = docket_core::settings::store::migration::Project::at(
+                &data,
+                &data,
+                checkout,
+                &[root.join("skills")],
+            );
+            let now = jiff::Timestamp::now();
+            project
+                .confirm(&project.compare(now).unwrap(), now)
+                .unwrap();
+            let after = [stages("No"), stages("Yes")];
+            for (old, new) in before.into_iter().zip(after) {
+                if kind == "37" {
+                    assert!(old.is_none());
+                    assert!(new.unwrap().iter().any(|stage| stage == "review"));
+                } else {
+                    assert_eq!(old, new, "{kind}");
+                }
+            }
+            // The imported paths still apply even if they are no longer in the old registry.
+            put(
+                &data.join("projects.toml"),
+                &format!("[[repos]]\nkey = 'app'\npath = {root:?}\ntype = {kind}\n"),
+            );
+            write_ticket("No");
+            move_pull_cases(checkout, kind, production, true, &log);
+            if !production {
+                put(
+                    &root.join("files.json"),
+                    r#"[{"filename":"schema/table.txt"}]"#,
+                );
+                let approval = read_rules(checkout, &["--pull", URL])
+                    .answer
+                    .unwrap()
+                    .approval;
+                assert!(
+                    approval.owner_needed,
+                    "repo rules sees the imported folders ({kind})"
+                );
+            }
+        }
     }
 
     fn risky_skip() -> String {
@@ -1049,6 +1328,97 @@ x-house:
         refused(root, true, "missing");
         // The owner's Approve at the pinned head does not override it.
         receipt(&root.join(".git"), HEAD, HEAD);
+        refused(root, true, "review_skipped");
+    }
+
+    fn followed_skip(root: &Path, review: &str) {
+        put(
+            &root.join("tickets/demo-1.md"),
+            &(ticket("demo-1", "open", "") + "\n## Visual change\n\nNo\n"),
+        );
+        let settings_to_save = ["settings", "change", review, "install=never", "--owner"];
+        for args in [
+            settings_to_save.as_slice(),
+            &["settings", "preview", "--owner"],
+            &["settings", "save", "--owner"],
+        ] {
+            let output = docket(root).args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        }
+        put(
+            &root.join("docket/settings/projects/app/follows"),
+            "follows\n",
+        );
+        loop_text(root, &skipped_review_log(""));
+        receipt(&root.join(".git"), HEAD, HEAD);
+    }
+
+    fn review_applies_at_pull(root: &Path) -> bool {
+        read_rules(root, &["--pull", URL])
+            .answer
+            .expect("rules answer")
+            .stages
+            .into_iter()
+            .find(|s| s.stage == "review")
+            .expect("Review stage")
+            .applies
+    }
+
+    #[test]
+    fn a_stricter_ticket_rule_refuses_a_skipped_review_at_the_pinned_head() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        followed_skip(root, "review=never");
+        assert!(!review_applies_at_pull(root));
+        assert_eq!(show(root, true).reason, "owner_approved");
+
+        let output = docket(root)
+            .args(["ticket-rules", "set", "demo-1", "review=always"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(review_applies_at_pull(root));
+        let verdict = show(root, true);
+        assert_eq!(verdict.head.as_deref(), Some(HEAD));
+        assert_eq!(verdict.reason, "review_skipped");
+        assert!(!verdict.approved);
+    }
+
+    #[test]
+    fn only_the_owner_can_loosen_a_ticket_rule_to_keep_a_skipped_review() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        followed_skip(root, "review=always");
+        let set = ["ticket-rules", "set", "demo-1", "review=never"];
+        let output = docket(root).args(set).output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("Only the owner")
+        );
+        assert!(review_applies_at_pull(root));
+        refused(root, true, "review_skipped");
+
+        let output = docket(root).args(set).arg("--owner").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(!review_applies_at_pull(root));
+        let verdict = show(root, true);
+        assert_eq!(verdict.head.as_deref(), Some(HEAD));
+        assert_eq!(verdict.reason, "owner_approved");
+        assert!(verdict.approved);
+    }
+
+    #[test]
+    fn an_unreadable_ticket_rule_refuses_a_skipped_review() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        followed_skip(root, "review=never");
+        put(
+            &root.join("docket/settings/projects/app/ticket-rules/demo-1.json"),
+            "{not json",
+        );
+        assert!(read_rules(root, &["--pull", URL]).answer.is_none());
         refused(root, true, "review_skipped");
     }
 

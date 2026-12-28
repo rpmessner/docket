@@ -9,6 +9,7 @@ use crate::{
     forge::Remote,
     pull::{
         carry::{Carry, GitGraph, NoCarry, carry},
+        gate_record::{self, Outcome},
         merge_settings::{self, SettingsAllowed},
         merge_types::{self, Evidence, FactoryPolicy, Policy, Stages},
         records::FileList,
@@ -58,11 +59,19 @@ struct ProjectPolicy {
 #[derive(Debug)]
 struct Follows {
     settings: crate::settings::Store,
-    factory: Option<FactoryPolicy>,
+    factory: Option<PathBuf>,
+    legacy_protected: Option<Vec<String>>,
 }
 
 #[cfg(test)]
 mod tests;
+
+const fn gate_outcome(outcome: Outcome) -> Requirement {
+    match outcome {
+        Outcome::Pass => Requirement::Satisfied,
+        Outcome::Fail => Requirement::Unmet,
+    }
+}
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
     let target = match Repository::code_link(path) {
@@ -117,7 +126,7 @@ fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
         return None;
     };
     let settings = crate::config::project_merge_settings(&main)?;
-    let kind = settings.kind;
+    let kind = settings.kind?;
     let policy = settings
         .protected
         .and_then(|protected| match Config::read() {
@@ -132,6 +141,24 @@ fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
 /// Read the project's ordinary build route without inspecting any pull request.
 #[must_use]
 pub fn review_routing(checkout: &Path) -> ReviewRouting {
+    if let Some(store) = followed_store(checkout) {
+        return store.effective_source(jiff::Timestamp::now()).map_or_else(
+            ReviewRouting::default,
+            |(document, effective)| ReviewRouting {
+                project_type: Some(
+                    crate::settings::format::words::template(document.template).to_owned(),
+                ),
+                needs_review: Some(
+                    crate::rules::answer(
+                        &effective.values().settings(),
+                        crate::rules::Ticket::default(),
+                        None,
+                    )
+                    .applies(crate::rules::Stage::Review),
+                ),
+            },
+        );
+    }
     let Some((kind, policy)) = routing_policy(checkout) else {
         return ReviewRouting::default();
     };
@@ -144,12 +171,59 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
     }
 }
 
-/// The project's settings, as the shared factory's cached default branch gives them for its type.
-/// `None` when the type or the factory table cannot be read.
+/// Return the active template or factory type and the ticket's rule answer.
+/// Followed settings use the stricter of the current rules and the build copy, then apply
+/// ticket exceptions. An unreadable followed rule never falls back to the factory type.
 #[must_use]
-pub fn project_settings(checkout: &Path) -> Option<(String, crate::rules::Settings)> {
-    let (kind, policy) = routing_policy(checkout)?;
-    Some((kind, policy?.settings()))
+pub fn ticket_rule_answer(
+    checkout: &Path,
+    id: &str,
+    ticket: crate::rules::Ticket,
+    pull: Option<&crate::rules::Pull>,
+) -> (Option<String>, Option<crate::rules::Answer>) {
+    use crate::{rules, settings::format::words};
+    let Some(store) = followed_store(checkout) else {
+        return match routing_policy(checkout) {
+            Some((kind, Some(policy))) => (
+                Some(kind),
+                Some(rules::answer(&policy.settings(), ticket, pull)),
+            ),
+            _ => (None, None),
+        };
+    };
+    let Some((document, effective)) = store.effective_source(jiff::Timestamp::now()) else {
+        return (None, None);
+    };
+    let current = effective.values().settings();
+    let baseline = match store.existing_copy(id) {
+        Ok(Some(copy)) => copy.values.settings().stricter(current),
+        Ok(None) => current,
+        Err(_) => return (None, None),
+    };
+    let project_type = Some(words::template(document.template).to_owned());
+    let Ok(exceptions) = store.ticket_rules(id) else {
+        return (project_type, None);
+    };
+    let answer = rules::answer_with_exceptions(&baseline, ticket, pull, exceptions.entries());
+    (project_type, Some(answer))
+}
+
+fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {
+    let Ok(main) = super::super::recorded::main_root(checkout) else {
+        return None;
+    };
+    let project = crate::config::project_merge_settings(&main)?;
+    let Ok(store) = crate::settings::Store::open(&project.key) else {
+        return None;
+    };
+    store.follows().then(|| settings_checkout(store, &main))
+}
+
+fn settings_checkout(store: crate::settings::Store, main: &Path) -> crate::settings::Store {
+    match docket_platform::registry_dir() {
+        Some(dir) => store.for_checkout(main, &dir),
+        None => store,
+    }
 }
 
 fn load_factory_policy(
@@ -521,18 +595,21 @@ impl<'a> Store<'a> {
         // The marker is a file the guard keeps agents from writing; no marker, no change.
         let follows = match crate::settings::Store::open(&settings.key) {
             Ok(store) if store.follows() => Some(Follows {
-                settings: store,
-                factory: settings.protected.clone().and_then(|protected| {
-                    load_factory_policy(self.repos.as_deref()?, &settings.kind, protected)
-                }),
+                settings: settings_checkout(store, &main),
+                factory: self.repos.as_deref().and_then(skills_checkout),
+                legacy_protected: settings.protected.clone(),
             }),
             Ok(_) | Err(_) => None,
         };
         ProjectPolicy {
-            kind: ProjectType::from_kind(&settings.kind),
+            kind: settings
+                .kind
+                .as_deref()
+                .map_or(ProjectType::Unknown, ProjectType::from_kind),
             policy: settings
-                .protected
-                .and_then(|paths| self.load_type_policy(&settings.kind, paths)),
+                .kind
+                .as_deref()
+                .and_then(|kind| self.load_type_policy(kind, settings.protected?)),
             follows,
         }
     }
@@ -544,17 +621,87 @@ impl<'a> Store<'a> {
         load_factory_policy(self.repos.as_deref()?, kind, protected)?.into_typed()
     }
 
-    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
-        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)
-        else {
+    fn build_location(&self, branch: &str) -> Option<(PathBuf, String)> {
+        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, branch) else {
             return None;
         };
-        let id = ticket.file_stem()?.to_str()?;
-        let stages = Stages::load(ticket.parent()?.parent()?, id, head_ref_name, head)?;
-        Some((id.to_owned(), stages))
+        let id = ticket.file_stem()?.to_str()?.to_owned();
+        Some((ticket.parent()?.parent()?.to_path_buf(), id))
+    }
+
+    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
+        let (main, id) = self.build_location(head_ref_name)?;
+        let stages = Stages::load(&main, &id, head_ref_name, head)?;
+        Some((id, stages))
+    }
+
+    /// Save coordinator gate evidence for the pinned pull head in the caller's worktree.
+    /// The caller verifies the URL, state, branch and head with the forge before writing.
+    /// # Errors
+    /// The worktree does not belong to the tracked ticket repository, the branch does not
+    /// name a ticket, or the record is invalid or cannot be written.
+    pub fn record_gate(
+        &self,
+        root: &Path,
+        head: PullHead<'_>,
+        outcome: Outcome,
+        commands: &[&str],
+    ) -> io::Result<String> {
+        let Some((main, id)) = self.build_location(head.branch).filter(|_| !self.watched) else {
+            return Err(io::Error::other(
+                "expected a tracked pull branch that names a Docket ticket",
+            ));
+        };
+        if Repository::main_checkout(root).map_err(io::Error::other)? != main {
+            return Err(io::Error::other(
+                "run in the pull request's ticket repository",
+            ));
+        }
+        gate_record::write(root, &main, &id, self.url, head.oid, outcome, commands)
     }
 
     fn gate_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        let Some((main, id)) = self.build_location(head.branch) else {
+            return Requirement::Unreadable;
+        };
+        let Ok(records) = gate_record::Records::load(&main, &id) else {
+            return Requirement::Unreadable;
+        };
+        let result = |oid: &str| {
+            records
+                .for_pull(self.url)
+                .find(|(sha, _)| *sha == oid)
+                .map(|(_, outcome)| outcome)
+        };
+        if let Some(outcome) = result(head.oid) {
+            return gate_outcome(outcome);
+        }
+        let legacy = self.legacy_gate_requirement(head, stages);
+        // An explicit check at the live head takes precedence over a carry from an older head.
+        if legacy != Requirement::Unmet
+            || stages.is_some_and(|(_, stages)| stages.has_gate_check())
+            || records.for_pull(self.url).next().is_none()
+        {
+            return legacy;
+        }
+        let Ok(mut graph) = self.carry_graph(head) else {
+            return Requirement::Unreadable;
+        };
+        match merge_types::carried_gate_head(&mut graph, head.oid, &id, |oid| result(oid).is_some())
+        {
+            Ok(tested) => tested
+                .as_deref()
+                .and_then(result)
+                .map_or(legacy, gate_outcome),
+            Err(_) => Requirement::Unreadable,
+        }
+    }
+
+    fn legacy_gate_requirement(
         &self,
         head: PullHead<'_>,
         stages: Option<&(String, Stages)>,
@@ -596,6 +743,7 @@ impl<'a> Store<'a> {
         head: PullHead<'_>,
         follows: &Follows,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
+        refresh: bool,
     ) -> Option<merge_settings::SettingsAnswer> {
         let stages = self.type_stages(head.branch, head.oid);
         let (id, _) = stages.as_ref()?;
@@ -610,34 +758,78 @@ impl<'a> Store<'a> {
             Ok(Some(copy)) => Some(copy.values.settings()),
             Ok(None) | Err(_) => None,
         };
-        let current = match follows.settings.effective(jiff::Timestamp::now()) {
-            Some(
-                crate::settings::store::Effective::Current(values)
-                | crate::settings::store::Effective::LastGood { values, .. },
-            ) => Some(values.settings()),
-            None => None,
+        let now = jiff::Timestamp::now();
+        let reading = if refresh {
+            follows.settings.refresh_for_merge(now)
+        } else {
+            follows.settings.cached_merge_reading(now)
         };
-        let combined = copy?.stricter(current?);
+        let (document, effective) = follows.settings.effective_reading(reading)?;
+        let current = effective.values().settings();
+        let combined = copy?.stricter(current);
         let Ok(exceptions) = follows.settings.ticket_rules(id) else {
             return None;
         };
-        // The changed files and the protected folders are judged under the combined settings.
-        let changes = changes();
-        let (one_way, named_folders) = follows
-            .factory
-            .as_ref()?
-            .under(combined)
-            .check_changes(changes.body, &changes.files)
-            .facts();
-        let pull = crate::rules::Pull {
+        let pull = self.followed_facts(
+            head,
+            follows,
+            &document,
+            combined,
+            stages.as_ref(),
+            changes(),
+        )?;
+        merge_settings::answer(copy, Some(current), ticket, &pull, exceptions.entries())
+    }
+
+    fn followed_facts(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        document: &crate::settings::Document,
+        settings: crate::rules::Settings,
+        stages: Option<&(String, Stages)>,
+        changes: &PullChanges<'_>,
+    ) -> Option<crate::rules::Pull> {
+        let protected = document
+            .protected_paths
+            .as_ref()
+            .or(follows.legacy_protected.as_ref())?;
+        // Shared protected paths come from the same trusted factory, regardless of template.
+        let (one_way, named_folders) =
+            Policy::followed(follows.factory.as_deref()?, settings, protected.clone())?
+                .check_changes(changes.body, &changes.files)
+                .facts();
+        Some(crate::rules::Pull {
             one_way,
             named_folders,
             new_dependency: merge_settings::touches_dependencies(&changes.files),
             size: merge_settings::changed_lines(&changes.files),
-            gate: self.gate_requirement(head, stages.as_ref()).evidence(),
-            review: self.review_requirement(head, stages.as_ref()).evidence(),
+            gate: self.gate_requirement(head, stages).evidence(),
+            review: self.review_requirement(head, stages).evidence(),
+        })
+    }
+
+    /// Facts under the followed document, if selected. Unreadable followed facts are distinct
+    /// from the legacy route so callers cannot silently substitute type facts.
+    #[must_use]
+    pub fn followed_pull_facts<'b>(
+        &self,
+        head: PullHead<'_>,
+        changes: impl FnOnce() -> PullChanges<'b>,
+    ) -> Option<Result<crate::rules::Pull, Verdict>> {
+        let follows = self.project_policy().follows.as_ref()?;
+        let read = || {
+            let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
+            self.followed_facts(
+                head,
+                follows,
+                &document,
+                effective.values().settings(),
+                self.type_stages(head.branch, head.oid).as_ref(),
+                &changes(),
+            )
         };
-        merge_settings::answer(copy, current, ticket, &pull, exceptions.entries())
+        Some(read().ok_or(Verdict::Unavailable))
     }
 
     /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
@@ -650,7 +842,9 @@ impl<'a> Store<'a> {
         reason: Verdict,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
     ) -> Result<Allowed, Verdict> {
-        let answer = self.settings_answer(head, follows, changes).ok_or(reason)?;
+        let answer = self
+            .settings_answer(head, follows, changes, true)
+            .ok_or(reason)?;
         match answer.allowance {
             Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
                 allowance,
@@ -673,7 +867,7 @@ impl<'a> Store<'a> {
         let project = self.project_policy();
         let follows = project.follows.as_ref()?;
         let changes = LazyCell::new(changes);
-        let answer = self.settings_answer(head, follows, || &changes)?;
+        let answer = self.settings_answer(head, follows, || &changes, false)?;
         answer.allowance.is_none().then_some(answer.why)
     }
 
@@ -704,9 +898,6 @@ impl<'a> Store<'a> {
             super::super::review_skip::Skip::Unreadable => return true,
             super::super::review_skip::Skip::Open => {}
         }
-        let Some((_, settings)) = project_settings(&self.checkout) else {
-            return true;
-        };
         let Ok(repository) = Repository::load(main) else {
             return true;
         };
@@ -722,7 +913,9 @@ impl<'a> Store<'a> {
             gate: Evidence::Unreadable,
             review: Evidence::Unreadable,
         });
-        let answer = rules::answer(&settings, ticket, Some(&pull));
+        let (_, Some(answer)) = ticket_rule_answer(&self.checkout, id, ticket, Some(&pull)) else {
+            return true;
+        };
         let mut review = answer.stages.iter().filter(|s| s.stage == Stage::Review);
         match (review.next(), review.next()) {
             (Some(row), None) => row.applies,
