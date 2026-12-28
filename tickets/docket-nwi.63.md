@@ -2,7 +2,7 @@
 id: docket-nwi.63
 title: "Find why slot waits run long (live-week p90 misses its 10-minute target)"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.22
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #637"
+stage: "end"
 ---
 
 ## For you

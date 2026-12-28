@@ -21,6 +21,24 @@ fn step_of(setting: &str) -> Option<Step> {
     }
 }
 
+/// A ticket exception uses the same step and choice wording as the settings pane.
+pub(crate) fn ticket_rule_words(
+    choice: docket_core::rules::exception::Choice,
+) -> (&'static str, &'static str) {
+    use docket_core::rules::exception::Field;
+    let step = match choice.field() {
+        Field::Go => Step::Go,
+        Field::Design => Step::Design,
+        Field::Review => Step::Review,
+        Field::TryIt => Step::TryIt,
+        Field::Approve => Step::Approve,
+    };
+    (
+        step_label(step),
+        option_label(step, choice.word()).unwrap_or("Unavailable"),
+    )
+}
+
 /// The label of the option of `step` whose stored spelling is `raw`.
 fn option_label(step: Step, raw: &str) -> Option<&'static str> {
     // Build values holding each spelling in turn, so the labels come from `options` and

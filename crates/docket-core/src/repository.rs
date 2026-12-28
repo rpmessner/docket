@@ -100,6 +100,7 @@ pub struct Repository {
 #[derive(Debug)]
 struct Follows {
     settings: crate::rules::Settings,
+    store: crate::settings::Store,
     /// Where a build records that settings started it, beside its rule copy.
     started: PathBuf,
 }
@@ -192,18 +193,9 @@ impl Repository {
     /// Without the marker nothing changes. Settings that cannot be read, with no last good
     /// copy, ask for the owner's Go on every ticket, the strictest choice.
     fn read_follows(&mut self, root: &Path) -> bool {
-        let Ok(main) = Self::main_checkout(root) else {
+        let Some(store) = crate::settings::Store::following(root) else {
             return false;
         };
-        let Some(project) = crate::config::project_merge_settings(&main) else {
-            return false;
-        };
-        let Ok(store) = crate::settings::Store::open(&project.key) else {
-            return false;
-        };
-        if !store.follows() {
-            return false;
-        }
         let settings = match store.effective(jiff::Timestamp::now()) {
             Some(
                 crate::settings::Effective::Current(values)
@@ -219,6 +211,7 @@ impl Repository {
         self.follows = Some(Follows {
             settings,
             started: store.started_alone_dir(),
+            store,
         });
         true
     }
@@ -602,8 +595,16 @@ impl Repository {
                 inherited()
             };
         }
-        match crate::rules::answer(&follows.settings, crate::rules::Ticket::read(self, t), None)
-            .start
+        let Ok(exceptions) = follows.store.ticket_rules(&t.id) else {
+            return Some(Plan::Clear);
+        };
+        match crate::rules::answer_with_exceptions(
+            &follows.settings,
+            crate::rules::Ticket::read(self, t),
+            None,
+            exceptions.entries(),
+        )
+        .start
         {
             crate::rules::Start::OwnMark => Some(Plan::Clear),
             crate::rules::Start::EpicMark => {
