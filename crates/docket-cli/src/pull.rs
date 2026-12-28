@@ -205,6 +205,15 @@ fn log_refusal(store: &Store<'_>, stderr: &[u8]) {
 }
 
 fn read_live(store: &Store<'_>, url: &str, fields: &str) -> Result<Live, Verdict> {
+    read_live_with(store, url, fields, log_refusal)
+}
+
+fn read_live_with(
+    store: &Store<'_>,
+    url: &str,
+    fields: &str,
+    on_refusal: impl FnOnce(&Store<'_>, &[u8]),
+) -> Result<Live, Verdict> {
     let command = forge::command(&["pr", "view", url, "--json", fields]);
     let output = docket_platform::checkout::run(
         store.checkout(),
@@ -216,7 +225,7 @@ fn read_live(store: &Store<'_>, url: &str, fields: &str) -> Result<Live, Verdict
     if let Ok(reply) = &output
         && !reply.status.success()
     {
-        log_refusal(store, &reply.stderr);
+        on_refusal(store, &reply.stderr);
     }
     let bytes = forge::response(output).map_err(|_error| Verdict::Unavailable)?;
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
@@ -260,12 +269,21 @@ pub(super) fn record_gate(
 }
 
 fn read_changes<'a>(store: &Store<'_>, url: &str, fields: &str, live: &'a Live) -> PullChanges<'a> {
+    pinned_changes(store, live, || read_live(store, url, fields))
+}
+
+fn pinned_changes<'a>(
+    store: &Store<'_>,
+    live: &'a Live,
+    reread: impl FnOnce() -> Result<Live, Verdict>,
+) -> PullChanges<'a> {
+    let url = &live.url;
     let files = read_files(store, url, live.changed_files);
     if store.has_type_rule()
         && matches!(files, FileList::Complete(_))
         // GitHub's files endpoint is not pinned to a SHA. Recheck the live head, target,
         // base tip, door, check status and count after pagination, before using its paths.
-        && (live.base_ref_oid.is_none() || !read_live(store, url, fields).is_ok_and(|after| after == *live))
+        && (live.base_ref_oid.is_none() || !reread().is_ok_and(|after| after == *live))
     {
         return FileList::Unreadable.into();
     }
@@ -299,6 +317,14 @@ fn live_check(store: &Store<'_>, live: &Live) -> LiveCheck {
 }
 
 fn open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed, Refused> {
+    verdict_with_changes(store, live, || read_changes(store, &live.url, fields, live))
+}
+
+fn verdict_with_changes<'a>(
+    store: &Store<'_>,
+    live: &Live,
+    changes: impl FnOnce() -> PullChanges<'a>,
+) -> Result<Allowed, Refused> {
     let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
     let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
     store.merge_verdict(
@@ -306,8 +332,80 @@ fn open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed,
         || live_check(store, live),
         || read_live_base_tip(store, head.base),
         rollup,
-        || read_changes(store, &live.url, fields, live),
+        changes,
     )
+}
+
+/// Inspect exactly the head from the open listing, without finish messages,
+/// refusal telemetry or hold cleanup.
+pub(super) fn listed_verdict(
+    config: &Config,
+    row: &docket_core::owner_ops::pull_listing::OpenPull,
+) -> Result<Allowed, Refused> {
+    let p = &row.metadata;
+    let store = Store::resolve(&p.url, config)?;
+    let fields = live_fields(&store);
+    let read = || read_live_with(&store, &p.url, fields, |_, _| {});
+    let live = if store.has_type_rule() || store.rules().records_merge().is_some() {
+        let live = read()?;
+        if live.state != "OPEN"
+            || live.url != p.url
+            || live.head_ref_oid != p.head_ref_oid
+            || live.head_ref_name != p.head_ref_name
+            || live.base_ref_name != p.base_ref_name
+            || live
+                .base_ref_oid
+                .as_ref()
+                .is_some_and(|oid| oid != &p.base_ref_oid)
+        {
+            return Err(Verdict::Unavailable.into());
+        }
+        live
+    } else {
+        Live {
+            url: p.url.clone(),
+            state: "OPEN".into(),
+            head_ref_oid: p.head_ref_oid.clone(),
+            head_ref_name: p.head_ref_name.clone(),
+            base_ref_name: p.base_ref_name.clone(),
+            status_check_rollup: Some(p.check_rollup()),
+            changed_files: None,
+            base_ref_oid: None,
+            body: None,
+        }
+    };
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    let allowed = match verdict_with_changes(&store, &live, || pinned_changes(&store, &live, read))
+    {
+        Err(
+            refused @ Refused::Verdict(
+                Verdict::ChecksMissing
+                | Verdict::ChecksPending
+                | Verdict::ChecksFailed
+                | Verdict::BaseBehind,
+            ),
+        ) => {
+            // Checks and retesting can prevent the merge, but cannot undo an
+            // exact owner approval of the listed head or restart its clock.
+            let provenance = store
+                .provenance_pull(head.oid, head.branch, head.base)
+                .map_err(|_no_exact_approval| refused)?;
+            let blockers = store.open_blockers(head.branch)?;
+            if !blockers.is_empty() {
+                return Err(Refused::Blocked(blockers));
+            }
+            Allowed::Owner(provenance.at())
+        }
+        other => other?,
+    };
+    if store.review_skipped(head, || {
+        Some(facts_with_changes(&store, &live, || {
+            pinned_changes(&store, &live, read)
+        }))
+    }) {
+        return Err(Verdict::ReviewSkipped.into());
+    }
+    Ok(allowed)
 }
 
 /// What the typed route read about an open pull request, as facts for `rules::answer`.
@@ -326,6 +424,14 @@ pub(super) fn rule_facts(url: &str) -> Result<docket_core::rules::Pull, Verdict>
 }
 
 fn facts_of(store: &Store<'_>, live: &Live, fields: &str) -> docket_core::rules::Pull {
+    facts_with_changes(store, live, || read_changes(store, &live.url, fields, live))
+}
+
+fn facts_with_changes<'a>(
+    store: &Store<'_>,
+    live: &Live,
+    changes: impl FnOnce() -> PullChanges<'a>,
+) -> docket_core::rules::Pull {
     let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
     let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
     store
@@ -334,7 +440,7 @@ fn facts_of(store: &Store<'_>, live: &Live, fields: &str) -> docket_core::rules:
             || live_check(store, live),
             || read_live_base_tip(store, head.base),
             rollup,
-            || read_changes(store, &live.url, fields, live),
+            changes,
         )
         .typed
         .facts()

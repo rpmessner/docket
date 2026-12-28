@@ -35,7 +35,9 @@ fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
     if !reference.starts_with("refs/remotes/origin/") {
         return None;
     }
-    let text = blob(skills, reference, "factory/factory.yaml")?;
+    let Ok(Some(text)) = committed_blob(skills, reference, "factory/factory.yaml") else {
+        return None;
+    };
     let Ok(mut docs) = YamlLoader::load_from_str(&text) else {
         return None;
     };
@@ -462,12 +464,8 @@ pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Opti
         if let Some(text) = committed_blob(main, &reference, path)? {
             return Ok(Some(text));
         }
-        // New-route records may have no loop. Keep looking for the older loop, if any;
-        // its review history still matters. A legacy records ref with no loop is unreadable.
-        let gate = super::gate_record::path(id);
-        if committed_blob(main, &reference, &gate)?.is_none() {
-            return Err(io::Error::other("cannot read cached stage log"));
-        }
+        // A records ref may have no loop. Keep looking for an older loop because
+        // its review history still matters.
     }
     Ok(None)
 }
@@ -498,13 +496,6 @@ pub(super) fn records_refs(main: &Path, id: &str) -> io::Result<Vec<String>> {
         .collect())
 }
 
-fn blob(repo: &Path, reference: &str, path: &str) -> Option<String> {
-    let Ok(Some(text)) = committed_blob(repo, reference, path) else {
-        return None;
-    };
-    Some(text)
-}
-
 /// Pin the file to the listed regular blob (no symlink or second ref lookup).
 pub(super) fn committed_blob(
     repo: &Path,
@@ -512,7 +503,7 @@ pub(super) fn committed_blob(
     path: &str,
 ) -> io::Result<Option<String>> {
     let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])
-        .ok_or_else(|| io::Error::other("cannot list committed records"))?;
+        .ok_or_else(|| io::Error::other("cannot list cached tree entry"))?;
     if entry.is_empty() {
         return Ok(None);
     }
@@ -520,11 +511,11 @@ pub(super) fn committed_blob(
     let (Some("100644" | "100755"), Some("blob"), Some(oid)) =
         (fields.next(), fields.next(), fields.next())
     else {
-        return Err(io::Error::other("expected a regular committed record"));
+        return Err(io::Error::other("expected a regular cached blob"));
     };
     git(repo, &["cat-file", "blob", oid])
         .map(Some)
-        .ok_or_else(|| io::Error::other("cannot read committed record"))
+        .ok_or_else(|| io::Error::other("cannot read cached blob"))
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {
