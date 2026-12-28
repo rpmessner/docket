@@ -442,10 +442,11 @@ pub(super) fn comparison(t: Theme, s: &Screen, m: &Migration, cx: &mut Context<S
                 .border_b_1()
                 .border_color(rgb(t.border))
                 .child(
-                    kit::boxed_navigation(
+                    kit::navigation_link(
                         t,
                         "move-compare-back",
-                        "‹ Settings".into(),
+                        "Settings".into(),
+                        kit::LinkArrow::Back,
                         kit::State::Rest,
                     )
                     .map(crate::hit!("Back from comparison"))
