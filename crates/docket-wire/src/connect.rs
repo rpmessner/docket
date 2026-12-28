@@ -19,182 +19,196 @@
 //! `text` is free text and `option` is a single choice or picture pick.
 //! `withdrawn` means no option was picked. A run leaves waiting when foreman
 //! acknowledges the answer.
-use schemars::{JsonSchema, Schema, schema_for};
+mod schema;
+
+use schema::{Describe, Node};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub const VERSION: u32 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum FromForeman {
-    Hello {
-        version: u32,
-        runs: Vec<String>,
-    },
-    Ack {
-        id: String,
-    },
-    Progress {
-        id: String,
-        run: String,
-        stage: Vec<String>,
-        note: String,
-    },
-    Ask {
-        id: String,
-        run: String,
-        ask: String,
-        #[serde(flatten)]
-        request: Request,
-    },
-    Finish {
-        id: String,
-        run: String,
-        outcome: FinishOutcome,
-        summary: String,
-        commit: Option<String>,
-    },
+macro_rules! reference {
+    ($name:ident) => {
+        impl Describe for $name {
+            fn field() -> Node {
+                Node::reference(stringify!($name))
+            }
+        }
+    };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", content = "content", rename_all = "snake_case")]
-pub enum Request {
-    Question(Question),
-    Pictures(Pictures),
-    Merge(Merge),
+macro_rules! messages {
+    ($name:ident { $( $variant:ident = $tag:literal {
+        $( $field:ident : $ty:ty ),+ $( ; flatten $embedded:ident : $inner:ty )?
+    } ),+ $(,)? }) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(tag = "type")]
+        pub enum $name {
+            $(#[serde(rename = $tag)]
+            $variant {
+                $($field: $ty,)+
+                $(#[serde(flatten)] $embedded: $inner,)?
+            },)+
+        }
+        impl $name {
+            fn definition() -> Node {
+                Node::choices(vec![$({
+                    let mut node = Node::object();
+                    node.tag("type", $tag);
+                    $(node.field::<$ty>(stringify!($field));)+
+                    $(node.variants(<$inner>::variants());)?
+                    node
+                }),+])
+            }
+        }
+    };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Question {
-    pub title: String,
-    pub text: String,
+macro_rules! records {
+    ($name:ident {
+        $($(#[$attr:meta])* $field:ident : $ty:ty $(=> $default:literal)?),+
+        $( ; flatten $embedded:ident : $inner:ty )?
+    }) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        pub struct $name {
+            $(#[serde(flatten)] pub $embedded: $inner,)?
+            $($(#[$attr])* pub $field: $ty,)+
+        }
+        reference!($name);
+        impl $name {
+            fn definition() -> Node {
+                let mut node = Node::object();
+                $(node.flatten(<$inner>::definition());)?
+                $(node.property(stringify!($field), <$ty>::field(), !<$ty>::OPTIONAL $(&& !$default)?);)+
+                node
+            }
+        }
+    };
+}
+
+macro_rules! words {
+    ($name:ident { $( $variant:ident = $word:literal ),+ $(,)? }) => {
+        #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum $name {
+            $(#[serde(rename = $word)] $variant,)+
+        }
+        reference!($name);
+        impl $name {
+            fn definition() -> Node { Node::words(vec![$($word),+]) }
+        }
+    };
+}
+
+messages!(FromForeman {
+    Hello = "hello" { version: u32, runs: Vec<String> },
+    Ack = "ack" { id: String },
+    Progress = "progress" { id: String, run: String, stage: Vec<String>, note: String },
+    Ask = "ask" { id: String, run: String, ask: String; flatten request: Request },
+    Finish = "finish" { id: String, run: String, outcome: FinishOutcome, summary: String, commit: Option<String> },
+});
+
+macro_rules! requests {
+    ($($variant:ident = $tag:literal ($inner:ty)),+ $(,)?) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(tag = "kind", content = "content")]
+        pub enum Request {
+            $(#[serde(rename = $tag)] $variant($inner),)+
+        }
+        impl Request {
+            fn variants() -> Vec<Node> {
+                vec![$({
+                    let mut node = Node::object();
+                    node.tag("kind", $tag);
+                    node.field::<$inner>("content");
+                    node
+                }),+]
+            }
+        }
+    };
+}
+
+requests! {
+    Question = "question" (Question),
+    Pictures = "pictures" (Pictures),
+    Merge = "merge" (Merge),
+}
+
+records!(Question {
+    title: String,
+    text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<String>,
+    options: Vec<String> => true,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<String>,
+    evidence: Vec<String> => true,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recommendation: Option<String>,
-}
+    recommendation: Option<String>
+});
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Pictures {
-    #[serde(flatten)]
-    pub question: Question,
-    pub design_options: BTreeMap<String, BTreeMap<String, Picture>>,
-}
+records!(Pictures {
+    design_options: BTreeMap<String, BTreeMap<String, Picture>>;
+    flatten question: Question
+});
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Picture {
-    pub after: String,
+records!(Picture {
+    after: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<String>,
-}
+    before: Option<String>
+});
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Merge {
-    pub pull: String,
-    pub commit: String,
-}
+records!(Merge {
+    pull: String,
+    commit: String
+});
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FinishOutcome {
-    Merged,
-    Done,
-    Stopped,
-    Failed,
-}
+words!(FinishOutcome {
+    Merged = "merged", Done = "done", Stopped = "stopped", Failed = "failed",
+});
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum FromDocket {
-    Hello {
-        version: u32,
-        runs: Vec<OpenRun>,
-    },
-    Ack {
-        id: String,
-    },
-    Refusal {
-        id: Option<String>,
-        code: RefusalCode,
-        message: String,
-    },
-    Start {
-        id: String,
-        run: String,
-        ticket: String,
-        title: String,
-        body: String,
-        project: String,
-        checkout: PathBuf,
-        base_commit: String,
-    },
-    Answer {
-        id: String,
-        run: String,
-        ask: String,
-        outcome: AnswerOutcome,
-        text: Option<String>,
-        option: Option<String>,
-        commit: Option<String>,
-    },
-    Stop {
-        id: String,
-        run: String,
-        reason: String,
-    },
-}
+messages!(FromDocket {
+    Hello = "hello" { version: u32, runs: Vec<OpenRun> },
+    Ack = "ack" { id: String },
+    Refusal = "refusal" { id: Option<String>, code: RefusalCode, message: String },
+    Start = "start" { id: String, run: String, ticket: String, title: String, body: String, project: String, checkout: PathBuf, base_commit: String },
+    Answer = "answer" { id: String, run: String, ask: String, outcome: AnswerOutcome, text: Option<String>, option: Option<String>, commit: Option<String> },
+    Stop = "stop" { id: String, run: String, reason: String },
+});
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct OpenRun {
-    pub run: String,
-    pub ticket: String,
-    pub state: RunState,
-}
+records!(OpenRun {
+    run: String,
+    ticket: String,
+    state: RunState
+});
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RunState {
-    Offered,
-    Working,
-    Waiting,
-    Stopping,
-}
+words!(RunState {
+    Offered = "offered", Working = "working", Waiting = "waiting", Stopping = "stopping",
+});
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AnswerOutcome {
-    Answered,
-    Approved,
-    Withdrawn,
-    OutOfDate,
-}
+words!(AnswerOutcome {
+    Answered = "answered", Approved = "approved", Withdrawn = "withdrawn", OutOfDate = "out_of_date",
+});
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RefusalCode {
-    UnknownRun,
-    NotAllowed,
-    OutOfDate,
-    Invalid,
-    Unavailable,
-}
-
-#[derive(JsonSchema)]
-#[schemars(rename = "Docket connection")]
-struct Contract {
-    #[schemars(rename = "version", extend("const" = VERSION))]
-    _version: u32,
-    #[schemars(rename = "from_foreman")]
-    _from_foreman: FromForeman,
-    #[schemars(rename = "from_docket")]
-    _from_docket: FromDocket,
-}
+words!(RefusalCode {
+    UnknownRun = "unknown_run", NotAllowed = "not_allowed", OutOfDate = "out_of_date",
+    Invalid = "invalid", Unavailable = "unavailable",
+});
 
 /// The root groups the two directional schemas; the group itself is not a frame.
 #[must_use]
-pub fn schema() -> Schema {
-    schema_for!(Contract)
+pub fn schema() -> impl Serialize {
+    Node::contract(
+        VERSION,
+        BTreeMap::from([
+            ("AnswerOutcome", AnswerOutcome::definition()),
+            ("FinishOutcome", FinishOutcome::definition()),
+            ("FromDocket", FromDocket::definition()),
+            ("FromForeman", FromForeman::definition()),
+            ("Merge", Merge::definition()),
+            ("OpenRun", OpenRun::definition()),
+            ("Picture", Picture::definition()),
+            ("Pictures", Pictures::definition()),
+            ("Question", Question::definition()),
+            ("RefusalCode", RefusalCode::definition()),
+            ("RunState", RunState::definition()),
+        ]),
+    )
 }

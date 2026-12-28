@@ -1405,7 +1405,6 @@ name = "docket-wire"
 version = "0.1.0"
 dependencies = [
  "docket-platform",
- "schemars",
  "serde",
  "serde_json",
  "tempfile",
