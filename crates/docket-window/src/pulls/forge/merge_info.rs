@@ -3,8 +3,8 @@ use docket_core::{
     forge,
     pull::{
         receipt::{
-            BaseFreshness, CheckRollup, CheckStatus, LiveCheck, MergeEvaluation, ProjectType,
-            PullChanges, PullHead, Store, TypedPolicy, evaluate_checks,
+            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, MergeEvaluation,
+            ProjectType, PullChanges, PullHead, Store, TypedPolicy, evaluate_checks,
         },
         records::FileList,
     },
@@ -22,6 +22,13 @@ pub(in crate::pulls) struct MergeInfo {
     head: String,
     pub(in crate::pulls) project_type: ProjectType,
     pub(in crate::pulls) outstanding_policy: Option<TypedPolicy>,
+    pub(in crate::pulls) ticket_rule: Option<TicketRule>,
+}
+
+#[derive(Clone)]
+pub(in crate::pulls) struct TicketRule {
+    pub(in crate::pulls) exception: docket_core::rules::exception::Exception,
+    pub(in crate::pulls) snapshot: Vec<docket_core::rules::exception::Exception>,
 }
 
 impl From<MergeEvaluation<'_>> for MergeInfo {
@@ -31,6 +38,15 @@ impl From<MergeEvaluation<'_>> for MergeInfo {
             head: value.head.to_owned(),
             project_type: value.project_type,
             outstanding_policy: value.verdict.is_err().then_some(value.typed),
+            ticket_rule: match value.verdict {
+                Ok(Allowed::Settings(settings)) => {
+                    settings.why.ticket_exception.map(|exception| TicketRule {
+                        exception,
+                        snapshot: settings.ticket_rules,
+                    })
+                }
+                _ => None,
+            },
         }
     }
 }

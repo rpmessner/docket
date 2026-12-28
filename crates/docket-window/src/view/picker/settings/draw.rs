@@ -5,8 +5,15 @@ use super::{
     step_differs, template_name,
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
-use docket_core::{rules::Risk, settings::Direction};
+use docket_core::{
+    rules::{Risk, When},
+    settings::{Direction, Edit, Values},
+};
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+
+mod changes;
+mod history;
+use history::title;
 
 fn pill(t: Theme, text: &str, hue: u32) -> Div {
     div()
@@ -112,7 +119,7 @@ const fn blurb(step: Step) -> &'static str {
         Step::TryIt => "The change runs and is recorded so you can try it before you Approve.",
         Step::Approve => "When a pull request waits for your Approve.",
         Step::Install => {
-            "Written in the project's instructions. Until you turn it into a step, docket leaves it as it is."
+            "When to install after a merge. Risky changes use the checklist under Approve."
         }
         Step::Checks => {
             "Shows what happens today. These settings come in a later part, so there are no controls yet."
@@ -126,7 +133,7 @@ const fn blurb(step: Step) -> &'static str {
 /// The one line a step shows in the list when it has no choices to summarise.
 const fn list_note(step: Step) -> &'static str {
     match step {
-        Step::Install => "Written in the project's instructions",
+        Step::Install => "No install command",
         Step::Checks => "Shows what happens today",
         Step::Releases => "Nothing is released yet",
         Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => "",
@@ -143,6 +150,26 @@ const GROUPS: [(&str, &[Step]); 4] = [
     ("NOT YET HERE", &[Step::Checks, Step::Releases]),
 ];
 
+impl Screen {
+    pub(super) fn step_summary(&self, step: Step, values: &Values) -> &'static str {
+        if self.can_choose(step) {
+            options(step)
+                .get(chosen(step, values))
+                .map_or("", |(label, _)| *label)
+        } else {
+            list_note(step)
+        }
+    }
+
+    pub(super) fn step_description(&self, step: Step) -> &'static str {
+        if step == Step::Install && !self.can_choose(step) {
+            "This project has no install command. Nothing installs after a merge."
+        } else {
+            blurb(step)
+        }
+    }
+}
+
 impl Shell {
     /// The whole screen, in place of the board under the top bar.
     pub(in crate::view) fn settings_screen(
@@ -156,8 +183,12 @@ impl Shell {
         };
         let wide = self.size.width >= px(900.);
         let short = self.size.height < px(640.);
-        let show_list = wide || !s.in_step;
-        let show_pane = wide || s.in_step;
+        let unreadable = s.state == State::CantRead;
+        let has_values = !unreadable || s.last_good.is_some();
+        let show_list =
+            has_values && (wide || (!s.in_step && s.history.is_none() && !s.showing_preview()));
+        let show_pane =
+            s.history.is_some() || (has_values && (wide || s.in_step || s.showing_preview()));
         let mut main = row().min_h_0().items_start().gap_4().p_4();
         if short {
             // Columns take the height left over and clip what does not fit, so the
@@ -180,11 +211,12 @@ impl Shell {
             .bg(rgb(t.background))
             .child(Self::settings_header(t, &s, wide, cx))
             .children(
-                (!s.follows)
+                (!s.follows && !unreadable)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
                     .flatten(),
             )
-            .child(if short {
+            .when(unreadable, |d| d.child(history::read_warning(t, &s, cx)))
+            .child(if short && s.history.is_none() && !s.showing_preview() {
                 main.flex_1().into_any_element()
             } else {
                 // Tall steps (Approve and its examples) scroll under the bar, not past it.
@@ -196,7 +228,9 @@ impl Shell {
                     .child(main)
                     .into_any_element()
             })
-            .child(Self::settings_bar(t, &s, cx))
+            .when(!unreadable && s.history.is_none(), |d| {
+                d.child(Self::settings_bar(t, &s, cx))
+            })
     }
 
     fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
@@ -207,7 +241,13 @@ impl Shell {
         } else {
             format!("{} changed", s.changed)
         };
-        let line = if s.follows {
+        let line = if s.state == State::CantRead {
+            if s.last_good.is_some() {
+                format!("Starts from {} · Last good copy", template_name(s.template))
+            } else {
+                "No readable settings".into()
+            }
+        } else if s.follows {
             format!("Starts from {} · {count}", template_name(s.template))
         } else {
             count
@@ -239,8 +279,14 @@ impl Shell {
                         row()
                             .gap_2()
                             .items_center()
-                            .when(!s.follows, |d| d.child(Self::type_row(t, s, &root, cx)))
-                            .child(muted(t, line)),
+                            .when(!s.follows && s.state != State::CantRead, |d| d.child(Self::type_row(t, s, &root, cx)))
+                            .child(muted(t, line))
+                            .when(s.next_template_version.is_some() && s.state == State::Viewing && s.history.is_none(), |d| d.child(
+                                kit::secondary(t, "settings-template-update", "Preview template update".into(), kit::State::Rest)
+                                    .px_2()
+                                    .map(crate::hit!("Preview template update"))
+                                    .on_click(cx.listener(|s, _, w, cx| s.preview_template_update(w, cx))),
+                            )),
                     ),
             )
             .child(div().flex_1())
@@ -273,19 +319,23 @@ impl Shell {
         if !wide {
             list = list.w_full();
         }
+        let read_only = s.state == State::CantRead;
+        let values = if s.preview.as_ref().is_some_and(|p| p.stale) {
+            &s.saved
+        } else {
+            &s.draft
+        };
         for (group, steps) in GROUPS {
-            list = list.child(heading(t, group).pt_2());
+            list = list.child(
+                heading(t, group)
+                    .when(read_only, Styled::pt_1)
+                    .when(!read_only, Styled::pt_2),
+            );
             for step in steps {
                 let step = *step;
                 let on = wide && s.step == step;
-                let differs = step_differs(step, &s.base, &s.draft);
-                let summary = if step.editable() {
-                    options(step)
-                        .get(chosen(step, &s.draft))
-                        .map_or("", |(label, _)| *label)
-                } else {
-                    list_note(step)
-                };
+                let differs = s.can_choose(step) && step_differs(step, &s.base, values);
+                let summary = s.step_summary(step, values);
                 list = list.child(
                     row()
                         .id((
@@ -307,9 +357,9 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .child(div().child(step_label(step)))
-                                .child(muted(t, summary)),
+                                .when(!read_only, |d| d.child(muted(t, summary))),
                         )
-                        .when(differs, |d| d.child(quiet_pill(t, "changed")))
+                        .when(differs && !read_only, |d| d.child(quiet_pill(t, "changed")))
                         .child(muted(t, "\u{203a}"))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.with_settings(cx, |screen| screen.select(step));
@@ -317,16 +367,22 @@ impl Shell {
                 );
             }
         }
-        list.child(muted(
+        list.when(!read_only, |d| d.child(muted(
             t,
             "Select, prepare, build, publish, merge and close-out always run. The coordinator runs builds here.",
-        ).pt_2())
+        ).pt_2()))
     }
 
     fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
         let mut col = stack().gap_3().flex_1().min_w_0().max_w(px(820.));
         if short {
             col = col.min_h_0();
+        }
+        if s.history.is_some() {
+            return col.child(history::history_pane(t, s, cx));
+        }
+        if s.showing_preview() {
+            return col.child(Self::preview_pane(t, s, cx));
         }
         if !wide {
             col = col.child(
@@ -343,27 +399,8 @@ impl Shell {
                 })),
             );
         }
-        if let Some(history) = &s.history {
-            return col.child(Self::history_pane(t, history));
-        }
-        if s.state == State::Preview {
-            return col.child(Self::preview_pane(t, s));
-        }
-        if let Some(why) = &s.unreadable {
-            return col.child(
-                card(t)
-                    .border_color(rgb(t.needs_you))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("These settings can't be read"),
-                    )
-                    .child(muted(t, why.clone()))
-                    .child(muted(
-                        t,
-                        "Until they can, every pull request needs your Approve.",
-                    )),
-            );
+        if s.state == State::CantRead {
+            return col.child(history::read_only_pane(t, s));
         }
         if s.state == State::Loading {
             return col.child(muted(t, "Loading settings\u{2026}"));
@@ -375,7 +412,7 @@ impl Shell {
             // examples below it.
             Self::step_pane(t, s, cx).flex_none()
         });
-        if s.step.editable() {
+        if s.can_choose(s.step) {
             col = col.child(Self::what_will_happen(t, s, short).flex_none());
         }
         col
@@ -391,14 +428,14 @@ impl Shell {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(step_label(step)),
             )
-            .child(muted(t, blurb(step)));
-        if !step.editable() {
+            .child(muted(t, s.step_description(step)));
+        if !s.can_choose(step) {
             return pane;
         }
         let template_n = chosen(step, &s.base);
         let draft_n = chosen(step, &s.draft);
         let saved_n = chosen(step, &s.saved);
-        for (i, (label, _)) in options(step).into_iter().enumerate() {
+        for (i, (label, edit)) in options(step).into_iter().enumerate() {
             let on = i == draft_n;
             let edited = on && draft_n != saved_n;
             pane = pane.child(
@@ -415,7 +452,17 @@ impl Shell {
                     .when(on, |d| d.bg(rgb(t.wash(t.accent, 10))))
                     .hover(|d| d.bg(rgb(t.wash(t.accent, 10))))
                     .child(radio(t, on))
-                    .child(div().flex_1().child(label))
+                    .child(
+                        if step == Step::Install && matches!(edit, Edit::Install(When::Never)) {
+                            stack()
+                                .gap_0()
+                                .flex_1()
+                                .child(div().child(label))
+                                .child(muted(t, "Nothing installs after a merge."))
+                        } else {
+                            div().flex_1().child(label)
+                        },
+                    )
                     .when(!on && i == template_n, |d| {
                         d.child(muted(t, "Template")).child(
                             kit::secondary(
@@ -548,7 +595,11 @@ impl Shell {
     }
 
     fn what_will_happen(t: Theme, s: &Screen, short: bool) -> Div {
-        let all = examples(&s.saved, &s.draft);
+        let all = if s.step == Step::Install {
+            super::examples::install_examples(&s.saved, &s.draft)
+        } else {
+            examples(&s.saved, &s.draft)
+        };
         let hidden = if short {
             all.len().saturating_sub(1)
         } else {
@@ -585,7 +636,7 @@ impl Shell {
         c
     }
 
-    fn preview_pane(t: Theme, s: &Screen) -> Div {
+    fn preview_pane(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
         let Some(shown) = &s.preview else {
             return muted(t, "Loading the preview\u{2026}");
         };
@@ -659,56 +710,67 @@ impl Shell {
                     .child(field),
             );
         }
-        pane
+        let details = shown.restores.map(|from| {
+            card(t).gap_1().border_l_2().border_color(rgb(t.accent))
+                .child(title(format!("Restore version {from}")).map(crate::hit!(format!("Restore version {from}"))))
+                .child(muted(t, format!("Review the differences from version {}. Saving makes version {}; it does not remove any saved versions.", shown.base_version, shown.base_version.saturating_add(1))))
+        });
+        stack()
+            .gap_3()
+            .when(shown.stale, |d| d.child(changes::stale_notice(t, shown)))
+            .children(changes::conflicts(t, shown, cx))
+            .children(details)
+            .when_some(shown.template_update.as_ref(), |d, update| {
+                d.child(changes::template_impact(t, shown, update))
+            })
+            .when(!shown.conflicts.is_empty(), |d| {
+                d.child(heading(t, "IF YOU KEEP YOUR EDIT"))
+            })
+            .child(pane)
     }
 
-    fn history_pane(t: Theme, history: &[docket_core::settings::Entry]) -> Div {
-        let mut pane = card(t).gap_2().child(
-            div()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("History"),
-        );
-        if history.is_empty() {
-            return pane.child(muted(t, "Nothing has been saved yet."));
-        }
-        for entry in history.iter().rev() {
-            pane = pane.child(
-                row()
-                    .gap_2()
-                    .child(div().child(format!("Version {}", entry.version)))
-                    .child(muted(t, format!("{} · {}", entry.at, entry.by)))
-                    .when_some(entry.why.clone(), |d, why| d.child(muted(t, why))),
-            );
-        }
-        pane
-    }
-
-    /// "Keep editing", which leaves the preview; off while the save is being written.
-    fn keep_button(t: Theme, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// Leave the preview; off while the save is being written.
+    fn keep_button(
+        t: Theme,
+        label: &'static str,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let state = if busy {
             kit::State::Disabled
         } else {
             kit::State::Rest
         };
-        kit::secondary(t, "settings-keep", "Keep editing".into(), state)
+        kit::secondary(t, "settings-keep", label.into(), state)
             .px_2()
-            .map(crate::hit!("Keep editing"))
+            .map(crate::hit!(label))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.with_settings(cx, Screen::keep_editing);
             }))
     }
 
     /// "Save", which writes what the preview showed.
-    fn save_button(t: Theme, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn save_button(
+        t: Theme,
+        label: &'static str,
+        busy: bool,
+        blocked: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let state = if busy {
             kit::State::Busy("Saving\u{2026}")
+        } else if blocked {
+            kit::State::Disabled
         } else {
             kit::State::Rest
         };
-        kit::primary(t, "settings-save", "Save".into(), state)
+        kit::primary(t, "settings-save", label.into(), state)
             .px_2()
-            .map(crate::hit!("Save settings"))
+            .map(crate::hit!(if label == "Save" {
+                "Save settings"
+            } else {
+                label
+            }))
             .on_click(cx.listener(|s, _, _, cx| s.save_settings(cx)))
     }
 
@@ -759,23 +821,21 @@ impl Shell {
                     .child(discard)
                     .child(preview);
             }
-            State::Preview | State::Saving => {
-                bar = bar
-                    .child(div().child("Saving writes exactly what is shown above."))
-                    .child(div().flex_1())
-                    .child(Self::keep_button(t, s.state == State::Saving, cx))
-                    .child(Self::save_button(t, s.state == State::Saving, cx));
+            State::Preview | State::Conflict | State::Saving => {
+                bar = Self::preview_actions(bar, t, s, cx);
             }
             State::Loading | State::Viewing | State::CantRead => {
-                bar = bar
-                    .child(muted(t, "No unsaved changes"))
-                    .when(s.state == State::CantRead, |d| d.child(discard));
+                bar = bar.child(muted(t, "No unsaved changes"));
             }
         }
+        let special_preview = s
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.stale || p.restores.is_some() || p.template_update.is_some());
         stack()
             .gap_0()
             .child(bar)
-            .child(
+            .when(!special_preview, |d| d.child(
                 muted(
                     t,
                     "\u{2191} \u{2193} Step   1 2 3 Choose   U Use template   Enter Preview, then Save   D Discard   H History   Esc Back",
@@ -783,7 +843,45 @@ impl Shell {
                 .px_4()
                 .py_1()
                 .bg(rgb(t.chrome)),
+            ))
+    }
+
+    fn preview_actions(bar: Div, t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+        let (hint, back, save) = if let Some(from) = s.preview.as_ref().and_then(|p| p.restores) {
+            (
+                format!("Restores version {from} as a new version."),
+                "Back to history",
+                "Save restore",
             )
+        } else if let Some(shown) = s.preview.as_ref().filter(|p| p.template_update.is_some()) {
+            (
+                format!("Only {} will be updated.", shown.project),
+                "Cancel",
+                "Apply template update",
+            )
+        } else {
+            (
+                "Saving writes exactly what is shown above.".into(),
+                "Keep editing",
+                "Save",
+            )
+        };
+        let blocked = s.state == State::Conflict;
+        let hint = if blocked {
+            "Choose which settings to keep.".into()
+        } else {
+            hint
+        };
+        bar.child(div().child(hint))
+            .child(div().flex_1())
+            .child(Self::keep_button(t, back, s.state == State::Saving, cx))
+            .child(Self::save_button(
+                t,
+                save,
+                s.state == State::Saving,
+                blocked,
+                cx,
+            ))
     }
 
     /// "Starts from <type>" and the control that changes it, for a project no settings drive yet.

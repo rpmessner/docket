@@ -1,0 +1,39 @@
+# Loop: docket-nwi.64
+
+- Build name: docket-nwi.64-report-window
+- Tickets: docket-nwi.64
+- Worktree: ~/dev/utils/docket-worktrees/docket-nwi.64-report-window
+- Branch: feat/docket-nwi.64-report-window
+- Base SHA: 0d061683ebaf2460c65cac62e08e16584f37658c
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-nwi.64.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T16:33:04Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.64-report-window --branch feat/docket-nwi.64-report-window", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T16:33:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.64-report-window --branch feat/docket-nwi.64-report-window", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T16:33:22Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9bk", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T18:07:56Z", "kind": "check", "check": "gate", "head": "a5c24927b1696bd614be7a292e4f7ef496ae64e4", "result": "pass", "stage": "build", "foreman": "t9fr", "evidence": "builds/docket-nwi.64/gates.json"}
+- Stage log: {"at": "2026-12-27T18:09:44Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD a5c24927b1696bd614be7a292e4f7ef496ae64e4", "foreman": "t805", "head": "a5c24927b1696bd614be7a292e4f7ef496ae64e4"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.64/report.md at 2026-12-27T18:09:48Z
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-nwi.64/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.64/report-r2.md
+- Fix rounds: 1
+- Round HEAD: a5c24927b1696bd614be7a292e4f7ef496ae64e4
+- Previous terminal: t9bk
+- Launch: attempted
+- Terminal: t9bk
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-27T18:10:55Z", "kind": "check", "check": "review", "head": "a5c24927b1696bd614be7a292e4f7ef496ae64e4", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-nwi.64/brief-r2.md"}
+- Stage log: {"at": "2026-12-27T18:10:55Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.64/brief-r2.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T18:52:33Z", "kind": "check", "check": "gate", "head": "ef621ef5b3721fba5c50055229abe4b1c32e8cd6", "result": "pass", "stage": "correct", "foreman": "t9k5", "evidence": "builds/docket-nwi.64/gates.json"}
+- Stage log: {"at": "2026-12-27T18:53:15Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD ef621ef5b3721fba5c50055229abe4b1c32e8cd6", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.64/report-r2.md at 2026-12-27T18:53:18Z
+- Stage log: {"at": "2026-12-27T18:53:20Z", "kind": "check", "check": "gate", "head": "9ee634f5041bdebb27047502ee0e0540818439da", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-nwi.64/gates.json", "tested": "ef621ef5b3721fba5c50055229abe4b1c32e8cd6"}
+- Stage log: {"at": "2026-12-27T18:53:20Z", "kind": "check", "check": "review", "head": "9ee634f5041bdebb27047502ee0e0540818439da", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-nwi.64/pr.md"}
+- Stage log: {"at": "2026-12-27T18:53:20Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9ee634f5041bdebb27047502ee0e0540818439da", "foreman": "t805", "head": "9ee634f5041bdebb27047502ee0e0540818439da"}
+- Stage log: {"at": "2026-12-27T18:53:27Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/640 at 9ee634f5041bdebb27047502ee0e0540818439da", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/640", "head": "9ee634f5041bdebb27047502ee0e0540818439da", "target": "main", "base": "3b2a074c235abd938ca3ba306c6e18086bc645a3"}}

@@ -50,3 +50,6 @@ Spec: docket `docs/specs/home.md`. Design pack: docket `docs/specs/home.design.m
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: [instruction 746eb8fa7536] Owner, 2026-12-26: "we can start using gpt/google models in pi builds again, try not to use the top tier models for builds unless we absolutely need it". For all docket builds from now on, not only this epic: launch on Pi with Sol, Luna for mechanical chores, or a Google model below its top tier, instead of pinning claude: models. Use Astra, Opus, Fable or the top Google model only when a build truly needs one, and log why. Claude Code stays the fallback when these are limited. Leave running builds as they are. The skills coordinator is checking and clearing old limit marks (instruction on skills sk-0kq.14). This does not approve docket-boo.
+- 2026-12-26 user: [instruction 746eb8fa7536 acting] switching new docket builds to pi Sol/Luna
+- 2026-12-26 user: [instruction 746eb8fa7536 done] new docket builds launch with --model openai-codex/gpt-6.2-sol (Luna for chores); running builds untouched; docket-boo not started

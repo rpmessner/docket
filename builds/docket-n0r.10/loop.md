@@ -1,0 +1,24 @@
+# Loop: docket-n0r.10
+
+- Build name: docket-n0r.10-move-projects
+- Tickets: docket-n0r.10
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.10-move-projects
+- Branch: feat/docket-n0r.10-move-projects
+- Base SHA: 3b2a074c235abd938ca3ba306c6e18086bc645a3
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-n0r.10/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.10/report-r2.md
+- Fix rounds: 0
+- Rule copy: existing settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.10.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T17:23:48Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.10-move-design --branch design/docket-n0r.10-move", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:23:48Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.10-move-design --branch design/docket-n0r.10-move", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:24:02Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9f2", "foreman": "t805"}
+- Design: docket-n0r.10 docket-q-dbdbb52ed3bcb9df 6d8b5fe7f5ad4bf76146eb481b898b13b614770273a684ed64e3fd9ab21c7666 A: build as drawn
+- Launch: attempted
+- Terminal: t9hv
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T18:04:56Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9hv", "foreman": "t805", "gate": "design-question"}

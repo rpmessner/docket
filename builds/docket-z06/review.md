@@ -1,0 +1,2 @@
+docket-z06 review r1: pass. --json refusals carry stable codes with unchanged stderr/exit; contract v2 inventory pinned by snapshot, mutation test catches a dropped code; v1 probe byte-identical; 3 gates passed at 6374103a.
+docket-z06 review r2: pass. v2 inventory and snapshot now include #632 ticket rules and #649 slot notice/capacity report; fixes main's duplicate repo-rules 'why' key; contract, slot, CLI tests and clippy pass at 9ab14d45.

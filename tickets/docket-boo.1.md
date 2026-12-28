@@ -2,7 +2,7 @@
 id: docket-boo.1
 title: "One state for every ticket, as a command"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-075"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #634: one state decision for every open ticket and the read-only state command"
+stage: "end"
 ---
 
 ## For you

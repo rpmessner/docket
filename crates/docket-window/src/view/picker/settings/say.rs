@@ -16,8 +16,27 @@ fn step_of(setting: &str) -> Option<Step> {
         "review" => Some(Step::Review),
         "try_it" => Some(Step::TryIt),
         "approve" => Some(Step::Approve),
+        "install" => Some(Step::Install),
         _ => None,
     }
+}
+
+/// A ticket exception uses the same step and choice wording as the settings pane.
+pub(crate) fn ticket_rule_words(
+    choice: docket_core::rules::exception::Choice,
+) -> (&'static str, &'static str) {
+    use docket_core::rules::exception::Field;
+    let step = match choice.field() {
+        Field::Go => Step::Go,
+        Field::Design => Step::Design,
+        Field::Review => Step::Review,
+        Field::TryIt => Step::TryIt,
+        Field::Approve => Step::Approve,
+    };
+    (
+        step_label(step),
+        option_label(step, choice.word()).unwrap_or("Unavailable"),
+    )
 }
 
 /// The label of the option of `step` whose stored spelling is `raw`.
@@ -33,7 +52,7 @@ fn option_label(step: Step, raw: &str) -> Option<&'static str> {
                 probe.go = go;
                 chosen(step, &probe)
             }),
-        Step::Design | Step::Review | Step::TryIt | Step::Approve => {
+        Step::Design | Step::Review | Step::TryIt | Step::Approve | Step::Install => {
             [When::Always, When::Risky, When::Never]
                 .into_iter()
                 .find(|when| words::when(*when) == raw)
@@ -42,7 +61,7 @@ fn option_label(step: Step, raw: &str) -> Option<&'static str> {
                     chosen(step, &probe)
                 })
         }
-        Step::Install | Step::Checks | Step::Releases => None,
+        Step::Checks | Step::Releases => None,
     }?;
     options(step).get(n).map(|(label, _)| *label)
 }
@@ -53,7 +72,8 @@ fn set_when(step: Step, values: &mut Values, when: When) {
         Step::Review => values.review = when,
         Step::TryIt => values.try_it = when,
         Step::Approve => values.approve = when,
-        Step::Go | Step::Install | Step::Checks | Step::Releases => {}
+        Step::Install => values.install = when,
+        Step::Go | Step::Checks | Step::Releases => {}
     }
 }
 
@@ -92,6 +112,30 @@ fn yes_no(raw: &str) -> String {
     }
 }
 
+pub(super) fn setting_label(setting: &str) -> &str {
+    if let Some(step) = step_of(setting) {
+        return step_label(step);
+    }
+    match setting {
+        "design_pick" => "Design pick",
+        "visual_skips_review" => "Review for visual changes",
+        "checklist" => "Risk checklist",
+        "template" => "Template",
+        "custom_steps" => "Custom steps",
+        other => other,
+    }
+}
+
+pub(super) fn value_label(setting: &str, value: &str) -> String {
+    match setting {
+        "design_pick" => pick_label(value),
+        "visual_skips_review" => yes_no(value),
+        _ => step_of(setting)
+            .and_then(|step| option_label(step, value))
+            .map_or_else(|| value.to_owned(), str::to_owned),
+    }
+}
+
 /// "Step name: before → after", in the words of the screen.
 pub(super) fn line_words(line: &Line) -> String {
     let (before, after) = (line.before.as_str(), line.after.as_str());
@@ -125,22 +169,6 @@ pub(super) fn line_words(line: &Line) -> String {
                 (risk_label(before), "no longer counts as risky")
             };
             format!("{}: {item} {now}", step_label(Step::Approve))
-        }
-        "install" => {
-            fn label(raw: &str) -> &str {
-                match raw {
-                    "always" => "Always",
-                    "risky" => "Only for risky changes",
-                    "never" => "Never",
-                    other => other,
-                }
-            }
-            format!(
-                "{}: {} \u{2192} {}",
-                step_label(Step::Install),
-                label(before),
-                label(after)
-            )
         }
         "size_over" => {
             let lines = |raw: &str| {
@@ -189,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn install_preview_uses_plain_words_without_an_install_control() {
+    fn install_preview_uses_install_choice_labels() {
         assert_eq!(
             line_words(&line("install", "always", "risky")),
             "Install: Always \u{2192} Only for risky changes"

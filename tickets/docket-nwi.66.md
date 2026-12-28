@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-27
 closed: null
 close_reason: null
-stage: "review"
+stage: "merge-approval"
 ---
 
 ## For you
