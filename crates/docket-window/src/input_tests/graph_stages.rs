@@ -133,6 +133,7 @@ fn epic_map_counts_the_off_graph_build_as_part_of_its_stage() {
         .write_all(text.replace(TICKET, "test-1.2").as_bytes())
         .unwrap();
     s.shell.update(&mut s.app, |shell, cx| {
+        shell.live = Some([TICKET.to_owned(), "test-1.2".into()].into());
         assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
     });
     send(&mut s, Action::EpicMap(None));
