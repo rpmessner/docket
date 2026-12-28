@@ -143,26 +143,6 @@ impl Shell {
         let new = group.count(Mark::New);
         let kept = group.rows.len().saturating_sub(new);
         let fold = (repo.root.clone(), group.epic.map(str::to_owned));
-        let label = if folded {
-            "Show tickets"
-        } else {
-            "Hide tickets"
-        };
-        let toggle = kit::boxed_navigation(
-            t,
-            SharedString::from(format!("fold-{name}")),
-            label.into(),
-            kit::State::Rest,
-        )
-        .aria_label(format!("{label} in {}", group.title))
-        .aria_expanded(!folded)
-        .map(crate::hit!(format!("fold backlog group {name}")))
-        .on_click(cx.listener(move |s, _, _, cx| {
-            if !s.backlog.folded.remove(&fold) {
-                s.backlog.folded.insert(fold.clone());
-            }
-            cx.notify();
-        }));
         let action = group
             .parked
             .and_then(|parked| self.bring_back_button(repo, parked, t, cx));
@@ -183,46 +163,49 @@ impl Shell {
             (_, new, 0) => format!("{new} new"),
             (_, new, kept) => format!("{new} new · {kept} kept"),
         };
+        let title = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(group.title.to_owned()),
+            )
+            .child(
+                t.pill(t.accent)
+                    .flex_none()
+                    .map(crate::hit!(format!("backlog group {name} count {count}")))
+                    .child(count.to_string()),
+            );
+        let hint = div()
+            .mt_1()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .child(summary);
+        let heading = kit::heading_disclosure(
+            t,
+            SharedString::from(format!("fold-{name}")),
+            div().flex_1().min_w_0().child(title).child(hint),
+            format!("Tickets in {}", group.title),
+            !folded,
+        )
+        .px_3()
+        .py_2()
+        .map(crate::hit!(format!("fold backlog group {name}")))
+        .on_click(cx.listener(move |s, _, _, cx| {
+            if !s.backlog.folded.remove(&fold) {
+                s.backlog.folded.insert(fold.clone());
+            }
+            cx.notify();
+        }));
         div()
-            .map(crate::hit!(format!("backlog group {name}")))
-            .px_3()
-            .py_2()
+            .flex()
+            .items_center()
             .bg(rgb(t.surface))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(group.title.to_owned()),
-                            )
-                            .child(
-                                t.pill(t.accent)
-                                    .flex_none()
-                                    .map(crate::hit!(format!("backlog group {name} count {count}")))
-                                    .child(count.to_string()),
-                            )
-                            .child(toggle),
-                    )
-                    .children(action),
-            )
-            .child(
-                div()
-                    .mt_1()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(summary),
-            )
+            .map(crate::hit!(format!("backlog group {name}")))
+            .child(heading)
+            .children(action.map(Styled::mr_3))
     }
 }

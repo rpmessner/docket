@@ -1,0 +1,46 @@
+# Existing bespoke surfaces. New controls go in src/kit, not in this inventory.
+"answered/withdrawn.rs" = { Button = 1, Link = 1, cursor_pointer = 1, focusable = 2 }
+"answered.rs" = { cursor_pointer = 4, focusable = 1 }
+"backlog.rs" = { cursor_pointer = 1, focusable = 1 }
+"board/standalone.rs" = { cursor_pointer = 1, focusable = 1 }
+"board.rs" = { cursor_pointer = 3, focusable = 1 }
+"drawer.rs" = { cursor_pointer = 4 }
+"evidence.rs" = { cursor_pointer = 1 }
+"go/new.rs" = { Button = 1, cursor_pointer = 1, focusable = 2 }
+"go/pictures.rs" = { Button = 1, cursor_pointer = 1, focusable = 1 }
+"go/reader.rs" = { cursor_pointer = 1, focusable = 1 }
+"go/view/awaiting.rs" = { cursor_pointer = 1 }
+"go/view/ledger.rs" = { cursor_pointer = 1 }
+"graph/breadcrumb/jump.rs" = { MenuItem = 1, cursor_pointer = 1 }
+"graph/map/links.rs" = { cursor_pointer = 3 }
+"graph.rs" = { cursor_pointer = 1 }
+"issue_chat.rs" = { cursor_pointer = 1 }
+"list/view.rs" = { cursor_pointer = 1 }
+"machines/view/tickets.rs" = { cursor_pointer = 1 }
+"machines/view.rs" = { cursor_pointer = 1 }
+"mermaid/view.rs" = { Button = 1, cursor_pointer = 1, focusable = 1 }
+"number.rs" = { Button = 2, cursor_pointer = 1, focusable = 4 }
+"open_build.rs" = { Button = 1, cursor_pointer = 1 }
+"overview.rs" = { cursor_pointer = 1, focusable = 1 }
+"pulls/images.rs" = { cursor_pointer = 1 }
+"pulls/view.rs" = { cursor_pointer = 3 }
+"questions/cards.rs" = { Link = 1, cursor_pointer = 3, focusable = 1 }
+"questions/design/view/grid.rs" = { cursor_pointer = 1, focusable = 1 }
+"questions/design/view.rs" = { cursor_pointer = 1 }
+"results/view.rs" = { cursor_pointer = 3 }
+"revision.rs" = { Button = 2, cursor_pointer = 2 }
+"timeline/view.rs" = { cursor_pointer = 1 }
+"update/view.rs" = { Button = 1, cursor_pointer = 1 }
+"view/messages.rs" = { cursor_pointer = 1, focusable = 1 }
+"view/model_defaults.rs" = { Button = 1, cursor_pointer = 1 }
+"view/needs_you/navigation.rs" = { focusable = 1 }
+"view/needs_you.rs" = { Button = 1, cursor_pointer = 1, focusable = 1 }
+"view/panes/choose.rs" = { cursor_pointer = 1, focusable = 1 }
+"view/panes.rs" = { cursor_pointer = 1 }
+"view/picker/project_type.rs" = { cursor_pointer = 1 }
+"view/picker/rows.rs" = { Button = 1, cursor_pointer = 3 }
+"view/picker/settings/draw/changes.rs" = { cursor_pointer = 1 }
+"view/picker/settings/draw.rs" = { cursor_pointer = 4 }
+"view/requests.rs" = { MenuItem = 1 }
+"view.rs" = { Button = 1, cursor_pointer = 1, focusable = 1 }
+"viewer/dock.rs" = { RadioButton = 1 }

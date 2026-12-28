@@ -1,8 +1,11 @@
 """Regression checks for the guards' public CLI and lint comparison."""
+from collections import Counter
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 import lint_floor
@@ -124,6 +127,56 @@ class TextGuardTests(unittest.TestCase):
         result = self.run_guard("")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("below baseline", result.stdout)
+
+
+class WindowControlTests(unittest.TestCase):
+    def test_screens_use_the_shared_controls(self):
+        crate = ROOT / "crates/docket-window"
+        legacy = tomllib.loads((crate / "control-markers.toml").read_text())
+        self.assertEqual(window_control_violations(crate / "src", legacy), [], "use the shared kit")
+
+    def test_planted_controls_are_reported_but_kit_controls_are_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory)
+            (src / "kit").mkdir()
+            for role in ("Button", "ComboBox", "Tab", "Link"):
+                with self.subTest(role=role):
+                    control = f'div().id("planted").role(gpui::Role::{role})'
+                    (src / "kit" / "fixture.rs").write_text(control)
+                    (src / "screen.rs").write_text(control)
+                    self.assertEqual(window_control_violations(src, {}), [f"screen.rs:1: {role}"])
+            (src / "screen.rs").write_text('div().id("planted").cursor_pointer()')
+            self.assertEqual(window_control_violations(src, {}), ["screen.rs:1: cursor_pointer"])
+            (src / "screen.rs").write_text('kit::secondary(t, "ordinary", label, state)')
+            self.assertEqual(window_control_violations(src, {}), [])
+
+
+# A screen can attach handlers to kit controls, or handle input on a canvas or
+# layout surface. Drawing its own pointer/focus affordance or declaring an
+# interactive role must go through the kit. Existing bespoke surfaces have a
+# per-file budget by marker, so they don't grant an exemption to new screens.
+CONTROL_MARKER = re.compile(
+    r"\.\s*(?:(cursor_pointer|focusable)\s*\(\s*\)"
+    r"|role\s*\(\s*(?:gpui::)?Role::(Button|CheckBox|ComboBox|Link|MenuItem|RadioButton|Tab)\b)"
+)
+
+
+def window_control_violations(src, legacy):
+    violations = []
+    for path in sorted(src.rglob("*.rs")):
+        relative = path.relative_to(src)
+        if relative.parts[0] in ("kit", "kit.rs", "input_tests", "input_tests.rs"):
+            continue
+        name = relative.as_posix()
+        seen = Counter()
+        source = path.read_text()
+        for match in CONTROL_MARKER.finditer(source):
+            marker = match.group(1) or match.group(2)
+            seen[marker] += 1
+            if seen[marker] > legacy.get(name, {}).get(marker, 0):
+                line = source.count("\n", 0, match.start()) + 1
+                violations.append(f"{name}:{line}: {marker}")
+    return violations
 
 
 if __name__ == "__main__":

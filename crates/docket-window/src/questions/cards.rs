@@ -335,10 +335,11 @@ impl Shell {
                     .justify_between()
                     .child(crate::model::name(root))
                     .child(
-                        kit::boxed_navigation(
+                        kit::navigation_link(
                             t,
                             "all-questions",
                             "Back to questions".into(),
+                            kit::LinkArrow::Back,
                             Rail::Rest,
                         )
                         .tab_stop(false)
