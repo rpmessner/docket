@@ -41,7 +41,7 @@ Herdr terminals used and exited: `t9rs`, `t9rz`, `t9s2`, `t9s6`, `t9s8`, `t9sd`,
 - **Contrast.** The palette test covers default dark and light plus two low-contrast inputs, including the key fills, toolbar dropdown fills, and key, field and selected-tab edges. Native Backlog samples across the default, light and low-contrast source palettes measured button text at 6.02:1 or higher and the sampled bottom edges and selected tab outlines at 3.22:1 or higher. The existing model picker keeps its form border; no field was added to the approved screenshots.
 - **Docket.** `docket check` in the main checkout returned valid with zero errors and existing warnings.
 
-Captured: 5147a8d6492cb21d91028c12e933b669b0d3845c c2a958f7296e20c1e2a32d8172198e01c540701f
+Captured: d25465185f52fc12290bf797e4a39fc583af0895 98d69e58fe3014b6073069f03c3a2e9885162ded
 
 ## Merge Danger
 
