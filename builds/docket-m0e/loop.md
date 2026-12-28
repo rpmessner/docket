@@ -1,0 +1,36 @@
+# Loop: docket-m0e
+
+- Build name: docket-m0e-step-note-wrap
+- Tickets: docket-m0e
+- Worktree: ~/dev/utils/docket-worktrees/docket-m0e-step-note-wrap
+- Branch: fix/docket-m0e-step-note-wrap
+- Base SHA: d02f13f66a3dc0b55b537eb8b63d813c083ed621
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-m0e/brief.md
+- Report: ~/dev/utils/docket/builds/docket-m0e/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-m0e.json
+- Stage log: {"at": "2026-12-27T02:53:43Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-m0e-step-note-wrap --branch fix/docket-m0e-step-note-wrap", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T02:53:44Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-m0e-step-note-wrap --branch fix/docket-m0e-step-note-wrap", "foreman": "t805"}
+- Design: Specified: the owner described the look
+- Launch: attempted
+- Terminal: t8q4
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T02:53:58Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t8q4", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T03:44:15Z", "kind": "check", "check": "gate", "head": "0facbc79a2d31efca40fa5d309c570e84896ef60", "result": "pass", "stage": "build", "foreman": "t8rk", "evidence": "builds/docket-m0e/gates.json"}
+- Stage log: {"at": "2026-12-27T03:45:05Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 0facbc79a2d31efca40fa5d309c570e84896ef60", "foreman": "t805", "head": "0facbc79a2d31efca40fa5d309c570e84896ef60"}
+- Reviewed: ~/dev/utils/docket/builds/docket-m0e/report.md at 2026-12-27T03:45:09Z
+- Stage log: {"at": "2026-12-27T04:43:54Z", "kind": "check", "check": "gate", "head": "be07f9f05b2952dbb393e1708ee182bb756c8ca6", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-m0e/gates.json"}
+- Stage log: {"at": "2026-12-27T04:43:54Z", "kind": "check", "check": "review", "head": "be07f9f05b2952dbb393e1708ee182bb756c8ca6", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-m0e/pr.md"}
+- Stage log: {"at": "2026-12-27T04:43:54Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head be07f9f05b2952dbb393e1708ee182bb756c8ca6", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T04:43:55Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head be07f9f05b2952dbb393e1708ee182bb756c8ca6", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T04:44:12Z", "kind": "check", "check": "gate", "head": "addf421e375a40751e0e9e7443fa72920afcdec7", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-m0e/gates.json", "tested": "be07f9f05b2952dbb393e1708ee182bb756c8ca6"}
+- Stage log: {"at": "2026-12-27T04:44:21Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/628 at addf421e375a40751e0e9e7443fa72920afcdec7", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/628", "head": "addf421e375a40751e0e9e7443fa72920afcdec7", "target": "main", "base": "a64b0a6d3b26fa2214f522d7d9f86f391ae145d5"}}
+- Stage log: {"at": "2026-12-27T06:17:33Z", "kind": "check", "check": "gate", "head": "5c984c0f98cf384848e061dca8873cda23583bed", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-m0e/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/628", "head": "addf421e375a40751e0e9e7443fa72920afcdec7", "status": "started"}
+- Stage log: {"at": "2026-12-27T06:17:44Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/628 at addf421e375a40751e0e9e7443fa72920afcdec7", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:18:10Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/628", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:18:14Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close A long intro note on a step card wraps inside the card; merged in #628", "foreman": "t805"}

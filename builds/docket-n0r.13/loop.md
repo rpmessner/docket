@@ -1,0 +1,38 @@
+# Loop: docket-n0r.13
+
+- Build name: docket-n0r.13-install-setting
+- Tickets: docket-n0r.13
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.13-install-setting
+- Branch: feat/docket-n0r.13-install-setting
+- Base SHA: ba5498a30834db773d2bd0acc1049355d15c9e12
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-n0r.13/brief.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.13/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.13.json
+- Stage log: {"at": "2026-12-27T02:23:41Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.13-install-setting --branch feat/docket-n0r.13-install-setting", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T02:23:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.13-install-setting --branch feat/docket-n0r.13-install-setting", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t8m2
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T02:23:54Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t8m2", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T02:35:07Z", "kind": "check", "check": "gate", "head": "5615f701cc241b7d8a8b6305930b31d068306a38", "result": "fail", "stage": "build", "foreman": "t8ng", "evidence": "builds/docket-n0r.13/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-27T02:37:53Z", "kind": "check", "check": "gate", "head": "c2e10f7aac2ff3784a8eed5458aa65cb5ac37ddc", "result": "fail", "stage": "build", "foreman": "t8ns", "evidence": "builds/docket-n0r.13/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-27T03:16:56Z", "kind": "check", "check": "gate", "head": "f7531e4d326f266b89ef3f3bc5fcc11ba5e7a3d9", "result": "pass", "stage": "build", "foreman": "t8nx", "evidence": "builds/docket-n0r.13/gates.json"}
+- Stage log: {"at": "2026-12-27T03:17:59Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD f7531e4d326f266b89ef3f3bc5fcc11ba5e7a3d9", "foreman": "t805", "head": "f7531e4d326f266b89ef3f3bc5fcc11ba5e7a3d9"}
+- Reviewed: ~/dev/utils/docket/builds/docket-n0r.13/report.md at 2026-12-27T03:18:03Z
+- Stage log: {"at": "2026-12-27T03:57:44Z", "kind": "check", "check": "gate", "head": "88094d1a9460ab9264ca2adde786d79dc75d519d", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-n0r.13/gates.json"}
+- Stage log: {"at": "2026-12-27T03:57:44Z", "kind": "check", "check": "review", "head": "88094d1a9460ab9264ca2adde786d79dc75d519d", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-n0r.13/pr.md"}
+- Stage log: {"at": "2026-12-27T03:57:44Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 88094d1a9460ab9264ca2adde786d79dc75d519d", "foreman": "t805", "head": "88094d1a9460ab9264ca2adde786d79dc75d519d"}
+- Stage log: {"at": "2026-12-27T04:47:49Z", "kind": "check", "check": "gate", "head": "1a106e474b9938c24e3d157a0a734091f78a0f3b", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.13/gates.json"}
+- Stage log: {"at": "2026-12-27T04:47:56Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/629 at 1a106e474b9938c24e3d157a0a734091f78a0f3b", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/629", "head": "1a106e474b9938c24e3d157a0a734091f78a0f3b", "target": "main", "base": "a64b0a6d3b26fa2214f522d7d9f86f391ae145d5"}}
+- Stage log: {"at": "2026-12-27T06:31:10Z", "kind": "check", "check": "gate", "head": "3124cd23542faef57cd7f9616d4af1e3f4028a5b", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-n0r.13/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/629", "head": "1a106e474b9938c24e3d157a0a734091f78a0f3b", "status": "started"}
+- Stage log: {"at": "2026-12-27T06:31:20Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/629 at 1a106e474b9938c24e3d157a0a734091f78a0f3b", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:31:41Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/629", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:31:48Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Install setting (always|risky|never) and an install row in repo rules; merged in #629. Follow-up: the settings screen's Install row.", "foreman": "t805"}

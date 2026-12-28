@@ -5,7 +5,7 @@ type: task
 status: open
 priority: 2
 parent: docket-q9m
-blocked_by: ["docket-ivk","docket-p9m.12"]
+blocked_by: ["docket-ivk","docket-p9m.12","fm-0v5.13"]
 related: []
 supersedes: []
 discovered_from: null
@@ -40,3 +40,5 @@ No
 ## Notes
 - 2026-12-26 docket: Backlog: Created without an approved epic
 - 2026-12-26 user: Dotfiles (dot-uef) takes exact verb names from 'docket contract --json': this ticket also lists its command, flags and new JSON fields there. Done when includes the contract entry.
+- 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: Paused by the owner (docket-q-17473c1bcaec1cde, instruction 9a42ce367b83): back to its current approval when fm-0v5.13 closes; the foreman coordinator will say so.

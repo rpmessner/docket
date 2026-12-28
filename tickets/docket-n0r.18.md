@@ -2,7 +2,7 @@
 id: docket-n0r.18
 title: "Approve counts on planning pull requests with no build log"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-28
+close_reason: "Merged in #653: records PRs count the owner's Approve without a loop record"
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-boo.5
 title: "Home's lanes: stuck, building, finishing, on deck, blocked"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.2","docket-boo.3"]
