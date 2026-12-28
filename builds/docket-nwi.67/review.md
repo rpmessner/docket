@@ -1,0 +1,1 @@
+docket-nwi.67 review r1: pass. slot notice verb appends grant-linked events (red then green), report adds grant_notices within #640's window, old dockets read the journal unchanged; verify-slots and gate passed at 9c0a8392.
