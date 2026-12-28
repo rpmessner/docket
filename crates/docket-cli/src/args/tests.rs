@@ -104,6 +104,11 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const PAUSES: &[(Job, &str)] = &[
+    (Job::Write, "pause ID --until OTHER --owner"),
+    (Job::Write, "resume ID --owner"),
+];
+
 const RULES: &[(Job, &str)] = &[(Job::Read, "repo rules ID --pull URL")];
 
 const SETTINGS: &[(Job, &str)] = &[
@@ -187,6 +192,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
         .chain(TICKET_STATE)
+        .chain(PAUSES)
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)

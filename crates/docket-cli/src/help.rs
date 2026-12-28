@@ -106,6 +106,7 @@ Builds and capacity
   instruction           Record or read build instructions, stops and abandon.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
+  pause, resume         Stop or resume new builds without changing approval.
   hold, release         Record why work is waiting or lift a hold.
 Setup
   init, repo            Run docket init --prefix app or add a repo locally.

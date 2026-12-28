@@ -1355,7 +1355,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<id> --owner",
         "Use the ID where the pause was set. Approval and coordinator holds stay unchanged.",
         &[("--owner", "", "Required.")],
-        ["resume app-1 --owner"],
+        ["resume app-1 --owner", "resume app-1 --owner --json"],
         "The resumed ticket or epic ID."
     ),
     command!(
