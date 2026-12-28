@@ -502,9 +502,6 @@ impl Shell {
         };
         let click = select.clone();
         button
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
             .on_click(cx.listener(move |s, _, w, cx| {
                 click(s, w, cx);
             }))
@@ -542,24 +539,16 @@ impl Shell {
             }
             let disabled =
                 locked || (!complete && matches!(choice, Choice::Approve | Choice::Separate));
-            let item = div()
-                .id(SharedString::from(format!("reader-{}", choice.label())))
-                .px_3()
-                .py_2()
-                .text_color(rgb(t.foreground))
-                .map(crate::hit!(choice.label()))
-                .child(choice.label());
+            let item = kit::text_menu_item(
+                t,
+                SharedString::from(format!("reader-{}", choice.label())),
+                choice.label(),
+                !disabled,
+            );
             menu = menu.child(if disabled {
-                item.text_color(rgb(t.muted)).opacity(0.6).cursor_default()
+                item
             } else {
-                Self::bind_choice(
-                    item.cursor_pointer().hover(|row| row.bg(rgb(t.border))),
-                    id,
-                    choice,
-                    far.cloned(),
-                    t,
-                    cx,
-                )
+                Self::bind_choice(item, id, choice, far.cloned(), t, cx)
             });
         }
         menu

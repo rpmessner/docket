@@ -458,16 +458,7 @@ impl Shell {
             s.activate(crate::Event::ShowGo, Some(id.clone()), cx);
         };
         let click = open.clone();
-        div()
-            .id("first-work-approvals")
-            .role(gpui::Role::Link)
-            .aria_label("Open Work approvals")
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .hover(Styled::underline)
-            .focus_visible(Styled::underline)
-            .child(text)
+        kit::inline_link("first-work-approvals", text, "Open Work approvals")
             .on_click(cx.listener(move |s, _, _, cx| click(s, cx)))
             .on_key_down(cx.listener(move |s, key: &KeyDownEvent, _, cx| {
                 if activate(key) {
@@ -655,18 +646,7 @@ impl Shell {
             return None;
         }
         let write = self.first_write(target, Move::Add)?;
-        let item = div()
-            .id("approval-menu-first")
-            .px_3()
-            .py_2()
-            .text_color(rgb(t.foreground))
-            .child("Do first")
-            .map(crate::hit!("Do first"))
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .hover(|row| row.bg(rgb(t.border)))
-            .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)));
+        let item = kit::text_menu_item(t, "approval-menu-first", "Do first", true);
         Some(Self::bind_first(item, write, false, cx))
     }
 
