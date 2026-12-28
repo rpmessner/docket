@@ -9,8 +9,8 @@ use super::{
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
 use docket_core::{
-    rules::Risk,
-    settings::{Direction, store::migration::Overview},
+    rules::{Risk, When},
+    settings::{Direction, Edit, Values, store::migration::Overview},
 };
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
@@ -122,7 +122,7 @@ const fn blurb(step: Step) -> &'static str {
         Step::TryIt => "The change runs and is recorded so you can try it before you Approve.",
         Step::Approve => "When a pull request waits for your Approve.",
         Step::Install => {
-            "Written in the project's instructions. Until you turn it into a step, docket leaves it as it is."
+            "When to install after a merge. Risky changes use the checklist under Approve."
         }
         Step::Checks => {
             "Shows what happens today. These settings come in a later part, so there are no controls yet."
@@ -136,7 +136,7 @@ const fn blurb(step: Step) -> &'static str {
 /// The one line a step shows in the list when it has no choices to summarise.
 const fn list_note(step: Step) -> &'static str {
     match step {
-        Step::Install => "Written in the project's instructions",
+        Step::Install => "No install command",
         Step::Checks => "Shows what happens today",
         Step::Releases => "Nothing is released yet",
         Step::Go | Step::Design | Step::Review | Step::TryIt | Step::Approve => "",
@@ -152,6 +152,26 @@ const GROUPS: [(&str, &[Step]); 4] = [
     ("AFTER THE MERGE", &[Step::Install]),
     ("NOT YET HERE", &[Step::Checks, Step::Releases]),
 ];
+
+impl Screen {
+    pub(super) fn step_summary(&self, step: Step, values: &Values) -> &'static str {
+        if self.can_choose(step) {
+            options(step)
+                .get(chosen(step, values))
+                .map_or("", |(label, _)| *label)
+        } else {
+            list_note(step)
+        }
+    }
+
+    pub(super) fn step_description(&self, step: Step) -> &'static str {
+        if step == Step::Install && !self.can_choose(step) {
+            "This project has no install command. Nothing installs after a merge."
+        } else {
+            blurb(step)
+        }
+    }
+}
 
 impl Shell {
     /// The whole screen, in place of the board under the top bar.
@@ -361,14 +381,8 @@ impl Shell {
             for step in steps {
                 let step = *step;
                 let on = wide && s.step == step;
-                let differs = step_differs(step, &s.base, values);
-                let summary = if step.editable() {
-                    options(step)
-                        .get(chosen(step, values))
-                        .map_or("", |(label, _)| *label)
-                } else {
-                    list_note(step)
-                };
+                let differs = s.can_choose(step) && step_differs(step, &s.base, values);
+                let summary = s.step_summary(step, values);
                 list = list.child(
                     row()
                         .id((
@@ -450,7 +464,7 @@ impl Shell {
             // examples below it.
             Self::step_pane(t, s, cx).flex_none()
         });
-        if s.step.editable() {
+        if s.can_choose(s.step) {
             col = col.child(Self::what_will_happen(t, s, short).flex_none());
         }
         col
@@ -466,14 +480,14 @@ impl Shell {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(step_label(step)),
             )
-            .child(muted(t, blurb(step)));
-        if !step.editable() {
+            .child(muted(t, s.step_description(step)));
+        if !s.can_choose(step) {
             return pane;
         }
         let template_n = chosen(step, &s.base);
         let draft_n = chosen(step, &s.draft);
         let saved_n = chosen(step, &s.saved);
-        for (i, (label, _)) in options(step).into_iter().enumerate() {
+        for (i, (label, edit)) in options(step).into_iter().enumerate() {
             let on = i == draft_n;
             let edited = on && draft_n != saved_n;
             pane = pane.child(
@@ -490,7 +504,17 @@ impl Shell {
                     .when(on, |d| d.bg(rgb(t.wash(t.accent, 10))))
                     .hover(|d| d.bg(rgb(t.wash(t.accent, 10))))
                     .child(radio(t, on))
-                    .child(div().flex_1().child(label))
+                    .child(
+                        if step == Step::Install && matches!(edit, Edit::Install(When::Never)) {
+                            stack()
+                                .gap_0()
+                                .flex_1()
+                                .child(div().child(label))
+                                .child(muted(t, "Nothing installs after a merge."))
+                        } else {
+                            div().flex_1().child(label)
+                        },
+                    )
                     .when(!on && i == template_n, |d| {
                         d.child(muted(t, "Template")).child(
                             kit::secondary(
@@ -623,7 +647,11 @@ impl Shell {
     }
 
     fn what_will_happen(t: Theme, s: &Screen, short: bool) -> Div {
-        let all = examples(&s.saved, &s.draft);
+        let all = if s.step == Step::Install {
+            super::examples::install_examples(&s.saved, &s.draft)
+        } else {
+            examples(&s.saved, &s.draft)
+        };
         let hidden = if short {
             all.len().saturating_sub(1)
         } else {
