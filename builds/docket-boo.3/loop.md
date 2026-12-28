@@ -1,0 +1,31 @@
+# Loop: docket-boo.3
+
+- Build name: docket-boo.3-blocked-causes
+- Tickets: docket-boo.3
+- Worktree: ~/dev/utils/docket-worktrees/docket-boo.3-blocked-causes
+- Branch: feat/docket-boo.3-blocked-causes
+- Base SHA: 3b2a074c235abd938ca3ba306c6e18086bc645a3
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-boo.3/brief.md
+- Report: ~/dev/utils/docket/builds/docket-boo.3/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-boo.3.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T17:53:45Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-boo.3-blocked-causes --branch feat/docket-boo.3-blocked-causes", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T17:53:45Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-boo.3-blocked-causes --branch feat/docket-boo.3-blocked-causes", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9gw
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T17:54:01Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9gw", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T19:01:45Z", "kind": "check", "check": "gate", "head": "7b27f7167b9b7c31f8c3d53c13ddd67e54654395", "result": "pass", "stage": "build", "foreman": "t9kc", "evidence": "builds/docket-boo.3/gates.json"}
+- Stage log: {"at": "2026-12-27T19:02:58Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 7b27f7167b9b7c31f8c3d53c13ddd67e54654395", "foreman": "t805", "head": "7b27f7167b9b7c31f8c3d53c13ddd67e54654395"}
+- Reviewed: ~/dev/utils/docket/builds/docket-boo.3/report.md at 2026-12-27T19:03:01Z
+- Stage log: {"at": "2026-12-27T19:03:04Z", "kind": "check", "check": "gate", "head": "47bba111813d7db5fb4ac7c97da1ca80df649d2e", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-boo.3/gates.json", "tested": "7b27f7167b9b7c31f8c3d53c13ddd67e54654395"}
+- Stage log: {"at": "2026-12-27T19:03:04Z", "kind": "check", "check": "review", "head": "47bba111813d7db5fb4ac7c97da1ca80df649d2e", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-boo.3/pr.md"}
+- Stage log: {"at": "2026-12-27T19:03:04Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 47bba111813d7db5fb4ac7c97da1ca80df649d2e", "foreman": "t805", "head": "47bba111813d7db5fb4ac7c97da1ca80df649d2e"}
+- Stage log: {"at": "2026-12-27T19:03:11Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/641 at 47bba111813d7db5fb4ac7c97da1ca80df649d2e", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/641", "head": "47bba111813d7db5fb4ac7c97da1ca80df649d2e", "target": "main", "base": "3b2a074c235abd938ca3ba306c6e18086bc645a3"}}

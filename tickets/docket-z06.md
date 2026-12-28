@@ -2,7 +2,7 @@
 id: docket-z06
 title: "Scripts get a stable answer from docket, refusals included"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-28
+close_reason: "Merged in #655: script contract v2 with refusal codes scripts can rely on"
+stage: "end"
 ---
 
 ## For you
