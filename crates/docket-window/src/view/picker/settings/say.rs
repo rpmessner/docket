@@ -61,7 +61,7 @@ fn option_label(step: Step, raw: &str) -> Option<&'static str> {
                     chosen(step, &probe)
                 })
         }
-        Step::Checks | Step::Releases => None,
+        Step::Checks | Step::Releases | Step::BeforePullRequest | Step::AfterMergeSteps => None,
     }?;
     options(step).get(n).map(|(label, _)| *label)
 }
@@ -73,7 +73,11 @@ fn set_when(step: Step, values: &mut Values, when: When) {
         Step::TryIt => values.try_it = when,
         Step::Approve => values.approve = when,
         Step::Install => values.install = when,
-        Step::Go | Step::Checks | Step::Releases => {}
+        Step::Go
+        | Step::Checks
+        | Step::Releases
+        | Step::BeforePullRequest
+        | Step::AfterMergeSteps => {}
     }
 }
 
@@ -170,6 +174,7 @@ pub(super) fn line_words(line: &Line) -> String {
             };
             format!("{}: {item} {now}", step_label(Step::Approve))
         }
+        "install_step" => format!("Install command: {before} \u{2192} {after}"),
         "size_over" => {
             let lines = |raw: &str| {
                 if raw == "none" {

@@ -55,6 +55,22 @@ fn step_names(d: &Document) -> String {
     }
 }
 
+fn template_label(d: &Document) -> String {
+    format!("{} {}", words::template(d.template), d.template_version)
+}
+
+fn keep_approve_exceptions(overlap: bool, local: When, remote: When, meanwhile: &mut Values) {
+    if overlap
+        && meanwhile.approve == When::Risky
+        && (local == When::Never || remote == When::Never)
+    {
+        meanwhile
+            .checklist
+            .ticked
+            .extend([Risk::HardToUndo, Risk::NamedFolders]);
+    }
+}
+
 pub(super) fn rebase(
     base: &Document,
     mine: &Document,
@@ -94,8 +110,6 @@ pub(super) fn rebase(
         }};
     }
     let template = |d: &Document| (d.template, d.template_version);
-    let template_label =
-        |d: &Document| format!("{} {}", words::template(d.template), d.template_version);
     (target.template, target.template_version) = field!(
         "template",
         &template(base),
@@ -126,6 +140,7 @@ pub(super) fn rebase(
     setting!(review, |&v| words::when(v).to_owned());
     setting!(try_it, |&v| words::when(v).to_owned());
     setting!(approve, |&v| words::when(v).to_owned());
+    setting!(install, |&v| words::when(v).to_owned());
     setting!(visual_skips_review, |v: &bool| v.to_string());
     setting!(checklist, checklist);
     // Keeping a stricter Risky value must also keep the one-way/protected-folder
@@ -133,15 +148,12 @@ pub(super) fn rebase(
     let approve_overlap = (restore || mine.changed.approve != base.changed.approve)
         && elsewhere.changed.approve != base.changed.approve
         && elsewhere.changed.approve != mine.changed.approve;
-    if approve_overlap
-        && meanwhile.approve == When::Risky
-        && (remote.approve == When::Never || local.approve == When::Never)
-    {
-        meanwhile
-            .checklist
-            .ticked
-            .extend([Risk::HardToUndo, Risk::NamedFolders]);
-    }
+    keep_approve_exceptions(
+        approve_overlap,
+        local.approve,
+        remote.approve,
+        &mut meanwhile,
+    );
     target.custom_steps = field!(
         "custom_steps",
         &base.custom_steps,
@@ -150,6 +162,16 @@ pub(super) fn rebase(
         step_names(mine),
         step_names(elsewhere),
         "the saved custom steps".into(),
+        || {}
+    );
+    target.install_step = field!(
+        "install_step",
+        &base.install_step,
+        &mine.install_step,
+        &elsewhere.install_step,
+        super::preview::install_step_word(mine.install_step.as_ref()),
+        super::preview::install_step_word(elsewhere.install_step.as_ref()),
+        "the saved install command".into(),
         || {}
     );
     Ok(Rebased {

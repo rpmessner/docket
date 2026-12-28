@@ -100,6 +100,12 @@ pub struct CustomStep {
     pub limit_seconds: u32,
 }
 
+impl CustomStep {
+    fn incomplete(&self) -> bool {
+        self.name.trim().is_empty() || self.command.trim().is_empty() || self.limit_seconds == 0
+    }
+}
+
 /// The risk checklist as stored: the ticked items and the size limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -220,6 +226,8 @@ pub struct Document {
     pub changed: Changed,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_steps: Vec<CustomStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_step: Option<CustomStep>,
 }
 
 /// Why a document cannot be used.
@@ -233,6 +241,10 @@ pub enum Unusable {
     Malformed(String),
     /// A custom step with no name, no command or no time limit.
     Step(String),
+    /// The point's draft changed after the editor opened.
+    StepsChanged,
+    /// A replacement includes a step from a different point.
+    StepPoint,
 }
 
 impl fmt::Display for Unusable {
@@ -249,6 +261,10 @@ impl fmt::Display for Unusable {
             }
             Self::Malformed(why) => write!(out, "not readable: {why}"),
             Self::Step(name) => write!(out, "custom step {name:?} is incomplete"),
+            Self::StepsChanged => {
+                write!(out, "These steps changed. Check the draft and try again.")
+            }
+            Self::StepPoint => write!(out, "a custom step is at the wrong point"),
         }
     }
 }
@@ -264,6 +280,7 @@ impl Document {
             template_version: LATEST_TEMPLATE,
             changed: Changed::default(),
             custom_steps: Vec::new(),
+            install_step: None,
         }
     }
 
@@ -322,10 +339,11 @@ impl Document {
     /// # Errors
     /// A template version this docket does not know, or an incomplete custom step.
     pub fn values(&self) -> Result<Values, Unusable> {
-        if let Some(step) = self.custom_steps.iter().find(|s| {
-            s.name.trim().is_empty() || s.command.trim().is_empty() || s.limit_seconds == 0
-        }) {
+        if let Some(step) = self.custom_steps.iter().find(|s| s.incomplete()) {
             return Err(Unusable::Step(step.name.clone()));
+        }
+        if let Some(step) = &self.install_step {
+            check_install_step(step)?;
         }
         let mut values = Values::of(&self.base()?);
         let changed = &self.changed;
@@ -343,6 +361,39 @@ impl Document {
             values.checklist = checklist.clone();
         }
         Ok(values)
+    }
+
+    fn replace_steps(
+        &mut self,
+        point: StepPoint,
+        from: &[CustomStep],
+        to: &[CustomStep],
+    ) -> Result<(), Unusable> {
+        if !self
+            .custom_steps
+            .iter()
+            .filter(|s| s.point == point)
+            .eq(from)
+        {
+            return Err(Unusable::StepsChanged);
+        }
+        if to.iter().any(|s| s.point != point) {
+            return Err(Unusable::StepPoint);
+        }
+        if let Some(step) = to.iter().find(|s| s.incomplete()) {
+            return Err(Unusable::Step(step.name.clone()));
+        }
+        if from != to {
+            let mut steps = std::mem::take(&mut self.custom_steps);
+            let at = steps
+                .iter()
+                .position(|s| s.point == point)
+                .unwrap_or(steps.len());
+            steps.retain(|s| s.point != point);
+            steps.splice(at..at, to.iter().cloned());
+            self.custom_steps = steps;
+        }
+        Ok(())
     }
 
     /// Drops every change that equals the template, so `changed` holds only differences.
@@ -393,11 +444,28 @@ impl Document {
             c.try_it.is_some(),
             c.approve.is_some(),
             c.install.is_some(),
+            self.install_step.is_some(),
             c.checklist.is_some(),
+            self.custom_steps
+                .iter()
+                .any(|step| step.point == StepPoint::BeforePullRequest),
+            self.custom_steps
+                .iter()
+                .any(|step| step.point == StepPoint::AfterMerge),
         ]
         .into_iter()
         .filter(|changed| *changed)
         .count()
+    }
+}
+
+fn check_install_step(step: &CustomStep) -> Result<(), Unusable> {
+    if step.point != StepPoint::AfterMerge {
+        Err(Unusable::StepPoint)
+    } else if step.incomplete() {
+        Err(Unusable::Step(step.name.clone()))
+    } else {
+        Ok(())
     }
 }
 
@@ -416,6 +484,17 @@ pub enum Edit {
     TryIt(When),
     Approve(When),
     Install(When),
+    /// Replace one point's list only if the draft still holds the expected steps.
+    CustomSteps {
+        point: StepPoint,
+        from: Vec<CustomStep>,
+        to: Vec<CustomStep>,
+    },
+    /// Replace the saved instructions with a command in the Install stage.
+    ReplaceInstall {
+        from: Option<CustomStep>,
+        step: CustomStep,
+    },
     /// The ticked items, replacing the list.
     Ticks(BTreeSet<Risk>),
     SizeOver(Option<u64>),
@@ -517,7 +596,7 @@ impl Edit {
 
     /// Applies the edit and drops anything that now equals the template.
     /// # Errors
-    /// A document that cannot be read.
+    /// An unreadable document, or a step edit that doesn't match the current draft or point.
     pub fn apply(&self, document: &mut Document) -> Result<(), Unusable> {
         let current = document.values()?;
         let changed = &mut document.changed;
@@ -530,6 +609,17 @@ impl Edit {
             Self::TryIt(v) => changed.try_it = Some(*v),
             Self::Approve(v) => changed.approve = Some(*v),
             Self::Install(v) => changed.install = Some(*v),
+            Self::CustomSteps { point, from, to } => {
+                return document.replace_steps(*point, from, to);
+            }
+            Self::ReplaceInstall { from, step } => {
+                if &document.install_step != from {
+                    return Err(Unusable::StepsChanged);
+                }
+                check_install_step(step)?;
+                document.install_step = Some(step.clone());
+                return Ok(());
+            }
             Self::Ticks(ticked) => {
                 changed.checklist = Some(ChecklistValue {
                     ticked: ticked.clone(),
@@ -575,7 +665,9 @@ impl Edit {
             Self::Install(_) => "install",
             Self::Ticks(_) | Self::SizeOver(_) => "checklist",
             Self::Reset(key) => key,
-            Self::Template(_) => return Ok(()),
+            Self::Template(_) | Self::CustomSteps { .. } | Self::ReplaceInstall { .. } => {
+                return Ok(());
+            }
         };
         macro_rules! retain_override {
             ($field:ident) => {
