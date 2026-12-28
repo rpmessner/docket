@@ -212,18 +212,17 @@ impl Shell {
                     } else {
                         d
                     };
-                    d.child(
-                        line()
-                            .justify_end()
-                            .gap_2()
-                            .when(source == &row.id, |d| {
-                                d.child(target.button("Remove Go", "clear_go", t, cx))
-                            })
-                            .when(source != &row.id, |d| {
-                                d.child(format!("Approved through epic {source}"))
-                            })
-                            .child(target.button("Move to Backlog", "park_ticket", t, cx)),
-                    )
+                    let own = source == &row.id;
+                    let mut items = vec![target.park_item(t)];
+                    items.extend(own.then(|| target.remove_item()));
+                    d.child(crate::menu::row::rail(
+                        &target.row_scope("far-approved"),
+                        &row.id,
+                        div().when(!own, |d| d.child(format!("Approved through epic {source}"))),
+                        items,
+                        t,
+                        cx,
+                    ))
                 })
                 .children(
                     facts

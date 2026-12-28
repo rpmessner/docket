@@ -592,7 +592,7 @@ impl Shell {
         let aria = format!("Bring back {title}");
         let group = group.clone();
         Some(
-            kit::primary(
+            kit::secondary(
                 t,
                 SharedString::from(format!("bring-back-epic-{}", group.id)),
                 "Bring back epic".into(),

@@ -279,9 +279,9 @@ fn approved_heading_does_not_jump_or_collapse() {
         s.hit("Approved 7");
         assert_eq!(initial, s.bounds("Approved 7"));
         s.hit("expand test-7");
-        assert!(s.visible("Remove Go test-7"));
+        assert!(s.visible("More actions for test-7"));
         s.hit("expand test-7");
-        assert!(!s.visible("Remove Go test-7"));
+        assert!(!s.visible("More actions for test-7"));
     }
 }
 
@@ -369,7 +369,7 @@ fn parent_numbers_use_the_epic_not_the_child() {
     s.copy_number("test-1");
     s.hit("needs you alpha");
     rail_copy(&mut s);
-    s.hit("park go test-1.1");
+    s.row_action("test-1.1", "Move to Backlog");
     s.list_key("enter");
     s.shell.update(&mut s.app, |shell, _| {
         let mut model = Model::default();
@@ -454,7 +454,7 @@ fn owner_wait_project_approved_and_step_can_park() {
     s.hit("Work approvals");
     s.bounds("Approved 1");
     s.bounds("Waiting on you test-2");
-    s.hit("Move to Backlog test-2");
+    s.row_action("test-2", "Move to Backlog");
     s.bounds("Moved test-2 to Backlog and removed Go.");
     let (mut s, link) = owner_wait();
     s.hit("Your steps");
@@ -484,7 +484,7 @@ fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
     s.hit("Work approvals");
     s.bounds("Approved 1");
     s.bounds("Waiting on you test-2");
-    s.hit("Move to Backlog test-2");
+    s.row_action("test-2", "Move to Backlog");
     s.bounds("Moved test-2 to Backlog and removed Go.");
 }
 
@@ -521,13 +521,13 @@ fn approved_work() {
             disclosure.center().y.into(),
         );
         for label in [
-            "Remove Go test-5",
+            "More actions for test-5",
             "Building test-6",
             "Held test-7",
             "Waiting on you test-9",
             "View step test-9",
             "View options test-8",
-            "locked test-6",
+            "More actions for test-6",
         ] {
             assert!(
                 s.visible(label),
@@ -535,19 +535,24 @@ fn approved_work() {
                 s.visible("read go test-6")
             );
         }
-        assert!(s.visible("Both actions are locked during a build."));
-        assert!(!s.visible("Remove Go test-6"));
-        assert!(!s.visible("Move to Backlog test-6"));
+        s.hit("More actions for test-6");
+        assert!(s.visible("Locked during a build"));
+        assert!(s.visible("Remove Go test-6"));
+        assert!(s.visible("Move to Backlog test-6"));
+        s.list_key("enter");
+        assert!(s.visible("row menu test-6"));
+        s.list_key("escape");
+        assert!(!s.visible("row menu test-6"));
         s.click(
             (disclosure.left() + gpui::px(10.)).into(),
             disclosure.center().y.into(),
         );
         capture(&mut s, "queue", width);
-        assert!(!s.visible("locked test-6"));
+        assert!(!s.visible("More actions for test-6"));
         let root = s.dir.path().join("alpha");
         let mark = root.join(".git/docket/go/test-5");
         let original = fs::read(&mark).unwrap();
-        s.hit("Move to Backlog test-5");
+        s.row_action("test-5", "Move to Backlog");
         assert!(s.visible("Approved 6"));
         assert!(s.visible("Moved test-5 to Backlog and removed Go."));
         assert!(!mark.exists());
@@ -561,7 +566,7 @@ fn approved_work() {
         capture(&mut s, "undo", width);
         s.hit("Undo Go");
         assert_eq!(fs::read(&mark).unwrap(), original);
-        s.hit("Remove Go test-5");
+        s.row_action("test-5", "Remove Go");
         assert!(s.visible("Removed Go and moved test-5 to Backlog."));
         assert!(!mark.exists());
         s.hit("Undo Go");
@@ -570,13 +575,13 @@ fn approved_work() {
         s.hit("beta");
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
-        assert!(s.visible("Remove Go test-5"));
+        assert!(s.visible("More actions for test-5"));
         assert!(s.visible("reason test-10"));
-        assert!(!s.visible("Remove Go test-7"));
+        assert!(!s.visible("More actions for test-7"));
         capture(&mut s, "studio", width);
         s.hit("alpha");
         assert!(s.visible("Approved 7"));
-        assert!(s.visible("Remove Go test-7"));
+        assert!(s.visible("More actions for test-7"));
     }
 }
 
@@ -613,11 +618,11 @@ fn approved_work_uses_one_build_reading() {
         shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
     });
     s.draw();
-    assert!(s.visible("locked test-5"));
-    assert!(s.visible("Build state unknown"));
     assert!(!s.visible("Ready test-5"));
     assert!(!s.visible("Remove Go test-5"));
     assert!(!s.visible("Move to Backlog test-5"));
+    s.hit("More actions for test-5");
+    assert!(s.visible("Build state unknown"));
 }
 
 #[test]

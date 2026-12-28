@@ -36,8 +36,14 @@ fn new_backlog_decisions() {
         assert!(!s.visible("Show approved 0"));
         s.assert_desk_count(2);
         assert!(s.visible("Approve all ready"));
-        assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Approve all ready").top());
-        assert!(s.bounds("read go test-1.1").bottom() < s.bounds("Move to Backlog").top());
+        assert!(
+            s.bounds(&format!("More actions for {}", ticket.id))
+                .bottom()
+                < s.bounds("Approve all ready").top()
+        );
+        assert!(
+            s.bounds("read go test-1.1").bottom() < s.bounds("More actions for test-1.1").top()
+        );
         assert!(s.visible("repo 1 needs you 2"));
         assert_eq!(s.state().backlog_by_repo[&root], 1);
         assert_eq!(s.state().go_by_repo[&root], 2);
@@ -53,7 +59,7 @@ fn new_backlog_decisions() {
         s.hit("Close");
         s.bounds(&expand);
         s.hit(&expand);
-        s.hit("Keep in Backlog");
+        s.row_action(&id, "Keep in Backlog");
         assert_eq!(s.state().go_by_repo[&root], 1);
         assert_eq!(s.state().backlog_by_repo[&root], 1);
         s.hit("Undo");

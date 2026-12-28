@@ -4089,7 +4089,7 @@ fn pending_go_clicks() {
         assert_eq!(s.state().go_by_repo[&root], 2);
         s.hit("mark go test-1.2");
         assert_eq!(s.state().go_by_repo[&root], 1);
-        s.hit("park go test-1.3");
+        s.row_action("test-1.3", "Move to Backlog");
         s.hit("Park");
         reload(&mut s, None);
         assert_eq!(s.state().go_by_repo[&root], 0);
@@ -4119,7 +4119,7 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     reload(&mut s, None);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
-    s.hit("park go test-1.2");
+    s.row_action("test-1.2", "Move to Backlog");
     s.hit("Park");
     reload(&mut s, None);
     assert_eq!(s.state().go_by_repo[&root], 2);
@@ -4216,7 +4216,7 @@ fn backlog_history_never_parks_or_brings_back() {
         install(s, model);
     };
     s.hit("needs you alpha");
-    s.hit("park go test-1.1");
+    s.row_action("test-1.1", "Move to Backlog");
     let editor = s.shell.update(&mut s.app, |shell, _| {
         shell.backlog.editor.clone().expect("reason")
     });
@@ -4343,10 +4343,10 @@ fn backlog_round_trip() {
             install(s, model);
         };
         s.hit("needs you alpha");
-        s.hit("park go test-1.1");
+        s.row_action("test-1.1", "Move to Backlog");
         s.list_key("escape");
         assert_eq!(s.state().go_by_repo[&root], 1);
-        s.hit("park go test-1.1");
+        s.row_action("test-1.1", "Move to Backlog");
         let editor = s
             .shell
             .update(&mut s.app, |shell, _| shell.backlog.editor.clone().unwrap());
@@ -4389,7 +4389,7 @@ fn backlog_round_trip() {
         assert!(!s.visible("Use epic approval"));
         assert_eq!(s.state().go_by_repo[&root], 0);
         assert_eq!(s.state().backlog[&root], ["test-1.1"]);
-        s.hit("Close as stale");
+        s.row_action("test-1.1", "Close as stale");
         s.hit("Confirm close");
         refresh(&mut s);
         assert_eq!(
