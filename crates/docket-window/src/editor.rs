@@ -97,6 +97,7 @@ enum Mode {
     Search,
     Reason,
     PullReason,
+    SettingsField(&'static str),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SearchHint {
@@ -241,6 +242,17 @@ impl Editor {
         let mut editor = Self::reason(theme, cx);
         editor.focus = editor.focus.tab_stop(true);
         editor.mode = Mode::PullReason;
+        editor
+    }
+    pub(super) fn settings_field(
+        theme: Theme,
+        text: String,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut editor = Self::search(theme, text, cx);
+        editor.mode = Mode::SettingsField(label);
+        editor.focus = editor.focus.tab_stop(true);
         editor
     }
     fn bytes(&self, r: Range<usize>) -> Range<usize> {
@@ -554,6 +566,9 @@ impl Render for Editor {
                 t.control_border()
             }))
             .bg(rgb(t.background))
+            .when(matches!(self.mode, Mode::SettingsField(_)), |d| {
+                d.px_2().py_1().rounded_sm().border_0()
+            })
             .cursor_text()
             .when(self.mode == Mode::PullReason, |d| {
                 style_pull_reason(d, t, focused, self.text.is_empty())
@@ -584,14 +599,19 @@ impl Render for Editor {
             .absolute()
             .inset_0(),
         );
-        if self.mode == Mode::PullReason {
-            field
+        match self.mode {
+            Mode::PullReason => field
                 .id("pull-reason-field")
                 .role(gpui::Role::TextInput)
                 .aria_label("Reason (optional)")
-                .into_any_element()
-        } else {
-            field.into_any_element()
+                .into_any_element(),
+            Mode::SettingsField(label) => field
+                .id(&self.focus)
+                .role(gpui::Role::TextInput)
+                .aria_label(label)
+                .map(crate::hit!(format!("Custom step field {label}")))
+                .into_any_element(),
+            Mode::Multiline | Mode::Search | Mode::Reason => field.into_any_element(),
         }
     }
 }

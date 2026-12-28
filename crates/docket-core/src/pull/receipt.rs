@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use store::skills_checkout;
 pub use store::{
     Allowed, PairedPublish, PullChanges, PullHead, RowExplanation, Store, project_settings,
-    review_routing,
+    review_routing, ticket_rule_answer,
 };
 
 /// Pre-pull build review routing.

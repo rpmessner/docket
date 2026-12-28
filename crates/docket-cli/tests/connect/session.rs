@@ -1,6 +1,6 @@
 use docket_wire::connect::{
-    AnswerOutcome, FinishOutcome, FromDocket, FromForeman, Merge, OpenRun, Picture, Pictures,
-    Question, RefusalCode, Request, RunState, VERSION,
+    AnswerOutcome, DeliveryRefusalReason, FinishOutcome, FromDocket, FromForeman, Merge, OpenRun,
+    Picture, Pictures, Question, RefusalCode, Request, RunState, VERSION,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
@@ -222,6 +222,15 @@ struct Shown {
 struct ForemanView {
     connected: bool,
     stage: Vec<String>,
+    run: String,
+    state: String,
+    refusal: Option<DeliveryRefusal>,
+}
+
+#[derive(Deserialize)]
+struct DeliveryRefusal {
+    id: Option<String>,
+    reason: String,
 }
 
 struct Peer {
@@ -260,6 +269,10 @@ impl Peer {
         let input = self.input.as_mut().expect("stdin pipe");
         serde_json::to_writer(&mut *input, frame).expect("send frame");
         writeln!(input).expect("send frame terminator");
+    }
+
+    fn send_raw(&mut self, frame: &str) {
+        writeln!(self.input.as_mut().expect("stdin pipe"), "{frame}").expect("send raw frame");
     }
 
     fn next(&self) -> FromDocket {
@@ -468,6 +481,175 @@ fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
 }
 
 #[test]
+fn an_unparseable_offer_without_an_id_is_not_replayed() {
+    let machine = Machine::new();
+    let first = machine.ticket("Unreadable offer");
+    let next = machine.ticket("Next");
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    peer.send(&progress("missing"));
+    peer.refused(RefusalCode::UnknownRun);
+    machine.exec(&["go", &first, "--owner"]);
+    let offer = peer.next();
+    let (id, run, ticket, _) = start(&offer);
+    assert_eq!(ticket, first);
+    // Count hello and docket's refusal, not just frames with a delivery ID.
+    peer.send_raw(r#"{"type":"refusal","line":3,"reason":"unparseable"}"#);
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), [], "refused offer still holds its slot");
+    let shown: Shown = machine.read(&["show", &first, "--json"]);
+    assert_eq!(shown.status, "open");
+    let view = shown.foreman.expect("refused run");
+    assert_eq!(view.run, run);
+    assert_eq!(view.state, "finished");
+    let refused = view.refusal.expect("diagnostic");
+    assert_eq!(refused.id.as_deref(), Some(id));
+    assert_eq!(refused.reason, "unparseable");
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 0);
+    machine.exec(&["go", &next, "--owner"]);
+    assert_eq!(start(&peer.next()).2, next);
+    peer.disconnect();
+}
+
+#[test]
+fn refusing_a_claimed_start_does_not_release_a_working_runs_slot() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Already claimed");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.apply(&progress(run), "p1");
+    peer.send(&FromForeman::Refusal {
+        id: Some(id.to_owned()),
+        line: None,
+        reason: DeliveryRefusalReason::Schema,
+    });
+    peer.disconnect();
+
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Working));
+    peer.apply(&progress_with_id(run, "p2"), "p2");
+    peer.disconnect();
+}
+
+#[test]
+fn a_refused_answer_replays_once_per_new_connection_until_acknowledged() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Refuse an answer");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    let ask = FromForeman::Ask {
+        id: "q1".into(),
+        run: run.into(),
+        ask: "source".into(),
+        request: Request::Question(Question {
+            title: "Source".into(),
+            text: "Which source?".into(),
+            options: vec![],
+            evidence: vec![],
+            recommendation: None,
+        }),
+    };
+    peer.apply(&ask, "q1");
+    let [question]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    machine.exec(&[
+        "question",
+        "answer",
+        &question.id,
+        "--owner",
+        "--text",
+        "The handbook",
+    ]);
+    let answer = peer.next();
+    let FromDocket::Answer { id, .. } = &answer else {
+        panic!("expected answer, got {answer:?}");
+    };
+    peer.send(&FromForeman::Refusal {
+        id: Some(id.clone()),
+        line: None,
+        reason: DeliveryRefusalReason::Schema,
+    });
+    assert_eq!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    let view = shown.foreman.expect("waiting run");
+    assert_eq!(view.state, "waiting");
+    let refused = view.refusal.expect("diagnostic");
+    assert_eq!(refused.id.as_deref(), Some(id.as_str()));
+    assert_eq!(refused.reason, "schema");
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    assert_eq!(peer.next(), answer);
+    assert_eq!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    peer.ack(id);
+    peer.apply(&progress_with_id(run, "p2"), "p2");
+    peer.apply(&finish(run, "f1", FinishOutcome::Done, None), "f1");
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 0);
+    peer.disconnect();
+}
+
+#[test]
+fn a_refused_hello_ends_the_session_without_releasing_open_runs() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Preserve the run");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Working));
+    peer.send_raw(r#"{"type":"refusal","reason":"unsupported_version"}"#);
+    assert_eq!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    peer.disconnect();
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    let view = shown.foreman.expect("preserved run");
+    assert_eq!(view.state, "working");
+    assert!(!view.connected);
+    assert_eq!(
+        view.refusal.expect("diagnostic").reason,
+        "unsupported_version"
+    );
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Working));
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert!(shown.foreman.expect("reconnected run").refusal.is_none());
+    peer.disconnect();
+}
+
+#[test]
 fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
     let machine = Machine::new();
     let first = machine.ticket("Close before claim");
@@ -592,7 +774,21 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Stopping));
     assert_eq!(peer.next(), stop);
-    peer.ack(id);
+    peer.send(&FromForeman::Refusal {
+        id: Some(id.clone()),
+        line: None,
+        reason: DeliveryRefusalReason::Schema,
+    });
+    peer.disconnect();
+    let shown: Shown = machine.read(&["show", &first, "--json"]);
+    let view = shown.foreman.expect("stopping run");
+    assert_eq!(view.state, "stopping");
+    assert_eq!(view.refusal.expect("diagnostic").reason, "schema");
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Stopping));
     peer.send(&progress(run));
     peer.refused(RefusalCode::OutOfDate);
     peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");

@@ -370,6 +370,8 @@ pub struct RuleCopy {
     pub values: Values,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_steps: Vec<CustomStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_step: Option<CustomStep>,
 }
 
 #[derive(Clone, Debug)]
@@ -712,8 +714,17 @@ impl Store {
                 .map_err(|e| Error::Invalid(e.to_string()))?;
         }
         target.values().map_err(|e| Error::Invalid(e.to_string()))?;
-        if &target == document && draft.is_none() {
-            return Ok(Phase::Viewing);
+        if &target == document {
+            if draft.is_none() {
+                return Ok(Phase::Viewing);
+            }
+            if edits
+                .iter()
+                .any(|edit| matches!(edit, Edit::CustomSteps { .. } | Edit::ReplaceInstall { .. }))
+            {
+                self.drop_edits(self.run(&reading, Event::Discard)?)?;
+                return Ok(Phase::Viewing);
+            }
         }
         // A restore keeps saying so only while its document is untouched.
         write_json(
@@ -1215,6 +1226,7 @@ impl Store {
             source: source.to_owned(),
             values,
             custom_steps: document.custom_steps,
+            install_step: document.install_step,
         };
         match write_json(&path, &copy, false) {
             Ok(()) => Ok(Copied::Saved(copy)),
