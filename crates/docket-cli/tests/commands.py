@@ -186,8 +186,10 @@ echo '{"terminals":[]}'
     def assert_branch_refusal(self, *details):
         result = self.run_cli('branch', '--json')
         self.assertEqual(result.returncode, 2, result.stdout)
-        self.assertTrue(result.stderr.startswith('error: '), result.stderr)
-        self.assertEqual(result.stdout, '')
+        reply = json.loads(result.stdout)
+        self.assertEqual(set(reply), {'code', 'message'})
+        self.assertEqual(reply['code'], 'docket_failed')
+        self.assertEqual(result.stderr, f"error: {reply['message']}\n")
         for detail in details:
             self.assertIn(detail, result.stderr)
 
