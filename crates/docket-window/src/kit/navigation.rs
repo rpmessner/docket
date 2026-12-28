@@ -1,0 +1,116 @@
+use super::{Button, State, ring};
+use crate::theme::{Icon, Theme};
+use gpui::{Div, ElementId, FontWeight, Role, div, prelude::*, px, rgb};
+
+#[derive(Clone, Copy)]
+pub(crate) enum LinkArrow {
+    Forward,
+    Back,
+    External,
+}
+
+pub(crate) fn navigation_link(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    direction: LinkArrow,
+    state: State,
+) -> Button {
+    let (mark, leading) = match direction {
+        LinkArrow::Forward => ("›", false),
+        LinkArrow::Back => ("‹", true),
+        LinkArrow::External => ("↗", false),
+    };
+    let arrow = || div().flex_none().text_size(px(15.)).child(mark);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .h(px(32.))
+        .px_2()
+        .rounded(px(4.))
+        .whitespace_nowrap()
+        .text_size(px(12.5))
+        .text_color(rgb(if state.accepts_input() {
+            t.accent
+        } else {
+            t.muted
+        }))
+        .when(state == State::On, |d| {
+            d.font_weight(FontWeight::SEMIBOLD)
+                .bg(rgb(t.wash(t.accent, 10)))
+        })
+        .when(leading, |d| d.child(arrow()))
+        .child(div().min_w_0().truncate().child(label.clone()))
+        .when(!leading, |d| d.child(arrow()))
+        .id(id)
+        .role(Role::Link)
+        .map(crate::hit!(match direction {
+            LinkArrow::Back => format!("{mark} {label}"),
+            LinkArrow::External => format!("{label} {mark}"),
+            LinkArrow::Forward => label.clone(),
+        }))
+        .aria_label(label)
+        .when(state.accepts_input(), |d| {
+            d.focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .hover(Styled::underline)
+                .active(|s| s.bg(rgb(t.wash(t.accent, 10))))
+                .focus_visible(|s| ring(s, t))
+        })
+}
+
+fn fold_control(t: Theme, id: impl Into<ElementId>, face: Div, open: bool) -> Button {
+    face.rounded(px(4.))
+        .id(id)
+        .role(Role::Button)
+        .aria_expanded(open)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(t.wash(t.accent, 10))))
+        .focus_visible(|s| {
+            s.shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), rgb(t.accent).into())
+                    .spread_radius(px(2.))
+                    .inset(),
+            ])
+        })
+}
+
+pub(crate) fn list_disclosure(t: Theme, id: &'static str, label: String, open: bool) -> Button {
+    let face = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(32.))
+        .px_2()
+        .text_size(px(12.5))
+        .text_color(rgb(t.foreground))
+        .child(div().text_size(px(15.)).child(if open { "⌃" } else { "⌄" }))
+        .child(div().child(label.clone()));
+    fold_control(t, id, face, open)
+        .map(crate::hit!(label.clone()))
+        .aria_label(label)
+}
+
+pub(crate) fn heading_disclosure(
+    t: Theme,
+    id: impl Into<ElementId>,
+    contents: Div,
+    label: String,
+    open: bool,
+) -> Button {
+    let icon = if open { Icon::Down } else { Icon::Right };
+    let face = div()
+        .flex()
+        .items_start()
+        .flex_1()
+        .min_w_0()
+        .min_h(px(32.))
+        .gap_2()
+        .child(icon.draw(14., t.foreground).flex_none().mt(px(4.)))
+        .child(contents);
+    fold_control(t, id, face, open).aria_label(label)
+}

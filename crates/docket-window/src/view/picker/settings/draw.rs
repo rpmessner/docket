@@ -319,10 +319,16 @@ impl Shell {
             .border_b_1()
             .border_color(rgb(t.border))
             .child(
-                kit::boxed_navigation(t, "settings-back", "\u{2039} Back".into(), kit::State::Rest)
-                    .px_2()
-                    .map(crate::hit!("Back from settings"))
-                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+                kit::navigation_link(
+                    t,
+                    "settings-back",
+                    "Back".into(),
+                    kit::LinkArrow::Back,
+                    kit::State::Rest,
+                )
+                .px_2()
+                .map(crate::hit!("Back from settings"))
+                .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             )
             .child(
                 stack()
@@ -375,10 +381,11 @@ impl Shell {
                 d.child(Self::settings_sync_badge(t, &s.sync, cx))
             })
             .child(
-                kit::boxed_navigation(
+                kit::navigation_link(
                     t,
                     "settings-history",
                     "History".into(),
+                    kit::LinkArrow::Forward,
                     s.history.is_some().into(),
                 )
                 .px_2()
@@ -700,10 +707,11 @@ impl Shell {
         }
         if !wide {
             col = col.child(
-                kit::boxed_navigation(
+                kit::navigation_link(
                     t,
                     "settings-all",
-                    "\u{2039} All steps".into(),
+                    "All steps".into(),
+                    kit::LinkArrow::Back,
                     kit::State::Rest,
                 )
                 .px_2()

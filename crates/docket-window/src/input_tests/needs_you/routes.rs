@@ -126,7 +126,7 @@ fn split_item_title_is_bounded_and_revealed_on_keyboard_focus() {
 }
 
 #[test]
-fn research_results_are_a_button_and_have_a_keyboard_return_to_the_queue() {
+fn research_results_have_a_keyboard_return_to_the_queue() {
     let mut s = desk(658., 854., Appearance::Light);
     sidebar_pictures::seed(&mut s);
     s.hit("Decisions");

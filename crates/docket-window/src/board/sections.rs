@@ -257,41 +257,31 @@ impl Shell {
             .border_t_1()
             .border_color(rgb(t.border))
             .child(
-                kit::control(
-                    t,
-                    "board-finished-disclosure",
-                    caption,
-                    kit::Kind::Link,
-                    t.accent,
-                    kit::State::Rest,
-                )
-                .role(gpui::Role::Button)
-                .when_some(
-                    self.board_finished.focus.as_ref(),
-                    InteractiveElement::track_focus,
-                )
-                .px_2()
-                .aria_expanded(expanded)
-                .on_click(cx.listener(move |s, click, window, cx| {
-                    let Some(root) = s.repo().map(|repo| repo.root.clone()) else {
-                        return;
-                    };
-                    let Ok(next) = step(s.board_finished.state(&root), Event::Toggle);
-                    match next.to {
-                        State::Expanded => {
-                            s.board_finished.expanded.insert(root);
+                kit::list_disclosure(t, "board-finished-disclosure", caption, expanded)
+                    .when_some(
+                        self.board_finished.focus.as_ref(),
+                        InteractiveElement::track_focus,
+                    )
+                    .on_click(cx.listener(move |s, click, window, cx| {
+                        let Some(root) = s.repo().map(|repo| repo.root.clone()) else {
+                            return;
+                        };
+                        let Ok(next) = step(s.board_finished.state(&root), Event::Toggle);
+                        match next.to {
+                            State::Expanded => {
+                                s.board_finished.expanded.insert(root);
+                            }
+                            State::Compact => {
+                                s.board_finished.expanded.remove(&root);
+                            }
                         }
-                        State::Compact => {
-                            s.board_finished.expanded.remove(&root);
+                        if matches!(click, gpui::ClickEvent::Keyboard(_))
+                            && next.effects.contains(&Effect::RevealDisclosure)
+                        {
+                            s.reveal_board_overview(window);
                         }
-                    }
-                    if matches!(click, gpui::ClickEvent::Keyboard(_))
-                        && next.effects.contains(&Effect::RevealDisclosure)
-                    {
-                        s.reveal_board_overview(window);
-                    }
-                    cx.notify();
-                })),
+                        cx.notify();
+                    })),
             )
     }
 

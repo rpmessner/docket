@@ -329,12 +329,15 @@ impl Page {
     fn render(&self, t: Theme, window: &Window, cx: &Context<Shell>) -> Div {
         let narrow = window.viewport_size().width < px(950.);
         let compact = window.viewport_size().width < px(620.);
-        let back =
-            kit::boxed_navigation(t, "model-defaults-back", "‹ Back".into(), kit::State::Rest)
-                .track_focus(&self.focus.back)
-                .on_click(
-                    cx.listener(|shell, _, w, cx| shell.model_defaults_action(Action::Back, w, cx)),
-                );
+        let back = kit::navigation_link(
+            t,
+            "model-defaults-back",
+            "Back".into(),
+            kit::LinkArrow::Back,
+            kit::State::Rest,
+        )
+        .track_focus(&self.focus.back)
+        .on_click(cx.listener(|shell, _, w, cx| shell.model_defaults_action(Action::Back, w, cx)));
         let title = stack()
             .gap_1()
             .child(

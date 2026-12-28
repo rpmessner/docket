@@ -138,7 +138,13 @@ impl Shell {
             )
             .child("Find earlier decisions or set-aside questions in History.")
             .child(activate(
-                kit::boxed_navigation(t, "empty-history", "Open History".into(), kit::State::Rest),
+                kit::navigation_link(
+                    t,
+                    "empty-history",
+                    "Open History".into(),
+                    kit::LinkArrow::Forward,
+                    kit::State::Rest,
+                ),
                 cx,
                 |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
             ))
@@ -175,8 +181,14 @@ impl Shell {
             );
         let queue = if history {
             row().child(activate(
-                kit::boxed_navigation(t, "desk-open", "Open decisions".into(), kit::State::Rest)
-                    .map(crate::hit!("Open")),
+                kit::navigation_link(
+                    t,
+                    "desk-open",
+                    "Open decisions".into(),
+                    kit::LinkArrow::Forward,
+                    kit::State::Rest,
+                )
+                .map(crate::hit!("Open")),
                 cx,
                 |s, w, cx| s.open_decision_list(s.desk.needs_you.open_kind, w, cx),
             ))
@@ -202,7 +214,13 @@ impl Shell {
                     .justify_between()
                     .child(heading)
                     .child(row().gap_1().child(queue).child(activate(
-                        kit::boxed_navigation(t, "desk-history", "History".into(), history.into()),
+                        kit::navigation_link(
+                            t,
+                            "desk-history",
+                            "History".into(),
+                            kit::LinkArrow::Forward,
+                            history.into(),
+                        ),
                         cx,
                         |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
                     ))),
@@ -294,16 +312,14 @@ impl Shell {
             .children(choices.map(|(kind, n)| {
                 let name = kind.map_or("All decisions", Kind::label);
                 activate(
-                    kit::control(
+                    kit::navigation_link(
                         t,
                         name,
                         caption(kind, n),
-                        kit::Kind::Sort,
-                        t.accent,
+                        kit::LinkArrow::Forward,
                         (active == kind).into(),
                     )
                     .w_full()
-                    .h(px(32.))
                     .justify_start()
                     .aria_selected(active == kind)
                     .map(crate::hit!(format!("desk queue {name}"))),
