@@ -59,7 +59,10 @@ pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
 pub(super) fn open_review(ticket: &str) -> Result<Option<String>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = Repository::discover(&cwd).map_err(|e| e.to_string())?;
-    let root = root.as_path();
+    open_review_at(&root, ticket)
+}
+
+pub(super) fn open_review_at(root: &Path, ticket: &str) -> Result<Option<String>, String> {
     let Some(remote) = Repository::code_remote(root) else {
         return Ok(None);
     };

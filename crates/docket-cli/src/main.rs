@@ -4,6 +4,7 @@ mod capacity;
 mod catalog;
 mod check;
 mod checkins;
+mod connect;
 mod consumer_contract;
 mod doc;
 mod graph;
@@ -238,6 +239,10 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);
     }
+    if args.cmd.path == "connect" {
+        connect::command(&args).map_err(CliError::Stdout)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
@@ -338,12 +343,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "repo review-routing" => review_routing(json)?,
         Job::Read if args.cmd.path == "repo rules" => return rules::run(&args),
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
-        Job::Read if args.cmd.path == "connect" => {
-            if !args.words.is_empty() || !args.options.contains_key("--schema") {
-                return Err(usage("expected docket connect --schema").into());
-            }
-            output::json(&docket_wire::connect::schema()).map_err(CliError::Stdout)?;
-        }
         Job::Read if args.cmd.path == "contract" => {
             if !json {
                 return Err(usage("use docket contract --json").into());
@@ -458,32 +457,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| usage("ticket not found"))?;
-            if args.json {
-                #[derive(serde::Serialize)]
-                struct Shown<'a> {
-                    #[serde(flatten)]
-                    ticket: &'a docket_core::Ticket,
-                    proposal_complete: bool,
-                    visual: Option<&'static str>,
-                    visual_quote: Option<String>,
-                }
-                use docket_core::work_approval::{Visual, check};
-                let proposal = check(ticket);
-                let (visual, visual_quote) = match proposal.visual {
-                    Some(Visual::Yes) => (Some("yes"), None),
-                    Some(Visual::No) => (Some("no"), None),
-                    Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
-                    None => (None, None),
-                };
-                output::json(&Shown {
-                    ticket,
-                    proposal_complete: proposal.gaps.is_empty(),
-                    visual,
-                    visual_quote,
-                })
-            } else {
-                output::ticket(ticket, false)
-            }
+            output::show(&repository, ticket, args.json)
         }
         "ages" => return ages::run(&repository, args),
         "ls" if args.options.contains_key("--ages") => return ages::run(&repository, args),

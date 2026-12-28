@@ -6,7 +6,11 @@ use docket_core::{
 };
 use std::io::{self, Write};
 
-fn requests_pull_approval(title: Option<&str>, ask: Option<&str>, evidence: &[String]) -> bool {
+pub(crate) fn requests_pull_approval(
+    title: Option<&str>,
+    ask: Option<&str>,
+    evidence: &[String],
+) -> bool {
     let wording = title.into_iter().chain(ask);
     wording.clone().any(crate::pull::wording::approval_verb)
         && wording
