@@ -2,7 +2,7 @@
 id: docket-n0r.16
 title: "Settings screen: choose the install setting"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-n0r.13
 labels: ["design"]
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #642"
+stage: "end"
 ---
 
 ## For you
