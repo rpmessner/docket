@@ -89,21 +89,23 @@ impl Shell {
         let panel = &self.desk.needs_you;
         let peek = panel.state == State::Peek;
         let queue = panel.queue_label();
-        let (label, accessible, focus) = if peek {
+        let (label, accessible, direction, focus) = if peek {
             (
-                format!("Resume: {title} ›"),
                 format!("Resume: {title}"),
+                format!("Resume: {title}"),
+                kit::LinkArrow::Forward,
                 panel.item_focus.as_ref(),
             )
         } else {
             // Reuse the row's handle so focus stays on GPUI's dispatch path when the pane switches.
             (
-                format!("‹ {queue}"),
+                queue.to_owned(),
                 format!("Back to {queue}"),
+                kit::LinkArrow::Back,
                 panel.focus.as_ref().map(|(_, handle)| handle),
             )
         };
-        let button = kit::boxed_navigation(t, "desk-item-route", label, kit::State::Rest)
+        let button = kit::navigation_link(t, "desk-item-route", label, direction, kit::State::Rest)
             .min_w_0()
             .max_w_full()
             .truncate()
@@ -137,10 +139,11 @@ impl Shell {
             .results_tab()
             .filter(|_| self.desk.needs_you.filter == Filter::Open);
         body.when_some(result, |body, count| {
-            let button = kit::boxed_navigation(
+            let button = kit::navigation_link(
                 t,
                 "desk-results",
-                format!("Results · {count} ›"),
+                format!("Results · {count}"),
+                kit::LinkArrow::Forward,
                 kit::State::Rest,
             )
             .when_some(
@@ -166,14 +169,20 @@ impl Shell {
     }
 
     pub(super) fn results_back(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let label = format!("‹ {}", self.desk.needs_you.queue_label());
-        let back = kit::boxed_navigation(t, "desk-results-back", label, kit::State::Rest)
-            .aria_label("Back to decision queue")
-            .when_some(
-                self.desk.needs_you.results_focus.as_ref(),
-                InteractiveElement::track_focus,
-            )
-            .map(crate::hit!("Back to list"));
+        let label = self.desk.needs_you.queue_label().to_owned();
+        let back = kit::navigation_link(
+            t,
+            "desk-results-back",
+            label,
+            kit::LinkArrow::Back,
+            kit::State::Rest,
+        )
+        .aria_label("Back to decision queue")
+        .when_some(
+            self.desk.needs_you.results_focus.as_ref(),
+            InteractiveElement::track_focus,
+        )
+        .map(crate::hit!("Back to list"));
         row()
             .px_3()
             .py_2()

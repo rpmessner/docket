@@ -502,10 +502,11 @@ impl Shell {
         if let Action::Review(id) = action {
             let id = id.to_owned();
             let url = p.url.clone();
-            let review = kit::boxed_navigation(
+            let review = kit::navigation_link(
                 t,
                 ("review", p.number),
                 "Review in Questions".into(),
+                kit::LinkArrow::Forward,
                 Face::Rest,
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
