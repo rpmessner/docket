@@ -4,3 +4,5 @@ docket-n0r.10 review r4: pass. Merge with settings history keeps both; move and 
 docket-n0r.10 review r5: pass. Merge with #642 keeps Install choices and no-command state beside move/compare/return; only differences from picks are known header text and main's No install command; focused tests, replay and 3 gates at b33cfd7b.
 docket-n0r.10 review r6: pass. Merge with #632 across rules, receipt store, settings store and picker keeps both sides; unreadable exceptions grant nothing; focused tests pass; pictures recaptured.
 docket-n0r.10 review r7: pass. Merge with #644 keeps facts_with_changes split and followed facts first; focused tests, clippy pass; pictures recaptured.
+docket-n0r.10 recapture: all pictures pixel-identical at d2546518/2782b63a.
+docket-n0r.10 recapture 2: pixel-identical at d2546518/374d73f7.
