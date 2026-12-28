@@ -23,9 +23,11 @@ mod custom_steps;
 mod draw;
 mod examples;
 mod machine;
+mod migration;
 mod say;
 mod setup;
 use machine::{Effect, Event, State};
+use migration::Migration;
 pub(crate) use say::ticket_rule_words;
 
 /// The steps the screen lists, in the order it lists them.
@@ -112,6 +114,7 @@ pub(crate) struct Screen {
     pub(super) error: Option<String>,
     pub(super) history: Option<Result<History, String>>,
     pub(super) types: Types,
+    migration: Option<Migration>,
     /// The preview's optional "Why?" field, saved with the version.
     pub(crate) why: Option<gpui::Entity<crate::editor::Editor>>,
     /// What the field holds, mirrored so a picture can draw it without the live field.
@@ -302,6 +305,16 @@ impl Screen {
     pub(crate) fn open(model: &model::Model, root: &Path) -> Self {
         let types = Types::read(model);
         let key = super::project_type::settings_key(model, root);
+        let migration = (|| {
+            key.as_ref()?;
+            let project = docket_core::settings::store::migration::Project::at(
+                model.data_dir.as_deref()?,
+                model.registry_dir.as_deref()?,
+                &super::project_type::main_of(model, root)?,
+                &model.routing.repos,
+            );
+            Some(Migration::open(project))
+        })();
         let blank = blank();
         let mut screen = Self {
             root: root.to_path_buf(),
@@ -344,6 +357,7 @@ impl Screen {
             error: None,
             history: None,
             types,
+            migration,
             why: None,
             why_text: String::new(),
             why_static: false,
@@ -386,6 +400,9 @@ impl Screen {
         };
         let at = now();
         self.follows = store.follows();
+        if let Some(migration) = &mut self.migration {
+            migration.refresh();
+        }
         self.sync = store.sync_status();
         self.preview = None;
         self.last_good = None;
@@ -954,6 +971,34 @@ impl Shell {
         cx.notify();
     }
 
+    fn change_rule_source(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Screen)) {
+        let followed = self.settings.as_ref().is_some_and(|screen| screen.follows);
+        self.with_settings(cx, f);
+        if followed != self.settings.as_ref().is_some_and(|screen| screen.follows) {
+            self.refresh_after_type_change(cx);
+        }
+    }
+
+    fn settings_overlay_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(screen) = &self.settings else {
+            return false;
+        };
+        if screen.setup == setup::State::Open {
+            if key == "escape" {
+                self.settings_setup(setup::Event::Close, cx);
+            }
+        } else if screen.migration.as_ref().is_some_and(Migration::comparing) {
+            match key {
+                "escape" => self.with_settings(cx, Migration::back),
+                "enter" => self.change_rule_source(cx, Migration::confirm),
+                _ => {}
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Keys on the settings screen: every control has one.
     pub(crate) fn settings_key(
         &mut self,
@@ -962,26 +1007,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        let Some(screen) = &self.settings else { return };
-        if screen.setup == setup::State::Open {
-            if key == "escape" {
-                self.settings_setup(setup::Event::Close, cx);
-            }
+        if self.settings_overlay_key(key, cx) {
             return;
         }
+        let Some(screen) = &self.settings else { return };
+        let may_return = screen.migration.as_ref().is_some_and(Migration::may_return);
         if !screen.showing_preview() && screen.history.is_none() && screen.step_form.is_some() {
-            match key {
-                "escape" => self.with_settings(cx, Screen::close_custom_step),
-                "enter" if crate::editor::focused_spot(window, cx).is_some() => {
-                    self.apply_custom_step(window, cx);
-                }
-                "tab" => crate::kit::tab_key(event, window, cx),
-                _ => return,
-            }
-            if key != "tab" {
-                cx.stop_propagation();
-                window.prevent_default();
-            }
+            self.custom_step_key(event, window, cx);
             return;
         }
         // Typing a reason: only escape and enter belong to the screen.
@@ -1048,7 +1080,13 @@ impl Shell {
             "tab" => crate::kit::tab_key(event, window, cx),
             "d" => self.with_settings(cx, Screen::discard),
             "h" => self.with_settings(cx, Screen::show_history),
+            "m" if !follows && !panel && !history && state != State::CantRead && !preview => {
+                self.with_settings(cx, Migration::compare);
+            }
             "t" if !follows && state != State::CantRead && !preview => self.toggle_type(&root, cx),
+            "t" if may_return && !history && state == State::Viewing => {
+                self.change_rule_source(cx, Migration::return_to_type);
+            }
             "p" if state == State::Viewing && screen.next_template_version.is_some() => {
                 self.preview_template_update(window, cx);
             }

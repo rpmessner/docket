@@ -33,6 +33,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub mod migration;
 pub mod sync;
 mod ticket_rules;
 
@@ -43,9 +44,9 @@ const RULE_COPIES: &str = "rule-copies";
 const RELEASES: &str = "releases";
 const LOCAL: &str = "settings-local";
 
-/// Said with every preview: no project reads these settings yet.
+/// Said on previews for projects that still use a type.
 pub const NOT_FOLLOWED: &str =
-    "No project follows these settings yet, so no pull request or build changes behaviour.";
+    "This project still uses its type, so saving these settings does not change how it works.";
 
 /// Every settings path, absolute: the settings store, rule copies, release records and this
 /// machine's exceptions. Everything at or under each is protected from agents.
@@ -231,6 +232,15 @@ pub enum Effective {
         values: Values,
         age_seconds: i64,
     },
+}
+
+impl Effective {
+    #[must_use]
+    pub fn values(&self) -> &Values {
+        match self {
+            Self::Current(values) | Self::LastGood { values, .. } => values,
+        }
+    }
 }
 
 impl Reading {
@@ -600,18 +610,35 @@ impl Store {
     /// If current settings are unreadable, only the last good copy is trusted.
     #[must_use]
     pub fn effective(&self, now: Timestamp) -> Option<Effective> {
-        self.effective_reading(&self.read_for_rules(now))
+        self.effective_source(now).map(|(_, effective)| effective)
     }
 
-    pub(crate) fn effective_reading(&self, reading: &Reading) -> Option<Effective> {
+    /// Read the document's metadata and its effective rules from the same settings read.
+    pub(crate) fn effective_source(&self, now: Timestamp) -> Option<(Document, Effective)> {
+        self.effective_reading(self.read_for_rules(now))
+    }
+
+    pub(crate) fn effective_reading(&self, reading: Reading) -> Option<(Document, Effective)> {
         match reading {
             Reading::Readable { version, document } => {
-                match self.current_values(*version, document) {
-                    Ok(values) => Some(Effective::Current(values)),
-                    Err(_) => None,
-                }
+                let Ok(values) = self.current_values(version, &document) else {
+                    return None;
+                };
+                Some((document, Effective::Current(values)))
             }
-            Reading::Unreadable { .. } => reading.effective(),
+            Reading::Unreadable { last_good, .. } => {
+                let good = last_good?;
+                let Ok(values) = good.document.values() else {
+                    return None;
+                };
+                Some((
+                    good.document,
+                    Effective::LastGood {
+                        values,
+                        age_seconds: good.age_seconds,
+                    },
+                ))
+            }
         }
     }
 
@@ -989,12 +1016,7 @@ impl Store {
             ));
         }
         let number = version.saturating_add(1);
-        let sync = if self.shared && *version != 0 {
-            let previous = self.version_file(*version).map_err(Error::Unreadable)?;
-            Some(self.checkpoint_for_save(&previous, &file.document)?)
-        } else {
-            None
-        };
+        let sync = self.saved_checkpoint(*version, &file.document)?;
         let written = self.write_version(VersionFile {
             format: FORMAT,
             number,
@@ -1027,15 +1049,35 @@ impl Store {
         Ok(Saved::Written { version: number })
     }
 
+    fn saved_checkpoint(
+        &self,
+        version: u32,
+        document: &Document,
+    ) -> Result<Option<sync::Checkpoint>, Error> {
+        if !self.shared || version == 0 {
+            return Ok(None);
+        }
+        let previous = self.version_file(version).map_err(Error::Unreadable)?;
+        self.checkpoint_for_save(&previous, document).map(Some)
+    }
+
     fn write_version(&self, file: VersionFile) -> io::Result<()> {
-        write_json(&self.version_path(file.number), &file, false)?;
+        self.write_version_record(&file)?;
+        self.write_last_good(file.number, file.document, file.at)
+    }
+
+    fn write_version_record(&self, file: &VersionFile) -> io::Result<()> {
+        write_json(&self.version_path(file.number), file, false)
+    }
+
+    fn write_last_good(&self, number: u32, document: Document, at: String) -> io::Result<()> {
         write_json(
             &self.dir.join("last-good.json"),
             &LastGoodFile {
                 format: FORMAT,
-                number: file.number,
-                at: file.at,
-                document: file.document,
+                number,
+                at,
+                document,
             },
             true,
         )
@@ -1088,10 +1130,13 @@ impl Store {
         let Reading::Readable { version, document } = &reading else {
             return Err(Error::Refused(Refused::CantRead));
         };
-        let old = self
+        let mut old = self
             .version_file(number)
             .and_then(|file| self.document_of(number, &file.document))
             .map_err(Error::Invalid)?;
+        // The move imports protected folders independently of settings edits. Restoring an
+        // earlier edit must not discard that import when the old document predates the move.
+        old.protected_paths.clone_from(&document.protected_paths);
         if &old == document {
             return Err(Error::Invalid(format!(
                 "Version {number} has the same settings as the current version {version}."
@@ -1176,21 +1221,25 @@ impl Store {
     /// Where the build's rule copy is (or would be) kept.
     #[must_use]
     pub fn copy_path(&self, ticket: &str) -> PathBuf {
-        self.copies.join(format!("{ticket}.json"))
+        match migration::cutover_path(self, ticket) {
+            Ok(Some(path)) => path,
+            Ok(None) | Err(_) => self.copies.join(format!("{ticket}.json")),
+        }
     }
 
     /// The marker that says this project's merges follow its settings: the file `follows` in
-    /// the project's settings folder, which the guard already protects. Only its presence
-    /// counts; docket-n0r.10 writes `follows\n` when the owner switches the project over.
+    /// the project's settings folder, which the guard already protects. It is published last,
+    /// after storing the imported document and the copies for builds already underway.
     #[must_use]
     pub fn follows_path(&self) -> PathBuf {
         self.dir.join("follows")
     }
 
-    /// Whether this project's merges follow its settings. Without the marker nothing changes.
+    /// Whether this project uses settings. After the last move, new projects also use settings
+    /// and start from Production.
     #[must_use]
     pub fn follows(&self) -> bool {
-        self.follows_path().is_file()
+        self.follows_path().is_file() || migration::finished(self)
     }
 
     /// The build's rule copy if it has one. Unlike `rule_copy` this never creates one, so a
@@ -1203,7 +1252,12 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        read_json::<RuleCopy>(&self.copy_path(ticket))
+        if let Some(path) = migration::cutover_path(self, ticket)? {
+            return read_json::<RuleCopy>(&path)?.map(Some).ok_or_else(|| {
+                Error::Unreadable("this build's pre-move rules are missing".to_owned())
+            });
+        }
+        read_json::<RuleCopy>(&self.copies.join(format!("{ticket}.json")))
             .map_err(|e| Error::Unreadable(format!("this build's rule copy can't be read: {e}")))
     }
 
@@ -1218,16 +1272,11 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        let path = self.copy_path(ticket);
-        match read_json::<RuleCopy>(&path) {
-            Ok(Some(copy)) => return Ok(Copied::Existing(copy)),
-            Ok(None) => {}
-            Err(e) => {
-                return Err(Error::Unreadable(format!(
-                    "this build's rule copy exists and can't be read: {e}"
-                )));
-            }
+        let _lock = self.lock()?;
+        if let Some(copy) = self.existing_copy(ticket)? {
+            return Ok(Copied::Existing(copy));
         }
+        let path = self.copy_path(ticket);
         let (version, document, source) = match self.read_for_rules(now) {
             Reading::Readable {
                 version: 0,

@@ -154,7 +154,7 @@ fn a_fetched_save_rebases_the_shown_preview_before_it_can_publish() {
     save(&pair.a, "approve=never");
 
     let fetched = pair.b.refresh_for_merge(now());
-    let Some(Effective::Current(rules)) = pair.b.effective_reading(&fetched) else {
+    let Some((_, Effective::Current(rules))) = pair.b.effective_reading(fetched) else {
         panic!("fetched settings should be readable");
     };
     assert_eq!(rules.approve, When::Always);

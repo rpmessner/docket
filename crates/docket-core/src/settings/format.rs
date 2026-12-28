@@ -224,6 +224,9 @@ pub struct Document {
     pub template_version: u32,
     #[serde(default)]
     pub changed: Changed,
+    /// Extra folders imported from the project registry; absent on pre-move documents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protected_paths: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_steps: Vec<CustomStep>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,6 +282,7 @@ impl Document {
             template,
             template_version: LATEST_TEMPLATE,
             changed: Changed::default(),
+            protected_paths: None,
             custom_steps: Vec::new(),
             install_step: None,
         }

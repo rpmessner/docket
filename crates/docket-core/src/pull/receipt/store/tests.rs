@@ -111,7 +111,8 @@ impl Fixture {
                 follows: follow.then(|| Follows {
                     settings: crate::settings::Store::at(&temp.path().join("data"), "proj")
                         .unwrap(),
-                    factory: FactoryPolicy::load(&root, "personal", Vec::new()),
+                    factory: Some(root.clone()),
+                    legacy_protected: Some(Vec::new()),
                 }),
             })
             .unwrap();

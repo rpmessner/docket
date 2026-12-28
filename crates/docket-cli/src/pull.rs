@@ -400,9 +400,11 @@ pub(super) fn listed_verdict(
         other => other?,
     };
     if store.review_skipped(head, || {
-        Some(facts_with_changes(&store, &live, || {
-            pinned_changes(&store, &live, read)
-        }))
+        let Ok(facts) = facts_with_changes(&store, &live, || pinned_changes(&store, &live, read))
+        else {
+            return None;
+        };
+        Some(facts)
     }) {
         return Err(Verdict::ReviewSkipped.into());
     }
@@ -421,21 +423,28 @@ pub(super) fn rule_facts(url: &str) -> Result<docket_core::rules::Pull, Verdict>
     if live.state != "OPEN" {
         return Err(Verdict::Closed);
     }
-    Ok(facts_of(&store, &live, fields))
+    facts_of(&store, &live, fields)
 }
 
-fn facts_of(store: &Store<'_>, live: &Live, fields: &str) -> docket_core::rules::Pull {
+fn facts_of(
+    store: &Store<'_>,
+    live: &Live,
+    fields: &str,
+) -> Result<docket_core::rules::Pull, Verdict> {
     facts_with_changes(store, live, || read_changes(store, &live.url, fields, live))
 }
 
 fn facts_with_changes<'a>(
     store: &Store<'_>,
     live: &Live,
-    changes: impl FnOnce() -> PullChanges<'a>,
-) -> docket_core::rules::Pull {
-    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    changes: impl Fn() -> PullChanges<'a>,
+) -> Result<docket_core::rules::Pull, Verdict> {
     let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-    store
+    if let Some(facts) = store.followed_pull_facts(head, &changes) {
+        return facts;
+    }
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    Ok(store
         .merge_evaluation(
             head,
             || live_check(store, live),
@@ -444,7 +453,7 @@ fn facts_with_changes<'a>(
             changes,
         )
         .typed
-        .facts()
+        .facts())
 }
 
 /// Read the verdict without the ordinary CLI lookup's finish notices or hold cleanup.
@@ -569,7 +578,12 @@ fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> 
         "OPEN" => match open_verdict(&store, &live, fields).and_then(|allowed| {
             // docket-n0r.14: review skipped as not risky, now risky here. No approval overrides.
             let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-            if store.review_skipped(head, || Some(facts_of(&store, &live, fields))) {
+            if store.review_skipped(head, || {
+                let Ok(facts) = facts_of(&store, &live, fields) else {
+                    return None;
+                };
+                Some(facts)
+            }) {
                 Err(Refused::Verdict(Verdict::ReviewSkipped))
             } else {
                 Ok(allowed)

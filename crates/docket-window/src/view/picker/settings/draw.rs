@@ -1,7 +1,10 @@
 //! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
 //! and a bar for what to do with unsaved edits.
 use super::{
-    RISKS, SIZE_LIMITS, Screen, Step, SyncWork, chosen, examples::examples, machine::State,
+    RISKS, SIZE_LIMITS, Screen, Step, SyncWork, chosen,
+    examples::examples,
+    machine::State,
+    migration::{self, Migration},
     options, setup, step_differs, template_name,
 };
 use crate::{
@@ -10,7 +13,9 @@ use crate::{
 };
 use docket_core::{
     rules::{Risk, When},
-    settings::{Choice, Direction, Disagreement, Edit, SyncStatus, Values},
+    settings::{
+        Choice, Direction, Disagreement, Edit, SyncStatus, Values, store::migration::Overview,
+    },
 };
 use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
@@ -66,14 +71,14 @@ fn sync_emphasis(cx: &mut Context<Shell>) -> Div {
         .font_weight(FontWeight::BOLD)
 }
 
-fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
+pub(super) fn muted(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(px(12.))
         .text_color(rgb(t.muted))
         .child(text.into())
 }
 
-fn card(t: Theme) -> Div {
+pub(super) fn card(t: Theme) -> Div {
     stack()
         .p_3()
         .rounded_md()
@@ -82,7 +87,7 @@ fn card(t: Theme) -> Div {
         .border_color(rgb(t.border))
 }
 
-fn heading(t: Theme, text: &str) -> Div {
+pub(super) fn heading(t: Theme, text: &str) -> Div {
     div()
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -228,6 +233,11 @@ impl Shell {
         let Some(s) = self.settings.clone() else {
             return div();
         };
+        if let Some(m) = &s.migration
+            && m.comparing()
+        {
+            return migration::comparison(t, &s, m, cx);
+        }
         let wide = self.size.width >= px(900.);
         let short = self.size.height < px(640.) && s.step.custom_point().is_none();
         let unreadable = s.state == State::CantRead;
@@ -263,7 +273,7 @@ impl Shell {
             .min_h_0()
             .w_full()
             .bg(rgb(t.background))
-            .child(Self::settings_header(t, &s, wide, cx))
+            .child(Self::settings_header(t, &s, wide, short && wide, cx))
             .children(Self::settings_sync_banner(t, &s, short && wide, cx));
         if s.setup == setup::State::Open {
             return layout.child(setup::panel(t, cx));
@@ -274,6 +284,13 @@ impl Shell {
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
                     .flatten(),
             )
+            .children(s.migration.as_ref().and_then(|m| {
+                if unreadable || s.showing_preview() || short && wide {
+                    None
+                } else {
+                    migration::status(t, m, cx)
+                }
+            }))
             .when(unreadable, |d| d.child(history::read_warning(t, &s, cx)))
             .child(if short && s.history.is_none() && !s.showing_preview() {
                 main.flex_1().into_any_element()
@@ -292,26 +309,18 @@ impl Shell {
             })
     }
 
-    fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
-        // A project without settings shows "Starts from <type>" in its type row, so the
-        // summary there only counts changes.
-        let count = if s.changed == 0 {
-            "Nothing changed".to_string()
-        } else {
-            format!("{} changed", s.changed)
-        };
-        let line = if s.state == State::CantRead {
-            if s.last_good.is_some() {
-                format!("Starts from {} · Last good copy", template_name(s.template))
-            } else {
-                "No readable settings".into()
-            }
-        } else if s.follows {
-            format!("Starts from {} · {count}", template_name(s.template))
-        } else {
-            count
-        };
-        let root = s.root.clone();
+    fn settings_header(
+        t: Theme,
+        s: &Screen,
+        wide: bool,
+        inline_status: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let view = s.migration.as_ref().and_then(|m| m.overview);
+        let handler = s
+            .migration
+            .as_ref()
+            .map(|m| migration::handler_name(m.handler));
         row()
             .px_4()
             .py_3()
@@ -326,6 +335,7 @@ impl Shell {
                     kit::LinkArrow::Back,
                     kit::State::Rest,
                 )
+                .when(view.is_none(), Styled::px_2)
                 .map(crate::hit!("Back from settings"))
                 .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             )
@@ -340,41 +350,19 @@ impl Shell {
                             .text_ellipsis()
                             .child(format!("Settings · {}", s.name)),
                     )
-                    .child(
-                        row()
-                            .gap_2()
-                            .items_center()
-                            .when(!s.follows && s.state != State::CantRead, |d| {
-                                d.child(Self::type_row(t, s, &root, cx))
-                            })
-                            .child(muted(t, line))
-                            .when(
-                                s.next_template_version.is_some()
-                                    && s.state == State::Viewing
-                                    && s.history.is_none(),
-                                |d| {
-                                    d.child(
-                                        kit::secondary(
-                                            t,
-                                            "settings-template-update",
-                                            "Preview template update".into(),
-                                            kit::State::Rest,
-                                        )
-                                        .px_2()
-                                        .map(crate::hit!("Preview template update"))
-                                        .on_click(
-                                            cx.listener(|s, _, w, cx| {
-                                                s.preview_template_update(w, cx);
-                                            }),
-                                        ),
-                                    )
-                                },
-                            ),
-                    ),
+                    .child(Self::settings_source_row(t, s, view, cx)),
             )
             .child(div().flex_1())
+            .children(s.migration.as_ref().and_then(|m| {
+                (inline_status && s.state != State::CantRead && !s.showing_preview())
+                    .then(|| migration::inline_status(t, m, cx))
+                    .flatten()
+            }))
             .when(wide, |d| {
-                d.child(muted(t, "The coordinator runs builds here"))
+                d.child(muted(
+                    t,
+                    format!("{} runs builds", handler.unwrap_or("The coordinator")),
+                ))
             })
             .when(s.state != State::CantRead, |d| {
                 d.child(Self::settings_sync_badge(t, &s.sync, cx))
@@ -391,6 +379,80 @@ impl Shell {
                 .map(crate::hit!("Settings history"))
                 .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::show_history))),
             )
+    }
+
+    fn settings_source_row(
+        t: Theme,
+        s: &Screen,
+        view: Option<Overview>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let count = if s.changed == 0 {
+            "Nothing changed".to_string()
+        } else {
+            format!("{} changed", s.changed)
+        };
+        let line = if s.state == State::CantRead {
+            if s.last_good.is_some() {
+                format!("Starts from {} · Last good copy", template_name(s.template))
+            } else {
+                "No readable settings".into()
+            }
+        } else if s.follows {
+            format!("Starts from {} · {count}", template_name(s.template))
+        } else {
+            count
+        };
+        let source = Self::type_source(s, view);
+        let show_type = !s.follows && s.state != State::CantRead && !s.showing_preview();
+        let viewing = s.state == State::Viewing && s.history.is_none();
+        row()
+            .gap_2()
+            .items_center()
+            .when(show_type, |d| {
+                d.child(Self::type_row(t, s, source.as_deref(), cx))
+            })
+            .when(!show_type || source.is_none(), |d| d.child(muted(t, line)))
+            .when(
+                viewing && matches!(view, Some(Overview::MayReturn { .. })),
+                |d| {
+                    d.child(
+                        kit::secondary(t, "move-return", "Return to type".into(), kit::State::Rest)
+                            .px_2()
+                            .map(crate::hit!("Return to type"))
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.change_rule_source(cx, Migration::return_to_type);
+                            })),
+                    )
+                },
+            )
+            .when(viewing && s.next_template_version.is_some(), |d| {
+                d.child(
+                    kit::secondary(
+                        t,
+                        "settings-template-update",
+                        "Preview template update".into(),
+                        kit::State::Rest,
+                    )
+                    .px_2()
+                    .map(crate::hit!("Preview template update"))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.preview_template_update(w, cx);
+                    })),
+                )
+            })
+    }
+
+    fn type_source(s: &Screen, overview: Option<Overview>) -> Option<String> {
+        let Some(Overview::UsesType { template, fallback }) = overview else {
+            return None;
+        };
+        let name = s.types.type_name(&s.root);
+        Some(match (name, fallback) {
+            (Some(name), _) => format!("Uses {name} type"),
+            (None, false) => format!("Uses {} type", template_name(template)),
+            (None, true) => "Uses type · Type could not be read".to_owned(),
+        })
     }
 
     fn settings_sync_badge(t: Theme, status: &SyncStatus, cx: &mut Context<Self>) -> Div {
@@ -681,10 +743,15 @@ impl Shell {
                 );
             }
         }
-        list.when(!read_only, |d| d.child(muted(
-            t,
-            "Select, prepare, build, publish, merge and close-out always run. The coordinator runs builds here.",
-        ).pt_2()))
+        list.when(!read_only, |d| {
+            d.child(
+                muted(
+                    t,
+                    "Select, prepare, build, publish, merge and close-out always run.",
+                )
+                .pt_2(),
+            )
+        })
     }
 
     fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
@@ -1216,13 +1283,15 @@ impl Shell {
     }
 
     /// "Starts from <type>" and the control that changes it, for a project no settings drive yet.
-    fn type_row(t: Theme, s: &Screen, root: &std::path::Path, cx: &mut Context<Self>) -> Div {
-        let root_owned = root.to_path_buf();
+    fn type_row(t: Theme, s: &Screen, source: Option<&str>, cx: &mut Context<Self>) -> Div {
+        let root = &s.root;
+        let root_owned = root.clone();
         let open = s.types.is_open(root);
+        let text = || source.map_or_else(|| s.types.label(root), str::to_owned);
         let mut line = row().gap_2().child(
-            muted(t, s.types.label(root))
+            muted(t, text())
                 .id("settings-starts-from")
-                .map(crate::hit!(s.types.label(root))),
+                .map(crate::hit!(text())),
         );
         if s.types.can_change(root) {
             line = line.child(
