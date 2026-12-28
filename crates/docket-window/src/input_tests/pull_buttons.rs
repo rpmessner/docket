@@ -276,7 +276,11 @@ fn check_reason_layout(s: &mut Session) {
     let send = s.bounds("send slot");
     let note = s.bounds("pull reason");
     let approve = s.bounds("approval slot");
-    assert!(note.bottom() <= field.top() && field.bottom() == send.bottom());
+    assert!(note.bottom() <= field.top());
+    assert_eq!(
+        u32::from(field.bottom()),
+        u32::from(send.bottom()).saturating_add(2)
+    );
     assert!(field.left() >= card.left() && send.right() <= card.right());
     assert_eq!(
         u32::from(send.left()).saturating_sub(u32::from(field.right())),
@@ -353,9 +357,11 @@ fn stationary_actions_and_guarded_approval() {
                 );
             }
             check_ticket_before_send(&mut s, card, send);
-            // Test hit bounds exclude both 1px borders.
-            assert_eq!(send.size.height, gpui::px(30.));
-            assert_eq!(approve.size.height, send.size.height);
+            // `hit!` measures inside the borders. All slots stay 32px tall, but raised
+            // keys have a 3px bottom edge and unavailable keys and receipts have 1px.
+            for interior in [send, approve] {
+                assert!([gpui::px(28.), gpui::px(30.)].contains(&interior.size.height));
+            }
             assert!(approve.bottom() <= note.top() && note.bottom() <= card.bottom());
             assert_eq!(note.size.height, gpui::px(18.));
             if matches!(
@@ -373,9 +379,9 @@ fn stationary_actions_and_guarded_approval() {
                 assert_eq!(send.top(), approve.top());
                 let geometry = (
                     send.left(),
-                    send.size,
+                    send.size.width,
                     approve.left(),
-                    approve.size,
+                    approve.size.width,
                     note.size,
                     note.top() - send.top(),
                     card.bottom() - note.bottom(),

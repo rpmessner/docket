@@ -112,7 +112,7 @@ impl Shell {
                 title: notice.title.to_owned(),
             };
             let button = activate(
-                kit::secondary(t, id, "Open decision".into(), kit::State::Rest)
+                kit::boxed_navigation(t, id, "Open decision".into(), kit::State::Rest)
                     .map(crate::hit!("Open decision"))
                     .aria_label(format!("Open decision: {}", notice.title))
                     .flex_none(),
