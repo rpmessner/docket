@@ -329,11 +329,12 @@ impl Page {
     fn render(&self, t: Theme, window: &Window, cx: &Context<Shell>) -> Div {
         let narrow = window.viewport_size().width < px(950.);
         let compact = window.viewport_size().width < px(620.);
-        let back = kit::secondary(t, "model-defaults-back", "‹ Back".into(), kit::State::Rest)
-            .track_focus(&self.focus.back)
-            .on_click(
-                cx.listener(|shell, _, w, cx| shell.model_defaults_action(Action::Back, w, cx)),
-            );
+        let back =
+            kit::boxed_navigation(t, "model-defaults-back", "‹ Back".into(), kit::State::Rest)
+                .track_focus(&self.focus.back)
+                .on_click(
+                    cx.listener(|shell, _, w, cx| shell.model_defaults_action(Action::Back, w, cx)),
+                );
         let title = stack()
             .gap_1()
             .child(
@@ -484,21 +485,13 @@ impl Page {
         } else {
             format!("{} · Saved choice", model.label)
         };
-        row()
-            .id(kind.key())
-            .map(crate::hit!(format!("{label} model")))
-            .role(Role::Button)
-            .aria_label(format!("{label} model, {}", model.name))
+        let field = row()
             .w_full()
             .justify_between()
             .gap_4()
             .min_h(px(48.))
             .px_3()
             .py_1()
-            .bg(rgb(t.background))
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(t.control_border()))
             .child(
                 stack()
                     .min_w_0()
@@ -510,17 +503,27 @@ impl Page {
                             .child(model.name.clone()),
                     )
                     .child(note(t, detail).truncate()),
+            );
+        kit::form_dropdown(
+            t,
+            field,
+            kind.key(),
+            format!("{label} model, {}", model.name),
+            if enabled {
+                self.menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.kind == kind)
+                    .into()
+            } else {
+                kit::State::Disabled
+            },
+        )
+        .map(crate::hit!(format!("{label} model")))
+        .when(enabled, |d| {
+            d.track_focus(self.focus.choice(kind)).on_click(
+                cx.listener(move |shell, _, w, cx| shell.toggle_model_picker(kind, w, cx)),
             )
-            .child(crate::theme::Icon::Down.draw(14., t.muted))
-            .when(enabled, |d| {
-                d.track_focus(self.focus.choice(kind))
-                    .cursor_pointer()
-                    .hover(|d| d.border_color(rgb(t.accent)))
-                    .focus_visible(|d| kit::ring(d, t))
-                    .on_click(
-                        cx.listener(move |shell, _, w, cx| shell.toggle_model_picker(kind, w, cx)),
-                    )
-            })
+        })
     }
 
     fn footer(&self, phase: State, t: Theme, cx: &Context<Shell>) -> Div {

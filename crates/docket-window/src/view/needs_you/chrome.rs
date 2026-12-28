@@ -138,7 +138,7 @@ impl Shell {
             )
             .child("Find earlier decisions or set-aside questions in History.")
             .child(activate(
-                kit::secondary(t, "empty-history", "Open History".into(), kit::State::Rest),
+                kit::boxed_navigation(t, "empty-history", "Open History".into(), kit::State::Rest),
                 cx,
                 |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
             ))
@@ -175,7 +175,7 @@ impl Shell {
             );
         let queue = if history {
             row().child(activate(
-                kit::secondary(t, "desk-open", "Open decisions".into(), kit::State::Rest)
+                kit::boxed_navigation(t, "desk-open", "Open decisions".into(), kit::State::Rest)
                     .map(crate::hit!("Open")),
                 cx,
                 |s, w, cx| s.open_decision_list(s.desk.needs_you.open_kind, w, cx),
@@ -202,7 +202,7 @@ impl Shell {
                     .justify_between()
                     .child(heading)
                     .child(row().gap_1().child(queue).child(activate(
-                        kit::secondary(t, "desk-history", "History".into(), history.into()),
+                        kit::boxed_navigation(t, "desk-history", "History".into(), history.into()),
                         cx,
                         |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
                     ))),
@@ -359,9 +359,7 @@ impl Shell {
             Menu::Order => "Queue order",
         };
         let trigger = activate(
-            kit::control(t, id, label, kit::Kind::Menu, t.accent, open.into())
-                .aria_expanded(open)
-                .map(crate::hit!(id)),
+            kit::dropdown(t, id, None, label, open.into()).map(crate::hit!(id)),
             cx,
             move |s, w, cx| {
                 s.desk.needs_you.menu.toggle(menu, w.focused(cx));

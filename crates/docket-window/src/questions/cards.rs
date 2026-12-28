@@ -335,10 +335,16 @@ impl Shell {
                     .justify_between()
                     .child(crate::model::name(root))
                     .child(
-                        t.button("all-questions", "Back to questions".into(), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.navigate(crate::Event::ShowQuestions, cx);
-                            })),
+                        kit::boxed_navigation(
+                            t,
+                            "all-questions",
+                            "Back to questions".into(),
+                            Rail::Rest,
+                        )
+                        .tab_stop(false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.navigate(crate::Event::ShowQuestions, cx);
+                        })),
                     ),
             );
             return match self

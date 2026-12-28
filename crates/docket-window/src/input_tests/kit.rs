@@ -575,7 +575,9 @@ pub(crate) fn sheet(t: Theme) -> Div {
             let click = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
                 cx.set_global(Click(Some((label, state))));
             };
-            let cell = slot().id((label, i));
+            let cell = slot()
+                .id((label, i))
+                .map(crate::hit!(format!("Control cell {label} {i}")));
             if label == "Icon button" {
                 line = line.child(cell.child(kit::icon_button(
                     t,
@@ -603,7 +605,7 @@ pub(crate) fn sheet(t: Theme) -> Div {
                     true,
                 ),
                 "Sort" => kit::choice(t, "sort", "Priority", state, true, true),
-                "Menu" => named("Projects", kit::Kind::Menu),
+                "Menu" => kit::dropdown(t, "projects", None, "Projects".into(), state),
                 "Tab" => named("List", kit::Kind::Tab),
                 "Checkbox" => kit::checkbox(t, "check", "Mark done: Sample".into(), state, false),
                 _ => named("View step", kit::Kind::Link),
@@ -642,6 +644,45 @@ fn rail_sheet_activation() {
             key(&mut s, "tab");
             assert_eq!(s.bounds("Refresh"), refresh);
         }
+    }
+}
+
+#[test]
+fn hover_press_and_keyboard_focus_leave_the_rest_of_the_sheet_in_place() {
+    let mut s = sample(980, 860., LONG);
+    open(&mut s, "step");
+    enable_sheet();
+    s.app.update(|cx| cx.set_global(Click::default()));
+    s.draw();
+    let rest = s.app.update(|cx| cx.global::<Targets>().0.clone());
+    let check = |s: &mut Session, label: &str, state: &str| {
+        s.app.update(|cx| {
+            let current = &cx.global::<Targets>().0;
+            for (name, before) in &rest {
+                assert_eq!(
+                    current.get(name),
+                    Some(before),
+                    "{label} {state} moved {name}"
+                );
+            }
+        });
+    };
+    for label in ROWS {
+        let position = s.bounds(&format!("Control cell {label} 0")).center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        check(&mut s, label, "hover");
+        s.press(position.x.into(), position.y.into());
+        s.draw();
+        check(&mut s, label, "press");
+        s.release(1., 1.);
+    }
+    for _ in 0..ROWS.len() {
+        key(&mut s, "tab");
+        check(&mut s, "sheet", "keyboard focus");
     }
 }
 

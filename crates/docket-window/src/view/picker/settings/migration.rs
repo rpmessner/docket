@@ -438,7 +438,7 @@ pub(super) fn comparison(t: Theme, s: &Screen, m: &Migration, cx: &mut Context<S
                 .border_b_1()
                 .border_color(rgb(t.border))
                 .child(
-                    kit::secondary(
+                    kit::boxed_navigation(
                         t,
                         "move-compare-back",
                         "‹ Settings".into(),

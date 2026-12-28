@@ -217,18 +217,11 @@ impl Viewport {
             drop(s.epic_map(None, None));
             cx.notify();
         }));
-        let fit = kit::control(
-            t,
-            "reset-graph",
-            "Fit".into(),
-            Kind::Tool,
-            t.accent,
-            State::Rest,
-        )
-        .w(px(38.))
-        .px_1()
-        .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
-        .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
+        let fit = kit::secondary(t, "reset-graph", "Fit".into(), State::Rest)
+            .w(px(38.))
+            .px_1()
+            .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
+            .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
         let zoom_percent = format!("{}%", self.camera().percent);
         let zoom = kit::group(t)
             .flex_none()
