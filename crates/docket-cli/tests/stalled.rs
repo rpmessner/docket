@@ -254,8 +254,8 @@ esac"#,
         let held = stalled.tickets.iter().find(|row| row.id == ROOT).unwrap();
         assert_eq!(held.accounted.reason.as_deref(), Some("Hold unreadable"));
         assert!(
-            run_human(root, &["stalled"])
-                .contains(&format!("{ROOT} Land integration — held: Hold unreadable"))
+            !run_human(root, &["stalled"]).contains(ROOT),
+            "an unreadable hold is Blocked, not Stuck"
         );
         assert_eq!(capacity().next, [LONE]);
         fs::File::create(root.join("live")).unwrap();
@@ -602,14 +602,15 @@ esac"#,
             assert_eq!(row.send_back.as_ref(), Some(&expected));
         }
         assert_eq!(after.unreported, Vec::<ReportFile>::new());
-        for args in [&["stalled"][..], &["ready", "--go"]] {
-            let text = run_human(root, args);
-            assert_eq!(
-                text.matches(&format!("Research sent back ({id})")).count(),
-                1,
-                "{text}"
-            );
-        }
+        let ready_text = run_human(root, &["ready", "--go"]);
+        assert_eq!(
+            ready_text
+                .matches(&format!("Research sent back ({id})"))
+                .count(),
+            1,
+            "{ready_text}"
+        );
+        assert!(!run_human(root, &["stalled"]).contains("Research sent back"));
 
         let revision = report.with_file_name("report-r2.md");
         write_research_report(&revision);
@@ -1706,15 +1707,10 @@ esac"#,
         fixture(root);
         assert_eq!(report(root, "stalled").skipped.len(), 2);
         let text = run_human(root, &["stalled"]);
-        assert!(text.contains("docket-dnc.37.3 Land integration — build status unknown"));
-        assert!(text.contains("docket-dnc.38 Choose an owner — build status unknown"));
-        assert_eq!(
-            text.lines()
-                .filter(|line| line.starts_with("  docket-"))
-                .count(),
-            0
-        );
-        assert!(text.ends_with("2 stalled\n"));
+        assert!(!text.contains("docket-dnc.37.3"));
+        assert!(!text.contains("docket-dnc.38"));
+        assert!(text.contains("Herdr unavailable; no last answer."));
+        assert!(text.ends_with("0 stuck\n"));
         assert_eq!(
             cmd(root)
                 .args(["stalled", "extra"])

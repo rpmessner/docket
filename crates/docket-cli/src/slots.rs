@@ -23,6 +23,7 @@ use docket_core::{
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
 mod poll;
+pub(super) mod preview;
 #[cfg(feature = "window")]
 pub(super) mod window;
 
@@ -147,9 +148,15 @@ struct Project<'a> {
 }
 
 #[derive(Default)]
-struct Pulls {
-    reviews: Option<BTreeMap<String, u64>>,
-    roster: Option<PullRoster>,
+pub(super) struct Pulls {
+    pub reviews: Option<BTreeMap<String, u64>>,
+    pub roster: Option<PullRoster>,
+}
+
+#[derive(Clone, Copy)]
+enum HoldRead {
+    Active,
+    Passive,
 }
 
 fn pull_source(root: &Path) -> Pulls {
@@ -164,6 +171,7 @@ fn project_facts(
     source: impl FnOnce(&Path) -> Pulls,
     previous: &BTreeMap<Target, RosterMark>,
     enforce: bool,
+    passive_roots: Option<&[PathBuf]>,
 ) -> io::Result<(Facts, CollisionProject)> {
     let pulls = std::cell::OnceCell::new();
     let mut source = Some(source);
@@ -174,7 +182,12 @@ fn project_facts(
                 .map_or_else(Pulls::default, |load| load(&repo.root))
         })
     };
-    let facts = Facts::read_with_reviews(repo, None, |_| read().reviews.clone())?;
+    let reviews = |_: &Path| read().reviews.clone();
+    let facts = if let Some(roots) = passive_roots {
+        Facts::read_passive(repo, roots, reviews)?
+    } else {
+        Facts::read_with_reviews(repo, None, reviews)?
+    };
     let tickets = repo.list(None, None);
     let intents = tickets
         .iter()
@@ -333,6 +346,7 @@ impl Machine {
         config: &Config,
         pulls: &(impl Fn(&Path) -> Pulls + Sync),
         previous: &BTreeMap<Target, RosterMark>,
+        holds: HoldRead,
     ) -> io::Result<Vec<Project<'a>>> {
         // Each project's facts may wait on its forge for open pulls; read them side by side.
         let repos: Vec<(&Path, &Repository)> = std::iter::once((reader.root.as_path(), reader))
@@ -350,7 +364,9 @@ impl Machine {
                         let enforce = repo
                             .prefix()
                             .is_some_and(|p| config.collision_enforce.contains(p));
-                        project_facts(repo, pulls, previous, enforce)
+                        let passive =
+                            matches!(holds, HoldRead::Passive).then_some(config.repos.as_slice());
+                        project_facts(repo, pulls, previous, enforce, passive)
                     })
                 })
                 .collect();
@@ -481,7 +497,7 @@ impl Machine {
                 ),
             },
         );
-        let mut projects = self.projects(reader, config, &pulls, &previous)?;
+        let mut projects = self.projects(reader, config, &pulls, &previous, HoldRead::Active)?;
         let collision: BTreeMap<String, CollisionProject> = projects
             .iter_mut()
             .filter_map(|project| {
@@ -513,8 +529,7 @@ impl Machine {
                 };
                 let mut input =
                     RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
-                let managed = crate::connect::Ledger::read()?;
-                input.observe_foreman(&mut snapshot, &managed);
+                input.observe_foreman_in_snapshot(&mut snapshot)?;
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
                     None => history.read_replay().map(|lines| {
@@ -936,7 +951,19 @@ impl RankInput {
         }
     }
 
-    fn observe_foreman(&mut self, snapshot: &mut Snapshot, ledger: &crate::connect::Ledger) {
+    fn observe_foreman_in_snapshot(&mut self, snapshot: &mut Snapshot) -> io::Result<()> {
+        let observed = self.running.len();
+        self.observe_foreman(&crate::connect::Ledger::read()?);
+        snapshot.builds.extend(
+            self.running
+                .iter()
+                .skip(observed)
+                .map(|build| build.ticket.clone()),
+        );
+        Ok(())
+    }
+
+    fn observe_foreman(&mut self, ledger: &crate::connect::Ledger) {
         self.managed = ledger.consumed();
         for (ticket, project) in ledger.active() {
             self.working.insert(ticket.to_owned());
@@ -946,7 +973,6 @@ impl RankInput {
                     ticket: ticket.to_owned(),
                     project: project.to_owned(),
                 });
-                snapshot.builds.push(ticket.to_owned());
             }
         }
         let active: BTreeSet<_> = ledger.active().map(|(ticket, _)| ticket).collect();
@@ -961,14 +987,13 @@ impl RankInput {
         self.review.retain(available);
     }
 
-    fn rank(
-        &self,
-        history: &[WaitLine],
-        reports: &BTreeMap<String, u64>,
-        request: RankRequest<'_>,
+    fn seen<'a>(
+        &'a self,
+        reports: &'a BTreeMap<String, u64>,
+        coordinator: Option<&'a str>,
         now: Timestamp,
-    ) -> Result<Reading, Refusal> {
-        let seen = Seen {
+    ) -> Seen<'a> {
+        Seen {
             now,
             settings: &self.settings,
             working: &self.working,
@@ -982,8 +1007,18 @@ impl RankInput {
             done: &self.done,
             reports,
             built: &self.built,
-            coordinator: request.coordinator,
-        };
+            coordinator,
+        }
+    }
+
+    fn rank(
+        &self,
+        history: &[WaitLine],
+        reports: &BTreeMap<String, u64>,
+        request: RankRequest<'_>,
+        now: Timestamp,
+    ) -> Result<Reading, Refusal> {
+        let seen = self.seen(reports, request.coordinator, now);
         let mut reading = reading::read_with_managed_runs(
             history,
             &seen,

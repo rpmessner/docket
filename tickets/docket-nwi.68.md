@@ -2,7 +2,7 @@
 id: docket-nwi.68
 title: "Give prepared design rounds a design-round slot, not a build slot"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in #645"
+stage: "end"
 ---
 
 ## For you

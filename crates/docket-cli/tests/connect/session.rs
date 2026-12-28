@@ -192,6 +192,27 @@ struct Grant {
 }
 
 #[derive(Deserialize)]
+struct TicketState {
+    projects: Vec<TicketStateProject>,
+}
+
+#[derive(Deserialize)]
+struct TicketStateProject {
+    tickets: Vec<TicketStateRow>,
+}
+
+#[derive(Deserialize)]
+struct TicketStateRow {
+    id: String,
+    deck: Option<Deck>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Deck {
+    kind: String,
+}
+
+#[derive(Deserialize)]
 struct Shown {
     status: String,
     foreman: Option<ForemanView>,
@@ -631,6 +652,22 @@ fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
     let (id, run, ticket, _) = start(&offer);
     assert_eq!(ticket, first.id);
     drop(peer);
+
+    let history = machine.home.join(".local/share/docket/wait-history.jsonl");
+    let before = fs::read(&history).expect("grant history");
+    let preview: TicketState = machine.read(&["ticket-state", "--json"]);
+    assert_eq!(fs::read(&history).expect("unchanged grant history"), before);
+    let row = preview
+        .projects
+        .into_iter()
+        .flat_map(|project| project.tickets)
+        .find(|row| row.id == first.id)
+        .expect("offered ticket in state report");
+    assert!(
+        row.deck.as_ref().is_none_or(|deck| deck.kind == "unranked"),
+        "the passive preview must not re-offer the consumed grant: {:?}",
+        row.deck
+    );
 
     let old_launcher = machine
         .command(&[
