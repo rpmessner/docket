@@ -34,6 +34,9 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub mod sync;
+mod ticket_rules;
+
+pub use ticket_rules::{RuleChange, RulePreview, TicketRules};
 
 pub(super) const SETTINGS: &str = "settings";
 const RULE_COPIES: &str = "rule-copies";

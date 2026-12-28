@@ -125,6 +125,9 @@ const SETTINGS: &[(Job, &str)] = &[
     (Job::Read, "settings sync-status"),
     (Job::Write, "settings resolve 2 approve first --owner"),
     (Job::Write, "settings local approve=always --owner"),
+    (Job::Read, "ticket-rules show ID"),
+    (Job::Write, "ticket-rules set ID review=always"),
+    (Job::Write, "ticket-rules clear ID review --owner"),
 ];
 
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
@@ -224,6 +227,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "slot"
                 | "registry"
                 | "settings"
+                | "ticket-rules"
                 | "model-defaults"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);

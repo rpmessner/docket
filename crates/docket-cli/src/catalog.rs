@@ -1054,6 +1054,62 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Whether a copy was written or existed, its source and settings version."
     ),
     command!(
+        Read,
+        "ticket-rules",
+        "Read or change the rules for one ticket.",
+        "show | set | clear",
+        "Only projects that follow project settings use ticket exceptions.",
+        &[],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules set docket-1 review=always"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Read,
+        "ticket-rules show",
+        "Show this ticket's exceptions.",
+        "<ticket>",
+        "Shows each saved rule, its direction and who set it.",
+        &[],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules show docket-1 --json"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Write,
+        "ticket-rules set",
+        "Save an exception for this ticket.",
+        "<ticket> <setting=value> [--owner]",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design, review, try_it, approve (always|risky|never). Only the owner can make a rule looser. An exception takes effect immediately, including for a running build.",
+        &[("--owner", "", "Required to make a rule looser.")],
+        [
+            "ticket-rules set docket-1 review=always",
+            "ticket-rules set docket-1 approve=never --owner"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Write,
+        "ticket-rules clear",
+        "Put back this ticket's project rule (owner only).",
+        "<ticket> <setting> --owner",
+        "Removes the ticket exception. Other rules are unchanged.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not clear ticket rules."
+        )],
+        [
+            "ticket-rules clear docket-1 approve --owner",
+            "ticket-rules clear docket-1 review --owner --json"
+        ],
+        "The ticket and its remaining exceptions."
+    ),
+    command!(
         Write,
         "settings connect",
         "Connect this machine to the owner's private settings repository.",
