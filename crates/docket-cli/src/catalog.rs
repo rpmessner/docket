@@ -344,7 +344,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             "capacity report",
             "capacity report --since 2026-12-20T16:01:42Z --until 2026-12-27T16:01:42Z --by-project --json"
         ],
-        "Wait and Go to start count, median and p90 by project and job kind; machine-wide idle and unmeasured time. With --by-project, also project totals and first-start statistics. JSON gives whole seconds."
+        "Wait and Go to start count, median and p90 by project and job kind; machine-wide idle and unmeasured time. With --by-project, also project totals and first-start statistics. JSON gives whole seconds and groups recorded notice results by grant, filtering them by their recording time."
     ),
     command!(
         Read,
@@ -1238,6 +1238,23 @@ pub(crate) static COMMANDS: &[Command] = &[
             "slot launch-failed app-1 42 --json"
         ],
         "The job returned to waiting."
+    ),
+    command!(
+        Write,
+        "slot notice",
+        "Record what happened to a grant notice or before launch.",
+        "<grant-id> --result <result>",
+        "Appends an observation for a grant in this machine's history, even after expiry or redemption. Delivered means the notice route accepted it; read means a coordinator's capacity read returned the grant. Recording does not take or give back a slot.",
+        &[(
+            "--result",
+            "result",
+            "One of delivered, refused, failed, not-routed, uncertain, read, launch-attempted, launch-refused."
+        )],
+        [
+            "slot notice 42 --result delivered",
+            "slot notice 42 --result read --json"
+        ],
+        "The grant ID, result and recording time."
     ),
     command!(
         Write,

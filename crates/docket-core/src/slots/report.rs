@@ -18,7 +18,7 @@
 //! position ceil(0.9 × count) of the sorted samples.
 use super::{
     JobKind,
-    history::{Event, WaitLine},
+    history::{Event, NoticeResult, WaitLine},
 };
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,17 +32,43 @@ pub struct Report {
     /// Totals sorted by project, present when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<ProjectRow>>,
+    /// Grants with at least one notice observation in the selected window.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub grant_notices: Vec<GrantNotices>,
+}
+
+/// One grant's recorded observations, in append order.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct GrantNotices {
+    pub grant_id: usize,
+    pub project: String,
+    pub ticket: String,
+    pub job: JobKind,
+    pub granted_at: Timestamp,
+    pub events: Vec<NoticeObservation>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct NoticeObservation {
+    pub at: Timestamp,
+    pub result: NoticeResult,
 }
 
 /// Report selection. Omitted bounds leave that end of the history open.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Selection {
-    /// Inclusive lower bound on the end of each sample.
+    /// Inclusive lower bound on sample endpoints and notice observations.
     pub since: Option<Timestamp>,
-    /// Exclusive upper bound on the end of each sample.
+    /// Exclusive upper bound on sample endpoints and notice observations.
     pub until: Option<Timestamp>,
     /// Include totals pooling all job kinds per project.
     pub by_project: bool,
+}
+
+impl Selection {
+    fn contains(self, at: Timestamp) -> bool {
+        self.since.is_none_or(|start| at >= start) && self.until.is_none_or(|end| at < end)
+    }
 }
 
 /// One project, pooling samples across job kinds.
@@ -210,13 +236,52 @@ pub fn report_with(history: &[WaitLine], selection: Selection) -> Report {
         }
     }
 
-    summarize(samples, projects, idle)
+    summarize(samples, projects, idle, grant_notices(history, selection))
+}
+
+fn grant_notices(history: &[WaitLine], selection: Selection) -> Vec<GrantNotices> {
+    let mut by_grant: BTreeMap<usize, Vec<NoticeObservation>> = BTreeMap::new();
+    for line in history {
+        if let (Event::Collision, Some(grant_id), Some(result)) =
+            (line.event, line.grant_id, line.grant_notice)
+            && selection.contains(line.at)
+        {
+            by_grant
+                .entry(grant_id)
+                .or_default()
+                .push(NoticeObservation {
+                    at: line.at,
+                    result,
+                });
+        }
+    }
+    if by_grant.is_empty() {
+        return Vec::new();
+    }
+    // A notice inside the window may refer to an earlier grant.
+    history
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.event == Event::Granted)
+        .filter_map(|(index, line)| {
+            let grant_id = line.slot_id(index)?;
+            Some(GrantNotices {
+                grant_id,
+                events: by_grant.remove(&grant_id)?,
+                project: line.project.clone(),
+                ticket: line.ticket.clone(),
+                job: line.job,
+                granted_at: line.at,
+            })
+        })
+        .collect()
 }
 
 fn summarize<'a>(
     samples: BTreeMap<(&'a str, JobKind), Samples>,
     mut projects: Option<BTreeMap<&'a str, ProjectSamples>>,
     idle: Idle,
+    grant_notices: Vec<GrantNotices>,
 ) -> Report {
     let rows = samples
         .into_iter()
@@ -237,6 +302,7 @@ fn summarize<'a>(
     Report {
         rows,
         idle,
+        grant_notices,
         projects: projects.map(|projects| {
             projects
                 .into_iter()
