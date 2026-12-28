@@ -27,7 +27,7 @@ Open `harbor-maps-followed-never.png` and `ferry-notes-followed-always.png` in t
 
 ## Evidence
 
-Captured: d25465185f52fc12290bf797e4a39fc583af0895 374d73f790782c0b804142f4dfbdcaa6586c29dd
+Captured: 4ee327ac638bc29f68adbd0415397e5e2b64c796 90d1325394ec1dfc4ac2d555c193f53c1d17b19b
 
 - Red: `cargo test -p docket-cli --no-default-features --locked --test receipt a_followed_project_merges_by_its_settings` failed at `repo rules must switch with pull show`. The focused core test failed because a Try it difference allowed confirmation. The window input test failed because **Compare before and after** was missing. Logs: `/var/tmp/docket-n0r.10-move-projects/{cli-red2,core-red3,window-red}.log`.
 - Green: 64 CLI receipt tests, 7 move storage tests, and 55 project window tests. The scratch replay checks plain and protected changes, a missing gate, and visual and nonvisual stages for Production, Personal, Prototyping, and an unreadable type. It also drops the old registry's protected folder list after the move and checks that both CLI readers still honor the imported folders. The tests exercised a failed marker write, a stale preview, an offline project, an already-running build, and a restore from before the move.

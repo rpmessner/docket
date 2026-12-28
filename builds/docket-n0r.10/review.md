@@ -6,3 +6,4 @@ docket-n0r.10 review r6: pass. Merge with #632 across rules, receipt store, sett
 docket-n0r.10 review r7: pass. Merge with #644 keeps facts_with_changes split and followed facts first; focused tests, clippy pass; pictures recaptured.
 docket-n0r.10 recapture: all pictures pixel-identical at d2546518/2782b63a.
 docket-n0r.10 recapture 2: pixel-identical at d2546518/374d73f7.
+docket-n0r.10 review r12: pass. Merge with #654 shares one rule read between repo rules and the skipped-review recheck (types use factory policy; moved projects their settings, with no fallback on unreadable rules); an Install command counts as a move difference, with a red-then-green regression test. Picture differences are #654's two new step rows only.
