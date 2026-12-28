@@ -297,6 +297,9 @@ impl Shell {
             Ok(current) => {
                 types.current.insert(root.to_path_buf(), current);
                 types.apply(root, Event::Saved);
+                if let Some(screen) = &mut self.settings {
+                    screen.reload();
+                }
                 self.refresh_after_type_change(cx);
             }
             Err(e) => {
