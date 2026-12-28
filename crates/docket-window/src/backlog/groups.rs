@@ -148,7 +148,7 @@ impl Shell {
         } else {
             "Hide tickets"
         };
-        let toggle = kit::secondary(
+        let toggle = kit::boxed_navigation(
             t,
             SharedString::from(format!("fold-{name}")),
             label.into(),

@@ -318,8 +318,9 @@ fn step_checkbox() {
                     for button in ["Done", "Add result", "Cannot do"] {
                         s.list_key("tab");
                         let label = format!("{button} {}", row.id);
-                        assert_pixel(&mut s, &label, 16, t.foreground);
-                        assert_pixel(&mut s, &label, 17, t.accent);
+                        // The 3px bottom border puts the measured center 1px above the slot center.
+                        assert_pixel(&mut s, &label, 15, t.foreground);
+                        assert_pixel(&mut s, &label, 16, t.accent);
                     }
                     s.list_key("tab");
                 }

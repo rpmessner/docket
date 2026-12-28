@@ -595,7 +595,8 @@ fn reader_header_wraps() {
             }
             assert!(park.size.width >= px(108.) && menu.size.width >= px(130.));
             assert!(park.right() <= menu.left());
-            assert_eq!(park.center().y, menu.center().y);
+            // The key's 3px bottom edge puts the center of its measured interior 1px higher.
+            assert_eq!(park.center().y + px(1.), menu.center().y);
             if minimum {
                 assert!(body.size.width <= px(268.));
                 assert!(status.bottom() <= park.top());

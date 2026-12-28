@@ -148,7 +148,7 @@ impl Shell {
             (None, Some(at)) => format!("Finished {at}"),
             (None, None) => String::new(),
         };
-        let mut tabs = div().flex().flex_wrap().items_center().gap_1();
+        let mut tabs = kit::page_tab_track(t, div().flex().flex_wrap().items_center().gap_1());
         for (i, (path, text)) in self.review_notes().into_iter().enumerate() {
             let on = i == self.results.note;
             let detail = text.map_or_else(
@@ -527,7 +527,6 @@ impl Shell {
                 .map(crate::hit!("Review receipt"))
                 .when(!detail.is_empty(), |d| d.child(small(detail, color)))
                 .child(kit::status_receipt(
-                    t,
                     verdict_label(verdict),
                     color,
                     Some(icon),
@@ -612,20 +611,19 @@ fn note_tab(
     } else {
         t.muted
     };
-    div()
-        .id(("results-note-tab", index))
+    let slot = div()
         .flex()
         .items_center()
         .gap_2()
         .h(px(28.))
         .px_2()
-        .rounded(px(6.))
-        .cursor_pointer()
+        .rounded_t(px(6.))
         .text_size(px(12.5))
-        .when(on, |d| d.bg(rgb(t.wash(t.accent, 15))))
         .text_color(rgb(ink))
         .border_1()
-        .border_color(rgb(if on { t.accent } else { t.border }))
+        .border_color(gpui::transparent_black());
+    kit::page_tab(t, slot, ("results-note-tab", index), on)
+        .aria_label(name.clone())
         .child(Icon::Document.draw(13., if on { t.accent } else { t.muted }))
         .child(name)
         .child(small(detail, t.muted))
@@ -661,6 +659,11 @@ fn unreadable(t: Theme, path: &str) -> Div {
 /// Accept, split: its chevron opens "Accept and next".
 fn split_accept(t: Theme, readable: bool, open: bool, cx: &Context<Shell>) -> Div {
     let state = if readable { Rail::Rest } else { Rail::Disabled };
+    let caret_ink = if readable {
+        t.on(if open { t.foreground } else { t.accent })
+    } else {
+        t.muted
+    };
     div()
         .flex()
         .flex_none()
@@ -679,12 +682,22 @@ fn split_accept(t: Theme, readable: bool, open: bool, cx: &Context<Shell>) -> Di
         .child(
             kit::primary(t, "results-next", String::new(), state)
                 .rounded_l(px(0.))
-                .border_l_1()
-                .border_color(rgb(t.on(t.accent)))
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_1()
+                        .bottom_1()
+                        .w(px(1.))
+                        .bg(rgb(t.on(t.accent))),
+                )
                 .px_2()
                 .when(open, |d| d.bg(rgb(t.foreground)))
                 .map(crate::hit!("Accept and next"))
-                .child(Icon::Down.draw(14., t.on(if open { t.foreground } else { t.accent })))
+                .aria_label("Accept and next")
+                .aria_expanded(open)
+                .child(Icon::Down.draw(14., caret_ink))
                 .when(readable, |b| {
                     b.on_click(cx.listener(|s, _, _, cx| s.toggle_next(cx)))
                 }),
