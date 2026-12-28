@@ -4261,6 +4261,15 @@ esac
             let before = lines(&home).len();
             let error = refused(&home, &home, &["slot", "withdraw", &fix, job]);
             assert!(error.contains("no matching finishing slot ask"), "{error}");
+            let out = on(&home, &home, &["slot", "withdraw", &fix, job, "--json"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2));
+            assert_eq!(out.stderr, error.as_bytes());
+            let reply: std::collections::BTreeMap<String, String> =
+                serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(reply["code"], "no_matching_ask");
+            assert!(reply["message"].contains(&fix));
             assert_eq!(lines(&home).len(), before);
         }
         assert_eq!(tickets(&read(&home, &home).granted), [&fix]);

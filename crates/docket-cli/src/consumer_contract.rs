@@ -127,6 +127,35 @@ mod tests {
     use super::{Contract, JSON, fs, warning};
 
     #[test]
+    fn the_catalog_supports_every_advertised_command_and_flag() {
+        let contract: Contract = serde_json::from_str(JSON).unwrap();
+        for (path, flags) in &contract.commands {
+            // Exact argv fast paths; their output is exercised by CLI integration tests.
+            if matches!(path.as_str(), "guard paths" | "pull checkout") {
+                assert_eq!(flags, &["--json"]);
+                continue;
+            }
+            let command = crate::catalog::COMMANDS
+                .iter()
+                .find(|cmd| cmd.path == path)
+                .unwrap_or_else(|| panic!("missing command: {path}"));
+            for flag in flags {
+                assert!(
+                    matches!(flag.as_str(), "--help" | "--json")
+                        || command.flags.iter().any(|(name, _, _)| *name == flag),
+                    "{path}: missing {flag}"
+                );
+            }
+        }
+        for command in contract.command_arguments.keys() {
+            assert!(
+                contract.commands.contains_key(command),
+                "arguments for unknown path: {command}"
+            );
+        }
+    }
+
+    #[test]
     fn a_new_declared_problem_warns_immediately_even_on_the_same_day() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();

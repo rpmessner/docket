@@ -910,7 +910,17 @@ esac
     fn only_owner_answers() {
         let repo = Repo::new();
         let id = repo.ask();
-        repo.refused(&["answer", &id, "--accept"]);
+        let plain = repo.cmd(&["answer", &id, "--accept"]).output().unwrap();
+        let out = repo
+            .cmd(&["answer", &id, "--accept", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.status, plain.status);
+        assert_eq!(out.stderr, plain.stderr);
+        let refusal: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(refusal["code"], "owner_only");
         assert_eq!(repo.ok(&["show", &id]).header.status, State::Open);
         assert_eq!(
             repo.ok(&["answer", &id, "--owner", "--accept"])

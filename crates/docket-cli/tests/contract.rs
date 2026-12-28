@@ -36,7 +36,7 @@ mod tests {
     fn contract_is_available_without_a_repo() {
         let dir = tempfile::tempdir().unwrap();
         let contract: Contract = json(dir.path(), &["contract", "--json"]);
-        assert_eq!(contract.version, 1);
+        assert_eq!(contract.version, 2);
         assert!(contract.pickup_values.contains(&"granted".into()));
     }
 
@@ -66,6 +66,51 @@ mod tests {
         );
     }
 
+    /// Exercise the wire as well as the version snapshot: a listed field can
+    /// remain in the inventory while someone removes it from a serializer.
+    #[test]
+    fn cli_reads_keep_their_consumer_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init(root);
+        let contract: Contract = json(root, &["contract", "--json"]);
+        let check = |path: &str, record: &BTreeMap<String, Option<IgnoredAny>>| {
+            for key in &contract.launcher_fields[path] {
+                assert!(record.contains_key(key), "{path} lost {key}: {record:?}");
+            }
+        };
+        for args in [
+            &["contract", "--json"][..],
+            &["check", "--all", "--json"],
+            &["doc", "path", "loop", "test-1", "--json"],
+            &["repo", "status", "--json"],
+            &["repo", "review-routing", "--json"],
+            &[
+                "pull",
+                "checkout",
+                "https://github.com/example/repo/pull/1",
+                "--json",
+            ],
+        ] {
+            let path = match args {
+                ["doc", "path", ..] | ["repo", _, ..] | ["pull", "checkout", ..] => {
+                    args[..2].join(" ")
+                }
+                _ => args[0].into(),
+            };
+            check(&path, &json(root, args));
+        }
+        std::fs::File::create_new(root.join("tickets/test-1.md"))
+            .unwrap()
+            .write_all(include_bytes!(
+                "../../docket-core/tests/fixtures/complete.ticket"
+            ))
+            .unwrap();
+        let ready: Vec<_> = json(root, &["ready", "--json"]);
+        assert_eq!(ready.len(), 1);
+        check("ready", &ready[0]);
+    }
+
     fn init(root: &Path) {
         assert!(
             Command::new("git")
@@ -78,8 +123,64 @@ mod tests {
         assert!(run(root, &["init", "--prefix", "test"]).status.success());
     }
 
+    #[test]
+    fn explicit_json_refusals_keep_the_plain_diagnostic_and_exit_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init(root);
+        for (args, code, text) in [
+            (
+                &["show", "test-missing"][..],
+                "not_found",
+                "ticket not found",
+            ),
+            (&["no-such-command"], "unknown_command", "unknown command"),
+            (&["show"], "invalid_arguments", "Usage: docket show"),
+            (
+                &["question", "new", "--design-options", "{"],
+                "invalid_arguments",
+                "Usage: docket question new",
+            ),
+            (
+                &[
+                    "question",
+                    "new",
+                    "--pull",
+                    "https://github.com/sample/repo/pull/1",
+                ],
+                "not_allowed",
+                "Pull requests tab",
+            ),
+            (
+                &["question", "show", "test-q-0000000000000000"],
+                "not_found",
+                "test-q-0000000000000000",
+            ),
+            (&["capacity", "order"], "owner_only", "Only the owner"),
+        ] {
+            let plain = run(root, args);
+            assert_eq!(plain.status.code(), Some(2), "{plain:?}");
+            assert!(plain.stdout.is_empty(), "{plain:?}");
+            let mut explicit = args.to_vec();
+            explicit.push("--json");
+            let coded = run(root, &explicit);
+            assert_eq!(coded.status, plain.status);
+            assert_eq!(coded.stderr, plain.stderr);
+            let reply: BTreeMap<String, String> = serde_json::from_slice(&coded.stdout)
+                .unwrap_or_else(|error| panic!("{args:?}: {error}: {coded:?}"));
+            assert_eq!(reply.len(), 2, "{reply:?}");
+            assert_eq!(reply["code"], code);
+            assert!(reply["message"].contains(text), "{reply:?}");
+        }
+        let outside = tempfile::tempdir().unwrap();
+        let failed = run(outside.path(), &["show", "test-missing", "--json"]);
+        assert_eq!(failed.status.code(), Some(2));
+        let reply: BTreeMap<String, String> = serde_json::from_slice(&failed.stdout).unwrap();
+        assert_eq!(reply["code"], "docket_failed");
+    }
+
     const READY: &[&str] = &["ready", "--go", "--json"];
-    const LAUNCHER_WARNING: &str = "warning: dispatch launcher declares no version; Docket needs consumer contract version 1. Update it to support the pickup values and JSON fields used by dispatch, then have its installer write {\"version\":1} to ~/.config/docket/consumer-contract/launcher.json.";
+    const LAUNCHER_WARNING: &str = "warning: dispatch launcher declares no version; Docket needs consumer contract version 2. Update it to support the command inventory and JSON refusal codes used by dispatch, then have its installer write {\"version\":2} to ~/.config/docket/consumer-contract/launcher.json.";
 
     fn warns_launcher(out: std::process::Output) {
         assert!(out.status.success(), "{out:?}");
@@ -94,10 +195,11 @@ mod tests {
     fn ready_go_accepts_only_the_named_launcher_additions() {
         for (body, warns) in [
             (
-                r#"{"version":1,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
+                r#"{"version":2,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
                 false,
             ),
-            (r#"{"version":1,"issue_chat":true,"unknown":false}"#, true),
+            (r#"{"version":2,"issue_chat":true,"unknown":false}"#, true),
+            (r#"{"version":1}"#, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -136,7 +238,7 @@ mod tests {
         init(root);
         // A directory at the stamp path blocks a file replacement, even as root.
         std::fs::create_dir_all(
-            root.join(".local/share/docket/consumer-contract-warnings/launcher-1"),
+            root.join(".local/share/docket/consumer-contract-warnings/launcher-2"),
         )
         .unwrap();
         warns_launcher(run(root, READY));
@@ -152,7 +254,7 @@ mod tests {
         std::fs::create_dir_all(&config).unwrap();
         std::fs::File::create_new(config.join("launcher.json"))
             .unwrap()
-            .write_all(b"{\"version\":1}")
+            .write_all(b"{\"version\":2}")
             .unwrap();
         let legacy = root.join(".local/share/docket/consumer-contract-warnings/guard-hook-1");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
@@ -161,7 +263,7 @@ mod tests {
         assert!(first.status.success(), "{first:?}");
         let warning = String::from_utf8(first.stderr).unwrap();
         assert!(
-            warning.contains("guard hook") && warning.contains("contract version 1"),
+            warning.contains("guard hook") && warning.contains("contract version 2"),
             "{warning}"
         );
         assert!(!warning.contains("dispatch launcher"), "{warning}");
