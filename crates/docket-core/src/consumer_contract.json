@@ -1,13 +1,6 @@
 {
-  "version": 3,
+  "version": 4,
   "consumers": [
-    {
-      "id": "launcher",
-      "name": "dispatch launcher",
-      "declaration": ".config/docket/consumer-contract/launcher.json",
-      "wait": "Fork",
-      "must_learn": "the command inventory, JSON refusal codes and pause pickup used by dispatch"
-    },
     {
       "id": "guard-hook",
       "name": "guard hook",
@@ -112,9 +105,6 @@
     "step create flags": ["--one-ask"],
     "slot ask": ["state"],
     "slot notice": ["grant_id", "result", "at"],
-    "slot redeem": ["launch", "state", "ticket"],
-    "slot redeem.launch": ["admission", "id", "job", "ticket"],
-    "slot redeem.launch.admission": ["id", "target", "tip"],
     "slot redeem --self": ["admission", "id", "job", "state", "ticket"],
     "slot redeem --self.admission": ["id", "target", "tip"],
     "stalled": [
@@ -196,7 +186,6 @@
     "show": ["--json"],
     "slot": ["--help"],
     "slot ask": ["--json"],
-    "slot launch-failed": ["--json"],
     "slot notice": ["--json", "--result"],
     "slot redeem": ["--json", "--self"],
     "slot release": ["--json"],
@@ -238,7 +227,6 @@
     "settings rule-copy": ["TICKET"],
     "show": ["TICKET"],
     "slot ask": ["TICKET fix_round|resume|step_up|after_pick"],
-    "slot launch-failed": ["TICKET GRANT_ID"],
     "slot notice": ["GRANT_ID"],
     "slot redeem": ["TICKET JOB GRANT_ID"],
     "slot release": ["TICKET"],
@@ -273,7 +261,6 @@
     "stalled.tickets[].accounted.kind": ["paused"],
     "slot ask.state": ["granted", "waiting"],
     "slot notice.result": ["delivered", "refused", "failed", "not-routed", "uncertain", "read", "launch-attempted", "launch-refused"],
-    "slot redeem.state": ["launching"],
     "slot redeem --self.state": ["running"]
   }
 }

@@ -22,7 +22,8 @@ class ConsumerInstallTests(unittest.TestCase):
         self.app = self.home / 'Applications/Docket.app'
         declarations = self.home / '.config/docket/consumer-contract'
         declarations.mkdir(parents=True)
-        (declarations / 'guard-hook.json').write_text('{"version":3}')
+        self.guard = declarations / 'guard-hook.json'
+        self.guard.write_text('{"version":4}')
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
@@ -36,64 +37,60 @@ class ConsumerInstallTests(unittest.TestCase):
         script = Path(__file__).with_name('install.py')
         return subprocess.run([sys.executable, script, *args], text=True, capture_output=True)
 
-    def test_manual_install_stops_before_writing_when_a_consumer_is_missing(self):
+    def test_manual_install_stops_before_writing_when_the_guard_is_missing(self):
+        self.guard.unlink()
         result = self.linux_install()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('dispatch launcher declares no version', result.stderr)
+        self.assertIn('guard hook declares no version', result.stderr)
         self.assertIn('JSON refusal codes', result.stderr)
-        self.assertIn('contract version 3', result.stderr)
-        self.assertIn('launcher.json', result.stderr)
+        self.assertIn('contract version 4', result.stderr)
+        self.assertIn('guard-hook.json', result.stderr)
         self.assertEqual(self.cli.read_text(), 'old docket')
 
-    def test_only_a_named_override_allows_the_install_to_proceed(self):
-        wrong = self.linux_install('--accept-behind', 'guard-hook')
+    def test_only_a_guard_hook_override_allows_the_install_to_proceed(self):
+        self.guard.write_text('{"version":3}')
+        wrong = self.linux_install('--accept-behind', 'launcher')
         self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn('unknown consumer: launcher; choose guard-hook', wrong.stderr)
         self.assertEqual(self.cli.read_text(), 'old docket')
-        result = self.linux_install('--accept-behind', 'launcher')
+        result = self.linux_install('--accept-behind', 'guard-hook')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('dispatch launcher', result.stderr)
+        self.assertIn('guard hook declares version 3', result.stderr)
         self.assertEqual(self.cli.read_text(), 'new docket')
 
-    def test_invalid_declarations_do_not_authorize_an_install(self):
-        declaration = self.home / '.config/docket/consumer-contract/launcher.json'
+    def test_invalid_guard_declarations_do_not_authorize_an_install(self):
         for invalid in (
-            '[1]', '{"version":true}', '{"version":1,"version":1}', '{"version":0}',
-            '{"version":1,"issue_chat":"true","executable":"/bin/coordinator-start"}',
-            '{"version":1,"issue_chat":true,"executable":["/bin/coordinator-start"]}',
-            '{"version":1,"issue_chat":false,"issue_chat":true,"executable":"/bin/coordinator-start"}',
-            '{"version":1,"issue_chat":true,"executable":"/bin/coordinator-start","unknown":1}',
-            '{"version":1,"executable":"' + 'x' * 8192 + '"}',
+            '[1]', '{"version":true}', '{"version":4,"version":4}', '{"version":0}',
+            '{"version":4,"issue_chat":true,"executable":"/bin/coordinator-start"}',
+            '{"version":4}' + ' ' * 256,
         ):
             with self.subTest(invalid=invalid):
-                declaration.write_text(invalid)
+                self.guard.write_text(invalid)
                 result = self.linux_install()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('dispatch launcher declares no version', result.stderr)
+                self.assertIn('guard hook declares no version', result.stderr)
                 self.assertEqual(self.cli.read_text(), 'old docket')
 
-    def test_matching_declarations_allow_a_quiet_install(self):
-        (self.home / '.config/docket/consumer-contract/launcher.json').write_text('{"version":3}')
-        result = self.linux_install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, '')
-        self.assertEqual(self.cli.read_text(), 'new docket')
-
-    def test_full_launcher_declaration_allows_a_quiet_install(self):
+    def test_current_guard_allows_install_with_or_without_a_launcher_declaration(self):
         declaration = self.home / '.config/docket/consumer-contract/launcher.json'
-        executable = '/opt/' + 'directory/' * 30 + 'coordinator-start'
-        declaration.write_text(f'{{"version":3,"issue_chat":true,"executable":"{executable}"}}')
-        self.assertEqual(declaration_version(declaration), 3)
-        result = self.linux_install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, '')
-        self.assertEqual(self.cli.read_text(), 'new docket')
+        for launcher in (None, '{"version":2,"issue_chat":true,"executable":"/bin/coordinator-start"}'):
+            with self.subTest(launcher=launcher):
+                self.cli.write_text('old docket')
+                if launcher is not None:
+                    declaration.write_text(launcher)
+                result = self.linux_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, '')
+                self.assertEqual(self.cli.read_text(), 'new docket')
 
     def test_launcher_fields_do_not_authorize_the_guard(self):
         declaration = self.home / '.config/docket/consumer-contract/guard-hook.json'
         declaration.write_text('{"version":1,"issue_chat":true,"executable":"/bin/coordinator-start"}')
         self.assertIsNone(declaration_version(declaration))
 
-    def test_mac_install_does_not_touch_either_destination_if_the_launcher_is_behind(self):
+    def test_mac_install_does_not_touch_either_destination_if_the_guard_is_behind(self):
+        self.guard.write_text('{"version":3}')
+
         def run(*args):
             if args[:2] == ('git', 'status'):
                 return ''
@@ -101,7 +98,7 @@ class ConsumerInstallTests(unittest.TestCase):
                 return 'fake-revision'
             self.fail(f'install must stop before running {args}')
 
-        with self.assertRaisesRegex(ValueError, 'dispatch launcher.*JSON refusal codes'):
+        with self.assertRaisesRegex(ValueError, 'guard hook.*JSON refusal codes'):
             install(self.app, self.cargo_root, run)
         self.assertEqual(self.cli.read_text(), 'old docket')
         self.assertFalse(self.app.exists())
