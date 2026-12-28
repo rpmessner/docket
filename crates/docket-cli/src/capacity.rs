@@ -10,11 +10,12 @@ use docket_core::{
         JobKind,
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict},
+        history::NoticeResult,
         lifecycle::State,
         reading::{Action, CollisionWait, Launch, Live, Queued, Reading, Refusal, UNGRANTED},
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -296,8 +297,46 @@ struct Notes<'a> {
     launching: &'a [Launch],
 }
 
-/// A slot action, applied in one ranked read under the machine lock.
+/// A notice is journal evidence, not an action on the ranked queue.
+fn slot_notice(args: &Args<'_>) -> Result<(), CliError> {
+    if args.words.len() != 1 {
+        return Err(usage("give one grant ID").into());
+    }
+    let grant_id = launch_id(args, 0)?;
+    let word = args
+        .options
+        .get("--result")
+        .ok_or_else(|| usage("give --result"))?;
+    let result = NoticeResult::deserialize(StrDeserializer::<serde::de::value::Error>::new(word))
+        .map_err(|error| usage(&format!("unknown notice result: {error}")))?;
+    let at = crate::slots::record_grant_notice(grant_id, result)?
+        .ok_or_else(|| usage(&format!("unknown grant ID {grant_id}")))?;
+    if args.json {
+        #[derive(Serialize)]
+        struct Recorded {
+            grant_id: usize,
+            result: NoticeResult,
+            at: jiff::Timestamp,
+        }
+        output::json(&Recorded {
+            grant_id,
+            result,
+            at,
+        })
+    } else {
+        writeln!(
+            io::stdout().lock(),
+            "Grant {grant_id}: recorded {word} at {at}."
+        )
+    }
+    .map_err(CliError::Stdout)
+}
+
+/// Record a notice or perform an action in one ranked read under the machine lock.
 pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "slot notice" {
+        return slot_notice(args);
+    }
     let repo = Repository::load(&Repository::discover(&env::current_dir()?)?)?;
     let ticket = *args
         .words
