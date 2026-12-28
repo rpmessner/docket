@@ -224,16 +224,23 @@ impl Repository {
                 .map_or_else(|_| Vec::new(), |config| config.repos);
             &configured
         };
+        let targets = self
+            .pauses
+            .values()
+            .filter_map(|record| record.until.as_deref())
+            .filter(|id| self.get(id).is_none() && self.foreign(id))
+            .collect();
+        let foreign = self.configured_statuses(targets, roots);
         let ended: Vec<_> = self
             .pauses
             .values()
             .filter(|record| {
-                self.ending(
-                    record,
-                    record.until.as_deref().is_some_and(|target| {
-                        self.pause_target_status(target, roots) == Some(Status::Closed)
-                    }),
-                )
+                let status = record.until.as_deref().and_then(|id| {
+                    self.get(id)
+                        .map(Ticket::status)
+                        .or_else(|| foreign.get(id).copied())
+                });
+                self.ending(record, status == Some(Status::Closed))
             })
             .cloned()
             .collect();
