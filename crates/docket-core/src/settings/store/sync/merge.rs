@@ -21,6 +21,7 @@ enum Value {
     Toggle(bool),
     Size(Option<u64>),
     Steps(Vec<CustomStep>),
+    InstallStep(Option<CustomStep>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,10 +67,11 @@ enum Field {
     Risk(Risk),
     SizeOver,
     Steps,
+    InstallStep,
 }
 
 impl Field {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Template,
         Self::Go,
         Self::DesignPick,
@@ -86,6 +88,7 @@ impl Field {
         Self::Risk(Risk::Size),
         Self::SizeOver,
         Self::Steps,
+        Self::InstallStep,
     ];
 
     const fn key(self) -> &'static str {
@@ -102,6 +105,7 @@ impl Field {
             Self::Risk(risk) => words::risk(risk),
             Self::SizeOver => "size_over",
             Self::Steps => "custom_steps",
+            Self::InstallStep => "install_step",
         }
     }
 
@@ -123,6 +127,7 @@ impl Field {
             Self::Risk(Risk::NewDependency) => "New dependencies are risky",
             Self::Risk(Risk::Size) => "Large changes are risky",
             Self::Steps => "Custom steps",
+            Self::InstallStep => "Install command",
         }
     }
 
@@ -147,6 +152,7 @@ impl Field {
             Self::Risk(risk) => Value::Toggle(values.checklist.ticked.contains(&risk)),
             Self::SizeOver => Value::Size(values.checklist.size_over),
             Self::Steps => Value::Steps(document.custom_steps.clone()),
+            Self::InstallStep => Value::InstallStep(document.install_step.clone()),
         }
     }
 
@@ -183,6 +189,10 @@ impl Field {
                     .values()
                     .map(|_values| ())
                     .map_err(|_why| Failure::Other);
+            }
+            (Self::InstallStep, Value::InstallStep(step)) => {
+                document.install_step.clone_from(step);
+                return values(document).map(|_values| ());
             }
             _ => return Err(Failure::Other),
         };
@@ -224,6 +234,7 @@ impl Field {
             Value::Pick(pick) => words::pick(*pick).into(),
             Value::Toggle(on) => if *on { "On" } else { "Off" }.into(),
             Value::Size(limit) => limit.map_or_else(|| "None".into(), |n| format!("{n} lines")),
+            Value::InstallStep(step) => crate::settings::preview::install_step_word(step.as_ref()),
             Value::Steps(steps) if steps.is_empty() => "No custom steps".into(),
             Value::Steps(steps) => steps
                 .iter()

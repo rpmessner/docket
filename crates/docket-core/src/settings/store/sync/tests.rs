@@ -104,6 +104,45 @@ fn an_install_change_survives_another_machines_review_change() {
 }
 
 #[test]
+fn a_replacement_install_command_survives_another_machines_review_change() {
+    use crate::settings::format::{CustomStep, StepPoint};
+
+    let pair = Pair::new();
+    save(&pair.a, "approve=risky");
+    assert_eq!(pair.b.sync(now()), SyncStatus::Synced);
+    save_here(&pair.b, "review=never");
+    let install = CustomStep {
+        name: "Install".into(),
+        point: StepPoint::AfterMerge,
+        command: "./scripts/install".into(),
+        limit_seconds: 300,
+    };
+    pair.a
+        .change(
+            &[Edit::ReplaceInstall {
+                from: None,
+                step: install.clone(),
+            }],
+            now(),
+        )
+        .unwrap();
+    pair.a.preview(now()).unwrap();
+    assert!(matches!(
+        pair.a.save(None, now()).unwrap(),
+        Saved::Written { .. }
+    ));
+    assert_eq!(pair.b.sync(now()), SyncStatus::Synced);
+    assert_eq!(pair.a.sync(now()), SyncStatus::Synced);
+    for store in [&pair.a, &pair.b] {
+        let Reading::Readable { document, .. } = store.read(now()) else {
+            panic!("settings not readable");
+        };
+        assert_eq!(document.install_step.as_ref(), Some(&install));
+        assert_eq!(document.values().unwrap().review, When::Never);
+    }
+}
+
+#[test]
 fn a_fetched_save_rebases_the_shown_preview_before_it_can_publish() {
     use crate::settings::{Effective, Keep};
 

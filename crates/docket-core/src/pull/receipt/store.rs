@@ -152,6 +152,36 @@ pub fn project_settings(checkout: &Path) -> Option<(String, crate::rules::Settin
     Some((kind, policy?.settings()))
 }
 
+/// Resolve a ticket's rule from the project settings and build copy, then apply its exceptions.
+/// Projects not following their settings use the supplied factory settings instead.
+/// `None` means the rule could not be read.
+#[must_use]
+pub fn ticket_rule_answer(
+    checkout: &Path,
+    factory: Option<&crate::rules::Settings>,
+    id: &str,
+    ticket: crate::rules::Ticket,
+    pull: Option<&crate::rules::Pull>,
+) -> Option<crate::rules::Answer> {
+    use crate::{rules, settings::Effective};
+    let Some(store) = crate::settings::Store::following(checkout) else {
+        return factory.map(|settings| rules::answer(settings, ticket, pull));
+    };
+    let (Effective::Current(values) | Effective::LastGood { values, .. }) =
+        store.effective(jiff::Timestamp::now())?;
+    let current = values.settings();
+    let (Ok(copy), Ok(exceptions)) = (store.existing_copy(id), store.ticket_rules(id)) else {
+        return None;
+    };
+    let baseline = copy.map_or(current, |copy| current.stricter(copy.values.settings()));
+    Some(rules::answer_with_exceptions(
+        &baseline,
+        ticket,
+        pull,
+        exceptions.entries(),
+    ))
+}
+
 fn load_factory_policy(
     repos: &[PathBuf],
     kind: &str,
@@ -717,9 +747,6 @@ impl<'a> Store<'a> {
             super::super::review_skip::Skip::Unreadable => return true,
             super::super::review_skip::Skip::Open => {}
         }
-        let Some((_, settings)) = project_settings(&self.checkout) else {
-            return true;
-        };
         let Ok(repository) = Repository::load(main) else {
             return true;
         };
@@ -735,7 +762,16 @@ impl<'a> Store<'a> {
             gate: Evidence::Unreadable,
             review: Evidence::Unreadable,
         });
-        let answer = rules::answer(&settings, ticket, Some(&pull));
+        let factory = project_settings(&self.checkout);
+        let Some(answer) = ticket_rule_answer(
+            main,
+            factory.as_ref().map(|(_, settings)| settings),
+            id,
+            ticket,
+            Some(&pull),
+        ) else {
+            return true;
+        };
         let mut review = answer.stages.iter().filter(|s| s.stage == Stage::Review);
         match (review.next(), review.next()) {
             (Some(row), None) => row.applies,

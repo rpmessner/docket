@@ -45,11 +45,11 @@ A `merge` ask names the pull request and its exact commit. If the owner's approv
 
 ## Rules both sides rely on
 
-1. **Docket names the run.** Every message carries that run ID.
-2. **Messages can repeat safely.** Each has an ID, and the receiver acknowledges it. The sender repeats it until then. Handling the same ID twice changes nothing.
-3. **Reconnecting is ordinary.** Foreman first sends `hello` with the version and the runs it knows. Docket replies with its open runs, then repeats anything not acknowledged. Neither side needs a repair step.
+1. **Docket names the run.** Every data frame carries that run ID.
+2. **Messages can repeat safely.** Each data frame has an ID. The sender repeats it until the receiver acknowledges or refuses it. Handling the same ID twice changes nothing.
+3. **Reconnecting is ordinary.** Foreman first sends `hello` with the version and the runs it knows. Docket replies with its open runs, then replays pending data frames as described below. Neither side needs a repair step.
 4. **A lost connection stops nothing.** Agents keep working, and docket shows the run as "not connected". It never starts that ticket again while the run is open.
-5. **A refusal is data.** It has a fixed code (`unknown_run`, `not_allowed`, `out_of_date`, `invalid`, `unavailable`) and a sentence for people. Foreman acts only on the code.
+5. **A refusal is data.** Docket's refusals have a fixed code (`unknown_run`, `not_allowed`, `out_of_date`, `invalid`, `unavailable`) and a sentence for people. Foreman acts only on the code.
 6. **Nothing else counts as approval.** Text from an agent is never an answer.
 
 ## A run, as docket sees it
@@ -62,8 +62,24 @@ A `merge` ask names the pull request and its exact commit. If the owner's approv
 | waiting | `answer` delivered | working |
 | offered, working or waiting | owner stops it | stopping |
 | working, waiting or stopping | `finish` | finished |
+| offered | foreman refuses `start` | finished (`failed`) |
+| working, waiting or stopping | foreman refuses a duplicate `start` | unchanged |
+| waiting | foreman refuses `answer` | waiting |
+| stopping | foreman refuses `stop` | stopping |
 
 Any other pair is refused with `out_of_date` and changes nothing. A finished run frees its slot. `merged` and `done` close the ticket. `failed` and `stopped` leave it open and off the start list until the owner starts it again.
+
+### When foreman can't read a line
+
+Foreman sends `{"type":"refusal","id":"<rejected ID>","reason":"schema"}` if it can read the ID. If it can't, it sends the line number instead: `{"type":"refusal","line":2,"reason":"unparseable"}`. Both `id` and `line` may be omitted or null. `line` counts every newline-ended line docket wrote on this connection, including blank and non-JSON lines. Docket's `hello` is line 1. A refusal has no ID of its own and is not acknowledged. If foreman supplies both locators, they must name the same frame. An unmatched refusal changes nothing.
+
+The connection version is 2. Foreman sends refusals only if docket's `hello` advertises version 2 or later. To reject that hello's version, foreman sends `{"type":"refusal","reason":"unsupported_version"}`; docket records the reason and ends the connection. It does not change open runs or free their slots.
+
+- `start`: docket stops sending the offer. If the run is still `offered`, docket marks it failed and frees its slot. Otherwise, the run keeps its state and slot.
+- `answer`: the run stays waiting, holding its slot. Docket does not send the answer again on this connection. After each new hello it sends the answer once until foreman acknowledges it. A fix on either side may make it readable.
+- `stop`: docket stops sending the frame, including after reconnect. The run stays stopping and holds its slot until foreman sends `finish`. A reconnecting foreman can see `stopping` in docket's hello.
+
+`docket show <ticket> --json` shows the latest recorded refusal in `foreman.refusal`. A refused `hello` appears on open runs until the next connection.
 
 ## What agents use
 

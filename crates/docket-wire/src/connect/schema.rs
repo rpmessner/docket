@@ -86,6 +86,16 @@ impl Describe for Option<String> {
     }
 }
 
+impl Describe for Option<u32> {
+    const OPTIONAL: bool = true;
+    fn field() -> Node {
+        Node {
+            types: Some(Types::Either(["integer", "null"])),
+            ..u32::field()
+        }
+    }
+}
+
 impl<T: Describe> Describe for Vec<T> {
     fn field() -> Node {
         Node {

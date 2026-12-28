@@ -1,9 +1,11 @@
 use super::{
-    actions, refusal,
+    actions, delivery_id, refusal,
     run::{self, Effect, Event, State},
 };
 use docket_core::{Repository, slots::reading::Live};
-use docket_wire::connect::{FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request};
+use docket_wire::connect::{
+    DeliveryRefusalReason, FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::PathBuf};
@@ -15,6 +17,8 @@ struct Records {
     runs: BTreeMap<String, Run>,
     received: BTreeMap<String, Receipt>,
     outbox: Vec<FromDocket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hello_refusal: Option<DeliveryRefusal>,
 }
 
 pub(crate) struct Ledger {
@@ -36,6 +40,8 @@ pub(super) struct Run {
     waiting: Option<String>,
     asks: BTreeMap<String, Filed>,
     finished: Option<Finished>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    refusals: Vec<DeliveryRefusal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,10 +57,25 @@ struct Finished {
 #[derive(Serialize)]
 pub(crate) struct RunView {
     pub(crate) run: String,
-    pub(crate) state: docket_wire::connect::RunState,
+    #[serde(with = "run::StateName")]
+    pub(crate) state: State,
     pub(crate) stage: Vec<String>,
     pub(crate) note: String,
     pub(crate) connected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<DeliveryRefusal>,
+}
+
+impl RunView {
+    pub(crate) const fn is_open(&self) -> bool {
+        self.state.open().is_some()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DeliveryRefusal {
+    id: Option<String>,
+    reason: DeliveryRefusalReason,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,23 +143,39 @@ impl Ledger {
     }
 
     pub(super) fn view(&self, repo: &Repository, ticket: &str) -> Option<RunView> {
-        let run = self
+        let mut matching = self
             .records
             .runs
             .values()
-            .find(|run| run.ticket == ticket && run.state.open().is_some())?;
+            .filter(|run| run.ticket == ticket)
+            .peekable();
+        matching.peek()?;
         let Ok(main) = Repository::main_checkout(&repo.root) else {
             return None;
         };
-        if !Repository::main_checkout(&run.root).is_ok_and(|root| root == main) {
-            return None;
-        }
+        let run = matching
+            .filter(|run| Repository::main_checkout(&run.root).is_ok_and(|root| root == main))
+            .max_by_key(|run| {
+                (
+                    run.state.open().is_some(),
+                    run.finished.as_ref().map(|finish| finish.at),
+                )
+            })?;
+        let refusal = if run.state.open().is_some() {
+            self.records
+                .hello_refusal
+                .as_ref()
+                .or_else(|| run.refusals.last())
+        } else {
+            Some(run.refusals.last()?)
+        };
         Some(RunView {
             run: run.id.clone(),
-            state: run.state.open()?,
+            state: run.state,
             stage: run.stage.clone(),
             note: run.note.clone(),
             connected: false,
+            refusal: refusal.cloned(),
         })
     }
 
@@ -174,6 +211,79 @@ impl Ledger {
         &self.records.outbox
     }
 
+    pub(super) fn retry_on_reconnect(&self, message: &FromDocket) -> bool {
+        let FromDocket::Answer { id, run, .. } = message else {
+            return false;
+        };
+        self.records.runs.get(run).is_some_and(|run| {
+            run.refusals
+                .iter()
+                .any(|refused| refused.id.as_ref() == Some(id))
+        })
+    }
+
+    pub(super) fn begin_connection(&mut self) -> io::Result<()> {
+        if self.records.hello_refusal.take().is_some() {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refuse_hello(&mut self, reason: DeliveryRefusalReason) -> io::Result<()> {
+        self.records.hello_refusal = Some(DeliveryRefusal { id: None, reason });
+        self.save()
+    }
+
+    pub(super) fn refuse_delivery(
+        &mut self,
+        id: &str,
+        reason: DeliveryRefusalReason,
+    ) -> io::Result<()> {
+        let Some(index) = self
+            .records
+            .outbox
+            .iter()
+            .position(|frame| delivery_id(frame) == Some(id))
+        else {
+            return Ok(());
+        };
+        let (run_id, event) = match self.records.outbox.get(index) {
+            Some(FromDocket::Start { run, .. }) => (run, Event::RefuseStart),
+            Some(FromDocket::Answer { run, .. }) => (run, Event::RefuseAnswer),
+            Some(FromDocket::Stop { run, .. }) => (run, Event::RefuseStop),
+            Some(
+                FromDocket::Hello { .. } | FromDocket::Ack { .. } | FromDocket::Refusal { .. },
+            )
+            | None => return Ok(()),
+        };
+        let Some(run) = self.records.runs.get_mut(run_id) else {
+            return Ok(());
+        };
+        let Ok(step) = run::step(run.state, event) else {
+            return Ok(());
+        };
+        if step.effects.contains(&Effect::Settle) {
+            run.finished = Some(Finished {
+                outcome: FinishOutcome::Failed,
+                at: Timestamp::now(),
+                summary: format!("Foreman refused the start frame: {reason:?}."),
+                commit: None,
+                owner_stopped: false,
+            });
+        }
+        run.state = step.to;
+        run.refusals
+            .retain(|refused| refused.id.as_deref() != Some(id));
+        run.refusals.push(DeliveryRefusal {
+            id: Some(id.to_owned()),
+            reason,
+        });
+        if step.effects.contains(&Effect::DropDelivery) {
+            self.records.outbox.remove(index);
+        }
+        self.save()
+    }
+
     pub(super) fn receive(&mut self, frame: FromForeman) -> io::Result<Vec<FromDocket>> {
         let (id, run_id) = match &frame {
             FromForeman::Hello { .. } => {
@@ -187,6 +297,7 @@ impl Ledger {
                 self.ack(id)?;
                 return Ok(Vec::new());
             }
+            FromForeman::Refusal { .. } => return Ok(Vec::new()),
             FromForeman::Progress { id, run, .. }
             | FromForeman::Ask { id, run, .. }
             | FromForeman::Finish { id, run, .. } => (id, run),
@@ -251,11 +362,12 @@ impl Ledger {
     }
 
     fn ack(&mut self, id: &str) -> io::Result<()> {
-        let Some(index) = self.records.outbox.iter().position(|message| {
-            matches!(message,
-            FromDocket::Start { id: pending, .. } | FromDocket::Answer { id: pending, .. }
-            | FromDocket::Stop { id: pending, .. } if pending == id)
-        }) else {
+        let Some(index) = self
+            .records
+            .outbox
+            .iter()
+            .position(|frame| delivery_id(frame) == Some(id))
+        else {
             return Ok(());
         };
         if let FromDocket::Answer { run, ask, .. } = self.records.outbox.remove(index)
@@ -412,6 +524,7 @@ impl Ledger {
                 waiting: None,
                 asks: BTreeMap::new(),
                 finished: None,
+                refusals: Vec::new(),
             },
         );
         self.save()?;
@@ -432,7 +545,7 @@ impl Run {
                 outcome: FinishOutcome::Done | FinishOutcome::Merged,
                 ..
             } => Event::Finish,
-            FromForeman::Hello { .. } | FromForeman::Ack { .. } => {
+            FromForeman::Hello { .. } | FromForeman::Ack { .. } | FromForeman::Refusal { .. } => {
                 return Err(Refused::new(RefusalCode::Invalid, "Not a run message."));
             }
         };

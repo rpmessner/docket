@@ -55,9 +55,98 @@ fn history_takes_the_details_pane_and_restore_appends_only_after_save() {
 /// Open alpha's settings and walk down to the Approve step.
 fn approve_step(s: &mut Session) {
     open_settings(s, "alpha");
-    for _ in 0..4 {
+    for _ in 0..5 {
         s.list_key("down");
     }
+}
+
+fn custom_step_text(s: &mut Session, label: &str, text: &str) {
+    use gpui::EntityInputHandler;
+    click(s, &format!("Custom step field {label}"));
+    s.app
+        .update_window(s.handle.into(), |_, window, cx| {
+            let (_, editor) =
+                crate::editor::focused_spot(window, cx).expect("focused custom step field");
+            editor.update(cx, |editor, cx| {
+                editor.select_all(cx);
+                editor.replace_text_in_range(None, text, window, cx);
+            });
+        })
+        .expect("type custom step field");
+    s.draw();
+}
+
+#[test]
+fn install_choices_appear_only_after_saving_a_replacement() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Settings step Install");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Settings step Custom steps");
+    click(&mut s, "Replace with a step");
+    custom_step_text(&mut s, "Name", "Install reports");
+    custom_step_text(&mut s, "Command", "./scripts/install-reports");
+    click(&mut s, "Add to draft");
+    click(&mut s, "Settings step Install");
+    assert!(!s.visible("Choose Only for risky changes"));
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Stricter: starts now"));
+    click(&mut s, "Save settings");
+    assert!(s.visible("Choose Only for risky changes"));
+    click(&mut s, "Choose Only for risky changes");
+    click(&mut s, "Preview and save");
+    click(&mut s, "Save settings");
+    let dir = store_dir(s.dir.path()).expect("settings store");
+    let saved = fs::read_to_string(dir.join("versions/2.json")).expect("version 2");
+    assert!(saved.contains("\"install\": \"risky\""));
+    assert!(saved.contains("\"install_step\""));
+    assert!(!saved.contains("\"custom_steps\""));
+}
+
+#[test]
+fn custom_steps_stay_in_the_draft_until_preview_and_save() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    open_settings(&mut s, "alpha");
+    click(&mut s, "Settings step Before the pull request");
+    click(&mut s, "Add a step");
+    custom_step_text(&mut s, "Name", "Build samples");
+    custom_step_text(&mut s, "Command", "./scripts/build-samples");
+    custom_step_text(&mut s, "Time limit (seconds)", "0");
+    assert!(s.visible("Enter a whole number greater than 0."));
+    s.list_key("enter");
+    assert!(s.visible("Add to draft"));
+    assert!(!s.visible("Preview and save"));
+    custom_step_text(&mut s, "Time limit (seconds)", "300");
+    click(&mut s, "Add to draft");
+    assert!(s.visible("Edit custom step 1"));
+    assert_eq!(saved_versions(s.dir.path()), 0);
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Stricter: starts now"));
+    click(&mut s, "Save settings");
+    assert_eq!(saved_versions(s.dir.path()), 1);
+    let dir = store_dir(s.dir.path()).expect("settings store");
+    let saved = fs::read_to_string(dir.join("versions/1.json")).expect("version 1");
+    assert!(saved.contains("./scripts/build-samples"));
+
+    click(&mut s, "Edit custom step 1");
+    custom_step_text(&mut s, "Command", "./scripts/check-samples");
+    click(&mut s, "Apply to draft");
+    assert!(
+        fs::read_to_string(dir.join("draft.json"))
+            .unwrap()
+            .contains("./scripts/check-samples")
+    );
+    click(&mut s, "Use custom steps template");
+    assert!(!s.visible("Edit custom step 1"));
+    click(&mut s, "Discard changes");
+    assert!(s.visible("Edit custom step 1"));
+    click(&mut s, "Remove custom step 1");
+    assert!(s.visible("Add a step"));
+    click(&mut s, "Preview and save");
+    assert!(s.visible("Looser: only for builds that start later"));
+    click(&mut s, "Save settings");
+    let saved = fs::read_to_string(dir.join("versions/2.json")).expect("version 2");
+    assert!(!saved.contains("custom_steps"));
 }
 
 #[test]
