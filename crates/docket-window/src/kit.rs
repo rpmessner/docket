@@ -1,6 +1,13 @@
 //! Rail controls. GPUI dispatches Enter and Space as clicks on focusable elements.
 use crate::theme::{Icon, Theme};
-use gpui::{Div, ElementId, FontWeight, Role, Stateful, Toggled, div, prelude::*, px, rgb};
+use gpui::{
+    Div, ElementId, FocusHandle, FontWeight, Role, Stateful, Toggled, div, prelude::*, px, rgb,
+};
+
+mod navigation;
+pub(crate) use navigation::{
+    LinkArrow, flat_button, heading_disclosure, list_disclosure, navigation_link, scroll_pane,
+};
 
 type Button = Stateful<Div>;
 pub(crate) fn tab_key(e: &gpui::KeyDownEvent, w: &mut gpui::Window, cx: &mut gpui::App) {
@@ -39,7 +46,6 @@ impl From<bool> for State {
 pub(crate) enum Kind {
     Primary,
     Secondary,
-    BoxedNavigation,
     Status,
     Sort,
     Tool,
@@ -71,7 +77,7 @@ fn hover<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
             .bg(rgb(t.wash(hue, 20)))
             .border_color(rgb(hue))
             .text_color(rgb(t.foreground)),
-        Kind::BoxedNavigation | Kind::Check => d.bg(rgb(t.wash(hue, 20))).border_color(rgb(hue)),
+        Kind::Check => d.bg(rgb(t.wash(hue, 20))).border_color(rgb(hue)),
     }
 }
 fn down<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
@@ -92,24 +98,15 @@ fn pressed<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
         Kind::Primary => (t.foreground, t.on(t.foreground)),
         Kind::Sort => (hue, t.on(hue)),
         Kind::Menu => (t.picker_fill(14), hue),
-        Kind::Secondary
-        | Kind::BoxedNavigation
-        | Kind::Status
-        | Kind::Tool
-        | Kind::Check
-        | Kind::Link
-        | Kind::Tab => (t.wash(hue, 14), hue),
+        Kind::Secondary | Kind::Status | Kind::Tool | Kind::Check | Kind::Link | Kind::Tab => {
+            (t.wash(hue, 14), hue)
+        }
     };
     let d = d.bg(rgb(fill)).text_color(rgb(ink));
     match kind {
         // A tab's selection underline is an overlay (see rail_tab); pressing it never changes its border.
         Kind::Status | Kind::Sort | Kind::Tool | Kind::Link => d.border_color(rgb(fill)),
-        Kind::Primary
-        | Kind::Secondary
-        | Kind::BoxedNavigation
-        | Kind::Check
-        | Kind::Menu
-        | Kind::Tab => d,
+        Kind::Primary | Kind::Secondary | Kind::Check | Kind::Menu | Kind::Tab => d,
     }
 }
 #[derive(IntoElement)]
@@ -147,7 +144,7 @@ fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
     let compact = matches!(kind, Kind::Status | Kind::Sort);
     let primary = kind == Kind::Primary;
     let edge = match kind {
-        Kind::Secondary | Kind::BoxedNavigation => rgb(t.control_border()).into(),
+        Kind::Secondary => rgb(t.control_border()).into(),
         Kind::Primary => rgb(t.key_edge(hue)).into(),
         Kind::Check => rgb(t.needs_you).into(),
         Kind::Link => rgb(t.surface).into(),
@@ -156,7 +153,7 @@ fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
         }
     };
     let raised = matches!(kind, Kind::Primary | Kind::Secondary);
-    let boxed = raised || matches!(kind, Kind::BoxedNavigation | Kind::Check | Kind::Link);
+    let boxed = raised || matches!(kind, Kind::Check | Kind::Link);
     let ink = if primary {
         t.on(hue)
     } else if kind == Kind::Link {
@@ -223,13 +220,9 @@ fn control_body(
         Kind::Check => Role::CheckBox,
         Kind::Tab => Role::Tab,
         Kind::Link => Role::Link,
-        Kind::Primary
-        | Kind::Secondary
-        | Kind::BoxedNavigation
-        | Kind::Status
-        | Kind::Sort
-        | Kind::Tool
-        | Kind::Menu => Role::Button,
+        Kind::Primary | Kind::Secondary | Kind::Status | Kind::Sort | Kind::Tool | Kind::Menu => {
+            Role::Button
+        }
     };
     let enabled = state.accepts_input();
     let label = if let State::Busy(text) = state {
@@ -284,16 +277,6 @@ pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: 
 pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Secondary, t.accent, state)
 }
-/// Keeps the existing face for navigation and the backlog fold until their own redesign.
-pub(crate) fn boxed_navigation(
-    t: Theme,
-    id: impl Into<ElementId>,
-    label: String,
-    state: State,
-) -> Button {
-    control(t, id, label, Kind::BoxedNavigation, t.accent, state)
-}
-
 pub(crate) fn unreadable_record(t: Theme, label: impl Into<gpui::SharedString>) -> Div {
     div()
         .flex()
@@ -526,6 +509,52 @@ pub(crate) fn disclosure(
         .hover(Styled::underline)
         .focus_visible(Styled::underline)
 }
+pub(crate) fn row_menu_trigger(
+    t: Theme,
+    id: impl Into<ElementId>,
+    name: String,
+    expanded: bool,
+    focus: &FocusHandle,
+) -> Button {
+    div()
+        .relative()
+        .flex_none()
+        .size(px(32.))
+        .id(id)
+        .map(crate::hit!(name.clone()))
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_expanded(expanded)
+        .track_focus(focus)
+        .tab_stop(true)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .rounded_md()
+        .text_size(px(19.))
+        .text_color(rgb(t.muted))
+        .hover(|d| d.bg(rgb(t.wash(t.accent, 9))).text_color(rgb(t.foreground)))
+        .focus_visible(|d| ring(d, t))
+        .when(expanded, |d| {
+            d.bg(rgb(t.wash(t.accent, 13))).text_color(rgb(t.accent))
+        })
+        .when(!expanded, |d| {
+            d.tooltip(move |_, cx| {
+                cx.new(|_| crate::connection::Tip("More actions".into(), t))
+                    .into()
+            })
+        })
+        .child("⋯")
+}
+
+pub(crate) fn menu_item(face: Div, id: impl Into<ElementId>, caption: String) -> Button {
+    face.map(crate::hit!(caption.clone()))
+        .id(id)
+        .role(Role::MenuItem)
+        .aria_label(caption)
+}
+
 pub(crate) fn menu_panel(t: Theme) -> Div {
     div()
         .occlude()

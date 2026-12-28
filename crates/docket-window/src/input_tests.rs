@@ -877,6 +877,10 @@ impl Session {
         self.hit(label);
         self.draw();
     }
+    fn row_action(&mut self, id: &str, label: &str) {
+        self.hit(&format!("More actions for {id}"));
+        self.hit(&format!("{label} {id}"));
+    }
     fn hit(&mut self, label: &str) {
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.

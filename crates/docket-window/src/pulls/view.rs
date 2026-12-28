@@ -1051,13 +1051,13 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         div().child(
-            kit::boxed_navigation(
+            kit::navigation_link(
                 t,
                 id,
-                format!("Open on {} ↗", forge::HOST),
+                format!("Open on {}", forge::HOST),
+                kit::LinkArrow::External,
                 kit::State::Rest,
             )
-            .text_color(rgb(t.accent))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.launch_pull(url.clone(), cx);
             })),

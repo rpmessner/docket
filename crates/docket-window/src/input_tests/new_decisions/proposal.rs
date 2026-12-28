@@ -163,7 +163,7 @@ fn proposal_layout() {
                 "read go docket-dnc.37.17",
                 "ledger number docket-dnc.37.17",
                 "Approve docket-dnc.37.17",
-                "Keep in Backlog docket-dnc.37.17",
+                "More actions for docket-dnc.37.17",
             ]
             .map(|key| s.bounds(key))
         };

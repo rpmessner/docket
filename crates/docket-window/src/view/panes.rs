@@ -437,12 +437,14 @@ impl Shell {
                 .p_3()
                 .child(
                     row().child(
-                        crate::kit::boxed_navigation(
+                        crate::kit::navigation_link(
                             t,
                             "question-back",
                             "Back to question".into(),
+                            crate::kit::LinkArrow::Back,
                             crate::kit::State::Rest,
                         )
+                        .map(crate::hit!("Back to question"))
                         .tab_stop(false)
                         .on_click(cx.listener(|s, _, _, cx| {
                             if s.decision_transition(Event::Back, None).is_ok() {

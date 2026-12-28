@@ -1,5 +1,5 @@
 use super::{Card, Fold, Group, Lane, Link, Page, Ticket, TicketState};
-use crate::{Event, Shell, model, theme::Theme};
+use crate::{Event, Shell, kit, model, theme::Theme};
 use docket_core::{
     graph::State,
     ticket_state::{Deck, blocked::Category},
@@ -68,40 +68,7 @@ impl Shell {
                 .child(muted(t, "Reading tickets and builds…"))
                 .child(view.skeleton());
         }
-        let scroll = self.home.scroll.clone();
-        div()
-            .id("home-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .focusable()
-            .tab_stop(true)
-            .aria_label("Home lanes")
-            .focus_visible(move |d| crate::kit::ring(d, t))
-            .on_key_down(move |e, w, cx| {
-                if e.keystroke.modifiers.modified() {
-                    return;
-                }
-                let bottom = u32::from(scroll.max_offset().y);
-                let here = u32::from(scroll.offset().y.abs());
-                let page = u32::from(scroll.bounds().size.height);
-                let y = match e.keystroke.key.as_str() {
-                    "pageup" => here.saturating_sub(page),
-                    "pagedown" => here.saturating_add(page).min(bottom),
-                    "home" => 0,
-                    "end" => bottom,
-                    _ => return,
-                };
-                scroll.set_offset(gpui::point(
-                    px(0.),
-                    gpui::Pixels::from(f64::from(y).copysign(-1.)),
-                ));
-                cx.stop_propagation();
-                w.prevent_default();
-                w.refresh();
-            })
-            .child(content)
+        kit::scroll_pane(t, "home-scroll", "Home lanes", self.home.scroll.clone()).child(content)
     }
 }
 
@@ -137,14 +104,7 @@ fn control(
     action: impl Fn(&mut Shell, &mut Context<Shell>) + Clone + 'static,
 ) -> Stateful<Div> {
     let keyboard = action.clone();
-    face.id(id)
-        .map(crate::hit!(label.to_owned()))
-        .role(gpui::Role::Button)
-        .aria_label(label.to_owned())
-        .focusable()
-        .tab_stop(true)
-        .cursor_pointer()
-        .focus_visible(move |d| crate::kit::ring(d, t))
+    kit::flat_button(t, id, label, face)
         .on_click(cx.listener(move |shell, _, _, cx| action(shell, cx)))
         .on_key_down(cx.listener(move |shell, e: &KeyDownEvent, w, cx| {
             if matches!(e.keystroke.key.as_str(), "enter" | "space")

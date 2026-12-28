@@ -547,8 +547,8 @@ fn studio_layout() {
 #[test]
 fn studio_views() {
     for (page, width, height, target) in [
-        ("go", 658_u16, 1221., "Remove Go work:docket-dnc.38.20"),
-        ("go", 1198, 1084., "Remove Go work:docket-dnc.38.20"),
+        ("go", 658_u16, 1221., "More actions for docket-dnc.38.20"),
+        ("go", 1198, 1084., "More actions for docket-dnc.38.20"),
         ("limits", 658, 993., "Repo (docket)-+"),
         ("limits", 1198, 930., "Repo (docket)-+"),
         ("triage", 658, 1041., "docket-dnc.42.21 Still wanted"),

@@ -3,6 +3,7 @@ mod approved;
 mod new;
 pub(crate) mod pictures;
 mod reader;
+pub(crate) use new::ProposalSurface;
 use new::Receipt;
 mod pickup;
 pub(crate) mod receipts;

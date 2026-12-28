@@ -181,7 +181,7 @@ fn assert_fill(session: &mut Session, name: &str, frame: &image::RgbaImage, colo
 }
 
 #[test]
-fn quiet_close_aligns_standalone_and_epic_child_rows() {
+fn unfilled_keys_align_standalone_and_epic_child_rows() {
     for width in [658., 1198.] {
         for appearance in [Dark, Light] {
             for all_projects in [false, true] {
@@ -201,62 +201,32 @@ fn quiet_close_aligns_standalone_and_epic_child_rows() {
                     &[("harbour-12", false), ("harbour-1.4", true)]
                 };
 
-                let mut rail = None;
+                let mut right = None;
                 for &(id, is_child) in rows {
                     let meta = s.bounds(&format!("backlog meta {id}"));
                     let title = s.bounds(&format!("read backlog {id}"));
-                    let approve_name = format!("backlog Approve {id}");
-                    let close_name = format!("backlog Close as stale {id}");
-                    let approve = s.bounds(&approve_name);
-                    let close = s.bounds(&close_name);
-
-                    // `hit!` measures inside the border: keys are 156×32 with a 3px bottom;
-                    // the quiet close link still has a 1px border on each side.
-                    let top_action = if is_child {
-                        let epic_name = format!("backlog Use epic approval {id}");
-                        let epic = s.bounds(&epic_name);
-                        assert_eq!(epic.size.width, px(154.), "{id} epic width");
-                        assert_eq!(epic.size.height, px(28.), "{id} epic interior height");
-                        assert_eq!(approve.size.width, px(154.), "{id} approve width");
-                        assert_eq!(approve.size.height, px(28.), "{id} approve interior height");
-                        assert_eq!(epic.left(), approve.left(), "{id} epic/approve left");
-                        assert_eq!(
-                            epic.bottom() + px(10.),
-                            approve.top(),
-                            "{id} epic/approve gap"
-                        );
-                        assert_fill(&mut s, &epic_name, &frame, theme.accent);
-                        assert_fill(&mut s, &approve_name, &frame, theme.surface);
-                        s.assert_frame_no_ink(&approve_name, &frame, theme.accent);
-                        epic
+                    let label = if is_child {
+                        "Use epic approval"
                     } else {
-                        assert_eq!(approve.size.width, px(154.), "{id} approve width");
-                        assert_eq!(approve.size.height, px(28.), "{id} approve interior height");
-                        assert_fill(&mut s, &approve_name, &frame, theme.accent);
-                        approve
+                        "Approve"
                     };
-
-                    // Top-aligned right-hand column across every row.
-                    assert_eq!(
-                        top_action.top(),
-                        meta.top() + px(1.),
-                        "{id} top-aligned with meta"
+                    let name = format!("backlog {label} {id}");
+                    let key = s.bounds(&name);
+                    let more = s.bounds(&format!("More actions for {id}"));
+                    assert!(!s.visible(&format!("Close as stale {id}")));
+                    assert!(!s.visible(&format!("Approve on its own {id}")));
+                    assert_fill(&mut s, &name, &frame, theme.surface);
+                    assert_eq!(key.top(), meta.top() + px(1.), "{id} top-aligned");
+                    assert!(title.right() + px(16.) <= key.left(), "{id} gutter");
+                    assert!(
+                        key.right() < more.left() && more.right() < px(width),
+                        "{id} fits width"
                     );
-                    assert!(title.right() + px(16.) <= top_action.left(), "{id} gutter");
-                    assert!(top_action.right() < px(width), "{id} fits width");
-                    let (rail_left, rail_right) =
-                        *rail.get_or_insert((top_action.left(), top_action.right()));
-                    assert_eq!(top_action.left(), rail_left, "{id} shared left rail");
-                    assert_eq!(top_action.right(), rail_right, "{id} shared right rail");
-
-                    // Close as stale sits below approvals as a quiet underlined link.
-                    assert_eq!(close.left(), top_action.left(), "{id} close left");
-                    assert_eq!(close.size.width, px(154.), "{id} close width");
-                    assert_eq!(close.size.height, px(24.), "{id} close height");
-                    assert_eq!(approve.bottom() + px(12.), close.top(), "{id} close gap");
-                    assert_fill(&mut s, &close_name, &frame, theme.background);
-                    s.assert_frame_no_ink(&close_name, &frame, theme.accent);
-                    s.assert_frame_ink(&close_name, &frame, theme.muted);
+                    assert_eq!(
+                        more.right(),
+                        *right.get_or_insert(more.right()),
+                        "{id} shared right edge"
+                    );
                 }
             }
         }
@@ -326,110 +296,78 @@ fn open_variant_backlog() -> Session {
 }
 
 #[test]
+fn backlog_more_actions_dismiss_and_return_to_the_trigger() {
+    let mut s = open_variant_backlog();
+    let trigger = "More actions for harbour-13";
+    let action = "Keep in Backlog harbour-13";
+    assert!(s.visible(trigger));
+    assert!(!s.visible(action));
+    s.hit(trigger);
+    assert!(s.visible(action));
+    super::kit::key(&mut s, "escape");
+    assert!(!s.visible(action));
+    super::kit::key(&mut s, "down");
+    assert!(s.visible(action));
+    super::kit::key(&mut s, "enter");
+    s.draw();
+    assert!(!s.visible(action));
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .repo()
+                .unwrap()
+                .new_tickets()
+                .iter()
+                .all(|ticket| ticket.id != "harbour-13")
+        );
+    });
+}
+
+#[test]
 fn new_locked_and_confirming_rows_share_the_backlog_right_column() {
     let mut s = open_variant_backlog();
     let theme = s.window_theme();
     let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
     let frame = image::load_from_memory(&png).unwrap().into_rgba8();
 
-    let kept_approve = s.bounds("backlog Approve harbour-12");
-    let rail_left = kept_approve.left();
-    let rail_right = kept_approve.right();
+    let kept = s.bounds("More actions for harbour-12");
+    for id in ["harbour-13", "harbour-3", "harbour-1.5"] {
+        assert_eq!(
+            s.bounds(&format!("More actions for {id}")).right(),
+            kept.right()
+        );
+    }
+    assert_fill(&mut s, "Approve harbour-13", &frame, theme.surface);
+    assert!(s.visible("Approve epic + 1 harbour-3"));
+    let new_row = s.bounds("backlog row harbour-13");
+    s.hit("More actions for harbour-13");
+    assert_eq!(s.bounds("backlog row harbour-13"), new_row);
+    assert!(s.visible("Keep in Backlog harbour-13"));
+    assert!(s.visible("Copy number harbour-13"));
+    assert!(!s.visible("Close as stale harbour-13"));
+    s.hit("Copy number harbour-13");
+    assert_eq!(s.clipboard().as_deref(), Some("harbour-13"));
+    assert!(!s.visible("row menu harbour-13"));
 
-    // New, not decided standalone row shares the exact right rail with primary Approve + secondary Keep in Backlog.
-    let new_approve = s.bounds("Approve harbour-13");
-    let new_keep = s.bounds("Keep in Backlog harbour-13");
-    assert_eq!(new_approve.left(), rail_left, "new approve rail left");
-    assert_eq!(new_approve.right(), rail_right, "new approve rail right");
-    assert_eq!(new_approve.size.width, px(154.), "new approve width");
-    assert_eq!(
-        new_approve.size.height,
-        px(28.),
-        "new approve interior height"
-    );
-    assert_eq!(new_keep.left(), rail_left, "new keep rail left");
-    assert_eq!(new_keep.size.width, px(154.), "new keep width");
-    assert_eq!(new_keep.size.height, px(28.), "new keep interior height");
-    assert_eq!(
-        new_approve.bottom() + px(10.),
-        new_keep.top(),
-        "new approve/keep vertical gap"
-    );
-    assert_fill(&mut s, "Approve harbour-13", &frame, theme.accent);
-    assert_fill(&mut s, "Keep in Backlog harbour-13", &frame, theme.surface);
-    s.assert_frame_no_ink("Keep in Backlog harbour-13", &frame, theme.accent);
+    assert!(s.visible("backlog Use epic approval harbour-1.5"));
+    assert!(!s.visible("backlog Approve harbour-1.5"));
+    s.hit("More actions for harbour-1.5");
+    assert!(s.visible("Ask for a proposal harbour-1.5"));
+    assert!(s.visible("Approve on its own harbour-1.5"));
+    s.list_key("escape");
 
-    // New, not decided epic row shares the exact right rail.
-    let epic_approve = s.bounds("Approve epic + 1 harbour-3");
-    let epic_keep = s.bounds("Keep in Backlog harbour-3");
-    assert_eq!(epic_approve.left(), rail_left, "new epic rail left");
-    assert_eq!(epic_approve.size.width, px(154.), "new epic width");
-    assert_eq!(epic_keep.left(), rail_left, "new epic keep left");
-    assert_eq!(epic_keep.size.width, px(154.), "new epic keep width");
-    assert_eq!(
-        epic_approve.bottom() + px(10.),
-        epic_keep.top(),
-        "new epic vertical gap"
+    s.hit("More actions for harbour-12");
+    let menu = s.bounds("row menu harbour-12");
+    assert!((menu.right() - kept.right()).abs() <= px(2.));
+    assert!(menu.top() >= kept.bottom());
+    assert!(
+        s.bounds("Copy number harbour-12").bottom() < s.bounds("Close as stale harbour-12").top()
     );
-
-    // Incomplete proposal locked row shares the exact right rail with locked controls above quiet Close as stale.
-    let locked_epic = s.bounds("backlog Use epic approval harbour-1.5");
-    let locked_approve = s.bounds("backlog Approve harbour-1.5");
-    let locked_close = s.bounds("backlog Close as stale harbour-1.5");
-    assert_eq!(locked_epic.left(), rail_left, "locked epic rail left");
-    assert_eq!(locked_epic.size.width, px(154.), "locked epic width");
-    assert_eq!(
-        locked_epic.size.height,
-        px(28.),
-        "locked epic interior height"
-    );
-    assert_eq!(locked_approve.left(), rail_left, "locked approve rail left");
-    assert_eq!(locked_approve.size.width, px(154.), "locked approve width");
-    assert_eq!(
-        locked_approve.size.height,
-        px(28.),
-        "locked approve interior height"
-    );
-    assert_eq!(
-        locked_epic.bottom() + px(10.),
-        locked_approve.top(),
-        "locked epic/approve gap"
-    );
-    assert_eq!(locked_close.left(), rail_left, "locked close rail left");
-    assert_eq!(locked_close.size.width, px(154.), "locked close width");
-    assert_eq!(locked_close.size.height, px(24.), "locked close height");
-    assert_eq!(
-        locked_approve.bottom() + px(12.),
-        locked_close.top(),
-        "locked approve/close gap"
-    );
-    s.assert_frame_ink(
-        "backlog Use epic approval harbour-1.5",
-        &frame,
-        theme.needs_you,
-    );
-    s.assert_frame_no_ink(
-        "backlog Use epic approval harbour-1.5",
-        &frame,
-        theme.accent,
-    );
-
-    // Confirming close keeps Cancel and Confirm close inside the same right rail.
-    s.hit("backlog Close as stale harbour-12");
-    s.draw();
+    s.hit("Close as stale harbour-12");
     let cancel = s.bounds("backlog Cancel harbour-12");
     let confirm = s.bounds("backlog Confirm close harbour-12");
-    assert_eq!(cancel.left(), rail_left, "cancel rail left");
-    assert_eq!(cancel.size.width, px(154.), "cancel width");
-    assert_eq!(cancel.size.height, px(28.), "cancel interior height");
-    assert_eq!(confirm.left(), rail_left, "confirm rail left");
-    assert_eq!(confirm.size.width, px(154.), "confirm width");
-    assert_eq!(confirm.size.height, px(28.), "confirm interior height");
-    assert_eq!(
-        cancel.bottom() + px(10.),
-        confirm.top(),
-        "cancel/confirm gap"
-    );
+    assert_eq!(cancel.left(), confirm.left());
+    assert!(cancel.bottom() < confirm.top());
     s.hit("backlog Cancel harbour-12");
     s.draw();
     assert!(s.visible("backlog Approve harbour-12"));

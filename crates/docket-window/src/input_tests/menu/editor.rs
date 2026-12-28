@@ -217,7 +217,7 @@ fn editor_menu_opens_on_decision_and_backlog_editors() {
     {
         let mut s = Session::sized(1198., 800.);
         s.hit("needs you alpha");
-        s.hit("park go test-1.1");
+        s.row_action("test-1.1", "Move to Backlog");
         let editor = s
             .shell
             .update(&mut s.app, |shell, _| shell.backlog.editor.clone().unwrap());

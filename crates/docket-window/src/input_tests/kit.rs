@@ -10,6 +10,85 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 use std::{fs, io::Write, path::Path, sync::OnceLock};
 
+#[test]
+fn disclosures_report_open_and_folded_states_and_destinations_are_links() {
+    use crate::kit::{self, LinkArrow, State};
+    use gpui::{TestAppContext, TestDispatcher, VisualTestContext, Window, size};
+
+    #[derive(serde::Deserialize)]
+    struct Tree {
+        nodes: std::collections::BTreeMap<String, Node>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Node {
+        aria: Aria,
+    }
+    #[derive(serde::Deserialize)]
+    struct Aria {
+        role: String,
+        label: Option<String>,
+        expanded: Option<bool>,
+    }
+
+    struct Controls;
+    impl Render for Controls {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::default();
+            div()
+                .child(kit::heading_disclosure(
+                    t,
+                    "harbour-fold",
+                    div().child("Harbour"),
+                    "Tickets in Harbour".into(),
+                    true,
+                ))
+                .child(kit::list_disclosure(
+                    t,
+                    "finished",
+                    "Show all 4".into(),
+                    false,
+                ))
+                .child(kit::navigation_link(
+                    t,
+                    "history",
+                    "History".into(),
+                    LinkArrow::Forward,
+                    State::Rest,
+                ))
+        }
+    }
+
+    let mut app = TestAppContext::build_with_text_system(
+        TestDispatcher::new(0),
+        None,
+        docket_platform::headless_text_system(),
+    );
+    app.update(crate::theme::pin_input_font);
+    let window = app.open_window(size(px(658.), px(684.)), |_, _| Controls);
+    let mut visual = VisualTestContext::from_window(window.into(), &app);
+    visual.simulate_accessibility_activation();
+    let tree = visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    let tree: Tree = serde_json::from_str(&tree).unwrap();
+    for (label, role, expanded) in [
+        ("Tickets in Harbour", "Button", Some(true)),
+        ("Show all 4", "Button", Some(false)),
+        ("History", "Link", None),
+    ] {
+        let aria = tree
+            .nodes
+            .values()
+            .map(|node| &node.aria)
+            .find(|aria| aria.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("missing accessible control: {label}"));
+        assert_eq!(aria.role, role, "{label}");
+        assert_eq!(aria.expanded, expanded, "{label}");
+    }
+}
+
 // shot() creates another GPUI app on the test thread. Render the sheet last.
 thread_local! { static SHEET: OnceLock<()> = const { OnceLock::new() }; }
 pub(crate) fn show_sheet() -> bool {
