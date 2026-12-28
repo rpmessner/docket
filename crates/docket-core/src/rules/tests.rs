@@ -1,5 +1,37 @@
 use super::*;
 
+#[test]
+fn owner_approve_exception_applies_to_a_running_build_and_agent_review_is_stricter() {
+    use crate::{
+        rules::exception::{Actor, Choice, Exception},
+        settings::Direction,
+    };
+    let copy = Settings::template(Template::Production);
+    let mut current = Settings::template(Template::Prototyping);
+    current.review = When::Risky;
+    let exceptions = [
+        Exception {
+            choice: Choice::Review(When::Always),
+            by: Actor::Agent,
+            direction: Direction::Stricter,
+        },
+        Exception {
+            choice: Choice::Approve(When::Never),
+            by: Actor::Owner,
+            direction: Direction::Looser,
+        },
+    ];
+    let with = answer_with_exceptions(
+        &copy.stricter(current),
+        Ticket::default(),
+        Some(&clear()),
+        &exceptions,
+    );
+    assert_eq!(with.approval.without_owner, Some(Allowance::GateAndReview));
+    let before_build = answer_with_exceptions(&current, Ticket::default(), None, &exceptions);
+    assert!(before_build.applies(Stage::Review));
+}
+
 const VISUAL: Ticket = Ticket {
     kind: Kind::Other,
     visual: true,
@@ -163,7 +195,8 @@ fn approve_always_needs_the_owner_and_says_why() {
         [Why {
             setting: Setting::Approve,
             value: "always",
-            risks: vec![]
+            risks: vec![],
+            ticket_exception: None,
         }]
     );
 }

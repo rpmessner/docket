@@ -414,6 +414,38 @@ impl Shell {
             .iter()
             .find(|p| p.url == url)
     }
+    pub(super) fn ticket_merge_exceptions<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ticket: &'a str,
+        rules: &'a [docket_core::rules::exception::Exception],
+    ) -> impl Iterator<Item = (u64, docket_core::rules::exception::Exception)> + 'a {
+        self.pulls
+            .listings
+            .get(&repo.root)
+            .and_then(|cache| cache.rows.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(move |pull| {
+                let related = docket_core::pull::recorded::branch_ticket_id(
+                    &pull.head_ref_name,
+                    repo.prefix()?,
+                )?;
+                let checked = pull.current_merge_info()?.ticket_rule.as_ref()?;
+                (related == ticket && checked.snapshot == rules)
+                    .then_some((pull.number, checked.exception))
+            })
+    }
+
+    pub(super) fn refresh_ticket_merge(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if let Some(cache) = self.pulls.listings.get_mut(root)
+            && cache.remote.repo().is_some()
+            && cache.request(Trigger::Approved, cx.background_executor().now())
+        {
+            Self::read_pulls(root.to_owned(), cache, self.pulls.path.clone(), cx);
+        }
+    }
+
     pub(super) fn pull_title(&self, url: &str) -> Option<&str> {
         self.pull(url).map(|p| p.title.as_str())
     }
