@@ -136,6 +136,22 @@ impl Lanes {
         });
         cards
     }
+
+    fn deck_by_project(&self, scope: &[PathBuf]) -> Vec<&Card> {
+        let mut cards: Vec<_> = self
+            .cards
+            .iter()
+            .filter(|card| card.state == TicketState::OnDeck)
+            .collect();
+        cards.sort_by_key(|c| {
+            let project = scope
+                .iter()
+                .position(|root| c.ticket.root.as_ref() == Some(root))
+                .unwrap_or(scope.len());
+            (project, &c.ticket.id)
+        });
+        cards
+    }
 }
 
 impl Shell {
