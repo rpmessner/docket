@@ -1211,6 +1211,30 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
     query_with_caller(args, deadline, Caller::Inherit)
 }
 
+pub(crate) fn valid_machine_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+pub(crate) fn knows_machine(name: &str) -> io::Result<bool> {
+    #[derive(serde::Deserialize)]
+    struct Machine {
+        name: String,
+        id: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Directory {
+        machines: Vec<Machine>,
+    }
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(2))
+        .ok_or(io::ErrorKind::TimedOut)?;
+    let directory: Directory = query(&["machine", "ls", "--json"], deadline)?;
+    let mut matches = directory.machines.iter().filter(|m| m.name == name);
+    Ok(matches.next().is_some_and(|m| !m.id.is_empty()) && matches.next().is_none())
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Caller {
     Inherit,

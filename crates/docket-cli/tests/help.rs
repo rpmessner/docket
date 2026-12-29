@@ -19,6 +19,13 @@ mod tests {
         String::from_utf8(out.stdout).expect("help text")
     }
     #[test]
+    fn hold_help_explains_waiting_for_a_named_machine() {
+        let page = help(&["hold", "--help"]);
+        assert!(page.contains("machine:<name>"));
+        assert!(page.contains("exact name from hc machine ls"));
+    }
+
+    #[test]
     fn root_fits_one_screen() {
         let root = help(&["--help"]);
         assert_eq!(root, include_str!("fixtures/help.txt"));
