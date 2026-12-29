@@ -2,15 +2,15 @@ use super::{
     actions, delivery_id, refusal,
     run::{self, Effect, Event, State},
 };
-use docket_core::{Repository, slots::reading::Live};
+use docket_core::{
+    Repository, foreman::LEDGER_FILE, question::delivery::ForemanOfferProblem, slots::reading::Live,
+};
 use docket_wire::connect::{
     DeliveryRefusalReason, FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::PathBuf};
-
-const FILE: &str = "connect-runs.json";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Records {
@@ -110,7 +110,7 @@ impl Refused {
 
 impl Ledger {
     pub(crate) fn read() -> io::Result<Self> {
-        let file = docket_platform::data_dir()?.join(FILE);
+        let file = docket_platform::data_dir()?.join(LEDGER_FILE);
         let records = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Records::default(),
@@ -179,6 +179,15 @@ impl Ledger {
         })
     }
 
+    pub(crate) fn resumable(&self) -> impl Iterator<Item = &str> {
+        self.records.runs.values().filter_map(|run| {
+            run.finished
+                .as_ref()
+                .filter(|finish| finish.owner_stopped)?;
+            Some(run.ticket.as_str())
+        })
+    }
+
     pub(crate) fn stopped_since(&self, ticket: &str) -> Option<Timestamp> {
         self.records
             .runs
@@ -205,6 +214,17 @@ impl Ledger {
                 })
             })
             .collect()
+    }
+
+    pub(super) fn notify_disconnect(&self) {
+        for run in self
+            .records
+            .runs
+            .values()
+            .filter(|run| run.state.open().is_some() && run.stage.is_empty())
+        {
+            actions::notify_offer(run, ForemanOfferProblem::Disconnected);
+        }
     }
 
     pub(super) fn pending(&self) -> &[FromDocket] {
@@ -262,7 +282,8 @@ impl Ledger {
         let Ok(step) = run::step(run.state, event) else {
             return Ok(());
         };
-        if step.effects.contains(&Effect::Settle) {
+        let declined = step.effects.contains(&Effect::Settle);
+        if declined {
             run.finished = Some(Finished {
                 outcome: FinishOutcome::Failed,
                 at: Timestamp::now(),
@@ -278,10 +299,15 @@ impl Ledger {
             id: Some(id.to_owned()),
             reason,
         });
+        let declined = declined.then(|| run_id.clone());
         if step.effects.contains(&Effect::DropDelivery) {
             self.records.outbox.remove(index);
         }
-        self.save()
+        self.save()?;
+        if let Some(run) = declined.and_then(|id| self.records.runs.get(&id)) {
+            actions::notify_offer(run, ForemanOfferProblem::Refused);
+        }
+        Ok(())
     }
 
     pub(super) fn receive(&mut self, frame: FromForeman) -> io::Result<Vec<FromDocket>> {
@@ -320,6 +346,11 @@ impl Ledger {
                 )
             }]);
         }
+        let was_offered = self
+            .records
+            .runs
+            .get(run_id)
+            .is_some_and(|run| run.state == State::Offered);
         let applied = self
             .records
             .runs
@@ -336,6 +367,13 @@ impl Ledger {
                 (reply, None)
             }
         };
+        let declined = was_offered
+            && self
+                .records
+                .runs
+                .get(run_id)
+                .is_some_and(|run| run.state == State::Finished);
+        let declined = declined.then(|| run_id.clone());
         if let Some(run) = self.records.runs.get(run_id)
             && run.state == State::Finished
         {
@@ -358,6 +396,9 @@ impl Ledger {
             send.push(answer);
         }
         self.save()?;
+        if let Some(run) = declined.and_then(|id| self.records.runs.get(&id)) {
+            actions::notify_offer(run, ForemanOfferProblem::Refused);
+        }
         Ok(send)
     }
 
@@ -458,13 +499,7 @@ impl Ledger {
         diagnostics: &mut Vec<FromDocket>,
     ) -> io::Result<bool> {
         if grant.job == docket_core::slots::JobKind::Resume
-            && !self.records.runs.values().any(|run| {
-                run.ticket == grant.ticket
-                    && run
-                        .finished
-                        .as_ref()
-                        .is_some_and(|finish| finish.owner_stopped)
-            })
+            && !self.resumable().any(|ticket| ticket == grant.ticket)
         {
             diagnostics.push(refusal(
                 None,

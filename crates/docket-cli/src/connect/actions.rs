@@ -6,7 +6,10 @@ use docket_core::{
     capacity::{BuildSettings, Limits},
     coordinator::Config,
     pickup::HoldKind,
-    question::{self, Action, DesignOptions, Draft, Kind, Questions},
+    question::{
+        self, Action, DesignOptions, Draft, Kind, Questions,
+        delivery::{self, ForemanOfferProblem},
+    },
     slots::reading::Live,
     status::{Event, today},
 };
@@ -106,6 +109,17 @@ fn claimable(config: &Config, repo: &Repository, ticket: &str) -> io::Result<()>
         return Err(refused("The offered ticket is no longer startable."));
     }
     Ok(())
+}
+
+pub(super) fn notify_offer(run: &Run, problem: ForemanOfferProblem) {
+    let Ok(config) = Config::read() else { return };
+    let snapshot = docket_core::herdr::coordinator_snapshot();
+    let route = config.resolve(&run.root, &snapshot);
+    drop(delivery::foreman_offer_problem(
+        &route,
+        &run.ticket,
+        problem,
+    ));
 }
 
 pub(super) fn stop_reason(run: &Run) -> Option<String> {

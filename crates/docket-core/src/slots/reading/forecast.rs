@@ -65,7 +65,7 @@ pub fn forecast_with_managed_runs(
                 replayed.clone(),
                 super::ManagedRuns {
                     consumed: Some(managed),
-                    coordinator: false,
+                    ..super::ManagedRuns::default()
                 },
             ) else {
                 return None;
