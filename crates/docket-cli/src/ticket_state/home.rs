@@ -11,6 +11,7 @@ pub(crate) fn reader() -> Reader {
         readers
             .report(config, roots, false, |report, snapshot| {
                 page = read(report, snapshot);
+                read_overview(report, &mut page);
                 Ok(())
             })
             .map_err(|error| io::Error::other(error.to_string()))?;
@@ -72,6 +73,46 @@ fn read(report: &Report<'_>, snapshot: Option<&Snapshot>) -> Page {
         );
     }
     page
+}
+
+fn read_overview(report: &Report<'_>, page: &mut Page) {
+    let today = jiff::Zoned::now().date();
+    let day_strings =
+        [Some(today), today.yesterday().into_iter().next()].map(|day| day.map(|d| d.to_string()));
+    let days: Vec<_> = day_strings.iter().filter_map(Option::as_deref).collect();
+    std::thread::scope(|scope| {
+        let reads: Vec<_> = report
+            .projects
+            .iter()
+            .filter_map(|project| project.repo)
+            .map(|repo| {
+                let days = &days;
+                (
+                    repo,
+                    scope.spawn(move || {
+                        let closures = docket_core::ages::closure_order(repo, days);
+                        let merges = docket_core::remote::recent_merges(&repo.root);
+                        (closures, merges)
+                    }),
+                )
+            })
+            .collect();
+        for (repo, read) in reads {
+            let Ok((closures, merges)) = read.join() else {
+                continue;
+            };
+            page.closures.insert(repo.root.clone(), closures);
+            match merges {
+                Ok(merges) => {
+                    page.merged.insert(repo.root.clone(), merges);
+                }
+                Err(reason) => page.problems.push(format!(
+                    "Can't read recent merges for {}: {reason}.",
+                    name(&repo.root)
+                )),
+            }
+        }
+    });
 }
 
 fn with_last(message: &str, age_seconds: Option<i64>) -> String {

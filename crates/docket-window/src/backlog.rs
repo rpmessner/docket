@@ -523,6 +523,28 @@ impl Shell {
         self.finished_controls(repo, id, true, t, cx)
     }
 
+    pub(crate) fn begin_close_epic(&mut self, root: PathBuf, id: &str, cx: &mut Context<Self>) {
+        self.park_event((root, Place::Epic), id, Event::Close, cx);
+    }
+
+    pub(crate) fn epic_confirmation(
+        &self,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let place = (repo.root.as_path(), Place::Epic);
+        let row = self.parked_row(place).filter(|row| row.id == id)?;
+        if row.state == State::Reason {
+            self.park_field(id, place, t, cx)
+        } else if row.state == State::Confirming {
+            self.finished_controls(repo, id, false, t, cx)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn finished_controls(
         &self,
         repo: &Repository,

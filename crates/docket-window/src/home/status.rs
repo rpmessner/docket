@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use std::path::{Path, PathBuf};
 
 impl Shell {
-    fn home_status_repos(&self) -> impl Iterator<Item = &Repository> {
+    pub(super) fn home_status_repos(&self) -> impl Iterator<Item = &Repository> {
         self.model
             .iter()
             .flat_map(crate::model::Model::active_projects)
@@ -33,7 +33,16 @@ impl Shell {
             for ticket in repo.list(None, None) {
                 lanes.has_tickets |= in_scope;
                 let key = reference(Some(&repo.root), &ticket.id);
-                let facts = self.ticket_facts(repo, ticket);
+                let mut facts = self.ticket_facts(repo, ticket);
+                if matches!(facts.pull, Pull::None)
+                    && let Some(&at) = page
+                        .merged
+                        .get(&repo.root)
+                        .and_then(|rows| rows.get(&ticket.id))
+                    && self.pulls.branch_pull(&repo.root, &ticket.id).is_none()
+                {
+                    facts.pull = Pull::Merged { at };
+                }
                 let answer = ticket_state::decide(&facts, now);
                 if in_scope && let Some(state) = answer.state.filter(|s| *s != TicketState::Done) {
                     lanes.cards.push(Card {
@@ -178,7 +187,7 @@ impl Shell {
 }
 
 fn finishing_order(pull: Pull<'_>, stage: Option<Stage>) -> u8 {
-    if matches!(pull, Pull::Ready { .. }) {
+    if matches!(pull, Pull::Ready { .. } | Pull::Merged { .. }) {
         return 0;
     }
     match stage {

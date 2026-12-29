@@ -9,6 +9,8 @@ use gpui::{
     rgb,
 };
 
+mod overview;
+
 const WIDE: u32 = 1320;
 const THREE: u32 = 870;
 
@@ -64,12 +66,15 @@ impl Shell {
             } else if page.has_readable_project {
                 content = content.child(view.empty("No tickets yet."));
             }
+            if page.has_readable_project || lanes.has_tickets {
+                content = content.child(view.overview(&scope, &lanes, page, cx));
+            }
         } else {
             content = content
                 .child(muted(t, "Reading tickets and builds…"))
                 .child(view.skeleton());
         }
-        kit::scroll_pane(t, "home-scroll", "Home lanes", self.home.scroll.clone()).child(content)
+        kit::scroll_pane(t, "home-scroll", "Home", self.home.scroll.clone()).child(content)
     }
 }
 
@@ -537,7 +542,12 @@ impl View<'_> {
                 .child(title)
         })
         .when(!fact.is_empty(), |d| {
-            d.child(muted(t, fact).text_size(px(11.5)).truncate())
+            d.child(
+                muted(t, fact.clone())
+                    .map(crate::hit!(format!("Home fact {} {fact}", ticket.id)))
+                    .text_size(px(11.5))
+                    .truncate(),
+            )
         })
     }
 

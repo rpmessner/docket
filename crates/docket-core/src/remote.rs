@@ -14,7 +14,7 @@ mod notify;
 mod outcomes;
 pub use coordinators::*;
 pub use notify::{notifications, pickup};
-pub use outcomes::{PullOutcome, outcomes};
+pub use outcomes::{PullOutcome, outcomes, recent_merges};
 pub use pulls::pulls;
 pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
