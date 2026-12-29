@@ -238,6 +238,106 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn holds_group_by_known_machine_without_changing_tracked_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let checkout = root.join("demo-public-project");
+        project(&checkout, "demo");
+        for n in 4..=6 {
+            extra_ticket(&checkout, &format!("demo-{n}"), "task", "null", "", "");
+        }
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&checkout)
+                .envs(support::sandbox(root))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            out.stdout
+        };
+        git(&["add", "docket.toml", "tickets"]);
+        git(&[
+            "-c",
+            "user.name=Demo",
+            "-c",
+            "user.email=demo@example.invalid",
+            "commit",
+            "-qm",
+            "Public tickets",
+        ]);
+        executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
+if [ "$*" = 'machine ls --json' ]; then
+    printf '%s\n' '{"machines":[{"name":"demo_mac","id":"mac-id","state":"disconnected"}]}'
+    exit 0
+fi
+exit 1
+"#,
+            0o700,
+        );
+        let hold = |id, reason, target| {
+            let mut command = docket(root, &checkout);
+            command
+                .env("HC_TERMINAL_ID", "t42")
+                .args(["hold", id, "--reason", reason]);
+            if let Some(target) = target {
+                command.args(["--waits-on", target]);
+            }
+            command.output().unwrap()
+        };
+        let unknown = hold("demo-4", "Run the checks", Some("machine:unknown"));
+        assert_eq!(unknown.status.code(), Some(2));
+        assert!(!checkout.join(".git/docket/hold/demo-4").exists());
+        let created = hold("demo-4", "Run the checks", Some("machine:demo_mac"));
+        assert!(created.status.success(), "{created:?}");
+        let stored: docket_core::pickup::Hold =
+            serde_json::from_slice(&fs::read(checkout.join(".git/docket/hold/demo-4")).unwrap())
+                .unwrap();
+        assert_eq!(stored.waits_on, "rescope");
+        assert_eq!(stored.reason, "Run the checks");
+        assert!(
+            hold("demo-5", "Check the export", Some("machine:demo_mac"))
+                .status
+                .success()
+        );
+        assert!(hold("demo-6", "Confirm the layout", None).status.success());
+        let page = state(root, &checkout, false).blocked;
+        let groups: Vec<_> = page
+            .causes
+            .iter()
+            .map(|g| (g.category.as_str(), g.label.as_str(), g.holds_up))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("dates_and_machines", "demo_mac", 2),
+                ("other_reasons", "Confirm the layout", 1)
+            ]
+        );
+        assert_eq!(git(&["status", "--porcelain"]), b"");
+        assert!(
+            docket(root, &checkout)
+                .args(["release", "demo-4"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(git(&["status", "--porcelain"]), b"");
+        assert!(hold("demo-4", "Wait for a draft", None).status.success());
+        assert!(
+            state(root, &checkout, false)
+                .blocked
+                .causes
+                .iter()
+                .any(|g| g.category == "other_reasons" && g.label == "Wait for a draft")
+        );
+    }
+
     #[test]
     fn blocked_json_groups_loaded_foreign_chains_cycles_planning_and_dates() {
         let temp = tempfile::tempdir().unwrap();

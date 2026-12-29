@@ -29,6 +29,7 @@ pub enum Cause<'a> {
     Pull { url: &'a str },
     Ticket { id: &'a str },
     Date { at: Timestamp },
+    Machine { name: &'a str },
     Other,
 }
 

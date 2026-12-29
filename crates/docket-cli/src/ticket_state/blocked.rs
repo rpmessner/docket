@@ -160,6 +160,7 @@ impl<'a> Lookup<'a> {
                 }
             }
             Cause::Date { at } => Target::Date { project, at },
+            Cause::Machine { name } => Target::Machine { name },
             Cause::Other => Target::Other { project, reason },
             Cause::Pull { url } => Target::Pull { project, url },
             Cause::Question { id } => Target::Question {
