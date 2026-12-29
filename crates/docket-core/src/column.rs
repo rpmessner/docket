@@ -112,24 +112,6 @@ pub enum Run {
     StopAcknowledged,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Saved(pub Option<Move>);
-
-impl Saved {
-    pub(crate) const fn column(&self) -> Column {
-        match &self.0 {
-            Some(saved) => saved.column(),
-            None => Column::Backlog,
-        }
-    }
-}
-
-impl Serialize for Saved {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.column().serialize(serializer)
-    }
-}
-
 /// The latest move. Git retains earlier moves after they are committed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -58,17 +58,23 @@ impl Repository {
                     "column changed since read or move time is not newer",
                 ));
             }
-            if change.actor == Actor::Owner
-                && matches!(change.cause, Event::PickUp | Event::PickUpReview)
-                && ticket.ticket_type != crate::TicketType::Epic
-            {
-                return Err(invalid(&path, "owner pickup is only for epics"));
+            let epic_action = matches!(
+                (change.cause, change.actor),
+                (Event::PickUp | Event::PickUpReview, Actor::Owner)
+                    | (Event::Complete, Actor::Owner | Actor::Coordinator)
+            );
+            if epic_action && ticket.ticket_type != crate::TicketType::Epic {
+                return Err(invalid(
+                    &path,
+                    "this actor can make that move only for an epic",
+                ));
             }
             let moved = change
                 .apply(ticket.column())
                 .map_err(|e| invalid(&path, e))?;
+            // One line makes concurrent moves of the same ticket a Git conflict, not a mixed receipt.
             let mut text =
-                serde_json::to_string_pretty(&moved).map_err(|e| invalid(&path, e.to_string()))?;
+                serde_json::to_string(&moved).map_err(|e| invalid(&path, e.to_string()))?;
             text.push('\n');
             Self::publish(
                 &path,
