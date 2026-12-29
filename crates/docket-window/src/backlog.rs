@@ -63,31 +63,6 @@ docket_fsm::machine! {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn park_and_close_require_their_own_inline_confirmation() {
-        for row in TABLE {
-            for &from in row.from {
-                let effect = |e| step(from, row.event).is_ok_and(|s| s.effects.contains(&e));
-                assert_eq!(
-                    effect(Effect::Postpone),
-                    from == State::Reason && row.event == Event::Park
-                );
-                assert_eq!(
-                    effect(Effect::Notify),
-                    from == State::Locked && matches!(row.event, Event::BringBack | Event::MarkGo)
-                );
-                assert_eq!(
-                    effect(Effect::Finish),
-                    from == State::Confirming && row.event == Event::Confirm
-                );
-            }
-        }
-    }
-}
-
 #[derive(Clone)]
 enum Receipt {
     Ordinary(Box<TriageReceipt>),
@@ -1152,6 +1127,31 @@ impl Shell {
                 t,
                 cx,
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn park_and_close_require_their_own_inline_confirmation() {
+        for row in TABLE {
+            for &from in row.from {
+                let effect = |e| step(from, row.event).is_ok_and(|s| s.effects.contains(&e));
+                assert_eq!(
+                    effect(Effect::Postpone),
+                    from == State::Reason && row.event == Event::Park
+                );
+                assert_eq!(
+                    effect(Effect::Notify),
+                    from == State::Locked && matches!(row.event, Event::BringBack | Event::MarkGo)
+                );
+                assert_eq!(
+                    effect(Effect::Finish),
+                    from == State::Confirming && row.event == Event::Confirm
+                );
+            }
         }
     }
 }

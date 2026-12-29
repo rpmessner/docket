@@ -255,52 +255,6 @@ impl GrantLapses {
     }
 }
 
-#[cfg(test)]
-mod lapse_tests {
-    use super::*;
-
-    #[test]
-    fn grants_that_lapsed_since_each_projects_last_start() {
-        let line = |event, project, ticket| {
-            WaitLine::new(Timestamp::UNIX_EPOCH, event, project, ticket, JobKind::New)
-        };
-        let lines = [
-            line(Event::Lapsed, "harbor", "harbor-1"),
-            line(Event::Lapsed, "quay", "quay-1"),
-            line(Event::Started, "harbor", "harbor-2"),
-            line(Event::Granted, "kiln", "kiln-1"),
-            line(Event::Lapsed, "harbor", "harbor-1"),
-            line(Event::Seen, "harbor", "harbor-1"),
-            line(Event::Lapsed, "harbor", "harbor-1"),
-            line(Event::Started, "kiln", "kiln-1"),
-            line(Event::Lapsed, "harbor", "harbor-3"),
-            line(Event::OwnerPaused, "harbor", "harbor-2"),
-            WaitLine {
-                continued: true,
-                ..line(Event::Started, "harbor", "harbor-2")
-            },
-        ];
-        let lapses = GrantLapses::read(&lines);
-        assert_eq!(lapses.project("harbor").expect("Harbor stall").count, 3);
-        assert_eq!(
-            lapses
-                .ticket("harbor", "harbor-1")
-                .expect("two lapses")
-                .count,
-            2
-        );
-        assert_eq!(
-            lapses
-                .ticket("harbor", "harbor-3")
-                .expect("one lapse")
-                .count,
-            1
-        );
-        assert_eq!(lapses.project("quay").expect("Quay stall").count, 1);
-        assert_eq!(lapses.project("kiln"), None);
-    }
-}
-
 /// The history file and its machine lock, in one folder.
 #[derive(Clone, Debug)]
 pub struct History {
@@ -550,4 +504,50 @@ fn ends_in_newline(file: &mut fs::File) -> io::Result<bool> {
     let mut last = [0_u8; 1];
     file.read_exact(&mut last)?;
     Ok(last == *b"\n")
+}
+
+#[cfg(test)]
+mod lapse_tests {
+    use super::*;
+
+    #[test]
+    fn grants_that_lapsed_since_each_projects_last_start() {
+        let line = |event, project, ticket| {
+            WaitLine::new(Timestamp::UNIX_EPOCH, event, project, ticket, JobKind::New)
+        };
+        let lines = [
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Lapsed, "quay", "quay-1"),
+            line(Event::Started, "harbor", "harbor-2"),
+            line(Event::Granted, "kiln", "kiln-1"),
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Seen, "harbor", "harbor-1"),
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Started, "kiln", "kiln-1"),
+            line(Event::Lapsed, "harbor", "harbor-3"),
+            line(Event::OwnerPaused, "harbor", "harbor-2"),
+            WaitLine {
+                continued: true,
+                ..line(Event::Started, "harbor", "harbor-2")
+            },
+        ];
+        let lapses = GrantLapses::read(&lines);
+        assert_eq!(lapses.project("harbor").expect("Harbor stall").count, 3);
+        assert_eq!(
+            lapses
+                .ticket("harbor", "harbor-1")
+                .expect("two lapses")
+                .count,
+            2
+        );
+        assert_eq!(
+            lapses
+                .ticket("harbor", "harbor-3")
+                .expect("one lapse")
+                .count,
+            1
+        );
+        assert_eq!(lapses.project("quay").expect("Quay stall").count, 1);
+        assert_eq!(lapses.project("kiln"), None);
+    }
 }
