@@ -1,5 +1,6 @@
 //! The checkout key is opaque. All ticket rendering works on remote rows only.
 mod board;
+mod home;
 mod navigation;
 mod reader;
 use super::super::{Finder, Selection, State};
@@ -16,7 +17,8 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 pub(in crate::machines) use navigation::Document;
 
-const TABS: [(Finder, &str); 5] = [
+const TABS: [(Finder, &str); 6] = [
+    (Finder::Home, "Home"),
     (Finder::Board, "Board"),
     (Finder::List, "List"),
     (Finder::Graph, "Graph"),
@@ -212,6 +214,9 @@ impl<'a> View<'a> {
 
     pub(super) fn render(&self, root: Div, split: bool) -> Div {
         let mut page = root.gap_0().child(self.tabs());
+        if self.finder == Finder::Home {
+            return self.home(page);
+        }
         let machine = self.machine;
         let projects = scoped(self.s);
         if projects.is_empty() {
@@ -418,7 +423,7 @@ impl<'a> View<'a> {
                 }
                 list = list.child(bar);
             }
-            Finder::Timeline | Finder::Backlog => {}
+            Finder::Home | Finder::Timeline | Finder::Backlog => {}
         }
         for p in projects {
             let Some(section) = &p.sections.tickets else {
@@ -455,6 +460,7 @@ impl<'a> View<'a> {
                 }
                 Finder::Graph => list = list.child(self.graph(p, &items)),
                 Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
+                Finder::Home => {}
             }
         }
         list
@@ -462,6 +468,7 @@ impl<'a> View<'a> {
 
     fn includes(&self, item: &TicketRow) -> bool {
         match self.finder {
+            Finder::Home => false,
             Finder::Backlog => item.status == "deferred",
             Finder::Timeline => matches!(item.status.as_str(), "open" | "in_progress"),
             Finder::Board | Finder::List | Finder::Graph => item.status != "deferred",
@@ -479,6 +486,7 @@ impl<'a> View<'a> {
             Finder::Graph => format!("No tickets to graph on {m}."),
             Finder::Timeline => format!("No open work on the timeline on {m}."),
             Finder::Backlog => format!("Nothing in Backlog on {m}."),
+            Finder::Home => String::new(),
         }
     }
 

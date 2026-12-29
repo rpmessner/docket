@@ -14,7 +14,7 @@ use std::{
 
 #[derive(Default, Serialize)]
 pub(super) struct Lane<'a> {
-    count: usize,
+    pub(super) count: usize,
     pub(super) causes: Vec<Group<'a>>,
 }
 

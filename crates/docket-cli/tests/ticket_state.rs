@@ -326,6 +326,33 @@ mod tests {
         assert_eq!(fs::read_to_string(expired).unwrap(), hold);
     }
 
+    fn home_order(root: &Path, project: Option<&Path>) -> Vec<(String, Option<usize>)> {
+        use docket_core::remote::{HomeRequest, HomeSnapshot};
+        use std::process::Stdio;
+        let mut child = docket(root, root)
+            .args(["remote", "snapshot", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(
+            child.stdin.take().unwrap(),
+            &HomeRequest {
+                v: 1,
+                read: "home".into(),
+                project: project.map(|p| p.to_str().unwrap().into()),
+            },
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let page: HomeSnapshot = serde_json::from_slice(&output.stdout).unwrap();
+        page.start_order
+            .into_iter()
+            .map(|card| (card.id, card.rank))
+            .collect()
+    }
+
     #[test]
     fn on_deck_previews_grants_in_machine_order_without_making_them() {
         let temp = tempfile::tempdir().unwrap();
@@ -380,6 +407,11 @@ mod tests {
             ticket(state(root, &a, false), "alpha-1").deck,
             Some(Deck::Queued { place: 2 })
         );
+        assert_eq!(
+            home_order(root, None),
+            [("beta-1".into(), Some(1)), ("alpha-1".into(), Some(2))]
+        );
+        assert_eq!(home_order(root, Some(&a)), [("alpha-1".into(), Some(2))]);
         let history = root.join(".local/share/docket/wait-history.jsonl");
         assert!(!history.exists(), "a preview must not grant a slot");
         let granted = docket(root, &a)

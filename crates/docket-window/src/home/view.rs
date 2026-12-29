@@ -198,43 +198,50 @@ fn fact(card: &Card) -> String {
     label
 }
 
+pub(crate) fn panel(t: Theme) -> Div {
+    stack()
+        .flex_1()
+        .gap_2()
+        .p_3()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(t.border))
+        .bg(rgb(t.background))
+}
+
+pub(crate) fn lane_heading(t: Theme, state: TicketState, count: Option<usize>) -> Div {
+    let ink = tone(t, state);
+    row()
+        .map(crate::hit!(format!(
+            "Home {} {}",
+            state.label(),
+            count.unwrap_or_default()
+        )))
+        .items_center()
+        .gap_2()
+        .pb_1()
+        .child(div().size(px(7.)).rounded_full().bg(rgb(ink)))
+        .child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(state.label()),
+        )
+        .children(count.map(|n| {
+            t.pill(ink)
+                .text_size(px(11.))
+                .px(px(6.))
+                .child(n.to_string())
+        }))
+}
+
 impl View<'_> {
     fn panel(&self) -> Div {
-        stack()
-            .flex_1()
-            .gap_2()
-            .p_3()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(rgb(self.t.border))
-            .bg(rgb(self.t.background))
+        panel(self.t)
     }
 
     fn heading(&self, state: TicketState, count: Option<usize>) -> Div {
-        let ink = tone(self.t, state);
-        row()
-            .map(crate::hit!(format!(
-                "Home {} {}",
-                state.label(),
-                count.unwrap_or_default()
-            )))
-            .items_center()
-            .gap_2()
-            .pb_1()
-            .child(div().size(px(7.)).rounded_full().bg(rgb(ink)))
-            .child(
-                div()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(state.label()),
-            )
-            .children(count.map(|n| {
-                self.t
-                    .pill(ink)
-                    .text_size(px(11.))
-                    .px(px(6.))
-                    .child(n.to_string())
-            }))
+        lane_heading(self.t, state, count)
     }
 
     fn empty(&self, text: &str) -> Div {

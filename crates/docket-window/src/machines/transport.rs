@@ -140,6 +140,25 @@ pub(super) fn ticket_snapshot(data: Overview) -> Result<Overview, Problem> {
     Ok(data)
 }
 
+pub(super) fn home(
+    machine: &Machine,
+    store: &str,
+    request: &docket_core::remote::HomeRequest,
+) -> Option<docket_core::remote::HomeSnapshot> {
+    let Ok(reply) = snapshot_reply(machine, herdr::Far::Home(request)) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(page) =
+        serde_json::from_slice::<docket_core::remote::HomeSnapshot>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    (page.v == 1 && page.store == store && page.project == request.project).then_some(page)
+}
+
 pub(super) fn allocation(
     machine: &Machine,
     store: &str,

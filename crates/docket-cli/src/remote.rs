@@ -64,6 +64,12 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
             let allocation = crate::slots::allocation(&config, &limits);
             serde_json::to_vec(&remote::AllocationSnapshot { store, allocation })?
         }
+        "snapshot" if version.read.as_deref() == Some("home") => {
+            let request: remote::HomeRequest = serde_json::from_slice(&bytes)?;
+            let store = book.store.clone();
+            drop(book);
+            serde_json::to_vec(&crate::ticket_state::remote_home::read(store, request)?)?
+        }
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]
             #[serde(untagged)]
@@ -153,6 +159,7 @@ fn revision() -> remote::PeerRevision {
 fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Overview {
     let mut result = Overview {
         ticket_version: Some(1),
+        home_version: Some(1),
         signed_approval_version: None,
         revision: Some(revision()),
         store,

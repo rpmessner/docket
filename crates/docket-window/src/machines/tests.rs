@@ -18,6 +18,7 @@ fn route(id: &str) -> Machine {
 fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         ticket_version: Some(1),
+        home_version: None,
         signed_approval_version: None,
         revision: None,
         v: 1,

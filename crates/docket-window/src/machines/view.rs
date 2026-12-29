@@ -44,6 +44,41 @@ fn read_slot(width: f32, pill: Div) -> Div {
         .map(crate::hit!("read slot"))
         .child(pill)
 }
+/// Status directly under the tabs in machine-wide readers. Keep the snapshot age beside its warning.
+fn reader_status(
+    t: Theme,
+    ink: u32,
+    label: String,
+    age: Option<String>,
+    detail: Option<&str>,
+) -> Div {
+    row()
+        .flex_none()
+        .flex_wrap()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(t.border))
+        .bg(rgb(t.wash(ink, 12)))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(13.))
+                .text_color(rgb(ink))
+                .child(label),
+        )
+        .when_some(age, |strip, age| strip.child(t.pill(ink).child(age)))
+        .when_some(detail, |strip, detail| {
+            strip.child(div().flex_1()).child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(rgb(t.muted))
+                    .child(detail.to_owned()),
+            )
+        })
+}
+
 fn age(now: SystemTime, time: Option<SystemTime>) -> String {
     time.map(|t| now.duration_since(t).unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
@@ -859,13 +894,19 @@ impl Shell {
                 )),
             ));
         }
+        let split = self.split_visible();
+        // When Decisions is beside Home its machine chrome and controls still belong to it.
+        let home_only =
+            !self.machines.menu && !split && session.is_some_and(|s| s.home_visible(split));
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx))
-            .children(self.revision_line(name, t, cx));
+            .when(!home_only, |root| {
+                root.child(self.machine_strip(name, t, cx))
+                    .children(self.revision_line(name, t, cx))
+            });
         let body = self.machine_body(root, name, t, window, cx);
-        if self.machines.menu {
+        if self.machines.menu || home_only {
             return body;
         }
         body.when(
@@ -955,6 +996,7 @@ impl Shell {
         }
         if let Some(s) = self.machines.session_mut() {
             s.retry_document();
+            s.refresh_home();
         }
         self.machines.visit();
         self.discover(cx);

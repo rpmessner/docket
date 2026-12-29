@@ -2,6 +2,7 @@ mod blocked;
 #[cfg(feature = "window")]
 pub(super) mod home;
 mod pulls;
+pub(super) mod remote_home;
 
 use crate::{CliError, output, slots::preview};
 use docket_core::{
@@ -45,7 +46,6 @@ struct Row<'a> {
 #[derive(Serialize)]
 struct Project<'a> {
     root: &'a Path,
-    #[cfg(feature = "window")]
     #[serde(skip)]
     repo: Option<&'a Repository>,
     tickets: Vec<Row<'a>>,
@@ -723,7 +723,6 @@ impl Readers {
                 let records = records.iter().next();
                 Project {
                     root,
-                    #[cfg(feature = "window")]
                     repo: records.map(|r| &r.repo),
                     tickets: records
                         .map_or_else(Vec::new, |r| r.rows(&slots, live, &herdr, github, now)),

@@ -4,6 +4,7 @@ mod action;
 mod add;
 mod decisions;
 mod focus;
+mod home;
 mod issue_chat;
 mod link;
 mod outcomes;
@@ -79,6 +80,7 @@ impl TicketPlace {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum Finder {
+    Home,
     Board,
     List,
     Graph,
@@ -172,6 +174,7 @@ struct Session {
     received: Option<SystemTime>,
     data: Option<Overview>,
     allocation: Option<docket_core::slots::reading::Allocation>,
+    home: home::Reader,
     ages: BTreeMap<(String, &'static str), SystemTime>,
     revision: revision::Track,
 }
@@ -217,6 +220,7 @@ impl Session {
             received: None,
             data: None,
             allocation: None,
+            home: home::Reader::default(),
             ages: BTreeMap::new(),
             revision: revision::Track::default(),
         }
@@ -236,6 +240,7 @@ impl Session {
                 Effect::Invalidate => {
                     self.outcomes = outcomes::Track::default();
                     self.invalidate_document();
+                    self.invalidate_home();
                     self.generation = self.generation.wrapping_add(1);
                     self.lost.get_or_insert_with(SystemTime::now);
                     self.next = Instant::now();
@@ -300,6 +305,11 @@ impl Session {
     }
 
     fn install(&mut self, mut data: Overview) {
+        if data.home_version != Some(1)
+            || self.data.as_ref().is_none_or(|old| old.store != data.store)
+        {
+            self.home = home::Reader::default();
+        }
         if data.allocation_version != Some(1)
             || self.data.as_ref().is_none_or(|old| old.store != data.store)
         {
@@ -669,6 +679,7 @@ impl Shell {
         }
         self.discover(cx);
         Self::poll_far_allocation(cx);
+        Self::poll_far_home(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
