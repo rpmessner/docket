@@ -115,7 +115,10 @@ fn blocker_title(group: &Group) -> &str {
         .unwrap_or(&group.label)
 }
 
-fn parents<'a>(repo: &'a Repository, ticket: &'a Ticket) -> impl Iterator<Item = &'a Ticket> {
+pub(super) fn parents<'a>(
+    repo: &'a Repository,
+    ticket: &'a Ticket,
+) -> impl Iterator<Item = &'a Ticket> {
     iter::successors(
         ticket.parent.as_deref().and_then(|id| repo.get(id)),
         |row| repo.get(row.parent.as_deref()?),

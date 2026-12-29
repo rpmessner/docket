@@ -2,7 +2,7 @@
 use super::{Card, Group, Lanes, Link, Page, Ticket, TicketState};
 use crate::{Shell, model::Checkout};
 use docket_core::{
-    Repository, pickup,
+    Repository, TicketType, pickup,
     ticket_state::{
         self, Answer, Cause, Pull, Stage, Wait,
         blocked::{self, Target, TicketRef},
@@ -20,7 +20,12 @@ impl Shell {
             .filter_map(|(_, checkout)| Checkout::readable(checkout))
     }
 
-    pub(super) fn home_lanes(&self, scope: &[PathBuf], page: &Page) -> Lanes {
+    pub(super) fn home_lanes(
+        &self,
+        scope: &[PathBuf],
+        epic: Option<(&Repository, &docket_core::Ticket)>,
+        page: &Page,
+    ) -> Lanes {
         let now = Timestamp::now();
         let repos: Vec<_> = self.home_status_repos().collect();
         let mut lanes = Lanes {
@@ -28,11 +33,21 @@ impl Shell {
             ..Lanes::default()
         };
         let mut nodes = Vec::new();
+        let mut included = std::collections::BTreeSet::new();
         for repo in &repos {
-            let in_scope = scope.contains(&repo.root);
+            let project = scope.contains(&repo.root);
             for ticket in repo.list(None, None) {
-                lanes.has_tickets |= in_scope;
+                let in_scope = project
+                    && epic.is_none_or(|(filtered, parent)| {
+                        repo.root == filtered.root
+                            && super::work::parents(repo, ticket).any(|row| row.id == parent.id)
+                    });
+                lanes.has_tickets |=
+                    in_scope && (epic.is_none() || ticket.ticket_type != TicketType::Epic);
                 let key = reference(Some(&repo.root), &ticket.id);
+                if in_scope && epic.is_some() {
+                    included.insert(key);
+                }
                 let mut facts = self.ticket_facts(repo, ticket);
                 if matches!(facts.pull, Pull::None)
                     && let Some(&at) = page
@@ -71,8 +86,12 @@ impl Shell {
         lanes.blocked = blocked::resolve(
             &nodes,
             |key| {
-                key.project
-                    .is_some_and(|root| scope.iter().any(|path| path == root))
+                if epic.is_some() {
+                    included.contains(&key)
+                } else {
+                    key.project
+                        .is_some_and(|root| scope.iter().any(|path| path == root))
+                }
             },
             now,
         )
