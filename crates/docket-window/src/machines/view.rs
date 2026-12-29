@@ -51,31 +51,42 @@ fn reader_status(
     label: String,
     age: Option<String>,
     detail: Option<&str>,
+    trailing_detail: bool,
 ) -> Div {
     row()
         .flex_none()
         .flex_wrap()
-        .px_4()
-        .py_2()
+        .when(trailing_detail, |strip| strip.px_4().py_2())
+        .when(!trailing_detail, |strip| {
+            strip.gap_x(px(12.)).gap_y_0().px(px(18.)).py(px(6.))
+        })
         .border_b_1()
         .border_color(rgb(t.border))
-        .bg(rgb(t.wash(ink, 12)))
+        .bg(rgb(t.wash(ink, if trailing_detail { 12 } else { 10 })))
         .child(
             div()
+                .when(!trailing_detail, Styled::max_w_full)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(13.))
-                .text_color(rgb(ink))
+                .text_size(px(if trailing_detail { 13. } else { 12.5 }))
+                .text_color(rgb(if !trailing_detail && ink == t.identity {
+                    t.foreground
+                } else {
+                    ink
+                }))
                 .child(label),
         )
         .when_some(age, |strip, age| strip.child(t.pill(ink).child(age)))
         .when_some(detail, |strip, detail| {
-            strip.child(div().flex_1()).child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(rgb(t.muted))
-                    .child(detail.to_owned()),
-            )
+            strip
+                .when(trailing_detail, |strip| strip.child(div().flex_1()))
+                .child(
+                    div()
+                        .when(!trailing_detail, Styled::max_w_full)
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(rgb(t.muted))
+                        .child(detail.to_owned()),
+                )
         })
 }
 
@@ -894,14 +905,20 @@ impl Shell {
                 )),
             ));
         }
+        let split = self.split_visible();
+        // When Decisions is beside Home its machine chrome and controls still belong to it.
+        let home_only =
+            !self.machines.menu && !split && session.is_some_and(|s| s.home_visible(split));
         let triage = session.is_some_and(Session::reading_triage);
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx))
-            .children(self.revision_line(name, t, cx));
+            .when(!home_only, |root| {
+                root.child(self.machine_strip(name, t, cx))
+                    .children(self.revision_line(name, t, cx))
+            });
         let body = self.machine_body(root, name, t, window, cx);
-        if self.machines.menu || triage {
+        if self.machines.menu || home_only || triage {
             return body;
         }
         body.when(
@@ -1004,6 +1021,7 @@ impl Shell {
         }
         if let Some(s) = self.machines.session_mut() {
             s.retry_document();
+            s.refresh_home();
             s.triage.next = None;
         }
         self.machines.visit();

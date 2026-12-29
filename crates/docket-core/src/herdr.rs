@@ -1237,6 +1237,7 @@ pub(crate) fn query_with_caller<T: DeserializeOwned>(
 pub enum Far<'a> {
     Snapshot(&'a [String]),
     Tickets(&'a [String]),
+    Home(&'a crate::remote::HomeRequest),
     Triage,
     Allocation,
     Document(&'a crate::remote::DocumentRequest),
@@ -1280,6 +1281,7 @@ fn far_command<T: DeserializeOwned>(
                 lookup: ids,
             })?,
         ),
+        Far::Home(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Triage => (&["snapshot"], br#"{"v":1,"read":"triage"}"#.to_vec()),
         Far::Allocation => (
             &["snapshot"],
@@ -1562,6 +1564,7 @@ printf true
                 Far::Snapshot(_)
                 | Far::Image(_)
                 | Far::Tickets(_)
+                | Far::Home(_)
                 | Far::Triage
                 | Far::Allocation
                 | Far::Document(_) => "snapshot",

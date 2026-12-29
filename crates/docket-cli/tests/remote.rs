@@ -720,6 +720,20 @@ mod tests {
     }
 
     #[test]
+    fn home_has_its_own_versioned_read() {
+        let tmp = sample();
+        let root = tmp.path();
+        let overview = read(root, &[]);
+        assert_eq!(overview.home_version, Some(1));
+        let page: remote::HomeSnapshot =
+            serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"home"}"#)).unwrap();
+        assert_eq!(page.v, 1);
+        assert_eq!(page.store, overview.store);
+        assert_eq!(page.scope, "All projects");
+        assert_eq!(page.work[0].project, "sample project");
+    }
+
+    #[test]
     fn triage_has_its_own_versioned_read() {
         let tmp = sample();
         let root = tmp.path();

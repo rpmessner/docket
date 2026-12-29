@@ -1,5 +1,6 @@
 //! The checkout key is opaque. All ticket rendering works on remote rows only.
 mod board;
+mod home;
 mod navigation;
 mod reader;
 mod triage;
@@ -17,7 +18,8 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 pub(in crate::machines) use navigation::Document;
 
-const TABS: [(Finder, &str); 6] = [
+const TABS: [(Finder, &str); 7] = [
+    (Finder::Home, "Home"),
     (Finder::Board, "Board"),
     (Finder::List, "List"),
     (Finder::Graph, "Graph"),
@@ -214,6 +216,9 @@ impl<'a> View<'a> {
 
     pub(super) fn render(&self, root: Div, split: bool) -> Div {
         let mut page = root.gap_0().child(self.tabs());
+        if self.finder == Finder::Home {
+            return self.home(page);
+        }
         if self.finder == Finder::Triage {
             return self.triage(page);
         }
@@ -423,7 +428,7 @@ impl<'a> View<'a> {
                 }
                 list = list.child(bar);
             }
-            Finder::Timeline | Finder::Triage | Finder::Backlog => {}
+            Finder::Home | Finder::Timeline | Finder::Triage | Finder::Backlog => {}
         }
         for p in projects {
             let Some(section) = &p.sections.tickets else {
@@ -460,7 +465,7 @@ impl<'a> View<'a> {
                 }
                 Finder::Graph => list = list.child(self.graph(p, &items)),
                 Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
-                Finder::Triage => {}
+                Finder::Home | Finder::Triage => {}
             }
         }
         list
@@ -468,7 +473,7 @@ impl<'a> View<'a> {
 
     fn includes(&self, item: &TicketRow) -> bool {
         match self.finder {
-            Finder::Triage => false,
+            Finder::Home | Finder::Triage => false,
             Finder::Backlog => item.status == "deferred",
             Finder::Timeline => matches!(item.status.as_str(), "open" | "in_progress"),
             Finder::Board | Finder::List | Finder::Graph => item.status != "deferred",
@@ -486,7 +491,7 @@ impl<'a> View<'a> {
             Finder::Graph => format!("No tickets to graph on {m}."),
             Finder::Timeline => format!("No open work on the timeline on {m}."),
             Finder::Backlog => format!("Nothing in Backlog on {m}."),
-            Finder::Triage => String::new(),
+            Finder::Home | Finder::Triage => String::new(),
         }
     }
 

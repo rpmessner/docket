@@ -122,10 +122,11 @@ impl Shell {
         e: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
+        let split = self.split_visible();
         let Some(s) = self
             .machines
             .session_mut()
-            .filter(|s| s.showing_tickets() && !s.reading_triage())
+            .filter(|s| s.showing_tickets() && !s.home_visible(split) && !s.reading_triage())
         else {
             return;
         };

@@ -85,7 +85,7 @@ impl View<'_> {
         } else {
             "Changes can only be made on that machine."
         });
-        super::super::reader_status(t, ink, label, freshness, detail)
+        super::super::reader_status(t, ink, label, freshness, detail, true)
     }
 
     pub(super) fn triage(&self, page: Div) -> Div {

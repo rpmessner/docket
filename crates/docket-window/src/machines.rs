@@ -4,6 +4,7 @@ mod action;
 mod add;
 mod decisions;
 mod focus;
+mod home;
 mod issue_chat;
 mod link;
 mod outcomes;
@@ -80,6 +81,7 @@ impl TicketPlace {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum Finder {
+    Home,
     Board,
     List,
     Graph,
@@ -174,6 +176,7 @@ struct Session {
     received: Option<SystemTime>,
     data: Option<Overview>,
     allocation: Option<docket_core::slots::reading::Allocation>,
+    home: home::Reader,
     triage: triage::Reader,
     ages: BTreeMap<(String, &'static str), SystemTime>,
     revision: revision::Track,
@@ -220,6 +223,7 @@ impl Session {
             received: None,
             data: None,
             allocation: None,
+            home: home::Reader::default(),
             triage: triage::Reader::default(),
             ages: BTreeMap::new(),
             revision: revision::Track::default(),
@@ -240,6 +244,7 @@ impl Session {
                 Effect::Invalidate => {
                     self.outcomes = outcomes::Track::default();
                     self.invalidate_document();
+                    self.invalidate_home();
                     self.generation = self.generation.wrapping_add(1);
                     self.triage.next = None;
                     self.lost.get_or_insert_with(SystemTime::now);
@@ -308,6 +313,11 @@ impl Session {
     }
 
     fn install(&mut self, mut data: Overview) {
+        if data.home_version != Some(1)
+            || self.data.as_ref().is_none_or(|old| old.store != data.store)
+        {
+            self.home = home::Reader::default();
+        }
         if data.allocation_version != Some(1)
             || self.data.as_ref().is_none_or(|old| old.store != data.store)
         {
@@ -684,6 +694,7 @@ impl Shell {
         }
         self.discover(cx);
         Self::poll_far_allocation(cx);
+        Self::poll_far_home(cx);
         Self::poll_far_triage(cx);
         cx.spawn(async move |this, cx| {
             loop {
@@ -747,9 +758,13 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let Ok(query) = this.update(cx, |s, _| {
+                    let session = s.machines.session()?;
+                    let split = s.split_visible();
+                    if session.home_visible(split) && !split {
+                        return None;
+                    }
                     s.machines.far_approvals()?.capacity.as_ref()?.limit?;
                     let identity = s.machines.current()?;
-                    let session = s.machines.session()?;
                     let data = session.data.as_ref()?;
                     let route = s
                         .machines

@@ -5,6 +5,8 @@ mod tests;
 mod view;
 mod work;
 
+pub(crate) use view::{lane_heading, panel};
+
 use crate::{Event, Shell, State};
 use docket_core::{
     Repository, TicketType,

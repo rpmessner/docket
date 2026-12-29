@@ -1,6 +1,8 @@
 //! Keys are opaque to the receiving window, never local paths.
 mod actions;
 mod coordinators;
+mod home;
+pub use home::*;
 mod pulls;
 mod revision;
 mod tickets;
@@ -29,6 +31,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub struct Overview {
     pub v: u32,
     pub ticket_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_version: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triage_version: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
