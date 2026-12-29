@@ -222,6 +222,7 @@ impl<'a> Page<'a> {
             ),
             Target::Planning { map } => ("Planning", group.label.clone(), self.ticket_link(map)),
             Target::Date { .. } => ("Waiting until", group.label.clone(), None),
+            Target::Machine { .. } => ("Waiting for a machine", group.label.clone(), None),
             Target::Other { .. } => ("Waiting", group.label.clone(), None),
         }
     }

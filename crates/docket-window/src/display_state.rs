@@ -494,6 +494,7 @@ fn hold_wait(hold: &docket_core::pickup::Hold) -> Option<Wait<'_>> {
     let cause = match hold.kind()? {
         HoldKind::Ticket => Cause::Ticket { id: target },
         HoldKind::Until(at) => Cause::Date { at },
+        HoldKind::Machine(name) => Cause::Machine { name },
         HoldKind::Ask if target.contains("-q-") => Cause::Question { id: target },
         HoldKind::Ask => Cause::Step { id: target },
         HoldKind::Owner | HoldKind::Instruction => Cause::Owner,

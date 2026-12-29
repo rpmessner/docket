@@ -205,6 +205,7 @@ impl Shell {
                 ticket: blocker_ref(repo, ticket, id, repos),
             },
             Cause::Date { at } => Target::Date { project, at },
+            Cause::Machine { name } => Target::Machine { name },
             Cause::Other => Target::Other { project, reason },
             Cause::Pull { url } => Target::Pull { project, url },
             Cause::Question { id } => Target::Question {
@@ -267,7 +268,10 @@ impl Shell {
                 Some(Link::Step(owned(ask)))
             }
             Target::Pull { project, url } => Some(Link::Pull(owned(reference(project, url)))),
-            Target::Cycle { .. } | Target::Date { .. } | Target::Other { .. } => None,
+            Target::Cycle { .. }
+            | Target::Date { .. }
+            | Target::Machine { .. }
+            | Target::Other { .. } => None,
         };
         Group {
             category: group.category,
