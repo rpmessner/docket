@@ -1,13 +1,14 @@
 //! One inline reason editor; each checkout keeps its own action receipts.
 use crate::{Shell, editor::Editor, theme::Theme};
 use docket_core::{
-    Approval, Decision as ApprovalDecision, Repository, Role, Triage, TriageReceipt,
+    Decision as ApprovalDecision, Repository, Role, Triage, TriageReceipt, WindowTriageUndo,
     question::delivery::Wake,
 };
 use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    sync::Arc,
     time::Instant,
 };
 
@@ -87,21 +88,17 @@ mod tests {
     }
 }
 
-// The ordinary receipt never re-grants a withdrawn Go. An epic Park has
-// its own receipt, which can restore the recorded group approval.
-fn triage_can_restore(edit: Option<Triage>, before: Option<&docket_core::Ticket>) -> bool {
-    match edit {
-        Some(Triage::Park | Triage::CloseStale) => before.is_some_and(|ticket| {
-            (edit == Some(Triage::Park) && ticket.ticket_type == docket_core::TicketType::Epic)
-                || ticket.is_backlogged()
-                || matches!(
-                    ticket.decision(),
-                    ApprovalDecision::Go(Approval::Inherited { .. })
-                )
-        }),
-        None
-        | Some(Triage::StillWanted | Triage::BringBack | Triage::MarkGo | Triage::CloseFinished) => {
-            true
+#[derive(Clone)]
+enum Receipt {
+    Ordinary(Box<TriageReceipt>),
+    Triage(Arc<WindowTriageUndo>),
+}
+
+impl Receipt {
+    fn undo(&self, root: &std::path::Path) -> Result<(), docket_core::RepositoryError> {
+        match self {
+            Self::Ordinary(saved) => saved.undo(root, Role::Owner),
+            Self::Triage(saved) => saved.undo(root, Role::Owner),
         }
     }
 }
@@ -126,17 +123,16 @@ pub(crate) fn action_column() -> Div {
 pub(crate) enum Place {
     Epic,
     Go,
-    Timeline,
     Backlog,
     Triage,
 }
-use Place::{Backlog, Timeline};
+use Place::Backlog;
 
 #[derive(Clone)]
 struct Decision {
     state: State,
     id: String,
-    receipt: Option<TriageReceipt>,
+    receipt: Option<Receipt>,
     approved_title: Option<String>,
     message: String,
     attempted: Option<Triage>,
@@ -261,13 +257,16 @@ impl Shell {
         key: (PathBuf, Place),
         id: String,
         edit: Option<Triage>,
-        receipt: Option<TriageReceipt>,
+        receipt: Option<Receipt>,
         reason: String,
         reviewed: Option<docket_core::Ticket>,
         cx: &Context<Self>,
     ) {
         let (root, place) = key.clone();
-        let offer_undo = place != Place::Triage || triage_can_restore(edit, reviewed.as_ref());
+        let unapproved = place == Place::Triage
+            && reviewed
+                .as_ref()
+                .is_some_and(|ticket| matches!(ticket.decision(), ApprovalDecision::Undecided));
         cx.spawn(async move |this, cx| {
             let target = root.clone();
             let ticket = id.clone();
@@ -277,25 +276,24 @@ impl Shell {
                     match edit {
                         Some(a) => {
                             let seen = reviewed.as_ref().ok_or("Ticket no longer available.")?;
-                            Repository::record_triage(
-                                &target,
-                                &ticket,
-                                a,
-                                &reason,
-                                Some(seen),
-                                Role::Owner,
-                            )
-                            .map(|(ticket, saved)| {
+                            let written = if place == Place::Triage {
+                                Repository::record_window_triage(&target, seen, a, &reason, Role::Owner)
+                                    .map(|(ticket, saved)| (ticket, saved.map(|r| Receipt::Triage(Arc::new(r)))))
+                            } else {
+                                Repository::record_triage(&target, &ticket, a, &reason, Some(seen), Role::Owner)
+                                    .map(|(ticket, saved)| (ticket, Some(Receipt::Ordinary(Box::new(saved)))))
+                            };
+                            written.map(|(ticket, saved)| {
                                 if a == Triage::MarkGo {
                                     crate::jev::after_go(&target);
                                 }
-                                (Some(saved), ticket.is_backlogged())
+                                (saved, ticket.is_backlogged())
                             })
                             .map_err(|e| crate::go::approval_error(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
-                            .undo(&target, Role::Owner)
+                            .undo(&target)
                             .map(|()| (None, false))
                             .map_err(|e| crate::go::approval_error(&e)),
                     }
@@ -306,8 +304,8 @@ impl Shell {
                     return;
                 };
                 let outcome = match result {
-                    Ok((Some(_), _)) => Event::Saved,
-                    Ok((None, _)) => Event::Restored,
+                    Ok(_) if edit.is_some() => Event::Saved,
+                    Ok(_) => Event::Restored,
                     Err(_) => Event::Error,
                 };
                 let Ok(end) = step(row.state, outcome) else {
@@ -316,18 +314,20 @@ impl Shell {
                 row.state = end.to;
                 match result {
                     Ok((saved, parked)) => {
-                        row.receipt = saved.filter(|_| offer_undo);
+                        row.receipt = saved;
                         row.approved_title = approved_title;
                         row.message = match edit {
+                            Some(Triage::Park) if unapproved => "Parked in Backlog. Approve it to bring it back.",
                             Some(Triage::Park) => "Parked in Backlog",
                             Some(Triage::BringBack) if parked => {
                                 "Still in Backlog: no approved epic. Choose Approve to bring it back."
                             }
                             Some(Triage::BringBack) => "Using epic approval",
                             Some(Triage::MarkGo) => "Approved",
+                            Some(Triage::CloseStale) if unapproved => "Closed as stale. Undo moves it to Backlog.",
                             Some(Triage::CloseStale) => "Closed as stale",
                             Some(Triage::CloseFinished) => "Epic closed",
-                            Some(Triage::StillWanted) => "Still wanted",
+                            Some(Triage::StillWanted) => "Note saved",
                             None => "",
                         }
                         .into();
@@ -337,7 +337,7 @@ impl Shell {
                                 || other.id != id
                                 || other.state == State::Writing
                         });
-                        s.triage.last_write = Some(Instant::now());
+                        s.last_write = Some(Instant::now());
                         let address = s.model.as_ref().and_then(|m| m.coordinator(&root));
                         Self::wake(&root, address, Wake::Triage(id, edit), cx);
                     }
@@ -452,7 +452,7 @@ impl Shell {
                     id,
                     "Park",
                     Event::Park,
-                    matches!(place.1, Place::Go | Timeline | Place::Triage),
+                    matches!(place.1, Place::Go | Place::Triage),
                     t,
                     cx,
                 ))
@@ -674,7 +674,7 @@ impl Shell {
         if row.state == State::Done && row.receipt.is_some() {
             let id = row.id.clone();
             let key = (place.0.to_owned(), place.1);
-            if matches!(place.1, Timeline | Place::Triage) {
+            if place.1 == Place::Triage {
                 return Some(crate::go::receipts::row(
                     format!("{id} Undo"),
                     row.message.clone(),
@@ -704,11 +704,7 @@ impl Shell {
             State::Writing => Some(line.child("Saving…")),
             State::Failed | State::Done => {
                 let id = &row.id;
-                let message = if place.1 == Timeline {
-                    row.message.clone()
-                } else {
-                    format!("{id} · {}", row.message)
-                };
+                let message = format!("{id} · {}", row.message);
                 if place.1 == Backlog && row.state == State::Failed {
                     line = line
                         .rounded_md()
@@ -734,7 +730,7 @@ impl Shell {
                         id,
                         "Dismiss",
                         Event::Cancel,
-                        matches!(place.1, Place::Go | Timeline),
+                        place.1 == Place::Go,
                         t,
                         cx,
                     ));
@@ -809,14 +805,13 @@ impl Shell {
             s.park_event((root.clone(), Place::Triage), &target, Event::Close, cx);
         })
         .danger();
-        Some(row::rail(
+        Some(div().children(row::footer_menu(
             "triage-page",
             id,
-            div(),
             vec![park, close],
             t,
             cx,
-        ))
+        )))
     }
 
     pub(super) fn triage_backlog_notice(
@@ -916,18 +911,6 @@ impl Shell {
         }
     }
 
-    pub(crate) fn timeline_park(
-        &self,
-        repo: &Repository,
-        id: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let key = (repo.root.as_path(), Timeline);
-        self.parked_row(key).filter(|r| r.id == id)?;
-        self.park_field(id, key, t, cx)
-            .or_else(|| self.park_message(key, t, cx))
-    }
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let focus = self.backlog.focus.get_or_init(|| cx.focus_handle()).clone();
         let desk = self.desk_focus.clone();
@@ -986,7 +969,7 @@ impl Shell {
         let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
         if empty {
             panel = panel.child(div().px_4().py_3().child(
-                "Nothing is parked here. Choose Move to Backlog in Work approvals or Timeline to park a ticket.",
+                "Nothing is parked here. Choose Move to Backlog in Work approvals or Triage to park a ticket.",
             ));
         }
         panel.child(crate::scroll_cue::wrap(

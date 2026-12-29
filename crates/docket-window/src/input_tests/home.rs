@@ -65,7 +65,7 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
     send(&mut s, Action::Home);
     s.draw();
     assert_eq!(s.state().tickets, "Home");
-    for tab in ["Board", "List", "Graph", "Timeline", "Backlog"] {
+    for tab in ["Board", "List", "Graph", "Triage", "Backlog"] {
         assert!(!paints_selection(&mut s, tab), "Home highlights {tab}");
     }
     assert!(s.visible("Home On deck 6"));

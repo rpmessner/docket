@@ -260,8 +260,6 @@ impl Shell {
             body = body.child(self.list_view(t, cx));
         } else if self.screen.backlog() {
             body = body.child(self.backlog_view(t, cx));
-        } else if self.screen.timeline() {
-            body = body.child(self.timeline_view(t, cx));
         } else if self.screen.triage() {
             body = body.child(self.triage_view(t, cx));
         } else if self.screen.graph() {
@@ -1142,7 +1140,6 @@ impl Shell {
         self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
-        self.prepare_timeline(window, cx);
         self.prepare_checkins(cx);
         self.prepare_limits(cx);
         self.refresh_pulls(cx);

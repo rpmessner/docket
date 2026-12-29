@@ -162,7 +162,6 @@ impl Shell {
             ),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
-            ("Timeline", Event::ShowTimeline, self.screen.timeline()),
             ("Triage", Event::ShowTriage, self.screen.triage()),
             ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {

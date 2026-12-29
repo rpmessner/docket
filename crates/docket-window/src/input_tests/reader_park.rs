@@ -259,7 +259,6 @@ fn reader_returns_to_origin() {
         "Board",
         "List",
         "Graph",
-        "Timeline",
         "Backlog",
         "Work approvals",
         "Questions",
@@ -311,7 +310,6 @@ fn reader_returns_to_origin() {
                 );
                 assert_eq!(after.scroll.list, before.scroll.list);
                 assert_eq!(after.scroll.board, before.scroll.board);
-                assert_eq!(after.scroll.timeline, before.scroll.timeline);
                 assert_eq!(after.scroll.questions, before.scroll.questions);
                 assert_eq!((after.pan, after.zoom), (before.pan, before.zoom));
                 assert_eq!(s.bounds(target), row);

@@ -413,7 +413,6 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTimeline
             | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
@@ -468,7 +467,6 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTimeline
             | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList

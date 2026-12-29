@@ -1,6 +1,6 @@
 //! Hover- and focus-revealed controls must not change any element's bounds.
 use super::*;
-use crate::input_tests::pane_pulls::{screenshots, timeline};
+use crate::input_tests::pane_pulls::screenshots;
 use docket_core::{Repository, Role, status::Event};
 use docket_platform::Appearance::{Dark, Light};
 use std::collections::BTreeMap;
@@ -121,15 +121,6 @@ fn list_rows_keep_bounds_on_hover() {
 }
 
 #[test]
-fn timeline_rows_keep_bounds_on_hover() {
-    for width in [1198., 658.] {
-        let mut s = timeline::chart(width, 907., false);
-        assert_still_under_hover(&mut s, "docket-dnc.37", &format!("timeline {width}"));
-        pointer_away(&mut s);
-    }
-}
-
-#[test]
 fn reader_header_keeps_bounds_on_hover() {
     for width in [1198., 658.] {
         let mut s = reader_park::fixture_for_reveal(width);
@@ -231,9 +222,6 @@ fn evidence_shots() {
     for (width, tone, appearance) in [(1198., "dark", Dark), (658., "light", Light)] {
         let mut s = finished_board(width, Some(appearance));
         whole_window(&mut s, &out(&format!("board-finished-{width:.0}-{tone}")));
-        let mut s = timeline::chart(width, 907., false);
-        set_tone(&mut s, appearance);
-        whole_window(&mut s, &out(&format!("timeline-triage-{width:.0}-{tone}")));
     }
     let mut s = list_sign::fixture(1198.);
     set_tone(&mut s, Light);

@@ -54,7 +54,7 @@ pub use provenance::{Provenance, SourceKind};
 pub use repository::{
     EpicParkPreview, EpicRestore, EpicRestoreReceipt, FirstReceipt, GoReceipt, ParkedEpic,
     PauseBuilds, PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage,
-    TriageReceipt, Withdrawal,
+    TriageReceipt, WindowTriageUndo, Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{

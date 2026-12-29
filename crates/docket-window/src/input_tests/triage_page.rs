@@ -96,8 +96,25 @@ fn triage_stacks_at_narrow_width_and_keeps_its_selection_strip() {
         }
         assert!(s.bounds("Triage selection strip").bottom() <= px(900.));
         assert!(s.visible("Do first"));
-        s.hit("Timeline");
-        assert_eq!(s.state().tickets, "Timeline");
+        assert!(!s.visible("Timeline"));
+    }
+}
+
+#[test]
+fn a_saved_timeline_view_opens_on_triage() {
+    let mut s = Session::sized(1600., 1000.);
+    for screen in ["Timeline", "TimelineReading", "TimelineDocument"] {
+        s.hit("List");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.pending_session = Some(crate::update::RelaunchSession {
+                version: 1,
+                screen: Some(screen.into()),
+                ..Default::default()
+            });
+            shell.restore_relaunch_session(cx);
+        });
+        s.draw();
+        assert_eq!(s.state().tickets, "Triage");
     }
 }
 
@@ -187,8 +204,8 @@ fn triage_wide_in_turn_scrolls_to_work_below_the_fold() {
 }
 
 #[test]
-fn triage_does_not_offer_undo_that_would_reopen_unapproved_work() {
-    use docket_core::Status;
+fn triage_does_not_reopen_work_that_had_no_approval() {
+    use docket_core::{Repository, Status};
     for (action, confirm, expected) in [
         ("Move to Backlog", "Park", Status::Deferred),
         ("Close as stale", "Confirm close", Status::Closed),
@@ -209,7 +226,7 @@ fn triage_does_not_offer_undo_that_would_reopen_unapproved_work() {
                 .iter_mut()
                 .find(|project| project.root == root)
                 .unwrap();
-            *project = docket_core::Repository::load(&root).unwrap().into();
+            *project = Repository::load(&root).unwrap().into();
         });
         s.hit("Triage");
         s.hit("Triage card test-5");
@@ -217,14 +234,71 @@ fn triage_does_not_offer_undo_that_would_reopen_unapproved_work() {
         s.hit(&format!("test-5 {confirm}"));
         s.draw();
         assert_eq!(
-            docket_core::Repository::load(&root)
+            Repository::load(&root)
                 .unwrap()
                 .get("test-5")
                 .unwrap()
                 .status(),
             expected
         );
-        assert!(!s.visible("test-5 Undo"), "{action}");
+        if expected == Status::Closed {
+            s.hit("test-5 Undo");
+        } else {
+            assert!(!s.visible("test-5 Undo"));
+        }
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(repo.get("test-5").unwrap().status(), Status::Deferred);
+        assert_eq!(repo.go_approver("test-5"), None);
+    }
+}
+
+#[test]
+fn triage_undo_restores_direct_or_inherited_approval() {
+    use docket_core::{Repository, Role, Status};
+    for (id, approver) in [("test-5", "test-5"), ("test-1.1", "test-1")] {
+        for (action, confirm, expected) in [
+            ("Move to Backlog", "Park", Status::Deferred),
+            ("Close as stale", "Confirm close", Status::Closed),
+        ] {
+            let mut s = Session::sized(1600., 1000.);
+            let root = s.dir.path().join("alpha");
+            if id == "test-5" {
+                let ticket = COMPLETE.replace("test-1", id);
+                std::fs::File::create_new(root.join("tickets/test-5.md"))
+                    .unwrap()
+                    .write_all(ticket.as_bytes())
+                    .unwrap();
+            }
+            let mut repo = Repository::load(&root).unwrap();
+            repo.edit_go(approver, true, Some(Role::Owner)).unwrap();
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.live = Some(std::collections::BTreeSet::new());
+                shell
+                    .model
+                    .as_mut()
+                    .unwrap()
+                    .repos
+                    .retain(|r| r.root == root);
+                shell.install_triage_snapshot(repo);
+            });
+            s.hit("Triage");
+            if id == "test-5" {
+                s.hit("Triage card test-5");
+            } else {
+                s.hit("Open tickets test-1");
+                s.hit("Pause test-1.1");
+                s.list_key("escape");
+            }
+            s.row_action(id, action);
+            s.hit(&format!("{id} {confirm}"));
+            let repo = Repository::load(&root).unwrap();
+            assert_eq!(repo.get(id).unwrap().status(), expected, "{id} {action}");
+            assert_eq!(repo.go_approver(id), None, "{id} {action}");
+            s.hit(&format!("{id} Undo"));
+            let repo = Repository::load(&root).unwrap();
+            assert_eq!(repo.get(id).unwrap().status(), Status::Open);
+            assert_eq!(repo.go_approver(id), Some(approver));
+        }
     }
 }
 

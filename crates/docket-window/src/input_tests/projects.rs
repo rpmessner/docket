@@ -174,7 +174,7 @@ fn ticket_filter_clicks() {
 fn grouped_finders() {
     for (width, label) in [(658., "658"), (1198., "1198")] {
         let mut s = three_projects(width);
-        for tab in ["Board", "List", "Timeline", "Backlog tab", "Graph"] {
+        for tab in ["Board", "List", "Backlog tab", "Graph"] {
             s.hit(tab);
             s.draw();
             assert!(s.state().all_projects, "{label} {tab}");

@@ -16,7 +16,7 @@ pub use withdrawal::Withdrawal;
 mod keep;
 mod triage;
 pub use batch::GoReceipt;
-pub use triage::{Triage, TriageReceipt};
+pub use triage::{Triage, TriageReceipt, WindowTriageUndo};
 
 enum Proposal {
     Required,

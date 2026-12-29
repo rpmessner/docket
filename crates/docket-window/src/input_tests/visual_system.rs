@@ -552,46 +552,6 @@ fn status_vocabulary_list_words_and_filter_order() {
 }
 
 #[test]
-fn status_vocabulary_timeline_words() {
-    let mut s = atlas_status_fixture(1198.);
-    go_action(&mut s, Action::Timeline);
-    for row in [
-        "Timeline atlas-1 Epic",
-        "Timeline atlas-1.6 Done",
-        "Timeline atlas-1.7 Done",
-    ] {
-        assert!(s.visible(row), "{row} is missing");
-    }
-    let mut top = gpui::px(0.);
-    for (id, word) in ATLAS_STATES {
-        let row = s.bounds(&format!("Timeline {id} {word}"));
-        assert!(row.top() > top, "{id}: {word} is out of order");
-        top = row.top();
-    }
-    assert!(!s.visible("atlas-1.5 Close as stale"));
-}
-
-#[test]
-fn status_vocabulary_timeline_keeps_closed_epics_out() {
-    let mut s = atlas_status_fixture_with(
-        1198.,
-        &[(
-            "atlas-0",
-            "Previous desk release",
-            "epic",
-            "closed",
-            1,
-            None,
-            &[],
-        )],
-    );
-    go_action(&mut s, Action::Timeline);
-    assert!(s.visible("Timeline atlas-1.5 Done"));
-    assert!(!s.visible("Timeline atlas-0 Closed"));
-    assert!(!s.visible("atlas-0"));
-}
-
-#[test]
 fn status_vocabulary_reader_words() {
     let mut s = atlas_status_fixture(658.);
     go_action(&mut s, Action::List);
@@ -643,8 +603,6 @@ fn status_vocabulary_captures() {
         capture(&mut s, Some(&dir), "board", name, false);
         go_action(&mut s, Action::Graph(Some(ATLAS.into())));
         capture(&mut s, Some(&dir), "graph", name, false);
-        go_action(&mut s, Action::Timeline);
-        capture(&mut s, Some(&dir), "timeline", name, false);
         go_action(&mut s, Action::List);
         go_action(&mut s, Action::Select(CLAIM.into()));
         capture(&mut s, Some(&dir), "reader-state", name, false);

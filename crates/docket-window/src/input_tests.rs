@@ -178,7 +178,7 @@ fn split_preserves_ticket_while_answering() {
         Action::Board,
         Action::List,
         Action::Graph(None),
-        Action::Timeline,
+        Action::Triage,
     ] {
         let mut s = Session::open();
         let (_, id) = s.ask(None);
@@ -288,13 +288,13 @@ fn repo_switch_restores_question_draft_and_finder() {
             });
         })
         .expect("type answer");
-    s.hit("Timeline");
+    s.hit("Triage");
     s.hit("beta");
     assert_eq!(s.state().question, None);
     s.hit("List");
     s.hit("Pull requests");
     s.hit("alpha");
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
     assert_eq!(s.state().decisions, "Questions");
     assert_eq!(s.state().question, Some(id.clone()));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -383,7 +383,7 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
-    s.hit("Timeline");
+    s.hit("Triage");
     assert_eq!(s.state().decisions, "PullReading");
     s.reveal("Questions", "‹");
     s.hit("Questions");
@@ -391,7 +391,7 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     assert_eq!(s.state().screen, "PullReading");
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
     s.hit("Approve");
 }
 #[test]
@@ -479,11 +479,11 @@ fn narrow_remembers_ticket() {
     use docket_wire::Action;
     let mut s = Session::sized(859., 600.);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.request(Request::Send(Action::Timeline));
+        shell.request(Request::Send(Action::Triage));
         shell.request(Request::Send(Action::Questions));
         let state = serde_json::to_value(shell.state()).expect("state");
         assert_eq!(state["layout"], "NarrowDecisions");
-        assert_eq!(state["tickets"], "Timeline");
+        assert_eq!(state["tickets"], "Triage");
     });
 }
 mod step_results;
@@ -494,7 +494,7 @@ pub(crate) use wake::isolated_case as isolated_herdr_case;
 fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
     let mut s = Session::sized(1198., 689.);
     drop(s.ask(None));
-    for finder in ["Graph", "Timeline", "List", "Board"] {
+    for finder in ["Graph", "Triage", "List", "Board"] {
         s.hit(finder);
         let before = s.state().tickets;
         s.reveal("Work approvals", "›");
@@ -2307,7 +2307,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
 
 #[test]
 fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
-    for tab in ["Board", "List", "Graph", "Timeline"] {
+    for tab in ["Board", "List", "Graph"] {
         let mut s = Session::sized(1198., 480.);
         let (_, id) = s.ask(None);
         s.hit("question badge");
@@ -2329,7 +2329,6 @@ fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
         assert_eq!(open.ticket_selection.as_deref(), Some("test-1.1"));
         assert_eq!(s.bounds("test-1.1"), rect);
         assert!(s.bounds("Close").origin.x > rect.right());
-        assert_eq!(open.scroll.timeline, before.scroll.timeline);
         assert_eq!(open.scroll.board, before.scroll.board);
         assert_eq!(open.scroll.list, before.scroll.list);
         assert_eq!((open.pan, open.zoom), (before.pan, before.zoom));
@@ -2395,19 +2394,19 @@ fn right_reader_returns_to_scrolled_list_in_both_layouts() {
 #[test]
 fn right_reader_child_link_replaces_parent_without_a_back_stack() {
     let mut s = Session::sized(760., 689.);
-    s.hit("Timeline");
+    s.hit("List");
     s.hit("test-1");
     s.hit("Children test-1.1");
     assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
     s.hit("Close");
-    assert_eq!(s.state().screen, "Timeline");
+    assert_eq!(s.state().screen, "List");
 }
 #[test]
 fn right_reader_replaces_then_returns_to_open_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    s.hit("Timeline");
+    s.hit("List");
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
@@ -2452,17 +2451,6 @@ fn right_reader_focus_narrow_and_repo_change() {
     s.hit("Close");
     assert_eq!(s.state().screen, "List");
     s.bounds("test-1.1");
-}
-#[test]
-fn timeline_row_opens_ticket_and_close_keeps_timeline() {
-    let mut session = Session::open();
-    session.hit("Timeline");
-    assert_eq!(session.state().screen, "Timeline");
-    session.hit("test-1");
-    assert_eq!(session.state().screen, "TimelineReading");
-    assert_eq!(session.state().selection.as_deref(), Some("test-1"));
-    session.hit("Close");
-    assert_eq!(session.state().screen, "Timeline");
 }
 #[test]
 fn badges_focus_the_question_instead_of_the_ticket() {

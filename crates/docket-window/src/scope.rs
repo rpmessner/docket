@@ -50,9 +50,8 @@ pub(super) struct Combined {
     finder: nav::State,
     selected: Option<String>,
     graph: crate::graph::Viewport,
-    timeline: crate::timeline::Viewport,
     list: gpui::UniformListScrollHandle,
-    tickets: [ScrollHandle; 3],
+    tickets: [ScrollHandle; 2],
     target: Option<PathBuf>,
     pub(super) filters: crate::list::Filters,
     scroll: [ScrollHandle; 4],
@@ -186,13 +185,8 @@ impl Shell {
                         finder,
                         selected: self.selected.take(),
                         graph: std::mem::replace(&mut self.graph, crate::graph::Viewport::at_map()),
-                        timeline: take(&mut self.time_view),
                         list: take(&mut self.list_scroll),
-                        tickets: [
-                            take(&mut self.scroll.board),
-                            take(&mut self.scroll.timeline),
-                            take(&mut self.scroll.backlog),
-                        ],
+                        tickets: [take(&mut self.scroll.board), take(&mut self.scroll.backlog)],
                         target: self
                             .repo()
                             .filter(|r| !self.parked(&r.root))
@@ -224,11 +218,9 @@ impl Shell {
                         self.selected = saved.selected;
                         self.graph = saved.graph;
                         self.graph.invalidate();
-                        self.time_view = saved.timeline;
                         self.list_scroll = saved.list;
                         self.search = None;
-                        [self.scroll.board, self.scroll.timeline, self.scroll.backlog] =
-                            saved.tickets;
+                        [self.scroll.board, self.scroll.backlog] = saved.tickets;
                         [
                             self.scroll.questions,
                             self.scroll.pulls,

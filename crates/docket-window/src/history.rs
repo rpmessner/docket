@@ -63,7 +63,6 @@ struct Entry {
     ledger: crate::view::needs_you::Panel,
     go: Point<Pixels>,
     camera: crate::graph::Framing,
-    timeline: crate::timeline::Viewport,
 }
 
 #[derive(Default)]
@@ -181,7 +180,6 @@ impl Shell {
             ledger: self.desk.needs_you.position(),
             go: self.go.scroll.offset(),
             camera: self.graph.framing,
-            timeline: self.time_view.resting(),
         })
     }
     // A badge can switch repo, tab and selection in one input. Commit the
@@ -366,7 +364,6 @@ impl Shell {
         self.go.scroll.set_offset(entry.go);
         self.steps.scroll.set_offset(entry.steps);
         self.graph.framing = entry.camera;
-        self.time_view = entry.timeline;
         Ok(())
     }
     fn restore_finder(&mut self, p: &Place) -> Result<(), String> {
@@ -374,7 +371,6 @@ impl Shell {
             Screen::Backlog => Nav::ShowBacklog,
             Screen::Graph => Nav::ShowGraph,
             Screen::List => Nav::ShowList,
-            Screen::Timeline => Nav::ShowTimeline,
             Screen::Triage => Nav::ShowTriage,
             Screen::Dashboard => Nav::Home,
             Screen::BacklogReading
@@ -386,8 +382,6 @@ impl Shell {
             | Screen::Questions
             | Screen::Steps
             | Screen::Evidence
-            | Screen::TimelineReading
-            | Screen::TimelineDocument
             | Screen::TriageReading
             | Screen::TriageDocument
             | Screen::Pulls

@@ -30,7 +30,6 @@ pub enum Action {
     FollowBlocker { epic: String, ticket: String },
     GraphBack,
     Questions,
-    Timeline,
     Triage,
     Backlog,
     Pulls,
@@ -299,7 +298,6 @@ pub struct Scroll {
     #[serde(default)]
     pub list: [f32; 2],
     #[serde(default)]
-    pub timeline: [f32; 2],
     pub drawer: [f32; 2],
     pub repos: [f32; 2],
     pub notices: [f32; 2],

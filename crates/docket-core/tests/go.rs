@@ -797,6 +797,70 @@ mod tests {
     }
 
     #[test]
+    fn stale_close_undo_cannot_restore_over_a_later_edit() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        load().edit_go("test-1", true, Some(Owner)).unwrap();
+        let original = load();
+        let (_, receipt) = Repository::record_window_triage(
+            root,
+            original.get("test-1").unwrap(),
+            Triage::CloseStale,
+            "",
+            Owner,
+        )
+        .unwrap();
+        let path = root.join("tickets/test-1.md");
+        let edited = fs::read_to_string(&path).unwrap() + "\nLater edit\n";
+        rewrite(&path, &edited);
+        assert!(receipt.unwrap().undo(root, Owner).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), edited);
+        assert!(load().get("test-1").unwrap().own_go().is_none());
+    }
+
+    #[test]
+    fn inherited_triage_undo_refuses_after_its_approval_is_removed() {
+        use docket_core::{Role::Owner, Triage};
+        for action in [Triage::Park, Triage::CloseStale] {
+            let dir = batch_fixture();
+            let root = dir.path();
+            let mut before = Repository::load(root).unwrap();
+            assert_eq!(before.go_approver("test-7"), Some("test-6"));
+            let (edited, receipt) = Repository::record_window_triage(
+                root,
+                before.get("test-7").unwrap(),
+                action,
+                "",
+                Owner,
+            )
+            .unwrap();
+            before.edit_go("test-6", false, Some(Owner)).unwrap();
+            assert!(receipt.unwrap().undo(root, Owner).is_err());
+            let after = Repository::load(root).unwrap();
+            assert_eq!(after.get("test-7").unwrap().status(), edited.status());
+            assert_eq!(after.go_approver("test-7"), None);
+        }
+    }
+
+    #[test]
+    fn ordinary_stale_close_undo_cannot_replay_direct_approval() {
+        use docket_core::{Role::Owner, Status, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        Repository::load(root)
+            .unwrap()
+            .edit_go("test-1", true, Some(Owner))
+            .unwrap();
+        let (_, ordinary) = Repository::triage(root, "test-1", Triage::CloseStale, Owner).unwrap();
+        assert!(ordinary.undo(root, Owner).is_err());
+        let again = Repository::load(root).unwrap();
+        assert_eq!(again.get("test-1").unwrap().status(), Status::Closed);
+        assert!(again.get("test-1").unwrap().own_go().is_none());
+    }
+
+    #[test]
     fn epic_park_undo_restores_just_its_inheriting_work() {
         use docket_core::{Role::Owner, Triage};
         let dir = batch_fixture();

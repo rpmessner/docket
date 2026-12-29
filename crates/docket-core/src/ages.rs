@@ -32,7 +32,7 @@ pub enum IdleBasis {
     Created,
 }
 
-/// Shared Timeline and owner queue. An owner reaffirmation resets idleness
+/// Owner triage queue. An owner reaffirmation resets idleness
 /// even before the commit, without guessing idle days for other untracked files.
 pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
     ages.retain(|a| a.ticket.status() != Status::Closed);

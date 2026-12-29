@@ -81,7 +81,7 @@ impl View<'_> {
             )
         });
         let detail = (!disconnected && !reader.failed).then_some(if old {
-            "Board, List, Graph, Timeline and Backlog still work."
+            "Board, List, Graph and Backlog still work."
         } else {
             "Changes can only be made on that machine."
         });

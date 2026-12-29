@@ -1,5 +1,5 @@
 use super::{Session, board_fixture, fs, isolated_case, reload_override};
-use crate::input_tests::{list_sign, messages, pane_pulls::timeline};
+use crate::input_tests::{list_sign, messages};
 use crate::view::messages::Folder;
 use gpui::{MouseMoveEvent, PlatformInput, px};
 use std::io::Write;
@@ -66,22 +66,6 @@ fn approvals(width: f32) -> Session {
     }
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
-    s
-}
-
-fn timeline(width: f32) -> Session {
-    let mut s = timeline::chart(width, 907., false);
-    // Timeline acquires its keyboard focus handle in the narrow desk.
-    let layout = s.shell.update(&mut s.app, |shell, _| {
-        std::mem::replace(&mut shell.desk.layout, crate::desk::State::NarrowTickets)
-    });
-    s.app
-        .update_window(s.handle.into(), |_, w, cx| w.blur(cx))
-        .unwrap();
-    s.draw();
-    s.shell
-        .update(&mut s.app, |shell, _| shell.desk.layout = layout);
-    s.draw();
     s
 }
 
@@ -208,7 +192,6 @@ fn row_reflow() {
         (finished, "tile-test-4", "tile-test-5", "Reveal number test-4", "test-4"),
         (cards, "test-dnc.37.17.1", "test-dnc.37.17.2", "test-dnc.37.17.1", "test-dnc.37.17.1"),
         (approvals, "approval row test-1.1", "approval row test-5.1", "rail test-1.1", "test-1"),
-        (timeline, "docket-dnc.37", "docket-r8b", "docket-dnc.37", "docket-dnc.37"),
         (list_sign::fixture, "docket-dnc.37.17", "docket-dnc.37", "Epic name docket-dnc.37", "docket-dnc.37"),
     ];
     let inbox_rows = [

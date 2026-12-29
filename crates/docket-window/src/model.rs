@@ -325,7 +325,7 @@ pub(super) struct Model {
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
     pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
-    pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
+    pub list_dates: BTreeMap<PathBuf, BTreeMap<String, (i32, i32)>>,
     pub stages: StagesByRoot,
     pub factory: Option<docket_core::factory::Blueprint>,
     pub status_records: StatusRecords,
@@ -426,12 +426,32 @@ impl Model {
         snapshot
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
-        match crate::timeline::Timeline::read(&repo) {
-            Ok(chart) => {
-                self.timelines.insert(repo.root.clone(), chart);
+        let today = docket_core::status::today();
+        match repo.ages(&today, None, None) {
+            Ok(ages) => {
+                use docket_core::ages::days_ago;
+                let dates = ages
+                    .into_iter()
+                    .map(|a| {
+                        let latest = a
+                            .idle_days
+                            .into_iter()
+                            .chain(a.last_note.and_then(|date| days_ago(&today, date)))
+                            .chain(
+                                a.ticket
+                                    .closed
+                                    .as_deref()
+                                    .and_then(|date| days_ago(&today, date)),
+                            )
+                            .min()
+                            .unwrap_or(a.age_days);
+                        (a.ticket.id.clone(), (a.age_days, latest))
+                    })
+                    .collect();
+                self.list_dates.insert(repo.root.clone(), dates);
             }
             Err(error) => self.notices.push(format!(
-                "Could not read timeline for {}: {error}",
+                "Could not read ticket dates for {}: {error}",
                 name(&repo.root)
             )),
         }

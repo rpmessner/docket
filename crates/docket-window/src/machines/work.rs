@@ -14,33 +14,21 @@ pub(crate) struct Work {
     target: Target,
     reviewed: Reviewed,
     pub(crate) enabled: bool,
-    inline: bool,
 }
 #[derive(Clone, Default)]
 pub(super) struct Tools {
     dismissed: Option<String>,
-    groups: std::collections::BTreeMap<String, gpui::FocusHandle>,
-    hover: Option<String>,
-    focus: Option<String>,
-    prompt: Option<(Work, Option<gpui::Entity<crate::editor::Editor>>)>,
+    prompt: Option<(Work, gpui::Entity<crate::editor::Editor>)>,
 }
 impl Tools {
     pub(super) fn detach(&mut self) {
-        self.groups.clear();
-        if self
-            .prompt
-            .as_ref()
-            .is_some_and(|(_, editor)| editor.is_some())
-        {
-            self.prompt = None;
-        }
+        self.prompt = None;
     }
 }
 impl Work {
     pub(crate) fn prompt(
         &self,
         shell: &mut Shell,
-        park: bool,
         t: Theme,
         w: &mut gpui::Window,
         cx: &mut Context<Shell>,
@@ -48,10 +36,8 @@ impl Work {
         if !self.enabled || shell.machines.current() != Some(&self.target.machine) {
             return;
         }
-        let editor = park.then(|| cx.new(|cx| crate::editor::Editor::reason(t, cx)));
-        if let Some(e) = &editor {
-            e.read(cx).focus.clone().focus(w, cx);
-        }
+        let editor = cx.new(|cx| crate::editor::Editor::reason(t, cx));
+        editor.read(cx).focus.clone().focus(w, cx);
         if let Some(s) = shell.machines.session_mut() {
             s.tools.prompt = Some((self.clone(), editor));
         }
@@ -81,7 +67,7 @@ impl Work {
         .when(self.enabled, |b| {
             b.on_click(cx.listener(move |shell, _, w, cx| {
                 if op == "park_ticket" {
-                    target.prompt(shell, true, t, w, cx);
+                    target.prompt(shell, t, w, cx);
                 } else {
                     target.send(shell, op, Args::Empty {}, cx);
                 }
@@ -97,7 +83,7 @@ impl Work {
             "Move to Backlog",
             crate::theme::Icon::Archive,
             move |work, s, w, cx| {
-                work.prompt(s, true, t, w, cx);
+                work.prompt(s, t, w, cx);
             },
         )
     }
@@ -140,50 +126,11 @@ impl Machines {
         let Some(s) = self.session_mut() else {
             return false;
         };
-        let timeline =
-            s.showing_tickets() && s.prefs.page.tickets.view == Some(super::Finder::Timeline);
-        let tools = &mut s.tools;
-        if timeline {
-            let rows = s
-                .data
-                .iter()
-                .flat_map(|d| &d.projects)
-                .filter(|p| Some(&p.key) == s.prefs.page.project.as_ref())
-                .filter_map(|p| p.sections.tickets.as_ref()?.rows.as_ref())
-                .flatten();
-            tools.focus = None;
-            for row in rows {
-                let handle = tools
-                    .groups
-                    .entry(row.id.clone())
-                    .or_insert_with(|| cx.focus_handle());
-                if handle.contains_focused(w, cx) {
-                    tools.focus = Some(row.id.clone());
-                }
-            }
-        }
-        tools
+        s.tools
             .prompt
             .as_ref()
-            .and_then(|(_, e)| e.as_ref())
+            .map(|(_, e)| e)
             .is_some_and(|e| e.read(cx).focus.is_focused(w))
-    }
-    pub(crate) fn tool_focus(&self, id: &str) -> Option<&gpui::FocusHandle> {
-        self.session()?.tools.groups.get(id)
-    }
-    pub(crate) fn show_tools(&self, id: &str) -> bool {
-        self.session().is_some_and(|s| {
-            s.tools.hover.as_deref() == Some(id) || s.tools.focus.as_deref() == Some(id)
-        })
-    }
-    pub(crate) fn hover_tool(&mut self, id: &str, over: bool) {
-        if let Some(s) = self.session_mut() {
-            if over {
-                s.tools.hover = Some(id.into());
-            } else if s.tools.hover.as_deref() == Some(id) {
-                s.tools.hover = None;
-            }
-        }
     }
     fn work_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let (target, editor) = self.session()?.tools.prompt.as_ref()?;
@@ -191,7 +138,6 @@ impl Machines {
         if target.target != current.target {
             return None;
         }
-        let park = editor.is_some();
         let current_review =
             current.enabled && current.reviewed.version() == target.reviewed.version();
         let mut bar = div()
@@ -203,15 +149,10 @@ impl Machines {
             .when(!current_review, |d| {
                 d.child("Cancel and review the latest work.")
             });
-        if let Some(e) = editor {
-            bar = bar
-                .child("Reason (optional)")
-                .child(div().flex_1().min_w_0().child(e.clone()));
-        }
-        for (label, save) in [
-            ("Cancel", false),
-            (if park { "Park" } else { "Confirm close" }, true),
-        ] {
+        bar = bar
+            .child("Reason (optional)")
+            .child(div().flex_1().min_w_0().child(editor.clone()));
+        for (label, save) in [("Cancel", false), ("Park", true)] {
             let target = target.clone();
             let enabled = !save || current_review;
             bar = bar.child(
@@ -237,18 +178,14 @@ impl Machines {
                             return;
                         };
                         if save && old.target == target.target {
-                            if let Some(editor) = editor {
-                                target.send(
-                                    shell,
-                                    "park_ticket",
-                                    Args::Reason {
-                                        reason: editor.read(cx).text.clone(),
-                                    },
-                                    cx,
-                                );
-                            } else {
-                                target.send(shell, "close_stale", Args::Empty {}, cx);
-                            }
+                            target.send(
+                                shell,
+                                "park_ticket",
+                                Args::Reason {
+                                    reason: editor.read(cx).text.clone(),
+                                },
+                                cx,
+                            );
                         }
                         cx.notify();
                     }))
@@ -336,21 +273,6 @@ impl Machines {
                 && d.pending()
         })
     }
-    // Timeline and Work approvals can show the same ticket side by side.
-    // Only the pane that opened the prompt may mount its editor.
-    pub(crate) fn timeline_control(&self, id: &str) -> Option<Work> {
-        let mut work = self.work_control(id)?;
-        work.inline = true;
-        Some(work)
-    }
-    pub(crate) fn timeline_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
-        let (target, _) = self.session()?.tools.prompt.as_ref()?;
-        if target.inline {
-            self.work_prompt(id, t, cx)
-        } else {
-            None
-        }
-    }
     pub(crate) fn work_control(&self, id: &str) -> Option<Work> {
         let s = self.session()?;
         let a = self.far_approvals()?;
@@ -370,7 +292,6 @@ impl Machines {
             && (matches!(id, "global" | "limit")
                 || a.live.as_ref().is_some_and(|ids| !ids.contains(id)));
         Some(Work {
-            inline: false,
             target,
             reviewed: Reviewed::Work {
                 work_version: version.clone(),
@@ -399,7 +320,6 @@ impl Machines {
     pub(super) fn work_feedback(&self, name: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let s = self.session()?;
         if let Some((target, _)) = &s.tools.prompt
-            && !target.inline
             && let Some(id) = target.target.id.strip_prefix("work:")
         {
             return self.work_prompt(id, t, cx);
@@ -448,8 +368,6 @@ impl Machines {
                     ),
                     ("mark_go", _) => (format!("Approved {}", req.target), unapproved),
                     ("park_ticket", _) => ("Moved to Backlog".into(), unapproved),
-                    ("close_stale", _) => ("Closed as stale".into(), true),
-                    ("still_wanted", _) => ("Still wanted".into(), true),
                     ("bring_back", _) => ("Saved".into(), true),
                     ("undo", _) => ("Undone".into(), false),
                     ("set_limit", _) => ("Build limit saved".into(), false),

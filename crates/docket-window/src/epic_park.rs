@@ -91,10 +91,10 @@ impl Panel {
     }
 
     pub(crate) fn leave_for(&mut self, event: crate::Event) {
-        use crate::Event::{ShowBacklog, ShowGraph, ShowList, ShowTimeline, ShowTriage, Switch};
+        use crate::Event::{ShowBacklog, ShowGraph, ShowList, ShowTriage, Switch};
         if matches!(
             event,
-            ShowBacklog | ShowGraph | ShowList | ShowTimeline | ShowTriage | Switch
+            ShowBacklog | ShowGraph | ShowList | ShowTriage | Switch
         ) && self
             .advance(Event::Leave)
             .is_some_and(|fx| fx.contains(&Effect::Clear))
@@ -451,7 +451,7 @@ impl Shell {
                                 panel.brought = None;
                             }
                         }
-                        s.triage.last_write = Some(Instant::now());
+                        s.last_write = Some(Instant::now());
                         let address = s.model.as_ref().and_then(|m| m.coordinator(&target.root));
                         Self::wake(
                             &target.root,
