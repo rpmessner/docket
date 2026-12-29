@@ -29,7 +29,7 @@ fn notice(color: u32, text: String, background: u32, cx: &Context<Shell>) -> Div
         .child(GoText.plain(cx, text))
 }
 
-fn problem(gap: &Gap) -> String {
+pub(in crate::go) fn problem(gap: &Gap) -> String {
     match gap {
         Gap::OutOfOrder(names) => format!("Out of order: {}.", names.join(", ")),
         Gap::AddDesign => "Missing: design label.".into(),

@@ -74,7 +74,7 @@ fn unreadable_hold_has_one_blocked_card_and_the_same_reader_reason() {
         s.draw();
         assert!(s.visible("Reader status Blocked"));
         assert!(s.visible("reader status reason"));
-        assert!(!s.visible("Approval"));
+        assert!(!s.visible("reader footer"));
         assert!(
             !s.app
                 .update(|cx| cx.global::<TextTargets>().0.contains_key("No blockers"))

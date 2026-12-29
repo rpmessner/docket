@@ -216,7 +216,6 @@ impl Shell {
         if self.pause.advance(Event::Open) {
             self.pause.target = Some(target);
             self.close_first_preview();
-            self.go.menu = None;
             let focus = cx.focus_handle();
             w.focus(&focus, cx);
             self.pause.focus = Some(focus);
@@ -348,22 +347,18 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn pause_trigger(
+    pub(crate) fn pause_action(
         &self,
         repo: &Repository,
         ticket: &Ticket,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<crate::menu::row::Item> {
         let same = self.pause_matches(repo, ticket);
         (ticket.status() != Status::Closed
             && !ticket.is_backlogged()
             && repo.pause_for(&ticket.id).is_none()
             && (!same || matches!(self.pause.state, State::Closed | State::Receipt)))
         .then(|| {
-            button(t, "reader-pause", "Pause")
-                .map(crate::hit!("Pause"))
-                .on_click(cx.listener(|s, _, w, cx| s.open_pause(w, cx)))
+            crate::menu::row::Item::action("Pause", crate::theme::Icon::Pause, Self::open_pause)
         })
     }
 

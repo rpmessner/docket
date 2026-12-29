@@ -304,8 +304,8 @@ fn start_and_focus_chat(declared: bool) {
     assert!(!s.visible("Issue chat unavailable."));
     save(bin.join("offline"), "").unwrap();
     s.bounds("Chat about this");
-    // Keep the existing keyboard order (Close, Move, Approval), then Chat.
-    for _ in 0..4 {
+    // Chat remains reachable after Close in the ticket reader.
+    for _ in 0..2 {
         super::kit::key(&mut s, "tab");
     }
     super::kit::key(&mut s, "enter");

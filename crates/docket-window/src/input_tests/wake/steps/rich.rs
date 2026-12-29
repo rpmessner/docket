@@ -569,7 +569,7 @@ fn inline_actions() {
         capture(&mut s, width, "rich-rest");
         let ticket = rows[1].ticket.as_deref().unwrap();
         s.hit(&format!("{id} link {ticket}"));
-        s.bounds("Approval");
+        s.bounds("reader footer");
         assert_eq!(s.state().selection.as_deref(), Some(ticket));
         s.hit("Close");
         s.assert_desk_count(8);
