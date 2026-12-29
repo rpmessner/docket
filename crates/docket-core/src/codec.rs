@@ -94,6 +94,7 @@ pub(crate) fn parse_stored(
         title: string(&fields, "title")?,
         ticket_type,
         record: crate::ticket::Record::new(status, body),
+        column_move: crate::column::Saved::default(),
         stage: fields
             .contains_key("stage")
             .then(|| string(&fields, "stage"))

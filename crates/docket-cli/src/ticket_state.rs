@@ -38,6 +38,7 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     backlog: bool,
+    column: docket_core::column::Column,
     #[serde(flatten)]
     answer: Answer<'a>,
     age_seconds: Option<i64>,
@@ -388,6 +389,7 @@ impl Records {
                     id: &ticket.id,
                     title: &ticket.title,
                     backlog: ticket.is_backlogged(),
+                    column: ticket.column(),
                     age_seconds: answer.age_seconds(now),
                     answer,
                 }

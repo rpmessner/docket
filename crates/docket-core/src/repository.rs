@@ -1,4 +1,5 @@
 mod blockers;
+mod columns;
 pub use blockers::ForeignBlocker;
 mod store;
 pub(crate) use store::work_branch;
@@ -176,6 +177,24 @@ impl Repository {
     /// # Errors
     /// Reports the same local failures as `load`.
     pub fn load_with(root: &Path, roots: Option<&[PathBuf]>) -> Result<Self, RepositoryError> {
+        Self::load_with_pause_cleanup(root, roots, true)
+    }
+
+    /// Read the migration inputs without removing superseded pauses from disk.
+    /// # Errors
+    /// Reports the same local read errors as `load_with`.
+    pub fn load_for_column_preview(
+        root: &Path,
+        roots: &[PathBuf],
+    ) -> Result<Self, RepositoryError> {
+        Self::load_with_pause_cleanup(root, Some(roots), false)
+    }
+
+    fn load_with_pause_cleanup(
+        root: &Path,
+        roots: Option<&[PathBuf]>,
+        cleanup: bool,
+    ) -> Result<Self, RepositoryError> {
         let mut repo = if root.join(".git").try_exists().map_err(|e| io(root, e))? {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
@@ -190,7 +209,7 @@ impl Repository {
         repo.first = docket_platform::data_dir()
             .and_then(|data| crate::first::List::read(&data))
             .unwrap_or_else(|_| crate::first::List::default());
-        repo.settle_pauses(roots)?;
+        repo.settle_pauses(roots, cleanup)?;
         repo.resolve_with(roots);
         Ok(repo)
     }
@@ -332,7 +351,10 @@ impl Repository {
         let mut hashes = BTreeMap::new();
         let mut tickets = BTreeMap::new();
         let mut legacy = BTreeMap::new();
-        for path in paths {
+        let (column_paths, ticket_paths): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| columns::ticket_id(path).is_some());
+        for path in ticket_paths {
             if path.extension().is_none_or(|extension| extension != "md") {
                 continue;
             }
@@ -362,6 +384,12 @@ impl Repository {
                 legacy.insert(ticket.id.clone(), mark);
             }
             tickets.insert(ticket.id.clone(), ticket);
+        }
+        for path in column_paths {
+            let ticket = columns::ticket_id(&path)
+                .and_then(|id| tickets.get_mut(id))
+                .ok_or_else(|| invalid(&path, "column record has no matching ticket"))?;
+            ticket.column_move = crate::column::Saved(columns::read(&path)?);
         }
         let mut repository = Self {
             root: root.into(),

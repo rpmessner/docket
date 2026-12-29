@@ -57,6 +57,7 @@ impl Repository {
             title,
             ticket_type: crate::TicketType::Task,
             record: crate::ticket::Record::new(crate::Status::Open, ""),
+            column_move: crate::column::Saved::default(),
             priority: 2,
             parent,
             blocked_by: Vec::new(),
