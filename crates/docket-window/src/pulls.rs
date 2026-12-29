@@ -561,6 +561,19 @@ impl Shell {
     }
 
     pub(super) fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+        self.fetch_pulls_in(trigger, None, cx);
+    }
+
+    pub(super) fn retry_home_pulls(&mut self, scope: &[PathBuf], cx: &mut Context<Self>) {
+        self.fetch_pulls_in(Trigger::Manual, Some(scope), cx);
+    }
+
+    fn fetch_pulls_in(
+        &mut self,
+        trigger: Trigger,
+        home_scope: Option<&[PathBuf]>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(model) = &self.model else { return };
         let desk_all = self.all_projects() && self.desk_open_pulls();
         let all = self.combined_pull_queue() || desk_all;
@@ -576,11 +589,15 @@ impl Shell {
                 trigger
             };
             if !repo.lists_pulls()
-                || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
                 || (trigger == Trigger::Manual
-                    && !all
-                    && self.decision_root() != Some(repo.root.as_path()))
+                    && !home_scope.map_or_else(
+                        || {
+                            (!desk_all || !model.parked.contains(&repo.root))
+                                && (all || self.decision_root() == Some(repo.root.as_path()))
+                        },
+                        |scope| scope.contains(&repo.root) && !model.parked.contains(&repo.root),
+                    ))
             {
                 continue;
             }
