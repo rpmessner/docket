@@ -90,18 +90,6 @@ impl RenderOnce for RailNumber {
     }
 }
 
-pub(super) fn timeline_copy(id: &str, shown: bool, theme: Theme) -> Div {
-    div()
-        .flex_none()
-        .map(crate::hit!(format!("Number area {id}")))
-        .when(!shown, |d| d.opacity(0.))
-        .child(CopyIcon {
-            id: id.to_owned(),
-            theme,
-            tip_left: 0.,
-        })
-}
-
 impl RenderOnce for CopyIcon {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let copied = w.use_state(cx, |_, _| None::<gpui::Task<()>>);

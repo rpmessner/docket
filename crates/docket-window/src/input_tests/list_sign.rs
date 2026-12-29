@@ -38,7 +38,7 @@ pub(super) fn fixture(width: f32) -> Session {
     repo.edit_go(PARENT, true, Some(Role::Owner)).unwrap();
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());
-    let dates = &mut model.timelines.get_mut(&root).unwrap().dates;
+    let dates = model.list_dates.get_mut(&root).unwrap();
     dates.insert(CHILD.into(), (26, 12));
     dates.insert(PARENT.into(), (12, 2));
     shell.model = Some(model);
@@ -424,7 +424,7 @@ fn shot_session(width: f32, full_width: bool, theme: Theme) -> Session {
         ..Model::default()
     };
     model.add_repo(Repository::load(&root).unwrap());
-    let dates = &mut model.timelines.get_mut(&root).unwrap().dates;
+    let dates = model.list_dates.get_mut(&root).unwrap();
     for &(id, _, _, _, _, _, _, pair) in SHOT_SPECS {
         dates.insert(id.into(), pair);
     }

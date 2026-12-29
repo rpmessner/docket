@@ -185,10 +185,10 @@ impl Shell {
             .any(|i| rows.get(i).is_some_and(|r| r.id == id))
     }
     fn ticket_rows(&self, repo: &docket_core::Repository) -> Vec<Row> {
-        let timeline = self
+        let dates = self
             .model
             .as_ref()
-            .and_then(|m| m.timelines.get(&repo.root));
+            .and_then(|m| m.list_dates.get(&repo.root));
         let mut progress = BTreeMap::<&str, EpicProgress>::new();
         let mut rows: Vec<_> = repo
             .list(None, None)
@@ -203,8 +203,8 @@ impl Shell {
                 if let Some(epic) = epic {
                     progress.entry(epic).or_default().add(display.status.lane());
                 }
-                let (age, changed) = timeline
-                    .and_then(|chart| chart.dates.get(&ticket.id))
+                let (age, changed) = dates
+                    .and_then(|dates| dates.get(&ticket.id))
                     .copied()
                     .unwrap_or_else(|| {
                         let today = docket_core::status::today();

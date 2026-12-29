@@ -432,7 +432,7 @@ impl Panel<'_> {
         let id = self.id.to_owned();
         let far = self.far.clone();
         move |s, w, cx| match (&far, choice) {
-            (Some(target), Choice::Move) => target.prompt(s, true, t, w, cx),
+            (Some(target), Choice::Move) => target.prompt(s, t, w, cx),
             (Some(target), _) => target.send(
                 s,
                 if choice == Choice::Remove {

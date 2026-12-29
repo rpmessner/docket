@@ -85,7 +85,7 @@ enum Finder {
     Board,
     List,
     Graph,
-    Timeline,
+    #[serde(alias = "Timeline")]
     Triage,
     Backlog,
 }

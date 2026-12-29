@@ -187,17 +187,6 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
                 "LimitClear",
             ][..],
         ),
-        (
-            "triage",
-            "docket-dnc.42.21",
-            "docket-dnc.37",
-            &[
-                "Tooltip Still wanted",
-                "Tooltip Move to Backlog",
-                "Tooltip Close as stale",
-                "Tooltip Copy number",
-            ][..],
-        ),
     ] {
         let mut s = Session::sized(width, 1150.);
         fixture(&mut s, page);
@@ -218,13 +207,7 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
             s.draw();
             assert_eq!(rest, measure(&mut s), "{page} hover {width}");
         }
-        let focused = |s: &mut Session, key: &str| {
-            if page == "triage" {
-                s.visible(key)
-            } else {
-                matches_focus(s, key)
-            }
-        };
+        let focused = |s: &mut Session, key: &str| matches_focus(s, key);
         for (index, key) in order.iter().enumerate() {
             if index == 0 {
                 for _ in 0..60 {
@@ -519,7 +502,6 @@ fn studio_layout() {
             ("board", Event::Home),
             ("list", Event::ShowList),
             ("graph", Event::ShowGraph),
-            ("triage", Event::ShowTimeline),
             ("backlog", Event::ShowBacklog),
             ("questions", Event::ShowQuestions),
             ("steps", Event::ShowSteps),
@@ -608,8 +590,6 @@ fn studio_views() {
         ("go", 1198, 1084., "More actions for docket-dnc.38.20"),
         ("limits", 658, 993., "Repo (docket)-+"),
         ("limits", 1198, 930., "Repo (docket)-+"),
-        ("triage", 658, 1041., "docket-dnc.42.21 Still wanted"),
-        ("triage", 1198, 997., "docket-dnc.42.21 Still wanted"),
     ] {
         let mut s = Session::sized(f32::from(width), height);
         fixture(&mut s, page);
@@ -621,13 +601,6 @@ fn studio_views() {
         }
         if page == "limits" {
             s.hit("build indicator");
-        }
-        if page == "triage" {
-            let position = s.bounds("docket-dnc.42.21").center();
-            s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position,
-                ..Default::default()
-            }));
         }
         s.draw();
         if let Some(dir) = std::env::var_os("DOCKET_STUDIO_SHOTS") {

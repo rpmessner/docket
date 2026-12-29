@@ -233,52 +233,6 @@ fn far_reader_approval() {
 }
 
 #[test]
-fn far_timeline_tools() {
-    for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 820.);
-        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.selected = Some("work_mac".into());
-            shell.machines.restart_answers(s.dir.path());
-            shell.machines.limit_fixture(&repo);
-        });
-        s.draw();
-        if width == 658 {
-            s.hit("Tickets");
-        }
-        s.hit("Timeline");
-        if width == 1198 {
-            s.hit("Work approvals");
-        }
-        let row = s.bounds("test-1.1");
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position: row.center(),
-            ..Default::default()
-        }));
-        s.draw();
-        assert!(row.contains(&s.bounds("test-1.1 Still wanted").center()));
-        s.hit("test-1.1 Close as stale");
-        if width == 1198 {
-            assert!(s.bounds("test-1.1 Cancel").right() < s.bounds("Divider").left());
-        }
-        s.hit("test-1.1 Cancel");
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position: row.center(),
-            ..Default::default()
-        }));
-        s.draw();
-        s.hit("test-1.1 Close as stale");
-        s.hit("test-1.1 Confirm close");
-        let req = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.machines.intent());
-        let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
-        assert_eq!(req.op, "close_stale");
-        assert_eq!(req.target, "test-1.1");
-    }
-}
-
-#[test]
 fn far_approval_preview() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 920.);
@@ -376,9 +330,10 @@ fn far_ticket_views() {
                 assert_eq!(s.visible("Tickets"), width == 658);
                 assert_eq!(s.visible("Decisions"), width == 658);
                 assert_eq!(s.visible("Divider"), width == 1198);
-                for tab in ["Board", "List", "Graph", "Timeline", "Backlog", "Read only"] {
+                for tab in ["Board", "List", "Graph", "Triage", "Backlog", "Read only"] {
                     assert!(s.visible(tab), "{tab}");
                 }
+                assert!(!s.visible("Timeline"));
                 assert!(s.visible(if state == "board" {
                     "Ticket scope All projects"
                 } else {
@@ -451,13 +406,11 @@ fn far_ticket_views() {
 fn assert_ticket_finders(s: &mut Session, failed: bool) {
     s.hit("Graph");
     assert!(s.visible("Blocked by test-2"));
-    s.hit("Timeline");
-    assert!(s.visible("test-1") && s.visible("test-1 track") && !s.visible("test-4"));
     s.hit("Backlog");
     assert!(!s.visible("test-1"));
     assert!(s.visible("Nothing in Backlog on work_mac."));
     s.list_key("alt-left");
-    assert_eq!(s.state().screen, "Timeline");
+    assert_eq!(s.state().screen, "Graph");
     s.list_key("alt-right");
     assert_eq!(s.state().screen, "Backlog");
     if !failed {

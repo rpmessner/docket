@@ -211,7 +211,7 @@ fn menu_cells_keep_the_ellipsis_before_the_shortcut() {
                 assert!(b.top() >= row.top() && b.bottom() <= row.bottom());
             }
             let t = s.window_theme();
-            pane_pulls::timeline::check_dots(&mut s, cell, t.accent, t.wash(t.accent, 15));
+            pane_pulls::check_dots(&mut s, cell, t.accent, t.wash(t.accent, 15));
         }
     }
 }

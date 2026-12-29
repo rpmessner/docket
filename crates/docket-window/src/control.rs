@@ -13,7 +13,6 @@ pub(super) struct Scroll {
     pub pulls: ScrollHandle,
     pub pull_card: ScrollHandle,
     pub preview: ScrollHandle,
-    pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
@@ -33,7 +32,6 @@ impl Scroll {
             pulls: copy(&self.pulls),
             pull_card: copy(&self.pull_card),
             preview: copy(&self.preview),
-            timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
@@ -50,7 +48,6 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
-        Event::ShowTimeline => "Timeline",
         Event::ShowTriage => "Triage",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
@@ -253,7 +250,6 @@ impl Shell {
         docket_wire::Scroll {
             board: xy(self.scroll.board.offset()),
             questions: xy(self.scroll.questions.offset()),
-            timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
             // Wire compatibility: the old horizontal request strip is gone.
@@ -396,7 +392,6 @@ impl Shell {
                 | Event::ShowBacklog
                 | Event::ShowGraph
                 | Event::ShowList
-                | Event::ShowTimeline
                 | Event::ShowTriage
                 | Event::Pick
                 | Event::Toggle
@@ -416,7 +411,7 @@ impl Shell {
                 Event::Home
                     | Event::ShowGraph
                     | Event::ShowList
-                    | Event::ShowTimeline
+                    | Event::ShowTriage
                     | Event::ShowBacklog
             )
         {
@@ -428,7 +423,6 @@ impl Shell {
                 Event::Home
                     | Event::Switch
                     | Event::ShowList
-                    | Event::ShowTimeline
                     | Event::ShowBacklog
                     | Event::ShowTriage
             )
@@ -491,12 +485,6 @@ impl Shell {
                 self.cancel_gesture();
             }
             self.route_graph(event, target, next.to);
-            if event == Event::Switch || (event == Event::ShowTimeline && from.timeline()) {
-                self.time_view = crate::timeline::Viewport::default();
-                self.scroll.timeline = ScrollHandle::default();
-            } else if from.timeline() && !next.to.timeline() {
-                self.time_view = self.time_view.resting();
-            }
             self.screen = next.to;
             for effect in next.effects {
                 match effect {
@@ -655,13 +643,6 @@ impl Shell {
                     Err("not a Triage target".into())
                 };
             }
-            if self.screen.timeline() && event == Event::Pick {
-                if self.finder_visible() && self.timeline().is_some_and(|chart| chart.contains(id))
-                {
-                    return Ok(());
-                }
-                return Err("not a timeline target".into());
-            }
             let board =
                 self.finder_visible() && self.finder() == State::Dashboard && !self.graph.on_map();
             if !board
@@ -720,7 +701,6 @@ impl Shell {
             | Action::Home
             | Action::Graph(_)
             | Action::List
-            | Action::Timeline
             | Action::Triage
             | Action::Backlog => false,
             Action::EpicMap(_)
@@ -783,7 +763,6 @@ impl Shell {
             Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
-            Action::Timeline => (Event::ShowTimeline, None),
             Action::Triage => (Event::ShowTriage, None),
             Action::Backlog => (Event::ShowBacklog, None),
             Action::Pulls => (Event::ShowPulls, None),

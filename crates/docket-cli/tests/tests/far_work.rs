@@ -166,23 +166,16 @@ fn selected_undo_cannot_remove_a_replacement_grant() {
 }
 
 #[test]
-fn triage_and_stale_undo() {
+fn timeline_only_remote_actions_are_refused() {
     let tmp = machine();
     let root = tmp.path();
     save(root, "mark_go", "app-1", Args::Empty {});
     let before = ticket(root);
-    let receipt = save(root, "still_wanted", "app-1", Args::Empty {});
-    assert!(ticket(root).contains("still wanted"));
-    save(root, "undo", "app-1", Args::Undo { receipt });
+    for op in ["still_wanted", "close_stale"] {
+        let action = request(root, op, "app-1", Args::Empty {});
+        assert!(matches!(replay(root, &action), Outcome::Refused { .. }));
+    }
     assert_eq!(ticket(root), before);
-    let receipt = save(root, "close_stale", "app-1", Args::Empty {});
-    let after = ticket(root);
-    assert!(after.contains("status: closed"));
-    let undo = request(root, "undo", "app-1", Args::Undo { receipt });
-    let edited = format!("{after}\nLater edit\n");
-    seed(root.join("sample project/tickets/app-1.md"), &edited).unwrap();
-    assert!(matches!(replay(root, &undo), Outcome::Changed { .. }));
-    assert_eq!(ticket(root), edited);
 }
 
 #[test]
@@ -214,13 +207,8 @@ fn epic_reopens_reviewed_children_only() {
             .unwrap()
             .contains("status: open")
     );
-    for (op, id) in [("clear_go", "app-2"), ("close_stale", "app-1")] {
-        let action = request(root, op, id, Args::Empty {});
-        assert!(
-            matches!(replay(root, &action), Outcome::Refused { .. }),
-            "{op}"
-        );
-    }
+    let action = request(root, "clear_go", "app-2", Args::Empty {});
+    assert!(matches!(replay(root, &action), Outcome::Refused { .. }));
     save(root, "undo", "app-1", Args::Undo { receipt });
     assert_eq!(ticket(root), epic);
 }
@@ -283,7 +271,7 @@ esac
         0o755,
     );
     assert!(matches!(replay(root, &undo), Outcome::Changed { .. }));
-    for op in ["clear_go", "park_ticket", "close_stale"] {
+    for op in ["clear_go", "park_ticket"] {
         let action = request(root, op, "app-1", Args::Empty {});
         assert!(matches!(replay(root, &action), Outcome::Refused { .. }));
     }

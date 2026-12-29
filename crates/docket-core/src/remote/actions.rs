@@ -726,8 +726,6 @@ impl Book {
                 | "clear_go"
                 | "park_ticket"
                 | "bring_back"
-                | "still_wanted"
-                | "close_stale"
                 | "undo"
                 | "set_limit"
         ) {

@@ -81,7 +81,6 @@ pub(super) struct RepoView {
     finder: navigation::State,
     epic: Option<String>,
     graph: crate::graph::Viewport,
-    timeline: crate::timeline::Viewport,
     list: gpui::UniformListScrollHandle,
     scroll: crate::control::Scroll,
     desk: Desk,
@@ -297,7 +296,6 @@ impl Shell {
                 finder,
                 epic: finder.graph().then(|| self.selected.clone()).flatten(),
                 graph: take(&mut self.graph),
-                timeline: take(&mut self.time_view),
                 list: take(&mut self.list_scroll),
                 scroll,
                 desk,
@@ -319,7 +317,6 @@ impl Shell {
             self.screen = view.finder;
             self.selected = view.epic;
             self.graph = view.graph;
-            self.time_view = view.timeline;
             self.list_scroll = view.list;
             self.scroll = view.scroll;
             self.desk = view.desk;

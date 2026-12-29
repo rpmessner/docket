@@ -29,7 +29,6 @@
 "questions/design/view.rs" = { cursor_pointer = 1 }
 "results/view.rs" = { cursor_pointer = 3 }
 "revision.rs" = { Button = 2, cursor_pointer = 2 }
-"timeline/view.rs" = { cursor_pointer = 1 }
 "update/view.rs" = { Button = 1, cursor_pointer = 1 }
 "view/messages.rs" = { cursor_pointer = 1, focusable = 1 }
 "view/model_defaults.rs" = { Button = 1, cursor_pointer = 1 }

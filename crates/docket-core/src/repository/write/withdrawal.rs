@@ -1,6 +1,6 @@
 //! Window-only receipt. Ordinary triage must never re-grant a revoked mark.
 use super::{Repository, RepositoryError, invalid, io};
-use crate::{Role, Ticket, graph, repository::store};
+use crate::{Role, Ticket, Triage, graph, repository::store};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -51,6 +51,13 @@ pub struct Withdrawal {
     // Clearing a direct mark can leave the ticket bytes unchanged under an epic.
     // In that case expire conservatively on any intervening Go publication.
     mark_directory: Option<SystemTime>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Edit {
+    Clear,
+    Park,
+    CloseStale,
 }
 
 fn mark_revision(dir: &std::path::Path) -> Result<Option<SystemTime>, RepositoryError> {
@@ -109,6 +116,18 @@ impl Repository {
         live: Option<&BTreeSet<String>>,
         reason: &str,
     ) -> Result<Withdrawal, RepositoryError> {
+        let edit = if park { Edit::Park } else { Edit::Clear };
+        self.withdraw_reviewed(dir, id, edit, live, reason)
+    }
+
+    pub(super) fn withdraw_reviewed(
+        &mut self,
+        dir: &std::path::Path,
+        id: &str,
+        edit: Edit,
+        live: Option<&BTreeSet<String>>,
+        reason: &str,
+    ) -> Result<Withdrawal, RepositoryError> {
         let root = self.root.clone();
         let mut sources = BTreeMap::new();
         let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
@@ -117,13 +136,17 @@ impl Repository {
             .get(id)
             .ok_or_else(|| invalid(&root, "Missing ticket"))?;
         if repo.go_source(id).is_none()
-            || (!park && ticket.own_go().is_none())
+            || (edit != Edit::Park && ticket.own_go().is_none())
             || self.get(id) != Some(ticket)
             || self.hashes.get(id) != repo.hashes.get(id)
         {
             return Err(invalid(&root, "Approval changed. Review the ticket."));
         }
-        let park = park || ticket.owner_request().is_some();
+        let edit = if edit == Edit::Clear && ticket.owner_request().is_some() {
+            Edit::Park
+        } else {
+            edit
+        };
         let inherited = repo.go_source(id).filter(|source| source.id != id).cloned();
         if inherited
             .as_ref()
@@ -132,7 +155,10 @@ impl Repository {
             return Err(invalid(&root, "Epic approval changed. Review the ticket."));
         }
         let path = dir.join(crate::store_paths::GO).join(id);
-        let mark = if ticket.owner_request().is_some() {
+        let mark = if ticket
+            .own_go()
+            .is_some_and(|go| go.by == crate::ticket::Source::OwnerRequest)
+        {
             Some(Restore::Reapprove(Box::new(ticket.clone())))
         } else {
             ticket
@@ -140,23 +166,18 @@ impl Repository {
                 .map(|m| store::encode(&path, m).map(Restore::Original))
                 .transpose()?
         };
-        let ticket = repo
-            .tickets
-            .get_mut(id)
-            .ok_or_else(|| invalid(&root, "Missing ticket"))?;
+        let mut ticket = match edit {
+            Edit::Clear => Ok(ticket.clone()),
+            Edit::Park => repo.triage_edit(id, Triage::Park, reason),
+            Edit::CloseStale => repo.triage_edit(id, Triage::CloseStale, ""),
+        }
+        .map_err(|e| io(&root, e))?;
         ticket
             .set_go(false, Some(Role::Owner))
             .map_err(|e| io(&root, e))?;
-        if park {
-            if reason.is_empty() {
-                ticket.add_note("owner", "Backlog");
-            } else {
-                ticket.add_note("owner", &format!("Backlog: {reason}"));
-            }
-            ticket.transition(crate::status::Event::Defer, &crate::status::today());
-        }
+        repo.tickets.insert(id.to_owned(), ticket);
         let mut changed = repo.reconcile(affected, &format!("Go removed from {id}"));
-        if park {
+        if edit != Edit::Clear {
             changed.push(id.to_owned());
         }
         let mut before = BTreeMap::new();
@@ -186,6 +207,9 @@ impl Repository {
                 .map_err(|e| saved.rollback(e))?;
         }
         store::remove(&path).map_err(|e| saved.rollback(e))?;
+        if edit == Edit::CloseStale {
+            store::forget_filer(dir, id);
+        }
         *self = Self::load_snapshot(&root, None, Some(dir))?;
         let mark_directory = mark_revision(dir)?;
         let mut after = Vec::new();

@@ -1,14 +1,13 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Steps, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls, PullReading, Go, GoReading, List, ListReading, ListDocument, Backlog, BacklogReading, BacklogDocument, Triage, TriageReading, TriageDocument }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowSteps, ShowTimeline, ShowTriage, ShowBacklog, ShowPulls, ShowGo, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Steps, Evidence, Pulls, PullReading, Go, GoReading, List, ListReading, ListDocument, Backlog, BacklogReading, BacklogDocument, Triage, TriageReading, TriageDocument }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowSteps, ShowTriage, ShowBacklog, ShowPulls, ShowGo, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview, WriteGo }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | Go | GoReading | List | ListReading | ListDocument | Backlog | BacklogReading | BacklogDocument | Triage | TriageReading | TriageDocument + ShowTriage => Triage / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Pulls | PullReading | Go | GoReading | List | ListReading | ListDocument | Backlog | BacklogReading | BacklogDocument | Triage | TriageReading | TriageDocument + ShowTriage => Triage / [Clear];
         Triage | TriageReading | TriageDocument + Home => Dashboard / [Clear];
         Triage | TriageReading | TriageDocument + ShowGraph => Graph / [Clear];
         Triage | TriageReading | TriageDocument + ShowList => List / [Clear];
-        Triage | TriageReading | TriageDocument + ShowTimeline => Timeline / [Clear];
         Triage | TriageReading | TriageDocument + ShowBacklog => Backlog / [Clear];
         Triage | TriageReading | TriageDocument + ShowQuestions => Questions / [Clear];
         Triage | TriageReading | TriageDocument + ShowSteps => Steps / [Clear];
@@ -22,21 +21,19 @@ docket_fsm::machine! {
         TriageReading + Ungo => TriageReading / [WriteGo];
         TriageDocument + Close => TriageReading / [Return];
         TriageDocument + Back => TriageReading / [Return];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading | Backlog | BacklogReading | BacklogDocument + ShowSteps => Steps / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading | Backlog | BacklogReading | BacklogDocument + ShowSteps => Steps / [Clear];
         Steps + Switch => Steps / [Clear];
         Steps + Home => Dashboard / [Clear];
         Steps + ShowGraph => Graph / [Clear];
         Steps + ShowQuestions => Questions / [Clear];
-        Steps + ShowTimeline => Timeline / [Clear];
         Steps + ShowBacklog => Backlog / [Clear];
         Steps + ShowPulls => Pulls / [Clear];
         Steps + ShowGo => Go / [Clear];
         Steps + ShowList => List / [Clear];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading | Backlog | BacklogReading | BacklogDocument + ShowBacklog => Backlog / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading | Backlog | BacklogReading | BacklogDocument + ShowBacklog => Backlog / [Clear];
         Backlog | BacklogReading | BacklogDocument + Home => Dashboard / [Clear];
         Backlog | BacklogReading | BacklogDocument + ShowGraph => Graph / [Clear];
         Backlog | BacklogReading | BacklogDocument + ShowList => List / [Clear];
-        Backlog | BacklogReading | BacklogDocument + ShowTimeline => Timeline / [Clear];
         Backlog | BacklogReading | BacklogDocument + ShowQuestions => Questions / [Clear];
         Backlog | BacklogReading | BacklogDocument + ShowPulls => Pulls / [Clear];
         Backlog | BacklogReading | BacklogDocument + ShowGo => Go / [Clear];
@@ -48,20 +45,18 @@ docket_fsm::machine! {
         BacklogDocument + Back => BacklogReading / [Return];
         BacklogReading + Go => BacklogReading / [WriteGo];
         BacklogReading + Ungo => BacklogReading / [WriteGo];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading + ShowGo => Go / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading + ShowGo => Go / [Clear];
         Go | GoReading + ShowList => List / [Clear];
         Go | GoReading + Home => Dashboard / [Clear];
         Go | GoReading + ShowGraph => Graph / [Clear];
         Go | GoReading + ShowQuestions => Questions / [Clear];
-        Go | GoReading + ShowTimeline => Timeline / [Clear];
         Go | GoReading + ShowPulls => Pulls / [Clear];
         Go | GoReading + Switch => Go / [Clear];
         Go | GoReading + Pick => GoReading / [Select];
         GoReading + Close => Go / [Clear];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument + ShowList => List / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Pulls | PullReading | List | ListReading | ListDocument + ShowList => List / [Clear];
         List | ListReading | ListDocument + Home => Dashboard / [Clear];
         List | ListReading | ListDocument + ShowGraph => Graph / [Clear];
-        List | ListReading | ListDocument + ShowTimeline => Timeline / [Clear];
         List | ListReading | ListDocument + ShowQuestions => Questions / [Clear];
         List | ListReading | ListDocument + ShowPulls => Pulls / [Clear];
         List | ListReading | ListDocument + Switch => List / [Clear];
@@ -72,11 +67,10 @@ docket_fsm::machine! {
         ListDocument + Back => ListReading / [Return];
         ListReading + Go => ListReading / [WriteGo];
         ListReading + Ungo => ListReading / [WriteGo];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading + ShowPulls => Pulls / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Pulls | PullReading + ShowPulls => Pulls / [Clear];
         Pulls | PullReading + Home => Dashboard / [Clear];
         Pulls | PullReading + ShowGraph => Graph / [Clear];
         Pulls | PullReading + ShowQuestions => Questions / [Clear];
-        Pulls | PullReading + ShowTimeline => Timeline / [Clear];
         Pulls | PullReading + Switch => Pulls / [Clear];
         Pulls | PullReading + Pick => PullReading / [Select];
         PullReading + Close => Pulls / [Clear];
@@ -84,21 +78,9 @@ docket_fsm::machine! {
         Reading + Ungo => Reading / [WriteGo];
         GraphReading + Go => GraphReading / [WriteGo];
         GraphReading + Ungo => GraphReading / [WriteGo];
-        TimelineReading + Go => TimelineReading / [WriteGo];
-        TimelineReading + Ungo => TimelineReading / [WriteGo];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + Home => Dashboard / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowGraph => Graph / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowQuestions => Questions / [Clear];
-        Timeline | TimelineReading | TimelineDocument + Home => Dashboard / [Clear];
-        Timeline | TimelineReading | TimelineDocument + ShowGraph => Graph / [Clear];
-        Timeline | TimelineReading | TimelineDocument + ShowQuestions => Questions / [Clear];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument + ShowTimeline => Timeline / [Clear];
-        Timeline | TimelineReading | TimelineDocument + Switch => Timeline / [Clear];
-        Timeline | TimelineReading | TimelineDocument + Pick => TimelineReading / [Select];
-        TimelineReading + Close => Timeline / [Clear];
-        TimelineDocument + Close => TimelineReading / [Return];
-        TimelineReading + OpenDocument => TimelineDocument / [ReadDocument];
-        TimelineDocument + Back => TimelineReading / [Return];
         Dashboard | Reading | Document + Switch => Dashboard / [Clear];
         Graph | GraphReading | GraphDocument + Switch => Graph / [Clear];
         Questions | Evidence + Switch => Questions / [Clear];
@@ -263,26 +245,8 @@ docket_fsm::machine! {
         Pulls | PullReading + ZoomOut => NotOnGraph;
         Pulls | PullReading + Reset => NotOnGraph;
         Pulls | PullReading + Toggle => NotOnGraph;
-        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls | PullReading + Go => NoTicket;
-        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls | PullReading + Ungo => NoTicket;
-        Timeline + Close => NoTicket;
-        Timeline | TimelineDocument + OpenDocument => NoTicket;
-        Timeline | TimelineReading + Back => NoDocument;
-        Timeline | TimelineReading | TimelineDocument + Inspect => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Accept => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Choose => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Write => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + AskEvidence => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Defer => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Reopen => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Resend => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Mark => NotOnQuestions;
-        Timeline | TimelineReading | TimelineDocument + Next => NotOnGraph;
-        Timeline | TimelineReading | TimelineDocument + Previous => NotOnGraph;
-        Timeline | TimelineReading | TimelineDocument + ZoomIn => NotOnGraph;
-        Timeline | TimelineReading | TimelineDocument + ZoomOut => NotOnGraph;
-        Timeline | TimelineReading | TimelineDocument + Reset => NotOnGraph;
-        Timeline | TimelineReading | TimelineDocument + Toggle => NotOnGraph;
+        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Pulls | PullReading + Go => NoTicket;
+        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Pulls | PullReading + Ungo => NoTicket;
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Inspect => NotOnQuestions;
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Accept => NotOnQuestions;
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Choose => NotOnQuestions;
@@ -317,12 +281,6 @@ impl State {
             Self::Backlog | Self::BacklogReading | Self::BacklogDocument
         )
     }
-    pub(super) fn timeline(self) -> bool {
-        matches!(
-            self,
-            Self::Timeline | Self::TimelineReading | Self::TimelineDocument
-        )
-    }
     pub(super) fn triage(self) -> bool {
         matches!(
             self,
@@ -343,8 +301,6 @@ impl State {
                 | Self::ListDocument
                 | Self::BacklogReading
                 | Self::BacklogDocument
-                | Self::TimelineReading
-                | Self::TimelineDocument
                 | Self::TriageReading
                 | Self::TriageDocument
                 | Self::GoReading
@@ -357,7 +313,6 @@ impl State {
             self,
             Self::Document
                 | Self::GraphDocument
-                | Self::TimelineDocument
                 | Self::BacklogDocument
                 | Self::ListDocument
                 | Self::TriageDocument
@@ -373,11 +328,7 @@ mod tests {
         for (from, reading, doc) in [
             (State::Dashboard, State::Reading, State::Document),
             (State::Graph, State::GraphReading, State::GraphDocument),
-            (
-                State::Timeline,
-                State::TimelineReading,
-                State::TimelineDocument,
-            ),
+            (State::Triage, State::TriageReading, State::TriageDocument),
         ] {
             assert_eq!(step(reading, Event::OpenDocument).expect("open").to, doc);
             assert_eq!(step(doc, Event::Back).expect("back").to, reading);
@@ -437,9 +388,6 @@ mod tests {
                                 | State::Backlog
                                 | State::BacklogReading
                                 | State::BacklogDocument
-                                | State::Timeline
-                                | State::TimelineReading
-                                | State::TimelineDocument
                                 | State::Triage
                                 | State::TriageReading
                                 | State::TriageDocument
@@ -454,7 +402,6 @@ mod tests {
                     | Event::ShowSteps
                     | Event::ShowList
                     | Event::ShowBacklog
-                    | Event::ShowTimeline
                     | Event::ShowTriage
                     | Event::ShowPulls
                     | Event::ShowGo

@@ -74,7 +74,6 @@ mod server;
 mod shot;
 mod steps;
 mod theme;
-mod timeline;
 mod triage_page;
 mod update;
 mod view;
@@ -132,8 +131,6 @@ struct Shell {
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
     list_scroll: gpui::UniformListScrollHandle,
-    time_view: timeline::Viewport,
-    triage: timeline::Decisions,
     pulls: pulls::Feed,
     selected: Option<String>,
     document: Option<String>,
@@ -359,8 +356,6 @@ impl Shell {
             filters: std::collections::BTreeMap::default(),
             search: None,
             list_scroll: gpui::UniformListScrollHandle::default(),
-            time_view: timeline::Viewport::default(),
-            triage: timeline::Decisions::default(),
             pulls: pulls::Feed::default(),
             selected: None,
             document: None,
@@ -409,7 +404,6 @@ impl Shell {
         // A read already in flight at publication can still contain the open
         // question. Retry before installing, even if the receipt has expired.
         if self.last_write.is_some_and(|write| write > started)
-            || self.triage.last_write.is_some_and(|write| write > started)
             || self.last_batch.is_some_and(|write| write > started)
         {
             return false;

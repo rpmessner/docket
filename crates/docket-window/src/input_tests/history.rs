@@ -39,7 +39,7 @@ fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
 #[test]
 fn review_desk_heading_leaves_two_finger_swipe_to_history() {
     let mut s = Session::open();
-    s.hit("Timeline");
+    s.hit("Triage");
     s.hit("Needs you");
     let before = s.state().history_position;
     assert!(before > 0);
@@ -65,13 +65,13 @@ fn review_desk_heading_leaves_two_finger_swipe_to_history() {
 #[test]
 fn ended_swipe_moves_one_visit_without_a_mouse_up() {
     let mut s = Session::open();
-    s.hit("Timeline");
+    s.hit("Triage");
     s.hit("List");
     for (direction, index, tab) in [
-        (Back, 1, "Timeline"),
+        (Back, 1, "Triage"),
         (Back, 0, "Dashboard"),
         (Back, 0, "Dashboard"),
-        (Forward, 1, "Timeline"),
+        (Forward, 1, "Triage"),
         (Forward, 2, "List"),
         (Forward, 2, "List"),
     ] {
@@ -88,7 +88,7 @@ fn scroll_without_navigate_never_travels() {
     // Cancelled scroll and momentum both look like Moved, not Navigate.
     use gpui::TouchPhase::{Ended, Moved, Started};
     let mut s = Session::open();
-    s.hit("Timeline");
+    s.hit("Triage");
     s.hit("List");
     ended_swipe(&mut s, Back);
     let position = s.bounds("Board").center();
@@ -110,7 +110,7 @@ fn scroll_without_navigate_never_travels() {
         }));
         let state = s.state();
         assert_eq!((state.history_position, state.history_length), (1, 3));
-        assert_eq!(state.tickets, "Timeline");
+        assert_eq!(state.tickets, "Triage");
     }
 }
 
@@ -160,10 +160,10 @@ fn projects_and_combined_scope_branch_at_the_current_visit() {
     s.side(Forward);
     assert!(s.state().all_projects);
     s.side(Back);
-    s.hit("Timeline");
+    s.hit("Triage");
     s.side(Forward);
     assert!(!s.state().all_projects);
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn search_is_frozen_per_visit_and_picker_does_not_block_back() {
 fn back_and_forward_across_backlog() {
     let mut s = Session::open();
     s.hit("Backlog tab");
-    s.hit("Timeline");
+    s.hit("Triage");
     s.side(Back);
     assert_eq!(s.state().tickets, "Backlog");
     s.side(Back);
@@ -223,18 +223,18 @@ fn back_and_forward_across_backlog() {
     s.side(Forward);
     assert_eq!(s.state().tickets, "Backlog");
     s.side(Forward);
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
 }
 
 #[test]
 fn alt_arrows_branch_and_defer_to_the_editor() {
     let mut s = Session::open();
-    s.hit("Timeline");
-    s.hit("Timeline");
+    s.hit("Triage");
+    s.hit("Triage");
     s.hit("List");
     assert_eq!(s.state().history_length, 3);
     s.list_key("alt-left");
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
     s.list_key("alt-right");
     assert_eq!(s.state().tickets, "List");
     s.type_search("test");
@@ -253,7 +253,7 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
 #[test]
 fn narrow_history_restores_the_active_side_without_changing_width() {
     let mut s = Session::sized(760., 689.);
-    s.hit("Timeline");
+    s.hit("Triage");
     s.hit("Decisions");
     s.list_key("alt-left");
     assert_eq!(s.state().layout, "NarrowTickets");
@@ -264,7 +264,7 @@ fn narrow_history_restores_the_active_side_without_changing_width() {
 #[test]
 fn alt_arrows_do_not_resize_the_focused_divider() {
     let mut s = Session::open();
-    s.hit("Timeline");
+    s.hit("Triage");
     let split = s.state().split_basis_points;
     s.list_key("f6");
     s.list_key("alt-left");
@@ -448,7 +448,7 @@ fn bounded_history_evicts_the_oldest_place() {
     let mut s = Session::open();
     s.shell.update(&mut s.app, |shell, _| {
         for _ in 0..105 {
-            shell.request(Request::Send(docket_wire::Action::Timeline));
+            shell.request(Request::Send(docket_wire::Action::Triage));
             shell.request(Request::Send(docket_wire::Action::List));
         }
     });
@@ -456,7 +456,7 @@ fn bounded_history_evicts_the_oldest_place() {
     let state = s.state();
     assert_eq!((state.history_length, state.history_position), (200, 199));
     s.side(Back);
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
 }
 
 #[test]

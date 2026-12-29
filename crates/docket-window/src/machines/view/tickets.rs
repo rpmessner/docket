@@ -18,13 +18,12 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 pub(in crate::machines) use navigation::Document;
 
-const TABS: [(Finder, &str); 7] = [
+const TABS: [(Finder, &str); 6] = [
     (Finder::Home, "Home"),
     (Finder::Board, "Board"),
     (Finder::List, "List"),
     (Finder::Graph, "Graph"),
     (Finder::Triage, "Triage"),
-    (Finder::Timeline, "Timeline"),
     (Finder::Backlog, "Backlog"),
 ];
 
@@ -263,22 +262,6 @@ impl<'a> View<'a> {
         {
             return page.child(board);
         }
-        if self.finder == Finder::Timeline
-            && (split || selected.is_none())
-            && self.s.prefs.page.project.is_some()
-            && let Some(project) = projects.first()
-            && project.sections.approvals.is_some()
-            && let Some(rows) = project
-                .sections
-                .tickets
-                .as_ref()
-                .and_then(|section| section.rows.as_ref())
-        {
-            return page.child(
-                self.shell
-                    .far_timeline(rows, &self.s.scroll, self.t, self.cx),
-            );
-        }
         let list = || {
             crate::scroll_cue::wrap(
                 self.results(&projects)
@@ -428,7 +411,7 @@ impl<'a> View<'a> {
                 }
                 list = list.child(bar);
             }
-            Finder::Home | Finder::Timeline | Finder::Triage | Finder::Backlog => {}
+            Finder::Home | Finder::Triage | Finder::Backlog => {}
         }
         for p in projects {
             let Some(section) = &p.sections.tickets else {
@@ -459,10 +442,6 @@ impl<'a> View<'a> {
             }
             match self.finder {
                 Finder::Board => list = list.child(self.board(p, &items)),
-                Finder::Timeline => {
-                    items.sort_by_key(|r| (std::cmp::Reverse(r.effective_idle_days), r.priority));
-                    list = list.child(self.cards(p, &items));
-                }
                 Finder::Graph => list = list.child(self.graph(p, &items)),
                 Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
                 Finder::Home | Finder::Triage => {}
@@ -475,7 +454,6 @@ impl<'a> View<'a> {
         match self.finder {
             Finder::Home | Finder::Triage => false,
             Finder::Backlog => item.status == "deferred",
-            Finder::Timeline => matches!(item.status.as_str(), "open" | "in_progress"),
             Finder::Board | Finder::List | Finder::Graph => item.status != "deferred",
         }
     }
@@ -489,7 +467,6 @@ impl<'a> View<'a> {
             Finder::Board => format!("No tickets on this board on {m}."),
             Finder::List => format!("No tickets on {m}."),
             Finder::Graph => format!("No tickets to graph on {m}."),
-            Finder::Timeline => format!("No open work on the timeline on {m}."),
             Finder::Backlog => format!("Nothing in Backlog on {m}."),
             Finder::Home | Finder::Triage => String::new(),
         }
@@ -557,12 +534,6 @@ impl<'a> View<'a> {
     }
 
     fn cards(&self, p: &Project, items: &[&TicketRow]) -> Div {
-        let span = items
-            .iter()
-            .map(|r| r.age_days)
-            .max()
-            .unwrap_or_default()
-            .max(1);
         let mut cards = stack().flex_none();
         for item in items {
             let mut next = self.s.prefs.page.clone();
@@ -576,9 +547,6 @@ impl<'a> View<'a> {
             let label = format!("Open {} {}", p.key, item.id);
             cards = cards.child(
                 self.card(p, item)
-                    .when(self.finder == Finder::Timeline, |d| {
-                        d.child(crate::timeline::Timeline::far_track(item, span, self.t))
-                    })
                     .map(crate::hit!(label.clone()))
                     .id(gpui::SharedString::from(label))
                     .cursor_pointer()
@@ -685,21 +653,6 @@ impl<'a> View<'a> {
                     edge.status.as_deref().unwrap_or("Unavailable")
                 )));
             }
-        }
-        if self.finder == Finder::Timeline {
-            let idle = item.effective_idle_days.map_or_else(
-                || "Idle time unknown".into(),
-                |d| {
-                    format!(
-                        "Idle {d} days · {}",
-                        item.idle_basis.as_deref().unwrap_or("unknown source")
-                    )
-                },
-            );
-            card = card.child(
-                line(format!("{} → {} · {idle}", item.created, item.today))
-                    .text_color(rgb(t.muted)),
-            );
         }
         card
     }

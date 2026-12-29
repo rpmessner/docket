@@ -178,7 +178,7 @@ fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
             if all {
                 shell.show_all().unwrap();
             }
-            shell.navigate(crate::Event::ShowTimeline, cx);
+            shell.navigate(crate::Event::ShowTriage, cx);
         });
         s.draw();
         assert_ne!(s.state().screen, "List");

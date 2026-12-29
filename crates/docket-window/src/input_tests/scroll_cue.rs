@@ -562,7 +562,7 @@ fn overflowing_reader_shows_bottom_handle_and_clears_at_bottom() {
 }
 
 #[test]
-fn board_timeline_and_overflowing_questions_show_edge_cue() {
+fn board_and_overflowing_questions_show_edge_cue() {
     for appearance in [Dark, Light] {
         let (mut shell, dir) = fixture_shell();
         let acme = dir.path().join("acme");
@@ -598,19 +598,6 @@ fn board_timeline_and_overflowing_questions_show_edge_cue() {
         assert!(
             has_bottom_handle(&board_frame, board_bounds, 1198),
             "overflowing Board ({appearance:?}) missing bottom handle at {board_bounds:?}"
-        );
-
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.activate(Event::ShowTimeline, None, cx);
-        });
-        let timeline_png = shot_bytes(&mut s);
-        let timeline_frame = image::load_from_memory(&timeline_png)
-            .expect("png")
-            .into_rgba8();
-        let timeline_bounds = s.bounds("timeline viewport");
-        assert!(
-            has_bottom_handle(&timeline_frame, timeline_bounds, 1198),
-            "overflowing Timeline ({appearance:?}) missing bottom handle at {timeline_bounds:?}"
         );
     }
 }

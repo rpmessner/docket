@@ -99,7 +99,7 @@ to focus it. If focus is unavailable, the command reports that the window is alr
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
-**Board**, **List**, **Graph**, **Timeline** and **Backlog**. On the right, the Decisions tabs are
+**Board**, **List**, **Graph**, **Triage** and **Backlog**. On the right, the Decisions tabs are
 **Inbox**, **Questions**, **Your steps**, **Pull requests**, **Work approvals** and **Answered**.
 Questions opens by default. The panes scroll independently. Click the sidebar icon at the
 right end of the ticket tabs to **Hide decisions** or **Show decisions**. When you hide
@@ -108,7 +108,6 @@ switch panes with **Tickets** and **Decisions**. Questions, Pull requests and An
 keep their scroll positions when you switch tabs.
 Board and Graph share the map's filter, scroll position and focused epic. Graph also keeps zoom and pan.
 Click the active Board or Graph tab again to see **All** at the top of the map, even with one or two epics.
-Timeline keeps its scroll position and date range. Click the active Timeline tab again to reset them.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 The ticket fills the Decisions pane. The number and **Close** stay at the top and the
@@ -178,11 +177,14 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   along each edge to what it unblocks.
 - **List**: search by ID or title. Use **Status** to filter tickets, including closed work,
   and **Sort by** to change their order.
-- **Timeline**: open tickets, longest idle first, with Backlog tickets last. Match each
-  ticket's strip to the dates and legend at the top to see its last note, last commit
-  and idle time. Click the title to read the ticket. Hover over a row or press Tab to
-  reach **Still wanted**, **Move to Backlog**, **Close as stale** and **Copy number**.
-  Confirm a close in the row. Use **Undo** there to reverse a saved change.
+- **Triage**: choose what goes first and see what’s holding it up. Select an epic or ticket
+  to see what it waits for and what it holds up. Use **Do first** and the arrows to order
+  the **First** list. This changes what starts next, not what’s approved. **Pause** prevents
+  new starts without revoking approval or stopping running builds. A pause can end when
+  another ticket or epic is done, or when you choose **Resume**.
+  The selected card’s **⋯** menu has **Move to Backlog** and **Close as stale**. Unapproved
+  work moved to Backlog stays there until it’s approved. Undoing a stale close on
+  unapproved work puts it in Backlog rather than reopening it.
 - **Backlog**: tickets are grouped under their epics, with a **No epic** group last. Each
   heading shows a count and **Hide tickets** or **Show tickets**, and each row says **New**,
   **Kept** or **Parked with epic**. A parked epic's heading has **Bring back epic**, which
@@ -241,8 +243,8 @@ On a ticket, **Approved through epic** names the epic that granted approval. Ope
 and choose **Approve separately** to keep permission even if that epic loses it. **Remove Go**
 removes the ticket's own approval. Without inherited approval, it returns to Backlog.
 
-To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approvals or on
-Timeline. On an approved ticket the reader parks it straight away and offers **Undo**.
+To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approvals or in
+Triage’s **⋯** menu. On an approved ticket the reader parks it straight away and offers **Undo**.
 If a reason field opens, type an optional reason and press Enter or click **Park**.
 Escape cancels. The ticket leaves Work approvals and the Board lanes.
 To park a whole epic, choose **Move to Backlog** on its Board row. A review beneath the row
@@ -293,7 +295,7 @@ Choose **All projects** to see active projects in both panes. **Pull requests**
 also includes parked projects, labelled by project. Inbox lists the newest messages first.
 The oldest questions come first. The **Pull requests** tab keeps the same action order
 across projects. Open a row to answer, approve or send back in the project named there.
-On the left, Board, List, Timeline and Backlog are grouped by project, and Graph shows
+On the left, Board, List and Backlog are grouped by project, and Graph shows
 each project's epics as tiles. A ticket action acts in
 that ticket's own project. Choose a project to return to its saved view and to see that
 project’s Your steps, Work approvals and Answered tabs.
@@ -728,7 +730,7 @@ The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
 instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
 the live label and checkout before confirming. It needs no remote desktop.
 
-On another machine's tab, Work approvals, **Set build limit** and Timeline triage are
+On another machine's tab, Triage is read-only. Work approvals and **Set build limit** are
 the Local controls, acting on that machine's docket. A line under the machine strip
 says **Actions apply to NAME only.**, and receipts name the machine. **Approve all ready**
 offers **Undo** as on Local. Keep in Backlog is not available from another machine.

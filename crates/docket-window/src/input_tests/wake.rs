@@ -647,23 +647,6 @@ fn install_with_limits(s: &mut Session, mut model: Model) {
     });
     s.draw();
 }
-fn timeline_click(s: &mut Session, id: &str, action: &str) {
-    let row = s.bounds(id);
-    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: row.center(),
-        ..Default::default()
-    }));
-    s.draw();
-    let target = format!("{id} {action}");
-    let button = s.bounds(&target);
-    assert!(row.contains(&button.center()));
-    assert!(button.right() <= row.right());
-    let before = s.state().ticket_selection;
-    s.hit(&target);
-    assert_eq!(s.state().tickets, "Timeline");
-    assert_eq!(s.state().ticket_selection, before);
-}
-
 fn approve_epic(root: &Path) {
     docket_core::Repository::load(root)
         .unwrap()
@@ -924,271 +907,53 @@ fn new_decision_batch() {
 }
 
 #[test]
-fn triage() {
-    if !isolated("triage") {
+fn triage_undo_restores_work_without_replaying_a_message_grant() {
+    use docket_core::{Repository, Status};
+    if !isolated("triage_undo_restores_work_without_replaying_a_message_grant") {
         return;
     }
-    let mut s = Session::open();
-    approve_epic(&s.dir.path().join("alpha"));
-    fs::OpenOptions::new()
-        .append(true)
-        .open(s.dir.path().join("alpha/tickets/test-1.md"))
-        .expect("parent")
-        .write_all(b"\n## Notes\n- 2026-12-12 owner: still wanted\n")
-        .expect("note");
-    reload_override(&mut s);
-    s.hit("Timeline");
-    let path = s.dir.path().join("alpha/tickets/test-1.1.md");
-    let ticket = || fs::read_to_string(&path).expect("ticket");
-    let original = ticket();
-    timeline_click(&mut s, "test-1", "Close as stale");
-    timeline_click(&mut s, "test-1", "Confirm close");
-    timeline_click(&mut s, "test-1", "Dismiss");
-    assert_eq!(
-        messages(),
-        "send --json --if working t99 [docket] ready: test-1.1\n"
-    );
-    assert!(
-        fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
-            .expect("parent")
-            .contains("status: open")
-    );
-    for (label, action, expected) in [
-        ("Still wanted", "still-wanted", "owner: still wanted"),
-        ("Move to Backlog", "park", "status: deferred"),
-        ("Close as stale", "close-stale", "close_reason: \"stale\""),
-    ] {
-        timeline_click(&mut s, "test-1.1", label);
-        if action == "park" {
-            assert_eq!(ticket(), original);
-            timeline_click(&mut s, "test-1.1", "Park");
-        }
-        if action == "close-stale" {
-            assert_eq!(ticket(), original);
-            timeline_click(&mut s, "test-1.1", "Confirm close");
-        }
-        assert!(ticket().contains(expected), "{action}: {}", ticket());
-        reload_override(&mut s);
-        assert_eq!(
-            messages()
-                .lines()
-                .filter(|l| *l
-                    == format!("send --json --if working t99 [docket] triage: test-1.1 {action}"))
-                .count(),
-            1
-        );
-        let track = s.bounds("test-1.1 track");
-        let undo = s.bounds("test-1.1 Undo");
-        assert!(undo.top() > track.bottom());
-        timeline_click(&mut s, "test-1.1", "Undo");
-        assert_eq!(ticket(), original);
-        reload_override(&mut s);
-    }
-    assert_eq!(
-        messages().lines().filter(|l| l.contains("triage:")).count(),
-        6
-    );
-    assert_eq!(
-        messages()
-            .lines()
-            .filter(|l| l.ends_with("test-1.1 undo"))
-            .count(),
-        3
-    );
-}
-
-#[test]
-fn triage_build_refusal() {
-    if !isolated("triage_build_refusal") {
-        return;
-    }
-    for live in [false, true] {
-        let mut s = Session::open();
-        let root = s.dir.path().join("alpha");
-        approve_epic(&root);
-        if live {
-            fs::File::create_new(env::temp_dir().join("build")).expect("live build");
-        } else {
-            fs::File::create_new(env::temp_dir().join("offline")).expect("offline");
-            docket_core::Repository::write(&root, |repo| {
-                let mut ticket = repo.get("test-1.1").expect("child").clone();
-                ticket.transition(docket_core::status::Event::Start, "");
-                Ok(ticket)
-            })
-            .expect("start");
-        }
-        reload_override(&mut s);
-        let path = root.join("tickets/test-1.1.md");
-        let before = fs::read(&path).expect("before");
-        s.hit("Timeline");
-        timeline_click(&mut s, "test-1.1", "Close as stale");
-        timeline_click(&mut s, "test-1.1", "Confirm close");
-        timeline_click(&mut s, "test-1.1", "Dismiss");
-        assert_eq!(fs::read(&path).expect("after"), before);
-        assert_eq!(messages(), "");
-    }
-}
-
-#[test]
-fn triage_stale_claim() {
-    if !isolated("triage_stale_claim") {
-        return;
-    }
-    let mut s = Session::open();
+    let mut s = Session::sized(1600., 1000.);
     let root = s.dir.path().join("alpha");
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").expect("child").clone();
-        ticket.transition(docket_core::status::Event::Start, "");
-        Ok(ticket)
-    })
-    .expect("claim");
-    reload_override(&mut s);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.live = Some(std::collections::BTreeSet::new());
-    });
-    s.hit("Timeline");
-    timeline_click(&mut s, "test-1.1", "Close as stale");
-    timeline_click(&mut s, "test-1.1", "Confirm close");
-    assert!(
-        fs::read_to_string(root.join("tickets/test-1.1.md"))
-            .expect("ticket")
-            .contains("close_reason: \"stale\"")
-    );
-    assert_eq!(
-        messages(),
-        "send --json --if working t99 [docket] triage: test-1.1 close-stale\n"
-    );
-}
-
-#[test]
-fn triage_stays_in_its_checkout_and_leaves_the_reader_alone() {
-    for width in [548., 1198., 1400.] {
-        let mut s = Session::sized(width, 689.);
-        approve_epic(&s.dir.path().join("alpha"));
-        s.hit("Timeline");
-        if width > 860. {
-            s.hit("test-1");
-            assert_eq!(s.state().decisions, "Ticket");
-        }
-        timeline_click(&mut s, "test-1.1", "Still wanted");
-        s.bounds("test-1.1 Undo");
-        s.hit("beta");
-        s.bounds("test-1.1 Still wanted");
-        s.hit("alpha");
-        timeline_click(&mut s, "test-1.1", "Undo");
-        s.bounds("test-1.1 Still wanted");
-    }
-}
-
-#[test]
-fn timeline_tab_order_at_both_widths() {
-    for width in [1198., 658.] {
-        let mut s = Session::sized(width, 897.);
-        s.hit("Timeline");
-        s.draw();
-        check_timeline_tabs(&mut s);
-    }
-}
-
-fn check_timeline_tabs(s: &mut Session) {
-    for id in ["test-1", "test-1.1"] {
-        let title = s.bounds(&format!("{id} title"));
-        for label in [
-            "Still wanted",
-            "Move to Backlog",
-            "Close as stale",
-            "Copy number",
-        ] {
-            s.list_key("tab");
-            s.draw();
-            s.bounds(&format!("Tooltip {label}"));
-            // Focus reveals the actions in reserved space: the title does not move.
-            let shown = s.bounds(&format!("{id} title"));
-            assert_eq!(shown, title);
-            for action in ["Still wanted", "Move to Backlog", "Close as stale"] {
-                assert!(s.bounds(&format!("{id} {action}")).left() > shown.right());
-            }
-        }
-    }
-}
-
-#[test]
-fn timeline_tab_after_switch() {
-    let mut s = Session::sized(1198., 897.);
-    for tab in ["List", "Graph", "Backlog tab"] {
-        s.hit(tab);
-        s.draw();
-        s.hit("Timeline");
-        s.draw();
-        check_timeline_tabs(&mut s);
-    }
-}
-
-#[test]
-fn timeline_tab_after_resize() {
-    let mut s = Session::sized(658., 897.);
-    s.hit("Timeline");
-    s.draw();
-    assert!(!s.visible("Divider"));
-    s.app
-        .update_window(s.handle.into(), |_, w, cx| {
-            w.resize(gpui::size(gpui::px(1198.), gpui::px(897.)));
-            w.bounds_changed(cx);
-        })
+    let id = "test-5";
+    let mut ticket = fs::File::create_new(root.join("tickets/test-5.md")).unwrap();
+    ticket
+        .write_all(super::COMPLETE.replace("test-1", id).as_bytes())
         .unwrap();
-    s.draw();
-    let x = s.bounds("Divider").center().x;
-    check_timeline_tabs(&mut s);
-    s.list_key("f6");
-    s.list_key("left");
-    assert_eq!(s.bounds("Divider").center().x, x - gpui::px(10.));
-}
-
-#[test]
-fn triage_tab_order() {
-    let mut s = Session::sized(520., 620.);
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.navigate(crate::Event::ShowTimeline, cx);
-    });
-    s.draw();
-    let row = s.bounds("test-1");
-    for label in [
-        "Still wanted",
-        "Move to Backlog",
-        "Close as stale",
-        "Copy number",
+    let go_dir = root.join(".git/docket/go");
+    fs::create_dir_all(go_dir.join("history")).unwrap();
+    fs::File::create_new(go_dir.join("history").join(id))
+        .unwrap()
+        .write_all(br#"{"id":"test-5","quote":"Check the ramp","terminal":"t1","at":"2026-12-01T00:00:00Z"}"#)
+        .unwrap();
+    for (action, confirm) in [
+        ("Move to Backlog", "Park"),
+        ("Close as stale", "Confirm close"),
     ] {
-        s.list_key("tab");
-        s.draw();
-        assert_eq!(row, s.bounds("test-1"));
-        let tip = s.bounds(&format!("Tooltip {label}"));
-        let track = s.bounds("test-1 track");
+        fs::File::create(go_dir.join(id))
+            .unwrap()
+            .write_all(br#"{"by":"owner_request","at":"2026-12-01T00:00:00Z"}"#)
+            .unwrap();
+        reload_override(&mut s);
         assert!(
-            tip.bottom() <= track.top() || tip.right() <= track.left(),
-            "{label} {tip:?} {track:?}"
+            Repository::load(&root)
+                .unwrap()
+                .get(id)
+                .unwrap()
+                .owner_request()
+                .is_some()
         );
+        s.hit("Triage");
+        s.hit("Triage card test-5");
+        s.row_action(id, action);
+        s.hit(&format!("{id} {confirm}"));
+        assert!(!go_dir.join(id).exists());
+        s.hit("test-5 Undo");
+        let restored = Repository::load(&root).unwrap();
+        let ticket = restored.get(id).unwrap();
+        assert_eq!(ticket.status(), Status::Open);
+        assert_eq!(restored.go_approver(id), Some(id));
+        assert!(ticket.owner_request().is_none());
     }
-}
-
-#[test]
-fn narrow_triage() {
-    let mut s = Session::sized(520., 620.);
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.navigate(crate::Event::ShowTimeline, cx);
-    });
-    s.draw();
-    s.list_key("tab");
-    s.draw();
-    s.list_key("enter");
-    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").expect("key"),
-    }));
-    s.draw();
-    assert!(
-        fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
-            .expect("parent")
-            .contains("owner: still wanted")
-    );
 }
 
 #[test]

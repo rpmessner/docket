@@ -275,23 +275,6 @@ impl Shell {
         Ok(())
     }
 
-    pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
-        let label = crate::go::wording(repo.get(id)?).label?;
-        #[cfg(test)]
-        let target = format!("{id} {label}");
-        Some(Self::approval_marker(label, t).map(crate::hit!(target)))
-    }
-    pub(super) fn approval_marker(label: String, t: Theme) -> Div {
-        div()
-            .min_w_0()
-            .truncate()
-            .px_1()
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .text_color(rgb(t.foreground))
-            .child(label)
-    }
-
     pub(super) fn reader_gutter(&self) -> gpui::Pixels {
         px(if self.split_visible() { 10. } else { 16. })
     }

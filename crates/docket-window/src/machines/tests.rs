@@ -4,6 +4,15 @@ use docket_core::{
     remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
 };
 use std::time::{Duration, Instant, SystemTime};
+
+#[test]
+fn a_saved_remote_timeline_view_opens_on_triage() {
+    let saved = r#"{"view":"Timeline","selection":null}"#;
+    let place: super::TicketPlace = serde_json::from_str(saved).unwrap();
+    assert_eq!(place.active(), Some(super::Finder::Triage));
+    assert_eq!(serde_json::to_value(place).unwrap()["view"], "Triage");
+}
+
 fn route(id: &str) -> Machine {
     Machine {
         name: "work_mac".into(),
@@ -647,7 +656,6 @@ impl Machines {
             } else {
                 row.age_days.min(4)
             });
-            row.status_since = Some(row.created.clone());
         }
         p.sections.tickets = Some(tickets);
         s.prefs.page.project = Some(p.key.clone());
@@ -661,7 +669,6 @@ impl Machines {
             "board" => Some(super::Finder::Board),
             "list" | "reader" => Some(super::Finder::List),
             "graph" => Some(super::Finder::Graph),
-            "triage" => Some(super::Finder::Timeline),
             "backlog" => Some(super::Finder::Backlog),
             _ => None,
         };
