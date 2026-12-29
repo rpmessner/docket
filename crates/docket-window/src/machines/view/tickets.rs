@@ -216,10 +216,11 @@ impl<'a> View<'a> {
 
     pub(super) fn render(&self, root: Div, split: bool) -> Div {
         let mut page = root.gap_0().child(self.tabs());
-        match self.finder {
-            Finder::Home => return self.home(page),
-            Finder::Triage => return self.triage(page),
-            _ => (),
+        if self.finder == Finder::Home {
+            return self.home(page);
+        }
+        if self.finder == Finder::Triage {
+            return self.triage(page);
         }
         let machine = self.machine;
         let projects = scoped(self.s);

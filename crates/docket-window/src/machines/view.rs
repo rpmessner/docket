@@ -65,7 +65,7 @@ fn reader_status(
         .bg(rgb(t.wash(ink, if trailing_detail { 12 } else { 10 })))
         .child(
             div()
-                .when(!trailing_detail, |text| text.max_w_full())
+                .when(!trailing_detail, Styled::max_w_full)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_size(px(if trailing_detail { 13. } else { 12.5 }))
                 .text_color(rgb(if !trailing_detail && ink == t.identity {
@@ -81,7 +81,7 @@ fn reader_status(
                 .when(trailing_detail, |strip| strip.child(div().flex_1()))
                 .child(
                     div()
-                        .when(!trailing_detail, |text| text.max_w_full())
+                        .when(!trailing_detail, Styled::max_w_full)
                         .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(rgb(t.muted))

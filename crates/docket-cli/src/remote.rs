@@ -65,10 +65,9 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
             serde_json::to_vec(&remote::AllocationSnapshot { store, allocation })?
         }
         "snapshot" if version.read.as_deref() == Some("home") => {
-            let request: remote::HomeRequest = serde_json::from_slice(&bytes)?;
             let store = book.store.clone();
             drop(book);
-            serde_json::to_vec(&crate::ticket_state::remote_home::read(store, request)?)?
+            home(store, &bytes)?
         }
         "snapshot" if version.read.as_deref() == Some("triage") => {
             let _request: Request = serde_json::from_slice(&bytes)?;
@@ -136,6 +135,13 @@ fn pair(input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
     };
     output.write_all(&reply)?;
     output.flush()
+}
+
+fn home(store: String, bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let request = serde_json::from_slice(bytes)?;
+    Ok(serde_json::to_vec(
+        &crate::ticket_state::remote_home::read(store, request)?,
+    )?)
 }
 
 fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<u8>> {
