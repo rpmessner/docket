@@ -31,6 +31,7 @@ pub enum Action {
     GraphBack,
     Questions,
     Timeline,
+    Triage,
     Backlog,
     Pulls,
     Question(String),

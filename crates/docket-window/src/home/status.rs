@@ -4,7 +4,7 @@ use crate::{Shell, model::Checkout};
 use docket_core::{
     Repository, pickup,
     ticket_state::{
-        self, Cause, Pull, Stage, Wait,
+        self, Answer, Cause, Pull, Stage, Wait,
         blocked::{self, Target, TicketRef},
     },
 };
@@ -49,23 +49,8 @@ impl Shell {
                         terminal: page.terminals.get(&ticket.id).cloned(),
                     });
                 }
-                let blockers = answer
-                    .cause
-                    .filter(|_| answer.state == Some(TicketState::Blocked))
-                    .map_or_else(Vec::new, |cause| {
-                        facts
-                            .wait
-                            .into_iter()
-                            .chain(self.status_asks(repo, ticket))
-                            .chain(self.status_blockers(repo, ticket))
-                            .chain([Wait {
-                                explanation: answer.reason.unwrap_or("No recorded reason"),
-                                cause,
-                                since: answer.started_at,
-                            }])
-                            .map(|wait| self.home_blocker(repo, ticket, key, wait, &repos))
-                            .collect()
-                    });
+                let blockers =
+                    self.ticket_blocked_targets(repo, ticket, facts.wait, answer, &repos);
                 nodes.push(blocked::Ticket {
                     key,
                     title: &ticket.title,
@@ -88,7 +73,35 @@ impl Shell {
         lanes
     }
 
-    fn home_blocker<'a>(
+    pub(crate) fn ticket_blocked_targets<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ticket: &'a docket_core::Ticket,
+        recorded_wait: Option<Wait<'a>>,
+        answer: Answer<'a>,
+        repos: &[&'a Repository],
+    ) -> Vec<Target<'a>> {
+        let Some(cause) = answer
+            .cause
+            .filter(|_| answer.state == Some(TicketState::Blocked))
+        else {
+            return Vec::new();
+        };
+        let key = reference(Some(&repo.root), &ticket.id);
+        recorded_wait
+            .into_iter()
+            .chain(self.status_asks(repo, ticket))
+            .chain(self.status_blockers(repo, ticket))
+            .chain([Wait {
+                explanation: answer.reason.unwrap_or("No recorded reason"),
+                cause,
+                since: answer.started_at,
+            }])
+            .map(|wait| self.blocked_target(repo, ticket, key, wait, repos))
+            .collect()
+    }
+
+    fn blocked_target<'a>(
         &'a self,
         repo: &'a Repository,
         ticket: &'a docket_core::Ticket,
