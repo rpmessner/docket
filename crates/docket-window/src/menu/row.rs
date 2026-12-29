@@ -143,23 +143,101 @@ fn desk_footer_at(
         .gap_1()
         .children(chat)
         .children(trigger(scope, id, items, t, placement, shell));
-    let actions = div().flex().items_center().gap_2();
-    let actions = if matches!(placement, Placement::AboveRight) {
-        actions.justify_end().child(primary).child(tools)
+    let line = if matches!(placement, Placement::AboveRight) {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .justify_end()
+            .child(primary)
+            .child(tools)
     } else {
-        actions.justify_between().child(tools).child(primary)
+        footer_line(tools, primary)
     };
+    footer_frame(format!("desk-footer-{scope}-{id}"), line, error)
+}
+
+pub(crate) fn card_footer(
+    id: &str,
+    primary: Div,
+    items: Vec<Item>,
+    chat: Option<(Div, Option<Div>)>,
+    t: Theme,
+    shell: WeakEntity<Shell>,
+) -> Div {
+    let (chat, error) = chat.map_or((None, None), |(button, error)| (Some(button), error));
+    footer_frame(
+        format!("question-card-footer-{id}"),
+        CardLine {
+            chat,
+            primary,
+            trigger: trigger("question-card", id, items, t, Placement::AboveLeft, shell),
+        },
+        error,
+    )
+}
+
+fn footer_frame(key: String, line: impl IntoElement, error: Option<Div>) -> Div {
     // Paired lists can show several cards at once. Scope each tool's keyed focus here.
     div().child(
         div()
-            .id(SharedString::from(format!("desk-footer-{scope}-{id}")))
+            .id(SharedString::from(key))
             .flex()
             .flex_col()
             .gap_1()
             .on_key_down(kit::tab_key)
-            .child(actions)
+            .child(line)
             .children(error),
     )
+}
+
+fn footer_line(tools: Div, primary: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(tools)
+        .child(primary)
+}
+
+#[derive(IntoElement)]
+struct CardLine {
+    chat: Option<Div>,
+    primary: Div,
+    trigger: Option<Trigger>,
+}
+
+impl RenderOnce for CardLine {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The inset matches Chat and the tool gap. It yields on the narrowest split
+        // so the menu can use the whole card rather than spilling past its edge.
+        let inset = self.chat.is_some().then(|| div().w(px(36.)));
+        let mut tools = div().flex().items_center().gap_1().children(self.chat);
+        let mut popup = None;
+        if let Some(trigger) = self.trigger {
+            let (id, t) = (trigger.ticket.clone(), trigger.theme);
+            let (button, actions) = trigger.button(w, cx);
+            tools = tools.child(button.when_some(actions.as_ref(), |d, a| {
+                d.child(track_trigger(a.state.clone()))
+            }));
+            popup = actions.map(|a| {
+                div()
+                    .absolute()
+                    .bottom_full()
+                    .left_0()
+                    .right_0()
+                    .mb(px(2.))
+                    .flex()
+                    .children(inset)
+                    .child(
+                        deferred(panel(&a, &id, t, cx).w(px(246.)).max_w_full().flex_none())
+                            .with_priority(2),
+                    )
+            });
+        }
+        footer_line(tools, self.primary).relative().children(popup)
+    }
 }
 
 pub(crate) fn rail(
@@ -248,6 +326,16 @@ impl Actions {
 
 impl RenderOnce for Trigger {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (ticket, t, placement) = (self.ticket.clone(), self.theme, self.placement);
+        let (button, actions) = self.button(w, cx);
+        button.when_some(actions, |d, actions| {
+            overlay(d, &actions, &ticket, t, placement, cx)
+        })
+    }
+}
+
+impl Trigger {
+    fn button(self, w: &mut Window, cx: &mut App) -> (Stateful<Div>, Option<Actions>) {
         let state = w.use_keyed_state(self.key.clone(), cx, |_, cx| Local {
             focus: cx.focus_handle().tab_stop(true),
             menu: Menu::Closed,
@@ -274,7 +362,7 @@ impl RenderOnce for Trigger {
         let keyboard = actions.clone();
         let mouse = state.clone();
         let click_rows = rows.clone();
-        kit::row_menu_trigger(
+        let button = kit::row_menu_trigger(
             self.theme,
             self.key,
             format!("More actions for {}", self.ticket),
@@ -324,10 +412,8 @@ impl RenderOnce for Trigger {
             }
             w.prevent_default();
             cx.stop_propagation();
-        })
-        .when_some(actions, |d, actions| {
-            overlay(d, &actions, &self.ticket, self.theme, self.placement, cx)
-        })
+        });
+        (button, actions)
     }
 }
 
@@ -356,41 +442,41 @@ fn overlay(
     };
     let measure = actions.state.clone();
     let panel = panel(actions, ticket, t, cx).w(width);
-    anchor
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, (), w, cx| {
-                    measure.update(cx, |state, _| state.trigger = bounds);
-                    w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
-                        if phase == DispatchPhase::Capture
-                            && !matches!(e.delta,
-                ScrollDelta::Pixels(delta) if delta.x.abs() < px(1.) && delta.y.abs() < px(1.))
-                        {
-                            change(&measure, Input::Dismiss, w, cx);
-                        }
-                    });
-                },
+    anchor.child(track_trigger(measure)).child(
+        div().absolute().top_0().left_0().w_0().h_0().child(
+            deferred(
+                anchored()
+                    .anchor(edge)
+                    .position_mode(AnchoredPositionMode::Local)
+                    .attach(
+                        Bounds::new(point(px(0.), px(0.)), size(px(32.), px(32.))),
+                        attach,
+                    )
+                    .offset(point(px(0.), offset))
+                    .child(panel),
             )
-            .absolute()
-            .inset_0(),
-        )
-        .child(
-            div().absolute().top_0().left_0().w_0().h_0().child(
-                deferred(
-                    anchored()
-                        .anchor(edge)
-                        .position_mode(AnchoredPositionMode::Local)
-                        .attach(
-                            Bounds::new(point(px(0.), px(0.)), size(px(32.), px(32.))),
-                            attach,
-                        )
-                        .offset(point(px(0.), offset))
-                        .child(panel),
-                )
-                .with_priority(2),
-            ),
-        )
+            .with_priority(2),
+        ),
+    )
+}
+
+fn track_trigger(measure: Entity<Local>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), w, cx| {
+            measure.update(cx, |state, _| state.trigger = bounds);
+            w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
+                if phase == DispatchPhase::Capture
+                    && !matches!(e.delta,
+                        ScrollDelta::Pixels(delta) if delta.x.abs() < px(1.) && delta.y.abs() < px(1.))
+                {
+                    change(&measure, Input::Dismiss, w, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn panel(actions: &Actions, ticket: &str, t: Theme, cx: &App) -> Stateful<Div> {

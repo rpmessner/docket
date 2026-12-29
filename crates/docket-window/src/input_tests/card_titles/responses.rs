@@ -77,80 +77,6 @@ fn harbour_question(width: u16) -> (Session, Questions, String) {
     )
 }
 
-fn check_secondary_actions(s: &mut Session, appearance: Appearance, name: &str) -> Vec<String> {
-    s.app
-        .simulate_window_scale_factor_change(s.handle.into(), 1.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance)).pinned();
-    });
-    s.draw();
-    // The snapshot renderer can choose different fonts. Sample the same frame as the bounds.
-    let frame = image::DynamicImage::ImageRgba8(
-        docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap(),
-    );
-    if let Some(dir) = std::env::var_os("DOCKET_QUESTION_ACTION_SHOTS") {
-        let path = std::path::PathBuf::from(dir).join(format!("{name}.png"));
-        let mut png = std::io::Cursor::new(Vec::new());
-        frame.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        docket_platform::save_capture(&path, png.get_ref()).unwrap();
-    }
-    let frame = frame.into_rgb8();
-    let ask = s.bounds("Ask for more evidence");
-    let later = s.bounds("Not now");
-    let light = appearance == Appearance::Light;
-    let light_edge = [124, 127, 140];
-    let card = [229, 231, 236];
-    let dark_fill = [38, 39, 55];
-    let (want_edge, want_fill) = if light {
-        (light_edge, [210, 213, 219])
-    } else {
-        (dark_fill, dark_fill)
-    };
-    let mut failures = Vec::new();
-    for (label, bounds) in [("Ask for more evidence", ask), ("Not now", later)] {
-        let x = u32::from(bounds.center().x);
-        let top = u32::from(bounds.top().ceil()).saturating_sub(u32::from(light));
-        let edge = frame.get_pixel(x, top).0;
-        let fill = frame.get_pixel(x, top.saturating_add(4)).0;
-        if edge != want_edge || fill != want_fill {
-            failures.push(format!(
-                "{name} {label}: edge {edge:?}, fill {fill:?}; expected {want_edge:?}, {want_fill:?}"
-            ));
-        }
-    }
-    let y = u32::from(ask.center().y);
-    let between: Vec<_> = (u32::from(ask.right().ceil())..u32::from(later.left().ceil()))
-        .map(|x| frame.get_pixel(x, y).0)
-        .collect();
-    let want_between = if light {
-        &[light_edge, card, card, card, card, card, card, light_edge][..]
-    } else {
-        &[[22, 22, 34]; 2][..]
-    };
-    if between != want_between {
-        failures.push(format!(
-            "{name}: between button interiors {between:?}, expected {want_between:?}"
-        ));
-    }
-    failures
-}
-
-#[test]
-fn secondary_actions_at_rest() {
-    let mut failures = Vec::new();
-    for width in [1198, 658] {
-        let (mut s, _, _) = harbour_question(width);
-        for (tone, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
-            failures.extend(check_secondary_actions(
-                &mut s,
-                appearance,
-                &format!("{tone}-{width}"),
-            ));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
 #[test]
 fn remote_secondary_actions_open_from_the_footer() {
     let (mut s, store, id) = harbour_question(1198);
@@ -224,8 +150,8 @@ fn answer_always_form() {
         }
         let send = s.bounds("Send answer");
         let always = s.bounds("Always give this answer");
-        assert_eq!(send.top(), always.top());
-        assert!(send.right() <= always.left());
+        assert!(always.bottom() <= send.top());
+        assert!(s.bounds(&format!("More actions for {id}")).right() < send.left());
         if width == 1198 {
             let focus = s.shell.read_with(&s.app, |shell, cx| {
                 shell.inbox.editors.get(&id).unwrap().read(cx).focus.clone()
@@ -233,11 +159,10 @@ fn answer_always_form() {
             s.app
                 .update_window(s.handle.into(), |_, w, cx| focus.focus(w, cx))
                 .unwrap();
-            for key in ["tab", "tab", "space"] {
+            for key in ["tab", "space", "tab", "tab", "tab"] {
                 kit::key(&mut s, key);
             }
             assert_eq!(store.show(&id).unwrap().header.status, State::Open);
-            kit::key(&mut s, "shift-tab");
             kit::key(&mut s, "enter");
         } else {
             s.hit("Always give this answer");
@@ -273,11 +198,9 @@ fn regrouped_options() {
                 measure(&mut s, opt, opt, false);
             }
             assert!(s.bounds(last).contains(&s.bounds("Recommended").origin));
-            let send = s.bounds("Send answer");
-            let ask = s.bounds("Ask for more evidence");
-            let later = s.bounds("Not now");
-            assert!(send.right() < ask.left() || send.bottom() <= ask.top());
-            assert!(ask.right() < later.left() && later.right() < frame.right());
+            assert!(!s.visible("Send answer"));
+            assert!(!s.visible("Ask for more evidence") && !s.visible("Not now"));
+            assert!(s.bounds(&format!("More actions for {id}")).right() < frame.right());
             if kind == Kind::Choice {
                 assert!(s.bounds("Always give this answer").bottom() <= s.bounds(first).top());
                 s.hit("Always give this answer");
@@ -299,12 +222,7 @@ fn regrouped_options() {
 }
 #[test]
 fn regrouped_keyboard() {
-    for (tabs, expected) in [
-        (0, State::Answered),
-        (1, State::Answered),
-        (2, State::NeedsEvidence),
-        (3, State::SetAside),
-    ] {
+    for tabs in [0, 1] {
         let (mut s, store, id) = card(658, 50, Kind::Choice, None);
         let focus = s.shell.update(&mut s.app, |shell, cx| {
             shell.inbox.editors.get(&id).unwrap().update(cx, |e, _| {
@@ -338,10 +256,61 @@ fn regrouped_keyboard() {
         }
         kit::key(&mut s, "enter");
         let recorded = store.show(&id).unwrap();
-        assert_eq!(recorded.header.status, expected, "tab count {tabs}");
+        assert_eq!(recorded.header.answer, Some(Action::Write("Later".into())));
         assert!(!recorded.has_standing_answer());
     }
 }
+#[test]
+fn standalone_confirm_swaps_accept_for_send_and_keeps_the_recommendation_in_the_menu() {
+    for (width, share) in [(1198, 65), (1000, 99), (658, 50)] {
+        let (mut s, store, id) = card(width, share, Kind::Confirm, Some("Proceed".into()));
+        let menu = format!("More actions for {id}");
+        assert!(s.bounds(&menu).right() < s.bounds("Accept").left());
+        assert!(!s.visible("Send answer") && !s.visible("Not now"));
+        let focus = s.shell.update(&mut s.app, |shell, cx| {
+            shell.inbox.editors[&id].update(cx, |e, _| {
+                e.text = "   ".into();
+                e.focus.clone()
+            })
+        });
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| focus.focus(w, cx))
+            .unwrap();
+        s.draw();
+        assert!(s.visible("Accept"));
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.inbox.editors[&id].update(cx, |e, _| e.text = "Later".into());
+        });
+        s.draw();
+        assert!(s.bounds(&menu).right() < s.bounds("Send answer").left());
+        assert!(!s.visible("Accept"));
+        s.bounds("Open chat");
+        kit::key(&mut s, "tab"); // Chat
+        kit::key(&mut s, "tab"); // ⋯
+        kit::key(&mut s, "down");
+        let panel = s.bounds(&format!("row menu {id}"));
+        let frame = s.bounds("measured question");
+        assert!(
+            frame.contains(&panel.origin) && frame.contains(&panel.bottom_right()),
+            "{width}/{share}: menu {panel:?} escaped {frame:?}"
+        );
+        assert!(panel.bottom() < s.bounds(&menu).top());
+        s.bounds("menu Accept the recommendation");
+        kit::key(&mut s, "escape");
+        assert!(!s.visible("menu Accept the recommendation"));
+        kit::key(&mut s, "down");
+        let answer = if width == 658 {
+            kit::key(&mut s, "tab"); // Close the menu and focus Send answer.
+            assert!(!s.visible("menu Accept the recommendation"));
+            Action::Write("Later".into())
+        } else {
+            Action::Accept
+        };
+        kit::key(&mut s, "enter");
+        assert_eq!(store.show(&id).unwrap().header.answer, Some(answer));
+    }
+}
+
 #[test]
 fn regrouped_fallback_and_actions() {
     for (kind, rec, button, state) in [
@@ -349,10 +318,10 @@ fn regrouped_fallback_and_actions() {
         (
             Kind::Choice,
             Some("Ask a colleague"),
-            "Ask for more evidence",
+            "menu Ask for more evidence",
             State::NeedsEvidence,
         ),
-        (Kind::Multi, None, "Not now", State::SetAside),
+        (Kind::Multi, None, "menu Not now", State::SetAside),
         (Kind::Text, None, "Send answer", State::Answered),
     ] {
         let (mut s, store, id) = card(658, 50, kind, rec.map(String::from));
@@ -370,6 +339,10 @@ fn regrouped_fallback_and_actions() {
                     .unwrap()
                     .update(cx, |e, _| e.text = "Later".into());
             });
+            s.draw();
+        }
+        if button.starts_with("menu ") {
+            s.hit(&format!("More actions for {id}"));
         }
         s.hit(button);
         let h = store.show(&id).unwrap().header;
