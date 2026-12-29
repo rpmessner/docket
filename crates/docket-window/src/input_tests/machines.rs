@@ -680,7 +680,7 @@ fn far_steps() {
             shell.machines.step_fixture(Some(&step), None);
         });
         s.draw();
-        assert!(s.visible("Done"));
+        assert_trailing_step_menu(&mut s, &step.id);
         s.row_action(&step.id, "Cannot do");
         assert!(!s.visible("Send reason"));
         let reason = "No access to the export";
@@ -750,6 +750,22 @@ fn far_steps() {
         finish_step(s, width, step);
     }
 }
+fn assert_trailing_step_menu(s: &mut Session, id: &str) {
+    let done = s.bounds("Done");
+    let more = format!("More actions for {id}");
+    let menu = format!("row menu {id}");
+    let trigger = s.bounds(&more);
+    assert!(done.right() <= trigger.left());
+    s.hit(&more);
+    assert!(s.bounds(&menu).right() <= trigger.right());
+    assert_eq!(s.bounds("Done"), done);
+    s.list_key("escape");
+    assert!(!s.visible(&menu));
+    s.list_key("down");
+    assert!(s.visible(&menu));
+    s.list_key("escape");
+}
+
 fn finish_step(mut s: Session, width: u16, mut step: docket_core::steps::OwnerStep) {
     use docket_core::remote::{self, Notice, Outcome};
     let result = "Both pages look good.";
@@ -1073,6 +1089,59 @@ fn local_pull_reference() {
 }
 
 #[test]
+fn far_card_alignment_keeps_the_pairing_note_above_actions() {
+    let mut s = Session::sized(1198., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    for (blocked, action) in [(false, "Pair windows"), (true, "Send back")] {
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(blocked));
+        s.draw();
+        s.hit("Pull requests");
+        let note =
+            s.bounds("Pair both windows to approve here. You can still approve on work_mac.");
+        assert!(
+            note.bottom() <= s.bounds(action).top(),
+            "note must be above {action}"
+        );
+    }
+}
+
+#[test]
+fn far_card_alignment_keeps_backlog_priorities_in_one_column() {
+    use std::{fs::File, io::Write as _};
+
+    let mut s = Session::sized(1198., 920.);
+    let root = s.dir.path().join("alpha");
+    for (id, kind) in [("test-70", "epic"), ("test-71", "task")] {
+        let ticket = super::COMPLETE
+            .replace("test-1", id)
+            .replace("type: task", &format!("type: {kind}"))
+            .replace("status: open", "status: deferred");
+        File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+    }
+    let repo = docket_core::Repository::load(&root).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.studio(&repo, &[], "backlog");
+    });
+    s.draw();
+    assert_eq!(
+        s.bounds("Bring back epic work:test-70").right(),
+        s.bounds("Bring back work:test-71").right()
+    );
+    assert_eq!(
+        s.bounds("priority test-70").right(),
+        s.bounds("priority test-71").right()
+    );
+}
+
+#[test]
 fn far_pull_card() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 1040.);
@@ -1095,6 +1164,12 @@ fn far_pull_card() {
         assert!(s.visible("Pair both windows to approve here. You can still approve on work_mac."));
         assert!(s.visible("src/selection.rs   +18 −4"));
         assert!(!s.visible("Approve on work_mac") && !s.visible("Send back"));
+        let pair = s.bounds("Pair windows");
+        let more = s.bounds("More actions for PR #42");
+        assert!(pair.right() <= more.left());
+        s.hit("More actions for PR #42");
+        assert!(s.visible("Pair both windows to approve here."));
+        s.list_key("escape");
         capture(&mut s, width, "pull-details");
         assert!(!s.visible("Load image"));
         s.hit("Chart preview");
@@ -1279,7 +1354,7 @@ fn signed_far_approval_destination_card_flows_and_copy() {
         });
         s.draw();
         assert!(s.visible("Checking whether desktop saved your approval…"));
-        assert!(s.visible("Checking…"));
+        assert!(s.visible("Refresh"));
         assert!(!s.visible("Approve on desktop"));
 
         // Verified receipt arrives -> Receipt replaces the button with provenance.
