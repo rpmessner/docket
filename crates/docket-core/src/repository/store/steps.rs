@@ -503,9 +503,31 @@ impl Steps {
     /// Returns errors that prevent enumerating records or reading the repository.
     pub fn read_for_display(&self) -> Result<StepDisplay, RepositoryError> {
         let repo = Repository::load(&self.root)?;
+        self.read_display(Some(&repo))
+    }
+
+    /// Read stored steps for preview. The preview reads legacy holds separately.
+    /// # Errors
+    /// Returns repository discovery and record enumeration errors.
+    pub fn read_for_column_preview(repo: &Repository) -> Result<StepDisplay, RepositoryError> {
+        let store = Self {
+            checkout: repo.root.clone(),
+            root: Repository::main_checkout(&repo.root)?,
+            prefix: repo
+                .prefix()
+                .ok_or_else(|| invalid(&repo.root, "missing prefix"))?
+                .to_owned(),
+        };
+        store.read_display(None)
+    }
+
+    fn read_display(&self, repo: Option<&Repository>) -> Result<StepDisplay, RepositoryError> {
         let ids = Records::Steps.joined(&self.root)?;
         let mut display = StepDisplay {
-            steps: self.hold_steps(&repo, |id| !ids.contains(id))?,
+            steps: repo
+                .map(|repo| self.hold_steps(repo, |id| !ids.contains(id)))
+                .transpose()?
+                .unwrap_or_default(),
             unreadable: Vec::new(),
         };
         for id in ids {

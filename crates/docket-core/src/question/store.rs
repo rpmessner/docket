@@ -272,6 +272,22 @@ impl Questions {
         Ok(questions)
     }
 
+    /// Read questions for the preview without reloading the project or settling pauses.
+    /// # Errors
+    /// Returns unreadable records, as in `read_for_display`.
+    pub fn read_for_column_preview(repo: &Repository) -> Result<QuestionDisplay, RepositoryError> {
+        let prefix = repo
+            .prefix()
+            .ok_or_else(|| invalid(&repo.root, "missing prefix"))?;
+        match Self::with_prefix(&repo.root, prefix) {
+            Some(store) => store.read_for_display(),
+            None => Ok(QuestionDisplay {
+                questions: Vec::new(),
+                unreadable: Vec::new(),
+            }),
+        }
+    }
+
     /// Read ordinary question cards for the window, retaining a diagnostic for each bad file.
     /// Never use a partial list as approval, review or design-chain evidence.
     /// # Errors
