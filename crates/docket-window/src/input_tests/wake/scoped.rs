@@ -1,5 +1,5 @@
 use super::{SAMPLE, Session, approve_epic, isolated, messages, reload, stub};
-use std::{env, fs, io::Write};
+use std::{collections::BTreeMap, env, fs, io::Write};
 
 fn scoped(s: &Session) {
     writeln!(
@@ -524,6 +524,66 @@ fn pull(listing: &str) -> Session {
     s.hit("Pull requests");
     s.draw();
     s
+}
+
+fn hold_for_foreman(root: &std::path::Path, ticket: &str) {
+    #[derive(serde::Serialize)]
+    struct Run<'a> {
+        ticket: &'a str,
+        project: &'static str,
+        root: &'a std::path::Path,
+        state: &'static str,
+        asks: BTreeMap<String, String>,
+    }
+    let run = Run {
+        ticket,
+        project: "test",
+        root,
+        state: "waiting",
+        asks: BTreeMap::new(),
+    };
+    let ledger = BTreeMap::from([("runs", BTreeMap::from([("run-fixture", run)]))]);
+    let data = docket_platform::data_dir().unwrap();
+    fs::create_dir_all(&data).unwrap();
+    let file = fs::File::create(data.join(docket_core::foreman::LEDGER_FILE)).unwrap();
+    serde_json::to_writer(file, &ledger).unwrap();
+}
+
+#[test]
+fn approval_for_a_foreman_run_does_not_wake_the_coordinator() {
+    if !isolated("scoped::approval_for_a_foreman_run_does_not_wake_the_coordinator") {
+        return;
+    }
+    let mut s = pull(SAMPLE);
+    let root = s.dir.path().join("alpha");
+    hold_for_foreman(&root, "test-1.1");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(messages(), "");
+    let url = "https://github.com/demo/alpha/pull/7";
+    let head = "abcdef1234567890abcdef1234567890abcdef12";
+    let store = docket_core::pull::receipt::Store::local(url, &root, false).unwrap();
+    assert_eq!(
+        store.check(head),
+        docket_core::pull::receipt::Verdict::OwnerApproved
+    );
+}
+
+#[test]
+fn approval_for_a_legacy_build_still_wakes_the_coordinator() {
+    if !isolated("scoped::approval_for_a_legacy_build_still_wakes_the_coordinator") {
+        return;
+    }
+    let mut s = pull(SAMPLE);
+    hold_for_foreman(&s.dir.path().join("alpha"), "test-1.2");
+    s.hit("Approve");
+    s.draw();
+    let sent = messages();
+    assert!(sent.contains("t99 [docket pull] Approved."), "{sent}");
+    assert!(
+        sent.contains("t41 [docket pull] For information only"),
+        "{sent}"
+    );
 }
 
 #[test]

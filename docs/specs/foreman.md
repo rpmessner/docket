@@ -52,6 +52,14 @@ A `merge` ask names the pull request and its exact commit. If the owner's approv
 5. **A refusal is data.** Docket's refusals have a fixed code (`unknown_run`, `not_allowed`, `out_of_date`, `invalid`, `unavailable`) and a sentence for people. Foreman acts only on the code.
 6. **Nothing else counts as approval.** Text from an agent is never an answer.
 
+### Who gets a start or merge notice
+
+While foreman is connected, it takes the first pass at new grants it can use. For an accepted offer, only foreman gets `start`. The coordinator still gets `Slot granted` for work on the coordinator route.
+
+Approve still saves the receipt for the reviewed commit. If foreman holds the pull request's ticket, only foreman gets the approval, as the answer to its pinned `merge` ask. The coordinator gets the usual approval notice for other pull requests.
+
+If foreman disconnects before its first `progress`, docket warns the coordinator and keeps the offer open for reconnection. If foreman declines the offer, docket tells the coordinator that the run no longer holds a slot. An open ticket needs fresh Go before it can start again. Neither warning is an instruction to start the ticket.
+
 ## A run, as docket sees it
 
 | From | Event | To |

@@ -114,8 +114,8 @@ mod tests {
             None,
             &projects,
             ManagedRuns {
-                consumed: None,
                 coordinator: true,
+                ..ManagedRuns::default()
             },
         )
         .expect("foreman rank");
