@@ -12,10 +12,13 @@ Before writing a build document, run `docket doc path <kind> <id> --next`; for a
 
 ## Coordinating
 
-The coordinator session for this repo follows `docs/coordinator.md`: the integration branch, launching
-and closing out builds, merging after approval, installing and relaunching the window.
+Use `dispatch` for the build loop. See `docs/coordinator.md` for Docket's branches, pictures,
+and owner-window installation.
 
 ## State machines
+
+Use a state machine for complicated flows with interacting states and events, or with retries
+and timeouts. Keep a status field, toggle, or short linear flow as plain code.
 
 Use `docket_fsm::machine!` once per module (see `docket-core/src/status.rs`).
 Declare every state/event pair exactly once, including refusals. Apply `step`'s
