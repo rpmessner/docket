@@ -198,6 +198,7 @@ fn capacity_report_accepts_bounds_and_project_totals() {
 const CONNECTION: &[(Job, &str)] = &[
     (Job::Connect, "connect"),
     (Job::Connect, "connect --schema"),
+    (Job::Write, "connect end app-1 --reason retired"),
 ];
 
 #[test]

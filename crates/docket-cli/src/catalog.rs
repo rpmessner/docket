@@ -364,11 +364,24 @@ pub(crate) static COMMANDS: &[Command] = &[
         Connect,
         "connect",
         "Connect foreman to docket.",
-        "[--schema]",
+        "[--schema] | end <ticket> --reason <text>",
         "Exchange JSON lines over standard input and output. With --schema, print the protocol without connecting.",
         &[("--schema", "", "Print the versioned JSON Schema.")],
         ["connect", "connect --schema"],
         "One JSON message per line, or the JSON Schema."
+    ),
+    command!(
+        Write,
+        "connect end",
+        "End a disconnected Foreman run for manual takeover.",
+        "<ticket> --reason <text>",
+        "Run from the ticket checkout in a live owner or coordinator Herdr terminal, after confirming the Foreman workers have stopped. This ends the ledger run, not its workers. It leaves the ticket and Go unchanged.",
+        &[("--reason", "TEXT", "Record why the run ended.")],
+        [
+            "connect end app-1 --reason 'Foreman retired'",
+            "connect end app-1 --reason 'Taking over by hand' --json"
+        ],
+        "Ended run ID."
     ),
     command!(
         Read,

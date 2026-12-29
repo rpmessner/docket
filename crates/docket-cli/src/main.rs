@@ -152,7 +152,12 @@ fn require_config() -> io::Result<()> {
 fn warns_about_window(path: &str) -> bool {
     !matches!(
         path,
-        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state" | "connect"
+        "ui" | "inbox"
+            | "repo review-routing"
+            | "contract"
+            | "ticket-state"
+            | "connect"
+            | "connect end"
     ) && !path.starts_with("ui ")
 }
 
@@ -317,6 +322,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Inbox if json => return Err(usage("docket inbox does not support --json").into()),
         Job::Inbox => inbox::run()?,
         Job::Connect => connect::command(&args).map_err(CliError::Stdout)?,
+        Job::Write if args.cmd.path == "connect end" => connect::end(&args)?,
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;
