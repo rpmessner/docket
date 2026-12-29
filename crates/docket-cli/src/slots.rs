@@ -518,15 +518,12 @@ impl Machine {
         {
             built.insert(ticket.to_owned());
         }
-        let store = data_dir.map(|dir| {
-            let history = History::new(&dir);
-            (dir, history)
-        });
-        let history = store.as_ref().ok().map(|(_, history)| history);
+        let store = data_dir.map(|dir| (History::new(&dir), dir));
+        let history = store.iter().map(|(history, _)| history).next();
         let (mut projects, collision) =
             self.prepare_projects(reader, config, &pulls, history, poll.as_deref_mut())?;
         // The snapshot is taken under the lock, so readers see builds in order.
-        let locked = store.and_then(|(dir, history)| {
+        let locked = store.and_then(|(history, dir)| {
             let lock = history.lock(lock_wait)?;
             Ok((dir, history, lock))
         });

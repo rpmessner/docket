@@ -421,7 +421,7 @@ mod tests {
         let connection =
             fs::File::create(fixture.data_dir.join("connect.lock")).expect("connect lock");
         connection.try_lock().expect("foreman connected");
-        assert!(fixture.read(1, &[]).granted.is_empty());
+        assert_eq!(fixture.read(1, &[]).granted, []);
         drop(connection);
         fixture.grant_and_settle();
     }
