@@ -4,7 +4,7 @@ use docket_core::{
     herdr::{Build, Turn},
 };
 use docket_wire::{Action, Reply, Request};
-use gpui::{KeyDownEvent, Keystroke, Modifiers, PlatformInput};
+use gpui::{KeyDownEvent, Keystroke, Modifiers, MouseMoveEvent, PlatformInput};
 use std::{collections::BTreeSet, fs::File, io::Write as _, path::Path};
 
 fn write_ticket(root: &Path, id: &str, title: &str) {
@@ -86,6 +86,38 @@ fn home_opens_first_and_keyboard_expands_the_full_lane() {
     assert_eq!(s.state().tickets, "Home");
     assert!(paints_selection(&mut s, "Home"));
     assert!(s.visible("Queue card 5"));
+}
+
+#[test]
+fn home_copy_tooltip_stays_in_its_cards_lane() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    write_ticket(&root, "test-2", "Replace the pier lights");
+    write_ticket(&root, "test-3", "Paint the loading rails");
+    let mut model = crate::model::Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    shell.live = Some(["test-2".into()].into());
+    shell.home.fixture_landed(
+        root,
+        std::collections::BTreeMap::new(),
+        [("test-3".into(), jiff::Timestamp::now())].into(),
+    );
+    let mut s = Session::with_shell(shell, dir, 1600., 1000.);
+    assert!(s.visible("Home Building 1"));
+    assert!(s.visible("Home Finishing up 1"));
+    let button = s.bounds("Copy number test-2");
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: button.center(),
+        ..Default::default()
+    }));
+    s.draw();
+    let card = s.bounds("Home card test-2");
+    let tip = s.bounds("Tooltip Copy number");
+    assert!(
+        tip.left() >= card.left() && tip.right() <= card.right(),
+        "Copy number tooltip {tip:?} spills outside its card's lane (card {card:?})"
+    );
 }
 
 #[test]

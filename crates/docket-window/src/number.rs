@@ -8,7 +8,7 @@ mod epic;
 struct CopyIcon {
     id: String,
     theme: Theme,
-    tip_left: f32,
+    with_id: bool,
 }
 
 #[derive(IntoElement)]
@@ -82,11 +82,7 @@ impl RenderOnce for RailNumber {
                         .child(id.clone()),
                 )
             })
-            .child(CopyIcon {
-                id,
-                theme,
-                tip_left: if with_id { -112. } else { 0. },
-            })
+            .child(CopyIcon { id, theme, with_id })
     }
 }
 
@@ -140,7 +136,13 @@ impl RenderOnce for CopyIcon {
                     crate::kit::State::Rest,
                     move |_, _, cx| copy(cx),
                 )
-                .tip_at(self.tip_left, -42.),
+                .map(|tool| {
+                    if self.with_id {
+                        tool.tip_at(-112., -42.)
+                    } else {
+                        tool.tip_above_end()
+                    }
+                }),
             )
     }
 }
