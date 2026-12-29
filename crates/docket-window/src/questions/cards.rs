@@ -14,6 +14,7 @@ pub(crate) struct Inputs<'a> {
     pub resend: bool,
     pub dismiss: bool,
     pub online: bool,
+    pub remote_repeated: Option<bool>,
 }
 
 struct PullTitle(SharedString, Theme);
@@ -1083,6 +1084,7 @@ impl Shell {
                 marked: self.inbox.marked.get(id),
                 always: self.always_checkbox(q, t, cx),
                 online: true,
+                remote_repeated: None,
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 }),
@@ -1107,7 +1109,7 @@ impl Shell {
         confirm: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> (Div, Div) {
-        use crate::menu::row::{Item, desk_footer};
+        use crate::menu::row::{Item, desk_footer, trailing_desk_footer};
         let h = &q.header;
         let mut body = stack()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1152,7 +1154,7 @@ impl Shell {
                     primary = primary.child(Self::response_buttons(t, cx, reply.clone())(
                         "accept",
                         "Accept",
-                        true,
+                        inputs.remote_repeated != Some(true),
                         Response::Accept,
                     ));
                 }
@@ -1183,10 +1185,20 @@ impl Shell {
                 cx.notify();
             }));
         }
-        (
-            body,
-            desk_footer("question", &h.id, primary, menu, chat, t, cx.weak_entity()),
-        )
+        let footer = if inputs.remote_repeated.is_some() {
+            trailing_desk_footer(
+                "far-question",
+                &h.id,
+                primary,
+                menu,
+                chat,
+                t,
+                cx.weak_entity(),
+            )
+        } else {
+            desk_footer("question", &h.id, primary, menu, chat, t, cx.weak_entity())
+        };
+        (body, footer)
     }
     fn desk_written_answer(
         mut body: Div,
@@ -1212,12 +1224,13 @@ impl Shell {
         if !inputs.online || (kind != Kind::Design && input.read(cx).text.trim().is_empty()) {
             return (body, None);
         }
-        let (style, caption, inline) = match kind {
-            Kind::Design => (kind, "Send written answer", true),
-            Kind::Choice | Kind::Multi => (kind, "Send answer", true),
-            Kind::Confirm | Kind::Text | Kind::Review => (Kind::Text, "Send answer", false),
+        let (caption, inline) = match kind {
+            Kind::Design => ("Send written answer", true),
+            Kind::Choice | Kind::Multi => ("Send answer", true),
+            Kind::Confirm | Kind::Text | Kind::Review => ("Send answer", false),
         };
-        let button = Self::write_answer_button(style, caption, input.clone(), t, cx, reply);
+        let filled = !inline && inputs.remote_repeated != Some(true);
+        let button = Self::write_answer_button(filled, caption, input.clone(), t, cx, reply);
         if inline {
             (body.child(row().child(button)), None)
         } else {
@@ -1226,14 +1239,14 @@ impl Shell {
     }
 
     fn write_answer_button(
-        kind: Kind,
+        filled: bool,
         label: &'static str,
         input: gpui::Entity<crate::editor::Editor>,
         t: Theme,
         cx: &Context<Self>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<Div> {
-        let style = if kind == Kind::Text {
+        let style = if filled {
             kit::Kind::Primary
         } else {
             kit::Kind::Secondary
@@ -1328,8 +1341,14 @@ impl Shell {
                 if !inputs.online {
                     return (body, div());
                 }
-                let submit =
-                    Self::write_answer_button(h.kind, "Send answer", input.clone(), t, cx, reply);
+                let submit = Self::write_answer_button(
+                    h.kind == Kind::Text,
+                    "Send answer",
+                    input.clone(),
+                    t,
+                    cx,
+                    reply,
+                );
                 if let Some(always) = always {
                     actions = actions.child(row().child(submit).child(always));
                 } else {
