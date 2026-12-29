@@ -114,20 +114,10 @@ impl Face {
                     .child(title(name.clone()).text_size(px(14.)).line_height(px(19.)))
                     .child(small(t, meta)),
             );
-        box_face(t)
-            .gap_2()
-            .p_3()
-            .when(selected, |d| {
-                d.border_color(rgb(t.accent)).bg(rgb(t.wash(t.accent, 6)))
-            })
-            .id(id)
-            .role(gpui::Role::Button)
-            .aria_label(format!("Select {name}"))
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .focus_visible(move |d| kit::ring(d, t))
-            .hover(move |d| d.border_color(rgb(t.accent)))
+        let face = box_face(t).gap_2().p_3().when(selected, |d| {
+            d.border_color(rgb(t.accent)).bg(rgb(t.wash(t.accent, 6)))
+        });
+        kit::select_card(t, id, format!("Select {name}"), face)
             .on_click(move |_, _, cx| {
                 drop(shell.update(cx, |s, cx| s.select_triage(target.clone(), cx)));
                 cx.stop_propagation();

@@ -67,6 +67,75 @@ fn triage_wide_in_turn_scrolls_to_work_below_the_fold() {
 }
 
 #[test]
+fn triage_does_not_offer_undo_that_would_reopen_unapproved_work() {
+    use docket_core::Status;
+    for (action, confirm, expected) in [
+        ("Move to Backlog", "Park", Status::Deferred),
+        ("Close as stale", "Confirm close", Status::Closed),
+    ] {
+        let mut s = Session::sized(1600., 1000.);
+        let root = s.dir.path().join("alpha");
+        let ticket = COMPLETE.replace("test-1", "test-5");
+        std::fs::File::create_new(root.join("tickets/test-5.md"))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            let project = shell
+                .model
+                .as_mut()
+                .unwrap()
+                .repos
+                .iter_mut()
+                .find(|project| project.root == root)
+                .unwrap();
+            *project = docket_core::Repository::load(&root).unwrap().into();
+        });
+        s.hit("Triage");
+        s.hit("Triage card test-5");
+        s.row_action("test-5", action);
+        s.hit(&format!("test-5 {confirm}"));
+        s.draw();
+        assert_eq!(
+            docket_core::Repository::load(&root)
+                .unwrap()
+                .get("test-5")
+                .unwrap()
+                .status(),
+            expected
+        );
+        assert!(!s.visible("test-5 Undo"), "{action}");
+    }
+}
+
+#[test]
+fn triage_keeps_undo_for_an_epic_park_with_a_saved_approval() {
+    use docket_core::{Repository, Role, Status};
+    let mut s = Session::sized(1600., 1000.);
+    let root = s.dir.path().join("alpha");
+    let mut repo = Repository::load(&root).unwrap();
+    repo.edit_go("test-1", true, Some(Role::Owner)).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        let project = shell
+            .model
+            .as_mut()
+            .unwrap()
+            .repos
+            .iter_mut()
+            .find(|project| project.root == root)
+            .unwrap();
+        *project = repo.into();
+    });
+    s.hit("Triage");
+    s.row_action("test-1", "Move to Backlog");
+    s.hit("test-1 Park");
+    s.hit("test-1 Undo");
+    let restored = Repository::load(&root).unwrap();
+    assert_eq!(restored.get("test-1").unwrap().status(), Status::Open);
+    assert_eq!(restored.go_approver("test-1"), Some("test-1"));
+}
+
+#[test]
 fn triage_more_actions_accepts_arrow_keys_and_enter() {
     let mut s = Session::sized(1600., 1000.);
     s.hit("Triage");

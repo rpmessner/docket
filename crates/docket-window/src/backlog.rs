@@ -1,6 +1,9 @@
 //! One inline reason editor; each checkout keeps its own action receipts.
 use crate::{Shell, editor::Editor, theme::Theme};
-use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
+use docket_core::{
+    Approval, Decision as ApprovalDecision, Repository, Role, Triage, TriageReceipt,
+    question::delivery::Wake,
+};
 use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -80,6 +83,25 @@ mod tests {
                     from == State::Confirming && row.event == Event::Confirm
                 );
             }
+        }
+    }
+}
+
+// The ordinary receipt never re-grants a withdrawn Go. An epic Park has
+// its own receipt, which can restore the recorded group approval.
+fn triage_can_restore(edit: Option<Triage>, before: Option<&docket_core::Ticket>) -> bool {
+    match edit {
+        Some(Triage::Park | Triage::CloseStale) => before.is_some_and(|ticket| {
+            (edit == Some(Triage::Park) && ticket.ticket_type == docket_core::TicketType::Epic)
+                || ticket.is_backlogged()
+                || matches!(
+                    ticket.decision(),
+                    ApprovalDecision::Go(Approval::Inherited { .. })
+                )
+        }),
+        None
+        | Some(Triage::StillWanted | Triage::BringBack | Triage::MarkGo | Triage::CloseFinished) => {
+            true
         }
     }
 }
@@ -245,6 +267,7 @@ impl Shell {
         cx: &Context<Self>,
     ) {
         let (root, place) = key.clone();
+        let offer_undo = place != Place::Triage || triage_can_restore(edit, reviewed.as_ref());
         cx.spawn(async move |this, cx| {
             let target = root.clone();
             let ticket = id.clone();
@@ -293,7 +316,7 @@ impl Shell {
                 row.state = end.to;
                 match result {
                     Ok((saved, parked)) => {
-                        row.receipt = saved;
+                        row.receipt = saved.filter(|_| offer_undo);
                         row.approved_title = approved_title;
                         row.message = match edit {
                             Some(Triage::Park) => "Parked in Backlog",

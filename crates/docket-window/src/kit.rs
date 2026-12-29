@@ -360,6 +360,17 @@ pub(crate) fn preview(t: Theme, id: impl Into<ElementId>, name: String, content:
         .focus_visible(|s| ring(s, t))
 }
 
+pub(crate) fn select_card(t: Theme, id: impl Into<ElementId>, name: String, face: Div) -> Button {
+    face.id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .focus_visible(move |d| ring(d, t))
+        .hover(move |d| d.border_color(rgb(t.accent)))
+}
+
 pub(crate) fn group(t: Theme) -> Div {
     div()
         .flex()
