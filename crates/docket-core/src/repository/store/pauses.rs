@@ -288,6 +288,7 @@ impl Repository {
     pub(in crate::repository) fn settle_pauses(
         &mut self,
         roots: Option<&[PathBuf]>,
+        cleanup: bool,
     ) -> Result<(), RepositoryError> {
         if self.pauses.is_empty() {
             return Ok(());
@@ -323,7 +324,7 @@ impl Repository {
         if ended.is_empty() {
             return Ok(());
         }
-        if Self::is_main_checkout(&self.root)? {
+        if cleanup && Self::is_main_checkout(&self.root)? {
             Self::with_common_store_lock(&self.root, |dir| {
                 for record in &ended {
                     let path = dir.join(PAUSE).join(&record.ticket);

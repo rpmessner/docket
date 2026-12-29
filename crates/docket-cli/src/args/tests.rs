@@ -174,6 +174,7 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
 const TICKET_STATE: &[(Job, &str)] = &[
     (Job::Read, "ticket-state"),
     (Job::Read, "ticket-state --all-projects --json"),
+    (Job::Read, "column preview --json"),
 ];
 
 #[test]
@@ -234,6 +235,7 @@ fn catalog_routes_keep_their_jobs() {
         if !matches!(
             cmd.path,
             "pull"
+                | "column"
                 | "repo"
                 | "dep"
                 | "doc"

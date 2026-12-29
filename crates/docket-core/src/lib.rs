@@ -6,6 +6,7 @@ pub mod capacity;
 pub mod check;
 pub mod checkins;
 mod codec;
+pub mod column;
 mod config;
 pub mod consumer_contract;
 pub mod coordinator;

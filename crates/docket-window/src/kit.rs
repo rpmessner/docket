@@ -838,6 +838,21 @@ fn link(button: Button, t: Theme, state: State) -> Button {
     })
 }
 
+pub(crate) fn standalone_rail_button(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    enabled: bool,
+    compact: bool,
+) -> Button {
+    let button = rail_tab(t, id, label, false, enabled, compact);
+    if enabled {
+        button.role(Role::Button).tab_stop(true)
+    } else {
+        button.role(Role::Label)
+    }
+}
+
 enum TipAnchor {
     Below,
     Offset(f32, f32),

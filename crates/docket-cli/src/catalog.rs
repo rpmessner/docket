@@ -289,6 +289,26 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "column",
+        "Read the saved-column migration preview.",
+        "preview",
+        GROUP,
+        &[],
+        ["column preview", "column preview --json"],
+        GROUP_OUT
+    ),
+    command!(
+        Read,
+        "column preview",
+        "Preview the migration to saved ticket columns.",
+        "",
+        "Proposes one column per ticket and lists uncertain cases. Does not save moves or change legacy records.",
+        &[],
+        ["column preview", "column preview --json"],
+        "tickets: one proposal per ticket, with reason and evidence; uncertain: cases to check before switching."
+    ),
+    command!(
+        Read,
         "ticket-state",
         "Read the state of every open ticket.",
         "[--all-projects]",

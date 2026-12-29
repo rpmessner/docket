@@ -4,6 +4,7 @@ mod capacity;
 mod catalog;
 mod check;
 mod checkins;
+mod column_preview;
 mod connect;
 mod consumer_contract;
 mod doc;
@@ -156,6 +157,7 @@ fn warns_about_window(path: &str) -> bool {
             | "repo review-routing"
             | "contract"
             | "ticket-state"
+            | "column preview"
             | "connect"
             | "connect end"
     ) && !path.starts_with("ui ")
@@ -403,6 +405,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "capacity report" => {
             return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
+        Job::Read if args.cmd.path == "column preview" => column_preview::run(&checkout()?, json)?,
         Job::Read if args.cmd.path == "ticket-state" => {
             ticket_state::run(args.options.contains_key("--all-projects"), json)?;
         }
