@@ -918,7 +918,15 @@ impl Shell {
     fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
         let session = self.machines.session();
         let state = session.map_or(State::Offline, |s| s.state);
-        let retry = if state == State::Connected && !session.is_some_and(Session::ticket_failure) {
+        let triage = session.is_some_and(Session::reading_triage);
+        let failed = session.is_some_and(|s| {
+            if triage {
+                s.triage.failed || !s.triage.missing_projects().is_empty()
+            } else {
+                s.ticket_failure()
+            }
+        });
+        let retry = if state == State::Connected && !failed {
             "Refresh"
         } else {
             "Retry"
@@ -930,7 +938,6 @@ impl Shell {
             .machine_status(name, now)
             .flex_1()
             .text_color(rgb(t.muted));
-        let triage = session.is_some_and(Session::reading_triage);
         let status = match session {
             _ if triage => div().flex_1(),
             Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
