@@ -20,13 +20,7 @@ pub(super) fn view(repo: &docket_core::Repository, ticket: &str) -> io::Result<O
     if let Some(run) = &mut view
         && run.is_open()
     {
-        let path = docket_platform::data_dir()?.join("connect.lock");
-        let lock = docket_platform::open_private_lock(&path)?;
-        run.connected = match lock.try_lock() {
-            Ok(()) => false,
-            Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(error)) => return Err(error),
-        };
+        run.connected = connected()?;
     }
     Ok(view)
 }
@@ -100,6 +94,20 @@ pub(super) fn command(args: &crate::Args<'_>) -> io::Result<()> {
     }
 }
 
+pub(super) fn connected() -> io::Result<bool> {
+    let path = docket_platform::data_dir()?.join("connect.lock");
+    let lock = match File::open(path) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 fn connection() -> io::Result<File> {
     let dir = docket_platform::data_dir()?;
     std::fs::create_dir_all(&dir)?;
@@ -141,11 +149,22 @@ fn serve(
         line: 0,
         sent: BTreeMap::new(),
     };
+    let result = run_session(input, &mut output, &mut ledger, version);
+    ledger.notify_disconnect();
+    result
+}
+
+fn run_session(
+    input: &mpsc::Receiver<io::Result<FromForeman>>,
+    output: &mut SessionOutput<'_, impl Write>,
+    ledger: &mut Ledger,
+    version: u32,
+) -> io::Result<()> {
     output.send(&FromDocket::Hello {
         version,
         runs: ledger.open_runs(),
     })?;
-    output.flush_pending(&ledger)?;
+    output.flush_pending(ledger)?;
     // Give the peer's replay priority over the first admission read.
     let mut polled = Instant::now();
     let mut refreshed: Option<Instant> = None;
@@ -198,11 +217,11 @@ fn serve(
                 }
                 Err(error) => {
                     // A failed write might have renamed the ledger already.
-                    ledger = Ledger::read()?;
+                    *ledger = Ledger::read()?;
                     output.send(&refusal(None, RefusalCode::Unavailable, error.to_string()))?;
                 }
             }
-            output.flush_pending(&ledger)?;
+            output.flush_pending(ledger)?;
             polled = Instant::now();
             if refresh {
                 refreshed = Some(polled);

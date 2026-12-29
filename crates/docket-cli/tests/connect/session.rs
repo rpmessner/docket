@@ -107,6 +107,42 @@ impl Machine {
         Peer::start(self.command(&["connect"]).current_dir(&self.home))
     }
 
+    fn coordinator(&self) {
+        super::executable::install(
+            &self.home.join("bin/hc"),
+            &format!(
+                r#"#!/bin/sh
+case "$1" in
+ls)
+    if test -f "$HOME/legacy-build"; then
+        echo '{{"terminals":[{{"address":"t42","state":"live"}},{{"address":"t43","state":"live"}}]}}'
+    else
+        echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}'
+    fi ;;
+get)
+    case "$2" in
+    t42) echo '{{"address":"t42","state":"live","cwd":"{root}","labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"working"}}}}' ;;
+    t43) read -r ticket < "$HOME/legacy-build"
+         printf '{{"address":"t43","state":"live","cwd":"{root}","labels":{{"ticket":"%s"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"done"}}}}\n' "$ticket" ;;
+    esac ;;
+send) echo "$*" >> "$HOME/sends"; echo '{{}}' ;;
+*) exit 1 ;;
+esac
+"#,
+                root = self.root.display(),
+            ),
+            0o700,
+        );
+    }
+
+    fn messages(&self) -> String {
+        match fs::read_to_string(self.home.join("sends")) {
+            Ok(messages) => messages,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("Read Herdr sends: {error}"),
+        }
+    }
+
     fn forge(&self) {
         git(
             &self.root,
@@ -517,6 +553,7 @@ fn an_unparseable_offer_without_an_id_is_not_replayed() {
 #[test]
 fn refusing_a_claimed_start_does_not_release_a_working_runs_slot() {
     let machine = Machine::new();
+    machine.coordinator();
     let ticket = machine.ticket("Already claimed");
     machine.exec(&["go", &ticket, "--owner"]);
     let mut peer = machine.session();
@@ -537,6 +574,7 @@ fn refusing_a_claimed_start_does_not_release_a_working_runs_slot() {
     assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Working));
     peer.apply(&progress_with_id(run, "p2"), "p2");
     peer.disconnect();
+    assert_eq!(machine.messages(), "");
 }
 
 #[test]
@@ -652,6 +690,7 @@ fn a_refused_hello_ends_the_session_without_releasing_open_runs() {
 #[test]
 fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
     let machine = Machine::new();
+    machine.coordinator();
     let first = machine.ticket("Close before claim");
     let second = machine.ticket("Next");
     machine.exec(&["go", &first, "--owner"]);
@@ -666,6 +705,11 @@ fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
     peer.refused(RefusalCode::OutOfDate);
     peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
     assert_eq!(start(&peer.next()).2, second);
+    let messages = machine.messages();
+    assert!(
+        messages.contains(&format!("t42 [docket] Foreman refused to start {first}")),
+        "{messages}"
+    );
     let shown: Shown = machine.read(&["show", &first, "--json"]);
     assert_eq!(shown.status, "closed");
     peer.disconnect();
@@ -809,6 +853,110 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     assert_eq!(ticket, first);
     assert_ne!(resumed_run, run);
     peer.disconnect();
+}
+
+#[test]
+fn capacity_does_not_send_a_start_notice_for_a_connected_foreman_offer() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Start with foreman");
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    machine.exec(&["go", &ticket, "--owner"]);
+    machine.exec(&["capacity", "--json"]);
+    let offer = peer.next();
+    assert_eq!(start(&offer).2, ticket);
+    assert!(
+        !machine.messages().contains("Slot granted:"),
+        "{}",
+        machine.messages()
+    );
+    peer.disconnect();
+}
+
+#[test]
+fn capacity_sends_a_start_notice_to_the_coordinator_without_foreman() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Start with coordinator");
+    machine.exec(&["go", &ticket, "--owner"]);
+    machine.exec(&["capacity", "--json"]);
+    assert!(
+        machine
+            .messages()
+            .contains(&format!("t42 [docket] Slot granted: {ticket}")),
+        "{}",
+        machine.messages()
+    );
+}
+
+#[test]
+fn a_legacy_fix_round_still_notifies_the_coordinator_with_foreman_connected() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Fix an existing build");
+    machine.exec(&["go", &ticket, "--owner"]);
+    put(&machine.home.join("legacy-build"), &format!("{ticket}\n"));
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    machine.exec(&["slot", "ask", &ticket, "fix_round", "--json"]);
+    let messages = machine.messages();
+    assert!(
+        messages.contains(&format!("t42 [docket] Slot granted: {ticket}, fix round.")),
+        "{messages}"
+    );
+    peer.disconnect();
+}
+
+#[test]
+fn a_disconnect_warns_the_coordinator_about_an_unclaimed_offer() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Disconnect before claiming");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (_, run, _, _) = start(&offer);
+    peer.disconnect();
+    assert!(
+        machine.messages().contains(&format!(
+            "t42 [docket] Foreman disconnected before claiming {ticket}"
+        )),
+        "{}",
+        machine.messages()
+    );
+    // Disconnect is not a release: Foreman may still reconnect with this run.
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Offered));
+    assert_eq!(peer.next(), offer);
+    peer.disconnect();
+}
+
+#[test]
+fn a_refused_offer_warns_the_coordinator_once() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Refuse before claiming");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, _, _) = start(&offer);
+    let refusal = FromForeman::Refusal {
+        id: Some(id.into()),
+        line: None,
+        reason: DeliveryRefusalReason::Schema,
+    };
+    peer.send(&refusal);
+    peer.send(&refusal);
+    peer.disconnect();
+    let messages = machine.messages();
+    assert!(
+        messages.contains(&format!("t42 [docket] Foreman refused to start {ticket}")),
+        "{messages}"
+    );
+    assert_eq!(messages.lines().count(), 1, "{messages}");
 }
 
 #[test]
