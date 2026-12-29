@@ -66,6 +66,24 @@ pub(crate) fn navigation_link(
         })
 }
 
+/// A link inside a line of copy: inherit its typography and keep its height.
+pub(crate) fn inline_link(
+    id: &'static str,
+    label: &'static str,
+    accessible_label: &'static str,
+) -> Button {
+    div()
+        .id(id)
+        .role(Role::Link)
+        .aria_label(accessible_label)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .hover(Styled::underline)
+        .focus_visible(Styled::underline)
+        .child(label)
+}
+
 fn fold_control(t: Theme, id: impl Into<ElementId>, face: Div, open: bool) -> Button {
     face.rounded(px(4.))
         .id(id)

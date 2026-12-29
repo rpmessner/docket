@@ -95,6 +95,82 @@ mod tests {
         assert_eq!(command(root, &["show", &id]), before);
     }
 
+    #[derive(Deserialize)]
+    struct First {
+        place: Option<usize>,
+        total: Option<usize>,
+        resumed: bool,
+    }
+
+    fn first(root: &Path, id: &str, movement: &str) -> First {
+        read(root, &["first", id, movement, "--owner"])
+    }
+
+    #[test]
+    fn first_is_owner_order_across_projects_and_keeps_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let other = root.join("other");
+        fs::create_dir(&other).unwrap();
+        init(root, "app");
+        init(&other, "other");
+        let a = new(root, &[]);
+        let b = new(&other, &[]);
+        let before = command(root, &["show", &a]);
+        assert_owner_only(&run(root, &["first", &a, "add"]));
+        assert_eq!(first(root, &a, "add").place, Some(1));
+        let added: First =
+            serde_json::from_slice(&command_in(&other, root, &["first", &b, "add", "--owner"]))
+                .unwrap();
+        assert_eq!((added.place, added.total), (Some(2), Some(2)));
+        assert_eq!(first(root, &a, "later").place, Some(2));
+        assert_eq!(first(root, &a, "earlier").place, Some(1));
+        assert_eq!(first(root, &a, "remove").place, None);
+        assert_eq!(command(root, &["show", &a]), before);
+    }
+
+    fn command_in(checkout: &Path, sandbox: &Path, args: &[&str]) -> Vec<u8> {
+        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(checkout)
+            .envs(super::support::sandbox(sandbox))
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8(output.stderr).unwrap()
+        );
+        output.stdout
+    }
+
+    #[test]
+    fn first_clears_direct_pause_and_only_exempts_the_listed_child_from_epic_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init(root, "app");
+        let epic = new(root, &["--type", "epic"]);
+        let child = new(root, &["--parent", &epic]);
+        let sibling = new(root, &["--parent", &epic]);
+        command(root, &["go", &child, "--owner"]);
+        let before = command(root, &["show", &child]);
+        command(root, &["pause", &child, "--owner"]);
+        command(root, &["pause", &epic, "--owner"]);
+        let added = first(root, &child, "add");
+        assert!(added.resumed);
+        assert!(ready(root, &child).pause.is_none());
+        assert_eq!(ready(root, &sibling).pause.unwrap().ticket, epic);
+        command(root, &["pause", &child, "--owner"]);
+        assert!(
+            !run(root, &["first", &child, "remove", "--owner"])
+                .status
+                .success()
+        );
+        assert_eq!(ready(root, &child).pause.unwrap().ticket, child);
+        assert_eq!(command(root, &["show", &child]), before);
+    }
+
     #[test]
     fn a_pause_until_a_foreign_ticket_or_epic_closes_ends_without_new_approval() {
         let local = tempfile::tempdir().unwrap();

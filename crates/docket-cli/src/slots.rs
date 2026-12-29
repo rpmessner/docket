@@ -535,6 +535,12 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((history, lock)) => {
+                let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
+                let first = docket_core::first::List::read_settled(
+                    &docket_platform::data_dir()?,
+                    &sources,
+                )?;
+                let first = first.places(&sources);
                 for project in &mut projects {
                     project.facts.pauses = project
                         .repo
@@ -548,6 +554,15 @@ impl Machine {
                 };
                 let mut input =
                     RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
+                for job in input
+                    .startable
+                    .iter_mut()
+                    .chain(&mut input.staying)
+                    .chain(&mut input.review)
+                    .chain(&mut input.approvable)
+                {
+                    job.first = first.get(&job.ticket).copied();
+                }
                 input.observe_foreman_in_snapshot(&mut snapshot)?;
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),

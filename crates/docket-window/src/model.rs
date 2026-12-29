@@ -668,6 +668,16 @@ impl Model {
         .flatten()
         .next();
     }
+    fn read_data_dir(&mut self) {
+        self.data_dir = docket_platform::data_dir().into_iter().next();
+        if let (Some(watch), Some(data)) = (&self.watch, &self.data_dir)
+            && let Err(error) = watch.file(&docket_core::first::path(data))
+        {
+            self.notices
+                .push(format!("Could not watch First: {error}."));
+        }
+    }
+
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
         match Watch::new() {
@@ -679,7 +689,7 @@ impl Model {
         }
         config.clone_into(&mut model.config_path);
         model.registry_dir = docket_platform::registry_dir();
-        model.data_dir = docket_platform::data_dir().into_iter().next();
+        model.read_data_dir();
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }

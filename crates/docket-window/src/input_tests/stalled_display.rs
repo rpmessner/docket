@@ -273,6 +273,7 @@ fn rank_claim(s: &mut Session, stopped: bool) {
                 size: Size::default(),
                 go_at: now,
                 unblocks: 0,
+                first: None,
             }],
             specified: &BTreeSet::new(),
             staying: &[],

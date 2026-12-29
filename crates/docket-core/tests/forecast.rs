@@ -38,6 +38,7 @@ mod tests {
             size: Size::Medium,
             go_at: go_at.parse().unwrap(),
             unblocks: 0,
+            first: None,
         }
     }
 
