@@ -6,7 +6,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::Read as _,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 #[cfg(test)]
@@ -72,6 +74,10 @@ pub struct LoopRecord {
     brief: Option<String>,
     report: Option<String>,
     fix_rounds: Option<u64>,
+    #[serde(skip)]
+    stage_log_before_round: usize,
+    #[serde(skip)]
+    saved_at: Option<jiff::Timestamp>,
     round: Option<u64>,
     round_head: Option<String>,
     previous_terminal: Option<String>,
@@ -145,8 +151,15 @@ fn read_loop_at(path: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError
             "expected a regular loop file without symlinks",
         ));
     }
-    let text = fs::read_to_string(path).map_err(|e| io(path, e))?;
+    let mut file = fs::File::open(path).map_err(|e| io(path, e))?;
+    let saved_at = match file.metadata().and_then(|meta| meta.modified()) {
+        Ok(time) => timestamp(time),
+        Err(_) => None,
+    };
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(|e| io(path, e))?;
     let mut record = parse(ticket, &text).map_err(|reason| invalid(path, reason))?;
+    record.saved_at = saved_at;
     record.expand_paths(docket_platform::expand_home);
     Ok(record)
 }
@@ -215,6 +228,13 @@ fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
         record.abandonment_terminal = abandonment_terminal(text).map(str::to_owned);
     }
     Ok(record)
+}
+
+fn timestamp(time: SystemTime) -> Option<jiff::Timestamp> {
+    let Ok(at) = jiff::Timestamp::try_from(time) else {
+        return None;
+    };
+    Some(at)
 }
 
 fn takeover(value: &str) -> Result<Takeover, String> {
@@ -420,16 +440,71 @@ impl LoopRecord {
         self.round
     }
 
-    /// The time of the last stage entry, ignoring non-transition events.
+    fn stage_time(entries: &[StageEntry]) -> Option<jiff::Timestamp> {
+        let line = entries
+            .iter()
+            .rfind(|line| line.kind == "stage" && line.to.is_some())?;
+        let Ok(at) = line.at.parse() else {
+            return None;
+        };
+        Some(at)
+    }
+
+    /// The latest recorded stage entry, even if it is from a preceding round.
     #[must_use]
     pub fn stage_at(&self) -> Option<jiff::Timestamp> {
-        self.stage_log
-            .iter()
-            .rfind(|line| line.kind == "stage" && line.to.is_some())?
-            .at
-            .parse()
-            .into_iter()
-            .next()
+        Self::stage_time(&self.stage_log)
+    }
+
+    /// Dispatch appends the new fix counter after the preceding round's log.
+    /// Only subsequent stage entries can date a stage in that fix round.
+    #[must_use]
+    pub fn stage_in_round_at(&self) -> Option<jiff::Timestamp> {
+        if self.round.is_some_and(|round| round > 1) {
+            Self::stage_time(self.stage_log.get(self.stage_log_before_round..)?)
+        } else {
+            self.stage_at()
+        }
+    }
+
+    /// The loop snapshot's saved time, usable only after observing a round change.
+    #[must_use]
+    pub const fn saved_at(&self) -> Option<jiff::Timestamp> {
+        self.saved_at
+    }
+
+    /// Dispatch writes a new numbered brief when starting a fix round.
+    #[must_use]
+    pub fn round_brief_at(&self, main: &Path) -> Option<jiff::Timestamp> {
+        if self.round.is_none_or(|round| round <= 1) {
+            return None;
+        }
+        let path = Path::new(self.brief.as_deref()?);
+        let (kind, round) = super::parse_name(path.file_name()?.to_str()?)?;
+        (kind == "brief" && round > 1).then_some(())?;
+        timestamp(self.document_stamp(main, path)?)
+    }
+
+    fn document_stamp(&self, main: &Path, path: &Path) -> Option<SystemTime> {
+        if path.parent()? != main.join("builds").join(&self.ticket) {
+            return None;
+        }
+        let Ok(canonical) = path.canonicalize() else {
+            return None;
+        };
+        if canonical != path {
+            return None;
+        }
+        let Ok(meta) = path.metadata() else {
+            return None;
+        };
+        if !meta.is_file() {
+            return None;
+        }
+        let Ok(modified) = meta.modified() else {
+            return None;
+        };
+        Some(modified)
     }
 
     /// The latest saved timestamp, including events that do not move the stage.
@@ -460,19 +535,11 @@ impl LoopRecord {
     /// distinguish a report from a previous launch using the same folder.
     #[must_use]
     pub fn report_at(&self, main: &Path) -> Option<jiff::Timestamp> {
-        let dir = main.join("builds").join(&self.ticket);
         let stamp = |value: Option<&str>, kind: &str| {
             let path = Path::new(value?);
             let (record_kind, _) = super::parse_name(path.file_name()?.to_str()?)?;
-            if record_kind != kind
-                || path.parent()? != dir
-                || path.canonicalize().into_iter().next()? != path
-            {
-                return None;
-            }
-            let meta = path.metadata().into_iter().next()?;
-            meta.is_file().then_some(())?;
-            meta.modified().into_iter().next()
+            (record_kind == kind).then_some(())?;
+            self.document_stamp(main, path)
         };
         let report = stamp(self.report.as_deref(), "report")?;
         let brief = stamp(self.brief.as_deref(), "brief")?;
@@ -562,6 +629,7 @@ impl LoopRecord {
                     .parse::<u64>()
                     .map_err(|e| format!("invalid Fix rounds: {e}"))?;
                 self.fix_rounds = Some(fixes);
+                self.stage_log_before_round = self.stage_log.len();
                 self.round = Some(fixes.checked_add(1).ok_or("round overflow")?);
                 return Ok(true);
             }
