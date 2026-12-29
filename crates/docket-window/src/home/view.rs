@@ -10,6 +10,7 @@ use gpui::{
     rgb,
 };
 
+mod outage;
 mod overview;
 
 const WIDE: u32 = 1320;
@@ -61,9 +62,7 @@ impl Shell {
                 || self
                     .home_status_repos()
                     .any(|repo| scope.contains(&repo.root));
-            for (i, problem) in self.home_problems(scope).iter().enumerate() {
-                content = content.child(view.notice(i, problem, cx));
-            }
+            content = content.children(view.read_notices(&self.home_problems(scope), cx));
             if lanes.has_tickets {
                 content = content
                     .children(view.stuck(lanes, w, cx))
@@ -272,30 +271,6 @@ impl View<'_> {
 
     fn empty(&self, text: &str) -> Div {
         muted(self.t, text.to_owned()).py_2().text_size(px(13.))
-    }
-
-    fn notice(&self, i: usize, text: &str, cx: &Context<Shell>) -> Div {
-        row()
-            .items_center()
-            .justify_between()
-            .p_3()
-            .rounded(px(6.))
-            .bg(rgb(self.t.wash(self.t.needs_you, 10)))
-            .child(div().min_w_0().child(text.to_owned()))
-            .child(
-                link(
-                    self.t,
-                    ("home-retry", i),
-                    "Try again",
-                    self.t.accent,
-                    cx,
-                    |shell, cx| {
-                        shell.home.retry = true;
-                        cx.notify();
-                    },
-                )
-                .flex_none(),
-            )
     }
 
     fn skeleton(&self) -> Div {
