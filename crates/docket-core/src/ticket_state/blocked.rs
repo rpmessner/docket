@@ -91,11 +91,12 @@ pub fn resolve<'a>(
     now: Timestamp,
 ) -> Vec<Group<'a>> {
     let by_key: Catalog<'_, '_> = tickets.iter().map(|row| (row.key, row)).collect();
-    let cycles = Cycles::find(&by_key);
+    let paused_by = |_| None;
+    let cycles = Cycles::find(&by_key, &paused_by);
     let candidates: Vec<_> = by_key
         .values()
         .filter(|row| row.answer.state == Some(State::Blocked) && in_scope(row.key))
-        .map(|row| (row.key, reachable(row, &by_key, &cycles)))
+        .map(|row| (row.key, reachable(row, &by_key, &cycles, &paused_by)))
         .collect();
     let mut reach = BTreeMap::<_, usize>::new();
     for (_, targets) in &candidates {
@@ -106,13 +107,10 @@ pub fn resolve<'a>(
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (ticket, targets) in candidates {
-        let best = targets.into_iter().min_by(|a, b| {
-            let owner = |target| category(target, &by_key) == Category::WaitingForYou;
-            owner(*b)
-                .cmp(&owner(*a))
-                .then_with(|| reach.get(b).cmp(&reach.get(a)))
-                .then_with(|| target_order(*a, *b))
-        });
+        let owner = |target| category(target, &by_key) == Category::WaitingForYou;
+        let best = targets
+            .into_iter()
+            .min_by(|a, b| cause_order(*a, *b, &owner, &reach));
         if let Some(target) = best {
             groups.entry(target).or_default().push(ticket);
         }
@@ -128,6 +126,78 @@ pub fn resolve<'a>(
             .then_with(|| target_order(a.target, b.target))
     });
     groups
+}
+
+/// End-of-chain causes for Triage. Counts reflect distinct tickets that can
+/// reach a cause, even if it isn't their top reason.
+#[derive(Debug, Default)]
+pub struct Reasons<'a> {
+    by_ticket: BTreeMap<TicketRef<'a>, Vec<Target<'a>>>,
+    groups: BTreeMap<Target<'a>, Group<'a>>,
+}
+
+impl<'a> Reasons<'a> {
+    pub fn for_ticket(&self, ticket: TicketRef<'a>) -> impl Iterator<Item = &Group<'a>> {
+        self.by_ticket
+            .get(&ticket)
+            .into_iter()
+            .flatten()
+            .filter_map(|target| self.groups.get(target))
+    }
+}
+
+#[must_use]
+pub fn reasons<'a>(
+    tickets: &[Ticket<'a>],
+    in_scope: impl Fn(TicketRef<'a>) -> bool,
+    paused_by: impl Fn(TicketRef<'a>) -> Option<TicketRef<'a>>,
+    now: Timestamp,
+) -> Reasons<'a> {
+    let by_key: Catalog<'_, '_> = tickets.iter().map(|row| (row.key, row)).collect();
+    let cycles = Cycles::find(&by_key, &paused_by);
+    let mut reached_by = BTreeMap::<_, Vec<_>>::new();
+    let mut page = Reasons::default();
+    for row in by_key
+        .values()
+        .filter(|row| row.answer.state == Some(State::Blocked) && paused_by(row.key).is_none())
+    {
+        let targets = reachable(row, &by_key, &cycles, &paused_by);
+        for target in &targets {
+            reached_by.entry(*target).or_default().push(row.key);
+        }
+        if in_scope(row.key) {
+            page.by_ticket
+                .insert(row.key, targets.into_iter().collect());
+        }
+    }
+    let reach = reached_by
+        .iter()
+        .map(|(target, keys)| (*target, keys.len()))
+        .collect();
+    let owner = |target| {
+        matches!(target, Target::Ticket { ticket } if paused_by(ticket).is_some())
+            || category(target, &by_key) == Category::WaitingForYou
+    };
+    for targets in page.by_ticket.values_mut() {
+        targets.sort_by(|a, b| cause_order(*a, *b, &owner, &reach));
+    }
+    page.groups = reached_by
+        .into_iter()
+        .map(|(target, keys)| (target, describe(target, keys, &by_key, &cycles, now)))
+        .collect();
+    page
+}
+
+fn cause_order<'a>(
+    a: Target<'a>,
+    b: Target<'a>,
+    owner: &impl Fn(Target<'a>) -> bool,
+    reach: &BTreeMap<Target<'a>, usize>,
+) -> Ordering {
+    owner(b)
+        .cmp(&owner(a))
+        .then_with(|| reach.get(&b).cmp(&reach.get(&a)))
+        .then_with(|| target_order(a, b))
 }
 
 fn describe<'a>(
@@ -229,8 +299,11 @@ struct Cycles<'a> {
 }
 
 impl<'a> Cycles<'a> {
-    fn find(by_key: &Catalog<'a, '_>) -> Self {
-        let (forward, reverse) = Self::edges(by_key);
+    fn find(
+        by_key: &Catalog<'a, '_>,
+        paused_by: &impl Fn(TicketRef<'a>) -> Option<TicketRef<'a>>,
+    ) -> Self {
+        let (forward, reverse) = Self::edges(by_key, paused_by);
         let mut seen = BTreeSet::new();
         let mut result = Self::default();
         for start in finish_order(&forward).into_iter().rev() {
@@ -258,16 +331,20 @@ impl<'a> Cycles<'a> {
         result
     }
 
-    fn edges(by_key: &Catalog<'a, '_>) -> (Edges<'a>, Edges<'a>) {
+    fn edges(
+        by_key: &Catalog<'a, '_>,
+        paused_by: &impl Fn(TicketRef<'a>) -> Option<TicketRef<'a>>,
+    ) -> (Edges<'a>, Edges<'a>) {
         let mut forward = Edges::new();
         let mut reverse = Edges::new();
         for row in by_key
             .values()
-            .filter(|row| row.answer.state == Some(State::Blocked))
+            .filter(|row| row.answer.state == Some(State::Blocked) && paused_by(row.key).is_none())
         {
             let outgoing = forward.entry(row.key).or_default();
             for &target in &row.blockers {
                 if let Target::Ticket { ticket } = target
+                    && paused_by(ticket).is_none()
                     && by_key
                         .get(&ticket)
                         .is_some_and(|row| row.answer.state == Some(State::Blocked))
@@ -308,6 +385,7 @@ fn reachable<'a>(
     start: &Ticket<'a>,
     by_key: &Catalog<'a, '_>,
     cycles: &Cycles<'a>,
+    paused_by: &impl Fn(TicketRef<'a>) -> Option<TicketRef<'a>>,
 ) -> BTreeSet<Target<'a>> {
     let mut reached = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -326,15 +404,20 @@ fn reachable<'a>(
             });
         }
         for &target in &row.blockers {
-            if let Target::Ticket { ticket } = target
-                && let Some(next) = by_key
+            if let Target::Ticket { ticket } = target {
+                if let Some(ticket) = paused_by(ticket) {
+                    reached.insert(Target::Ticket { ticket });
+                    continue;
+                }
+                if let Some(next) = by_key
                     .get(&ticket)
                     .filter(|row| row.answer.state == Some(State::Blocked))
-            {
-                pending.push(next);
-            } else {
-                reached.insert(target);
+                {
+                    pending.push(next);
+                    continue;
+                }
             }
+            reached.insert(target);
         }
     }
     reached
@@ -577,6 +660,40 @@ mod tests {
                 (edge("alpha-20"), vec![key("alpha-2")]),
             ]
         );
+    }
+
+    #[test]
+    fn first_choice_keeps_all_causes_and_stops_at_a_pause() {
+        let tickets = [
+            ticket(
+                "alpha-1",
+                State::Blocked,
+                vec![edge("alpha-2"), edge("alpha-3")],
+            ),
+            ticket("alpha-2", State::Blocked, vec![edge("alpha-4")]),
+            ticket("alpha-3", State::NeedsApproval, Vec::new()),
+            ticket("alpha-4", State::OnDeck, Vec::new()),
+            ticket("alpha-5", State::Blocked, vec![edge("alpha-2")]),
+        ];
+        let now = Timestamp::UNIX_EPOCH;
+        let scope = |ticket| ticket == key("alpha-1");
+        let home = resolve(&tickets, scope, now);
+        let unpaused = reasons(&tickets, scope, |_| None, now);
+        assert_eq!(
+            unpaused.for_ticket(key("alpha-1")).next().unwrap().target,
+            home[0].target
+        );
+        let paused = reasons(
+            &tickets,
+            scope,
+            |ticket| (ticket == key("alpha-2")).then_some(ticket),
+            now,
+        );
+        let observed: Vec<_> = paused
+            .for_ticket(key("alpha-1"))
+            .map(|group| (group.target, group.holds_up))
+            .collect();
+        assert_eq!(observed, [(edge("alpha-2"), 2), (edge("alpha-3"), 1)]);
     }
 
     #[test]

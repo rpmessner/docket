@@ -161,10 +161,14 @@ impl Shell {
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
             ("Timeline", Event::ShowTimeline, self.screen.timeline()),
+            ("Triage", Event::ShowTriage, self.screen.triage()),
             ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {
             tabs = tabs.child(
                 tab(t, label, active && !self.desk.step_preview.is_open())
+                    .when(self.split_visible() && self.ticket_width() < 600, |tab| {
+                        tab.px(gpui::Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
+                    })
                     .when(!active || self.desk.step_preview.is_open(), |d| {
                         d.child(crate::menu::mark(
                             cx,
@@ -576,6 +580,7 @@ impl Shell {
             self.prepare_step_images(cx);
         }
         self.prepare_pull_order(w, cx);
+        self.prepare_triage_page(cx);
         self.prepare_defect_pictures(cx);
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
@@ -620,6 +625,8 @@ impl Shell {
                         self.ticket_reading(t, repo, cx)
                     },
                 );
+            } else if self.screen.triage() {
+                left = left.child(self.triage_view(t, cx));
             } else {
                 left = left.children(self.outage(t));
             }

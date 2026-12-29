@@ -1,0 +1,52 @@
+use super::Session;
+use gpui::px;
+
+#[test]
+fn triage_stacks_at_narrow_width_and_keeps_its_selection_strip() {
+    for (width, stacked) in [(1600., false), (760., true)] {
+        let mut s = Session::sized(width, 900.);
+        s.hit("Triage");
+        assert_eq!(s.state().tickets, "Triage");
+        let first = s.bounds("Triage lane First");
+        let in_turn = s.bounds("Triage lane In turn");
+        let paused = s.bounds("Triage lane Paused");
+        if stacked {
+            assert!(first.bottom() <= in_turn.top() && in_turn.bottom() <= paused.top());
+        } else {
+            assert!(first.right() <= in_turn.left() && in_turn.right() <= paused.left());
+            assert!(first.size.width > in_turn.size.width);
+            assert!(first.size.width > paused.size.width);
+        }
+        assert!(s.bounds("Triage selection strip").bottom() <= px(900.));
+        assert!(s.visible("Do first"));
+        s.hit("Timeline");
+        assert_eq!(s.state().tickets, "Timeline");
+    }
+}
+
+#[test]
+fn triage_more_actions_accepts_arrow_keys_and_enter() {
+    let mut s = Session::sized(1600., 1000.);
+    s.hit("Triage");
+    s.hit("More actions for test-1");
+    assert!(s.visible("Move to Backlog test-1"));
+    s.list_key("down");
+    s.list_key("enter");
+    assert!(s.visible("test-1 Confirm close"));
+    assert!(!s.visible("Move to Backlog test-1"));
+}
+
+#[test]
+fn triage_pause_can_be_cancelled_from_the_keyboard() {
+    let mut s = Session::sized(1600., 1000.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(std::collections::BTreeSet::new());
+    });
+    s.hit("Triage");
+    s.hit("Pause");
+    assert!(s.visible("Pause Read me?"));
+    s.list_key("escape");
+    assert!(!s.visible("Pause Read me?"));
+    assert!(s.visible("Pause"));
+    assert_eq!(s.state().tickets, "Triage");
+}

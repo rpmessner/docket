@@ -931,7 +931,12 @@ impl Shell {
             }))
     }
 
-    fn open_listed_pull(&mut self, root: &std::path::Path, url: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_listed_pull(
+        &mut self,
+        root: &std::path::Path,
+        url: String,
+        cx: &mut Context<Self>,
+    ) {
         if !self.all_projects() {
             self.open_pull_card(url, cx);
             return;

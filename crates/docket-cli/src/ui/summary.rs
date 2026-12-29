@@ -14,6 +14,7 @@ fn navigation(t: &Transition, epic: Option<&str>, repo: &str) -> Option<String> 
         "ShowGraph" => format!("show Graph {}", epic.unwrap_or("")),
         "ShowQuestions" => "show Questions".into(),
         "ShowTimeline" => "show Timeline".into(),
+        "ShowTriage" => "show Triage".into(),
         "ShowPulls" => "show Pull requests".into(),
         "Switch" => format!("switch to {repo}"),
         "Pick" => format!("open {}", target.unwrap_or("ticket")),

@@ -91,10 +91,10 @@ impl Panel {
     }
 
     pub(crate) fn leave_for(&mut self, event: crate::Event) {
-        use crate::Event::{ShowBacklog, ShowGraph, ShowList, ShowTimeline, Switch};
+        use crate::Event::{ShowBacklog, ShowGraph, ShowList, ShowTimeline, ShowTriage, Switch};
         if matches!(
             event,
-            ShowBacklog | ShowGraph | ShowList | ShowTimeline | Switch
+            ShowBacklog | ShowGraph | ShowList | ShowTimeline | ShowTriage | Switch
         ) && self
             .advance(Event::Leave)
             .is_some_and(|fx| fx.contains(&Effect::Clear))

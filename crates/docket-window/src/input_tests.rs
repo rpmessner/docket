@@ -668,6 +668,7 @@ mod scroll_padding;
 mod stale_focus;
 mod stalled_asks;
 mod stalled_display;
+mod triage_page;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;

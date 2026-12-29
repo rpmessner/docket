@@ -188,6 +188,16 @@ impl BuildRecord {
 
 impl Shell {
     pub(crate) fn ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
+        let now = Timestamp::now();
+        Display::new(self.ticket_answer(repo, ticket, now), now)
+    }
+
+    pub(crate) fn ticket_answer<'a>(
+        &'a self,
+        repo: &Repository,
+        ticket: &'a Ticket,
+        now: Timestamp,
+    ) -> Answer<'a> {
         let model = self.model.as_ref();
         let record = model.and_then(|m| m.status_records.get(&repo.root)?.get(&ticket.id));
         let unreadable = self.unreadable_record(repo, ticket).map(|bad| match bad {
@@ -241,8 +251,7 @@ impl Shell {
                 self.status_slots.releases.get(prefix)?.get(id).copied()
             })
             .filter(|at| facts.stage_at.is_none_or(|stage| *at >= stage));
-        let now = Timestamp::now();
-        Display::new(ticket_state::decide(&facts, now), now)
+        ticket_state::decide(&facts, now)
     }
 
     fn status_herdr(&self, id: &str) -> Herdr {
@@ -289,7 +298,7 @@ impl Shell {
         }
     }
 
-    fn status_ask<'a>(&'a self, repo: &Repository, ticket: &Ticket) -> Option<Wait<'a>> {
+    pub(crate) fn status_ask<'a>(&'a self, repo: &Repository, ticket: &Ticket) -> Option<Wait<'a>> {
         let model = self.model.as_ref()?;
         if let Some(step) = model
             .steps
@@ -412,7 +421,7 @@ impl Shell {
     }
 }
 
-fn hold_wait(hold: &docket_core::pickup::Hold) -> Option<Wait<'_>> {
+pub(crate) fn hold_wait(hold: &docket_core::pickup::Hold) -> Option<Wait<'_>> {
     let target = hold.waits_on.as_str();
     let cause = match hold.kind()? {
         HoldKind::Ticket => Cause::Ticket { id: target },
