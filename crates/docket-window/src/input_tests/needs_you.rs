@@ -391,6 +391,118 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     );
 }
 
+fn local_count_fixture() -> Session {
+    let mut s = Session::sized(1198., 786.);
+    for (index, name) in ["alpha", "beta"].into_iter().enumerate() {
+        let root = s.dir.path().join(name);
+        File::create_new(root.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix='test'\n")
+            .unwrap();
+        let mut repo = Repository::load(&root).unwrap();
+        repo.edit_go("test-1", true, Some(Role::Owner)).unwrap();
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().repos[index] = repo.into();
+            crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
+            cx.notify();
+        });
+    }
+    s.draw();
+    s
+}
+
+fn local_count_shot(s: &mut Session, name: &str) {
+    if let Some(dir) = std::env::var_os("DOCKET_LOCAL_COUNT_SHOTS") {
+        s.save_offscreen_fixture(dir, name);
+    }
+}
+
+#[test]
+fn local_count_tracks_not_now_and_reopen() {
+    let mut s = local_count_fixture();
+    let title = "Choose the platform label";
+    let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
+    let row = format!("decision {title}");
+    s.bounds("Local  1");
+    s.bounds("repo 0 needs you 1");
+    s.assert_desk_count(1);
+    s.hit(&row);
+    s.row_action(&id, "Not now");
+    s.hit("Back to list");
+    s.wait(1201);
+    s.wait(201);
+    local_count_shot(&mut s, "local-set-aside");
+    assert!(
+        s.visible("Local  0"),
+        "Local still counts the set-aside question"
+    );
+    assert!(!s.visible("repo 0 needs you 1") && !s.visible(&row));
+    s.assert_desk_count(0);
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.waiting_question("test-1.1").unwrap().header.id, id);
+    });
+    s.hit("History");
+    s.hit("Set aside");
+    s.hit(&row);
+    s.hit("Accept");
+    assert_eq!(
+        store.show(&id).unwrap().header.status,
+        question::State::Answered
+    );
+    s.hit("Back to list");
+    s.hit("History");
+    s.hit(&format!("answer {id}"));
+    s.hit("Change answer");
+    assert_eq!(
+        store.show(&id).unwrap().header.status,
+        question::State::Open
+    );
+    s.bounds("Local  1");
+    s.bounds("repo 0 needs you 1");
+    s.hit("Back to list");
+    s.bounds(&row);
+}
+
+#[test]
+fn local_count_opens_other_projects_decisions() {
+    let mut s = local_count_fixture();
+    let root = s.dir.path().join("beta");
+    let title = "Keep the last ferry on the timetable?";
+    let card = question::Questions::open(&root)
+        .unwrap()
+        .create(question::Draft {
+            ticket: Some("test-1.1".into()),
+            pull: None,
+            kind: question::Kind::Confirm,
+            title: title.into(),
+            ask: "Keep the last ferry on the timetable?".into(),
+            recommendation: Some("Yes".into()),
+            options: vec![],
+            evidence: vec!["test-1.1".into()],
+            asked_by: None,
+        })
+        .unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell
+            .model
+            .as_mut()
+            .unwrap()
+            .questions
+            .insert(root, vec![card]);
+        cx.notify();
+    });
+    s.draw();
+    let row = format!("decision {title}");
+    s.bounds("Local  1");
+    assert!(!s.state().all_projects && !s.visible(&row));
+    local_count_shot(&mut s, "local-click-start");
+    s.hit("Local machine");
+    local_count_shot(&mut s, "local-click-result");
+    assert!(s.state().all_projects, "Local did not open All projects");
+    s.bounds(&row);
+    s.assert_desk_count(1);
+}
+
 #[test]
 fn checking_pulls_does_not_show_a_zero_count() {
     let mut s = Session::sized(658., 760.);

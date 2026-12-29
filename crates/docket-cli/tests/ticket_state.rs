@@ -62,6 +62,7 @@ mod tests {
     struct Row {
         id: String,
         backlog: bool,
+        column: String,
         state: Option<String>,
         reason: Option<String>,
         cause: Option<Cause>,
@@ -162,6 +163,63 @@ mod tests {
         report
     }
 
+    #[derive(Deserialize)]
+    struct Preview {
+        tickets: Vec<PreviewRow>,
+        uncertain: Vec<PreviewUncertain>,
+    }
+
+    #[derive(Deserialize)]
+    struct PreviewRow {
+        id: String,
+        column: String,
+    }
+
+    #[derive(Deserialize)]
+    struct PreviewUncertain {
+        id: String,
+    }
+
+    fn read_json<T: serde::de::DeserializeOwned>(home: &Path, root: &Path, args: &[&str]) -> T {
+        let out = docket(home, root).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    impl Preview {
+        fn rows(&self) -> Vec<(&str, &str)> {
+            self.tickets
+                .iter()
+                .map(|r| (r.id.as_str(), r.column.as_str()))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn previews_closed_and_deferred_work_without_settling_pauses() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let a = root.join("alpha");
+        project(&a, "alpha");
+        extra_ticket(&a, "alpha-1", "task", "null", "", "");
+        let pause = a.join(".git/docket/pause/alpha-1");
+        fs::create_dir_all(pause.parent().unwrap()).unwrap();
+        let record =
+            r#"{"ticket":"alpha-1","until":"alpha-3","by":"owner","at":"2026-12-25T00:00:00Z"}"#;
+        write(&pause, record);
+        let report: Preview = read_json(root, &a, &["column", "preview", "--json"]);
+        assert_eq!(
+            report.rows(),
+            [
+                ("alpha-1", "ready"),
+                ("alpha-2", "backlog"),
+                ("alpha-3", "done")
+            ]
+        );
+        assert_eq!(fs::read_to_string(pause).unwrap(), record);
+        assert_eq!(fs::read_dir(a.join("tickets")).unwrap().count(), 3);
+    }
+
     #[test]
     fn lists_each_open_ticket_in_one_or_all_projects_on_a_cold_herdr_read() {
         let temp = tempfile::tempdir().unwrap();
@@ -192,6 +250,7 @@ mod tests {
                 Row {
                     id: "alpha-1".into(),
                     backlog: false,
+                    column: "backlog".into(),
                     state: Some("needs_approval".into()),
                     reason: None,
                     cause: Some(Cause::Owner),
@@ -203,6 +262,7 @@ mod tests {
                 Row {
                     id: "alpha-2".into(),
                     backlog: true,
+                    column: "backlog".into(),
                     state: None,
                     reason: None,
                     cause: None,
@@ -588,6 +648,89 @@ exit 1
             &home.join("docket/config.toml"),
             format!("repos = [{root:?}]\nnotifications = false\n"),
         );
+    }
+
+    #[test]
+    fn column_preview_preserves_unmarked_reviews_and_distinguishes_legacy_go_waits() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        extra_ticket(&root, "alpha-4", "epic", "null", "", "");
+        extra_ticket(&root, "alpha-4.1", "task", "alpha-4", "", "");
+        fs::remove_file(root.join(".git/docket/go/alpha-4.1")).unwrap();
+        extra_ticket(&root, "alpha-5", "task", "null", "alpha-1", "");
+        extra_ticket(&root, "alpha-6", "task", "null", "", "");
+        extra_ticket(&root, "alpha-7", "task", "null", "", "");
+        fs::remove_file(root.join(".git/docket/go/alpha-7")).unwrap();
+        extra_ticket(&root, "alpha-8", "task", "null", "", "");
+        let holds = root.join(".git/docket/hold");
+        fs::create_dir(&holds).unwrap();
+        write(
+            &holds.join("alpha-6"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait for the owner","waits_on":"owner"}"#,
+        );
+        write(
+            &holds.join("alpha-8"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Confirm the window opened","waits_on":"until:2026-12-26T01:00:00Z","recheck":{"reset_at":"2026-12-26T01:00:00Z"}}"#,
+        );
+        let pause = root.join(".git/docket/pause");
+        fs::create_dir(&pause).unwrap();
+        write(
+            &pause.join("alpha-4.1"),
+            r#"{"ticket":"alpha-4.1","until":null,"by":"owner","at":"2026-12-26T00:00:00Z"}"#,
+        );
+        executable::install(
+            &home.join("hc"),
+            r#"#!/bin/sh
+case "$*" in
+  'ls --json') printf '%s\n' '{"terminals":[{"address":"t7","state":"live"}]}' ;;
+  'get t7 --json') printf '%s\n' '{"address":"t7","state":"live","labels":{"ticket":"alpha-7"},"status":{"state":"working"}}' ;;
+  'ls --all --json') printf '%s\n' '{"terminals":[]}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            0o755,
+        );
+        write(
+            &home.join("listing.json"),
+            r#"[{"number":1,"title":"Fixture","url":"https://github.com/example/alpha/pull/1","headRefName":"feat/alpha-1-fixture","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}]"#,
+        );
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nexec /usr/bin/cat \"$HOME/listing.json\"\n",
+            0o755,
+        );
+        let preview: Preview = read_json(home, &root, &["column", "preview", "--json"]);
+        assert_eq!(
+            preview.rows(),
+            [
+                ("alpha-1", "review"),
+                ("alpha-2", "backlog"),
+                ("alpha-3", "done"),
+                ("alpha-4", "ready"),
+                ("alpha-4.1", "backlog"),
+                ("alpha-5", "blocked"),
+                ("alpha-6", "blocked"),
+                ("alpha-7", "in_progress"),
+                ("alpha-8", "blocked"),
+            ]
+        );
+        for id in ["alpha-1", "alpha-8"] {
+            assert!(preview.uncertain.iter().any(|r| r.id == id));
+        }
+        assert_eq!(
+            ticket(state(home, &root, false), "alpha-1").column,
+            "backlog",
+            "a proposal is not saved"
+        );
+        write(
+            &root.join("tickets/alpha-1.column.json"),
+            r#"{"from":"backlog","column":"ready","cause":"schedule","actor":"owner","at":"2026-12-29T00:00:00Z"}"#,
+        );
+        let saved: Preview = read_json(home, &root, &["column", "preview", "--json"]);
+        assert!(saved.rows().contains(&("alpha-1", "ready")));
+        assert_eq!(ticket(state(home, &root, false), "alpha-1").column, "ready");
     }
 
     #[test]

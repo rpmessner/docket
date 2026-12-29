@@ -562,6 +562,31 @@ impl Repository {
         }
     }
 
+    /// Retain a recorded wait unless its approval or target is known to be gone.
+    /// Ask outcomes are supplied by the migration preview's passive record read.
+    #[must_use]
+    pub fn column_preview_hold<'a>(
+        &'a self,
+        id: &str,
+        roots: &[PathBuf],
+        ask_status: impl FnOnce(&str) -> Option<Status>,
+    ) -> Option<&'a Hold> {
+        let hold = self.holds.records.get(id)?;
+        let status = match hold.kind()? {
+            HoldKind::Ticket => self.target(&hold.waits_on, roots).map(|(_, status)| status),
+            HoldKind::Ask => ask_status(&hold.waits_on),
+            HoldKind::Owner
+            | HoldKind::Instruction
+            | HoldKind::Rescope
+            | HoldKind::Pull
+            | HoldKind::Condition(_)
+            | HoldKind::Until(_)
+            | HoldKind::Machine(_)
+            | HoldKind::ParkedRepo(_) => None,
+        };
+        (self.evidence(id, hold, status) == Event::Keep).then_some(hold)
+    }
+
     /// Observe current holds without retiring expired records in the store.
     #[must_use]
     pub fn observed_holds(&self, roots: &[PathBuf]) -> BTreeMap<String, Hold> {
