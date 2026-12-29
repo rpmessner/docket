@@ -104,6 +104,8 @@ pub(super) struct Home {
     pub(super) clock: Option<jiff::Timestamp>,
     frame_lanes: Option<Lanes>,
     retry: bool,
+    read_details: bool,
+    read_details_scroll: ScrollHandle,
     folds: BTreeSet<Fold>,
     scroll: ScrollHandle,
     pub(super) epic: Option<EpicFilter>,
@@ -273,12 +275,22 @@ impl Shell {
             if self.home.scope != scope {
                 self.home.scope = scope;
                 self.home.folds.clear();
+                self.home.read_details = false;
                 self.home.scroll = ScrollHandle::new();
             }
             if self.model.is_some() && !self.desk.step_preview.is_open() {
+                if self.home.read_details && self.home_problems(&self.home.scope).is_empty() {
+                    self.home.read_details = false;
+                }
                 self.home.frame_lanes = Some(self.home_lanes(&self.home.scope, self.home_epic()));
             }
         }
+    }
+
+    fn retry_home_reads(&mut self, cx: &mut Context<Self>) {
+        self.home.retry = true;
+        self.retry_home_pulls(&self.home.scope.clone(), cx);
+        cx.notify();
     }
 
     pub(super) fn poll_home(cx: &Context<Self>) {
