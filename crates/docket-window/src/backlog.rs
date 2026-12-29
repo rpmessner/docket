@@ -468,6 +468,7 @@ impl Shell {
             )
         };
         button
+            .when(place.1 == Place::Epic, |b| b.tab_stop(true))
             .when(place.1 == Backlog, |b| {
                 b.focusable()
                     .tab_stop(true)
@@ -567,38 +568,27 @@ impl Shell {
             .filter(|r| r.id == id)
             .map(|r| r.state);
         let button = |label, event| Self::row_button(place, id, label, event, !with_count, t, cx);
-        // Leave the center of a compact map tile available for opening the epic.
-        let line = div()
-            .flex()
-            .justify_between()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_xs();
+        let line = div().flex().items_center().gap_2().text_xs();
         let label = format!("Finished · {count} closed");
         match state {
             Some(State::Writing | State::Done) => None,
-            // The text gets the card width (min_w_0) and wraps; the decision pair sits below it.
             Some(State::Confirming) => Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_xs()
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .map(crate::hit!(format!("close confirmation {id}")))
-                            .child("Close epic? Undo reopens without restoring approval."),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button("Confirm", Event::Confirm))
-                            .child(button("Cancel", Event::Cancel)),
-                    ),
+                line.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .map(crate::hit!(format!("close confirmation {id}")))
+                        .child("Close epic? Undo reopens without restoring approval."),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .self_start()
+                        .gap_2()
+                        .child(button("Cancel", Event::Cancel))
+                        .child(button("Confirm", Event::Confirm)),
+                ),
             ),
             _ if !with_count => {
                 use crate::{menu::row, theme::Icon};
@@ -620,6 +610,8 @@ impl Shell {
             _ => Some(
                 line.child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_color(rgb(t.closed))
                         .map(crate::hit!(label.clone()))
                         .child(label),
