@@ -1,17 +1,17 @@
 use super::super::signed_approval::{CardFace, format_utc_hhmm};
 use super::{
-    Click, Pane, Phase, Project, Reviewed, Shell, Target, Theme, row, stack, status, text_line,
+    Click, Pane, Phase, Project, Reviewed, Shell, Target, Theme, stack, status, text_line,
 };
 use crate::{
     kit::{self, State as Face},
-    menu::row::{Item, desk_footer},
+    menu::row::{Item, trailing_desk_footer},
     theme::Icon,
 };
 use docket_core::{
     pull::sent_back::{self, Delivery},
     remote::Pull,
 };
-use gpui::{Div, SharedString, prelude::*, px, rgb};
+use gpui::{Div, SharedString, prelude::*, rgb};
 
 fn summary(p: &Pull, mut card: Div, cx: &Context<Shell>) -> Div {
     let line = |text| text_line(Pane::Pulls, cx, text);
@@ -50,44 +50,38 @@ fn destination_copy(
     name: &str,
     short_head: &str,
     t: Theme,
-) -> (String, u32, Face, bool) {
+) -> (String, u32, Face) {
     match face {
         CardFace::Setup => (
             format!("Pair both windows to approve here. You can still approve on {name}."),
             t.muted,
             Face::Disabled,
-            false,
         ),
-        CardFace::Ready => (format!("Paired with {name}"), t.muted, Face::Rest, true),
+        CardFace::Ready => (format!("Paired with {name}"), t.muted, Face::Rest),
         CardFace::Busy => (
             format!("Checking {short_head}…"),
             t.muted,
             Face::Busy("Approving…"),
-            true,
         ),
         CardFace::Unknown => (
             format!("Checking whether {name} saved your approval…"),
             t.needs_you,
-            Face::Busy("Checking…"),
-            false,
+            Face::Disabled,
         ),
         CardFace::Stale => (
             format!("Version changed on {name}. Refresh and review the new version."),
             t.needs_you,
             Face::Disabled,
-            false,
         ),
         CardFace::Expired => (
             "Request expired. Refresh and approve again.".into(),
             t.needs_you,
             Face::Disabled,
-            false,
         ),
         CardFace::Unpaired => (
             format!("Pairing ended. Pair both windows again or approve on {name}."),
             t.needs_you,
             Face::Disabled,
-            false,
         ),
         CardFace::Receipt { from, at } => {
             let prefix = match from {
@@ -98,7 +92,7 @@ fn destination_copy(
                 Some(hhmm) => format!("{prefix} · {hhmm}"),
                 None => prefix,
             };
-            (text, t.closed, Face::Disabled, false)
+            (text, t.closed, Face::Disabled)
         }
     }
 }
@@ -123,6 +117,46 @@ fn pull_for_header<'a>(p: &'a Pull, card_face: &CardFace) -> std::borrow::Cow<'a
         | CardFace::Expired
         | CardFace::Unpaired
         | CardFace::Receipt { .. } => std::borrow::Cow::Borrowed(p),
+    }
+}
+
+fn fix_menu(p: &Pull, face: &CardFace, name: &str) -> Vec<Item> {
+    let why = if p.details.mergeable.as_deref() == Some("CONFLICTING") {
+        "Resolve conflicts with the base branch first."
+    } else {
+        "Checks must pass before approval."
+    };
+    let mut items = vec![Item::refused("Approve", Icon::Approved, why)];
+    if matches!(face, CardFace::Setup | CardFace::Unpaired) {
+        let recording = name.to_owned();
+        items.push(Item::action(
+            "Pair windows",
+            Icon::Monitor,
+            move |shell, _, cx| {
+                shell.pairing_open(&recording);
+                cx.notify();
+            },
+        ));
+    }
+    if *face == CardFace::Unknown {
+        items.push(Item::action("Refresh", Icon::Refresh, |shell, _, cx| {
+            shell.refresh_machine_view(cx);
+        }));
+    }
+    items
+}
+
+fn pull_key(
+    filled: bool,
+    t: Theme,
+    id: SharedString,
+    label: String,
+    state: Face,
+) -> gpui::Stateful<Div> {
+    if filled {
+        kit::primary(t, id, label, state)
+    } else {
+        kit::secondary(t, id, label, state)
     }
 }
 
@@ -180,7 +214,8 @@ impl Shell {
         cx: &Context<Shell>,
     ) -> Div {
         let source = format!("{name} · {}", project.name);
-        let (details, fix) = self.pull_details(project, p, t, cx);
+        let filled = self.fill_far_pull_key(p);
+        let (details, fix) = self.pull_details(project, p, filled, t, cx);
         let chat = self
             .machines
             .desk_chat(&project.key, p.details.issue_ticket.as_deref(), t, cx);
@@ -201,41 +236,19 @@ impl Shell {
             _ => CardFace::Setup,
         };
         let short_head = p.oid.get(..7).unwrap_or(&p.oid);
-        let (note_text, note_color, button_face, inline) =
+        let (note_text, note_color, button_face) =
             destination_copy(&card_face, name, short_head, t);
         let note = text_line(Pane::Pulls, cx, note_text).text_color(rgb(note_color));
         let display_pull = pull_for_header(p, &card_face);
         let card = Shell::read_only_pull(t, &source, name, &display_pull, cx).child(details);
 
         if let Some(fix) = fix {
-            let why = if p.details.mergeable.as_deref() == Some("CONFLICTING") {
-                "Resolve conflicts with the base branch first."
-            } else {
-                "Checks must pass before approval."
-            };
-            let mut items = vec![Item::refused("Approve", Icon::Approved, why)];
-            if matches!(card_face, CardFace::Setup | CardFace::Unpaired) {
-                let recording = name.to_owned();
-                items.push(Item::action(
-                    "Pair windows",
-                    Icon::Monitor,
-                    move |shell, _, cx| {
-                        shell.pairing_open(&recording);
-                        cx.notify();
-                    },
-                ));
-            }
-            if card_face == CardFace::Unknown {
-                items.push(Item::action("Refresh", Icon::Refresh, |shell, _, cx| {
-                    shell.refresh_machine_view(cx);
-                }));
-            }
             return card
-                .child(desk_footer(
+                .child(trailing_desk_footer(
                     "far-pull",
                     &id,
                     fix,
-                    items,
+                    fix_menu(p, &card_face, name),
                     chat,
                     t,
                     cx.weak_entity(),
@@ -245,7 +258,7 @@ impl Shell {
         if matches!(card_face, CardFace::Receipt { .. }) {
             return card
                 .when_some(chat, |c, chat| {
-                    c.child(desk_footer(
+                    c.child(trailing_desk_footer(
                         "far-pull",
                         &id,
                         stack(),
@@ -258,17 +271,30 @@ impl Shell {
                 .child(note);
         }
 
-        let items = if inline {
+        let items = if matches!(card_face, CardFace::Ready | CardFace::Busy) {
             vec![Item::refused(
                 "Send back",
                 Icon::Left,
                 "Send back is available when there are blockers.",
             )]
         } else {
-            Vec::new()
+            vec![Item::refused(
+                "Approve",
+                Icon::Approved,
+                match card_face {
+                    CardFace::Setup | CardFace::Unpaired => "Pair both windows to approve here.",
+                    CardFace::Unknown => "Waiting to learn whether approval was saved.",
+                    CardFace::Ready
+                    | CardFace::Busy
+                    | CardFace::Stale
+                    | CardFace::Expired
+                    | CardFace::Receipt { .. } => "Refresh and review the current version first.",
+                },
+            )]
         };
-        let primary = Self::far_approval_controls(project, p, name, &card_face, button_face, t, cx);
-        card.child(desk_footer(
+        let primary =
+            Self::far_approval_control((project, p), name, &card_face, button_face, filled, t, cx);
+        card.child(note).child(trailing_desk_footer(
             "far-pull",
             &id,
             primary,
@@ -277,64 +303,79 @@ impl Shell {
             t,
             cx.weak_entity(),
         ))
-        .child(note)
     }
 
-    fn far_approval_controls(
-        project: &Project,
-        p: &Pull,
+    fn far_approval_control(
+        (project, p): (&Project, &Pull),
         name: &str,
         card_face: &CardFace,
         button_face: Face,
+        filled: bool,
         t: Theme,
         cx: &Context<Self>,
-    ) -> Div {
-        let button_id = SharedString::from(format!("far-approve-{}-{}", project.key, p.number));
-        let button_label = format!("Approve on {name}");
-        let mut button = kit::primary(t, button_id, button_label, button_face)
-            .min_w(px(206.))
-            .flex_none();
-        if *card_face == CardFace::Ready {
-            let project_key = project.key.clone();
-            let pull_url = p.url.clone();
-            button =
-                button
-                    .key_context("FarApprove")
+    ) -> gpui::Stateful<Div> {
+        let id = SharedString::from(format!("far-approve-{}-{}", project.key, p.number));
+        match card_face {
+            CardFace::Setup | CardFace::Unpaired => {
+                let recording = name.to_owned();
+                kit::secondary(t, id, "Pair windows".into(), Face::Rest)
+                    .map(crate::hit!("Pair windows"))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        cx.stop_propagation();
-                        shell.activate_signed_far_approval(&project_key, &pull_url, cx);
-                    }));
+                        shell.pairing_open(&recording);
+                        cx.notify();
+                    }))
+            }
+            CardFace::Unknown => kit::secondary(t, id, "Refresh".into(), Face::Rest)
+                .on_click(cx.listener(|shell, _, _, cx| shell.refresh_machine_view(cx))),
+            CardFace::Ready
+            | CardFace::Busy
+            | CardFace::Stale
+            | CardFace::Expired
+            | CardFace::Receipt { .. } => {
+                let project_key = project.key.clone();
+                let pull_url = p.url.clone();
+                pull_key(filled, t, id, format!("Approve on {name}"), button_face).when(
+                    *card_face == CardFace::Ready,
+                    |button| {
+                        button.key_context("FarApprove").on_click(cx.listener(
+                            move |shell, _, _, cx| {
+                                cx.stop_propagation();
+                                shell.activate_signed_far_approval(&project_key, &pull_url, cx);
+                            },
+                        ))
+                    },
+                )
+            }
         }
-        let pair_windows = matches!(card_face, CardFace::Setup | CardFace::Unpaired).then(|| {
-            let pair_id = SharedString::from(format!("far-pair-{}-{}", project.key, p.number));
-            let recording = name.to_owned();
-            kit::secondary(t, pair_id, "Pair windows".into(), Face::Rest)
-                .map(crate::hit!("Pair windows"))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.pairing_open(&recording);
-                    cx.notify();
-                }))
-        });
-        let unknown_refresh = (*card_face == CardFace::Unknown).then(|| {
-            let refresh_id =
-                SharedString::from(format!("far-approve-refresh-{}-{}", project.key, p.number));
-            kit::secondary(t, refresh_id, "Refresh".into(), Face::Rest).on_click(cx.listener(
-                |shell, _, _, cx| {
-                    shell.refresh_machine_view(cx);
-                },
-            ))
-        });
-
-        row()
-            .flex_wrap()
-            .child(button)
-            .children(pair_windows)
-            .children(unknown_refresh)
     }
+
+    fn fill_far_pull_key(&self, pull: &Pull) -> bool {
+        let Some(s) = self.machines.session() else {
+            return false;
+        };
+        let pulls = s
+            .projects()
+            .into_iter()
+            .filter(|project| {
+                s.prefs
+                    .page
+                    .project
+                    .as_ref()
+                    .is_none_or(|key| key == &project.key)
+            })
+            .flat_map(|project| project.sections.pulls.rows.iter().flatten());
+        if pull.fix_op().is_some() {
+            pulls.filter(|p| p.fix_op().is_some()).take(2).count() == 1
+        } else {
+            pulls.take(2).count() == 1
+        }
+    }
+
     fn pull_details(
         &self,
         project: &Project,
         p: &Pull,
+        filled: bool,
         t: Theme,
         cx: &Context<Shell>,
     ) -> (Div, Option<gpui::Stateful<Div>>) {
@@ -396,7 +437,8 @@ impl Shell {
                 // Keep the kit busy button in place as on the local pull card (docket-4kb.13).
                 return (
                     card,
-                    Some(kit::primary(
+                    Some(pull_key(
+                        filled,
                         t,
                         id,
                         "Send back".into(),
@@ -408,7 +450,7 @@ impl Shell {
                 return (card, None);
             }
         }
-        let Some(op) = p.fix_op().filter(|_| online) else {
+        let Some(op) = p.fix_op() else {
             return (card, None);
         };
         let (label, click) = if retry {
@@ -418,11 +460,12 @@ impl Shell {
         } else {
             ("Retry notice", Click::Fix(op))
         };
-        let fix = kit::primary(t, id, label.into(), Face::Rest).on_click(cx.listener(
-            move |shell, _, _, cx| {
+        let face = if online { Face::Rest } else { Face::Disabled };
+        let fix = pull_key(filled, t, id, label.into(), face).when(online, |button| {
+            button.on_click(cx.listener(move |shell, _, _, cx| {
                 shell.far_click(&key, &reviewed, click.clone(), cx);
-            },
-        ));
+            }))
+        });
         (card, Some(fix))
     }
 }

@@ -680,7 +680,7 @@ fn far_steps() {
             shell.machines.step_fixture(Some(&step), None);
         });
         s.draw();
-        assert!(s.visible("Done"));
+        assert_trailing_step_menu(&mut s, &step.id);
         s.row_action(&step.id, "Cannot do");
         assert!(!s.visible("Send reason"));
         let reason = "No access to the export";
@@ -750,6 +750,22 @@ fn far_steps() {
         finish_step(s, width, step);
     }
 }
+fn assert_trailing_step_menu(s: &mut Session, id: &str) {
+    let done = s.bounds("Done");
+    let more = format!("More actions for {id}");
+    let menu = format!("row menu {id}");
+    let trigger = s.bounds(&more);
+    assert!(done.right() <= trigger.left());
+    s.hit(&more);
+    assert!(s.bounds(&menu).right() <= trigger.right());
+    assert_eq!(s.bounds("Done"), done);
+    s.list_key("escape");
+    assert!(!s.visible(&menu));
+    s.list_key("down");
+    assert!(s.visible(&menu));
+    s.list_key("escape");
+}
+
 fn finish_step(mut s: Session, width: u16, mut step: docket_core::steps::OwnerStep) {
     use docket_core::remote::{self, Notice, Outcome};
     let result = "Both pages look good.";
@@ -1095,6 +1111,12 @@ fn far_pull_card() {
         assert!(s.visible("Pair both windows to approve here. You can still approve on work_mac."));
         assert!(s.visible("src/selection.rs   +18 −4"));
         assert!(!s.visible("Approve on work_mac") && !s.visible("Send back"));
+        let pair = s.bounds("Pair windows");
+        let more = s.bounds("More actions for PR #42");
+        assert!(pair.right() <= more.left());
+        s.hit("More actions for PR #42");
+        assert!(s.visible("Pair both windows to approve here."));
+        s.list_key("escape");
         capture(&mut s, width, "pull-details");
         assert!(!s.visible("Load image"));
         s.hit("Chart preview");
@@ -1279,7 +1301,7 @@ fn signed_far_approval_destination_card_flows_and_copy() {
         });
         s.draw();
         assert!(s.visible("Checking whether desktop saved your approval…"));
-        assert!(s.visible("Checking…"));
+        assert!(s.visible("Refresh"));
         assert!(!s.visible("Approve on desktop"));
 
         // Verified receipt arrives -> Receipt replaces the button with provenance.

@@ -1320,6 +1320,25 @@ impl Machines {
         list
     }
 }
+fn question_recovery(phase: Phase, q: &Card) -> Option<(&'static str, Click)> {
+    match phase {
+        Phase::Retryable => Some(("Send again", Click::Retry)),
+        Phase::Changed | Phase::Refused
+            if crate::questions::waiting(&q.question)
+                || q.question.header.status == docket_core::question::State::Answered =>
+        {
+            Some(("Review question", Click::Review))
+        }
+        Phase::Draft
+        | Phase::Sent
+        | Phase::Unknown
+        | Phase::Retiring
+        | Phase::Confirmed
+        | Phase::Changed
+        | Phase::Refused => None,
+    }
+}
+
 impl Shell {
     fn illustrated_question(
         &self,
@@ -1359,6 +1378,7 @@ impl Shell {
         cx: &Context<Shell>,
     ) -> Div {
         let online = s.fresh(&key, &q.version);
+        let repeated = project_counts(s, s.prefs.page.project.as_deref())[0] > 1;
         let d = self.machines.answers.find(&key);
         let interactive = online
             && d.is_none_or(|draft| {
@@ -1396,29 +1416,15 @@ impl Shell {
                     cx,
                 ));
             }
-            let action = match d.phase {
-                Phase::Retryable if online => Some(("Send again", Click::Retry)),
-                Phase::Changed | Phase::Refused
-                    if online
-                        && (crate::questions::waiting(&q.question)
-                            || q.question.header.status
-                                == docket_core::question::State::Answered) =>
-                {
-                    Some(("Review question", Click::Review))
-                }
-                Phase::Draft
-                | Phase::Sent
-                | Phase::Unknown
-                | Phase::Retiring
-                | Phase::Confirmed
-                | Phase::Retryable
-                | Phase::Changed
-                | Phase::Refused => None,
-            };
-            if let Some((label, action)) = action {
+            if online && let Some((label, action)) = question_recovery(d.phase, q) {
                 let q = Reviewed::Question(Box::new(q.clone()));
-                return card.child(row().child(
-                    kit::primary(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
+                let button = if repeated {
+                    kit::secondary
+                } else {
+                    kit::primary
+                };
+                return card.child(row().justify_end().child(
+                    button(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
                         move |shell, _, _, cx| {
                             shell.far_click(&key, &q, action.clone(), cx);
                         },
@@ -1442,6 +1448,7 @@ impl Shell {
             resend,
             dismiss: false,
             online,
+            remote_repeated: Some(repeated),
         };
         let reviewed = Reviewed::Question(Box::new(q.clone()));
         let (fields, footer) = Shell::desk_answer_sections(
