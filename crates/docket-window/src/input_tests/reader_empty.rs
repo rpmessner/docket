@@ -129,6 +129,15 @@ fn harbor_session(width: f32, appearance: Appearance) -> Session {
     s.shell.update(&mut s.app, |shell, cx| {
         shell.model = Some(model);
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+        shell.terminals.insert(
+            "harbor-4k2.3".into(),
+            docket_core::herdr::Build {
+                terminal: "t5".into(),
+                turn: docket_core::herdr::Turn::Error,
+                gate: None,
+                usage_limit: None,
+            },
+        );
         cx.notify();
     });
     s.app.run_until_parked();
@@ -332,9 +341,9 @@ fn child_rows_align_titles_with_a_shared_status_column() {
         let sample_x = u32::from(row0.left()).saturating_add(40);
         assert_row_hairlines(&mut s, width, &ordered, sample_x);
 
-        s.assert_ink("Children harbor-4k2.3 Stalled", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Children harbor-4k2.3 Stuck", |t| t.wash(t.needs_you, 15));
         s.assert_ink("Children harbor-4k2.4 Blocked", |t| t.wash(t.colors[2], 15));
-        s.assert_ink("Children harbor-4k2.5 Ready", |t| t.wash(t.colors[1], 15));
+        s.assert_ink("Children harbor-4k2.5 On deck", |t| t.wash(t.colors[1], 15));
         s.assert_ink("Children harbor-4k2.1 Done", |t| t.wash(t.closed, 15));
 
         // Dragging across a child title copies text without navigating away.

@@ -39,14 +39,33 @@ pub(super) type Shortcuts = BTreeMap<String, BuildShortcut>;
 pub(super) struct Observation {
     pub local: std::io::Result<Snapshot>,
     pub shortcuts: Shortcuts,
+    pub stops: BTreeMap<String, docket_core::ticket_state::Build>,
 }
 
 impl Observation {
-    pub(super) fn read(local: std::io::Result<Snapshot>) -> Self {
+    pub(super) fn read(local: std::io::Result<Snapshot>, terminals: &[(String, String)]) -> Self {
         let shortcuts = local
             .as_ref()
             .map_or_else(|_| Shortcuts::new(), Snapshot::build_shortcuts);
-        Self { local, shortcuts }
+        let stops = local.as_ref().map_or_else(
+            |_| BTreeMap::new(),
+            |snapshot| {
+                snapshot
+                    .recorded_stops(
+                        terminals
+                            .iter()
+                            .map(|(id, address)| (id.as_str(), address.as_str())),
+                    )
+                    .into_iter()
+                    .map(|(id, stop)| (id, stop.into()))
+                    .collect()
+            },
+        );
+        Self {
+            local,
+            shortcuts,
+            stops,
+        }
     }
 }
 

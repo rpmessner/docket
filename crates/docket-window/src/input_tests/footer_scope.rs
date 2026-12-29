@@ -118,7 +118,7 @@ fn footer_fixture(title: &str) -> (Shell, tempfile::TempDir) {
             id.into(),
             Build {
                 terminal: terminal.into(),
-                turn: Turn::Ended,
+                turn: Turn::Error,
                 gate: None,
                 usage_limit: None,
             },
@@ -185,23 +185,23 @@ fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
         assert_eq!(s.state().all_projects, all);
         hover(
             &mut s,
-            "2 stalled",
+            "2 stuck",
             if all {
-                "Show stalled tickets in docket"
+                "Show stuck tickets in docket"
             } else {
-                "Show stalled tickets"
+                "Show stuck tickets"
             },
         );
-        s.hit("2 stalled");
+        s.hit("2 stuck");
         assert_eq!(s.state().screen, "List");
         assert_eq!(s.state().repo.as_deref(), Some("docket"));
         assert!(!s.state().all_projects);
         s.bounds("Status");
-        s.bounds("List docket-map.1 Stalled");
-        s.bounds("List docket-map.2 Stalled");
-        assert!(!s.visible("List docket-map.3 Building"));
-        assert!(!s.visible("List docket-map.5 Ready"));
-        assert!(!s.visible("List atlas-map.1 Stalled"));
+        s.bounds("List docket-map.1 Stuck");
+        s.bounds("List docket-map.2 Stuck");
+        assert!(!s.visible("docket-map.3"));
+        assert!(!s.visible("docket-map.5"));
+        assert!(!s.visible("atlas-map.1"));
     }
 }
 
@@ -216,7 +216,7 @@ fn live_coordinators_are_named_side_by_side() {
         &[
             "Focus repo coordinator + chat",
             "Focus Atlas release coordinator",
-            "1 stalled",
+            "1 stuck",
         ],
     );
 }
@@ -308,6 +308,7 @@ esac"#,
         model.limits.global = Some(1);
         shell.builds = Some(vec!["docket-map.3".into()]);
         shell.live.as_mut().unwrap().insert("docket-map.2".into());
+        shell.terminals.remove("docket-map.2");
         shell.navigate(crate::Event::ShowList, cx);
         shell.selected = Some(ticket);
         cx.notify();
@@ -325,7 +326,7 @@ fn absent_coordinators_have_distinct_start_actions() {
         &[
             "Start repo coordinator + chat",
             "Start Atlas release coordinator",
-            "1 stalled",
+            "1 stuck",
         ],
     );
 }
@@ -341,7 +342,7 @@ fn repo_absent_condenses_to_one_row_at_658() {
         &[
             "Start repo coordinator + chat",
             "Focus Atlas release coordinator",
-            "1 stalled",
+            "1 stuck",
             "checkins trigger",
             "build indicator",
         ],
@@ -364,7 +365,7 @@ fn initiative_start_does_not_overlap_stalled() {
     let label = format!("Start {LONG_TITLE} coordinator");
     one_row(
         &mut s,
-        &["Focus repo coordinator + chat", &label, "1 stalled"],
+        &["Focus repo coordinator + chat", &label, "1 stuck"],
     );
     let root = s.dir.path().join("docket");
     s.hit(&label);
@@ -390,7 +391,7 @@ fn standalone_ticket_omits_initiative_action_without_moving_repo_action() {
     s.draw();
     assert_eq!(s.bounds(label).left(), scoped.left());
     assert!(!s.visible("scope action"));
-    one_row(&mut s, &[label, "1 stalled", "build indicator"]);
+    one_row(&mut s, &[label, "1 stuck", "build indicator"]);
 }
 
 #[test]
@@ -405,7 +406,7 @@ fn long_initiative_title_shortens_at_658_without_moving_repo_action() {
         &[
             "Focus repo coordinator + chat",
             &label,
-            "1 stalled",
+            "1 stuck",
             "checkins trigger",
             "running status",
             "build indicator",
@@ -489,6 +490,7 @@ fn resize(s: &mut Session, width: u16) {
 fn hide_stalled(s: &mut Session) {
     s.shell.update(&mut s.app, |shell, cx| {
         shell.live.as_mut().unwrap().insert("docket-map.1".into());
+        shell.terminals.remove("docket-map.1");
         cx.notify();
     });
     s.draw();
@@ -556,7 +558,7 @@ fn long_repo_warning_leaves_room_for_both_actions() {
         &[
             "Focus repo coordinator + chat",
             &label,
-            "1 stalled",
+            "1 stuck",
             "checkins trigger",
             "running status",
             "build indicator",
@@ -576,7 +578,7 @@ fn stalled_chip_leaves_epic_focus_clear_at_900() {
         &[
             "Start repo coordinator + chat",
             &format!("Focus {LONG_TITLE} coordinator"),
-            "1 stalled",
+            "1 stuck",
             "checkins trigger",
             "running status",
             "build indicator",
@@ -616,7 +618,7 @@ fn footer_controls_fit_throughout_the_supported_widths() {
                     .then_some("Start repo coordinator + chat")
                     .into_iter()
                     .chain(epic.then_some(epic_label.as_str()))
-                    .chain(stalled.then_some("1 stalled"))
+                    .chain(stalled.then_some("1 stuck"))
                     .chain(["checkins trigger", "running status", "build indicator"])
                     .collect::<Vec<_>>();
                 for width in (658..=1198).rev() {
@@ -640,7 +642,7 @@ fn highlighted_epic_keeps_capacity_available() {
         });
         s.draw();
         let action = s.bounds("Start Atlas release coordinator");
-        let stalled = s.bounds("2 stalled");
+        let stalled = s.bounds("2 stuck");
         assert!(action.right() <= stalled.left() || action.bottom() <= stalled.top());
         hover(&mut s, "running status", RUNNING);
         hover(&mut s, "build indicator", LIMIT);
@@ -662,7 +664,7 @@ fn full_stalled_label_fits_inside_button_at_both_footer_widths() {
         let button = s.bounds("stalled chip");
         s.app.update(|cx| {
             let label = &cx.global::<super::TextTargets>().0["stalled label"];
-            assert_eq!(label.text(), "2 stalled");
+            assert_eq!(label.text(), "2 stuck");
             let text = label.bounds();
             assert!(
                 text.left() >= button.left()
@@ -683,7 +685,7 @@ fn capacity_has_scope_at_both_footer_widths() {
             &mut s,
             &[
                 "Start repo coordinator + chat",
-                "2 stalled",
+                "2 stuck",
                 running,
                 limit,
                 "docket: 2 of 3",
@@ -703,7 +705,7 @@ fn capacity_has_scope_at_both_footer_widths() {
             &[
                 "Global coordinator · Live",
                 "Focus",
-                "2 stalled",
+                "2 stuck",
                 running,
                 limit,
                 "docket: 2 of 3",
@@ -719,7 +721,7 @@ fn capacity_has_scope_at_both_footer_widths() {
             &mut s,
             &[
                 "Start global coordinator",
-                "2 stalled",
+                "2 stuck",
                 running,
                 limit,
                 "docket: 2 of 3",
@@ -775,7 +777,7 @@ fn all_projects_footer_uses_short_limit_wording_from_860_until_the_full_row_fits
         (1198, RUNNING, LIMIT, 10.),
     ] {
         let mut s = all_projects_session(width);
-        one_row(&mut s, &["2 stalled", running, limit, "docket: 2 of 3"]);
+        one_row(&mut s, &["2 stuck", running, limit, "docket: 2 of 3"]);
         // The tooltip always carries the full wording.
         hover(&mut s, "build indicator", LIMIT);
         if width < 1028 {

@@ -393,7 +393,7 @@ pub(crate) fn choice_group(t: Theme) -> Div {
     group(t).bg(rgb(t.well))
 }
 
-fn arrows(d: Button, first: bool, last: bool) -> Button {
+pub(crate) fn arrows(d: Button, first: bool, last: bool) -> Button {
     d.on_key_down(move |e, w, cx| {
         if e.keystroke.modifiers.modified() {
             return;

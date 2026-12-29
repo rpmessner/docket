@@ -326,7 +326,8 @@ pub(super) fn key(s: &mut Session, k: &'static str) {
 fn rail_keyboard() {
     let mut s = sample(658, 760., LONG);
     open(&mut s, "list");
-    s.hit("Blocked");
+    s.type_search("docket-dnc.37");
+    s.hit("List status Done");
     key(&mut s, "right");
     key(&mut s, "enter");
     assert!(!s.visible("docket-dnc.37"));
@@ -456,50 +457,46 @@ fn rail_measure_list() {
             assert!(tool.top() >= backlog.top() && tool.bottom() <= backlog.bottom());
         }
         for label in [
-            "Blocked",
-            "Ready",
-            "Building",
-            "Done",
+            "List status Blocked",
+            "List status On deck",
+            "List status Building",
+            "List status Finishing up",
+            "List status Needs your approval",
+            "List status Stuck",
+            "List status Done",
             "Priority",
             "Age",
             "Last change",
         ] {
-            let b = s.bounds(if label == "Done" {
-                "List status Done"
-            } else {
-                label
-            });
+            let b = s.bounds(label);
             assert!(
                 b.left() >= px(16.) && b.right() <= end && b.size.height >= px(24.),
                 "{width} {label} {b:?}"
             );
         }
+        s.type_search(ID);
         let row = s.bounds(ID);
         let layouts = s
             .shell
             .update(&mut s.app, |shell, _| shell.selection.list_layouts());
-        let [title, status, meta, priority, age, changed] = layouts
-            .as_chunks::<6>()
-            .0
+        let title = layouts
             .iter()
-            .find(|cells| cells[2].text().starts_with(ID))
+            .find(|cell| {
+                cell.text().ends_with('…') && LONG.starts_with(cell.text().trim_end_matches('…'))
+            })
             .unwrap();
+        let meta = layouts
+            .iter()
+            .find(|cell| cell.text().starts_with(ID))
+            .unwrap();
+        let status = s.bounds(&format!("List {ID} Blocked"));
         assert!(
             title.text().ends_with('…') && LONG.starts_with(title.text().trim_end_matches('…'))
         );
-        assert!(title.bounds().bottom() <= status.bounds().top());
+        assert!(title.bounds().bottom() <= status.top());
         assert!(title.bounds().bottom() <= meta.bounds().top());
-        assert!(status.bounds().right() < meta.bounds().left());
-        assert!(age.bounds().bottom() <= changed.bounds().top());
-        let limit = priority.bounds().left();
-        for (cell, right) in [
-            (title, limit),
-            (status, meta.bounds().left()),
-            (meta, limit),
-            (priority, age.bounds().left()),
-            (age, end),
-            (changed, end),
-        ] {
+        assert!(row.contains(&status.center()));
+        for cell in [title, meta] {
             let b = cell.bounds();
             let lines = cell.line_layouts();
             let [line] = lines.as_slice() else {
@@ -508,11 +505,13 @@ fn rail_measure_list() {
             assert!(
                 line.wrap_boundaries().is_empty()
                     && b.left() >= row.left()
-                    && b.left() + line.width() <= right.min(row.right())
+                    && b.left() + line.width() <= end.min(row.right())
                     && b.top() >= row.top()
                     && b.bottom() <= row.bottom(),
-                "{} {b:?}",
-                cell.text()
+                "{width}px split={split:?}: {} {b:?}, row {row:?}, end {end:?}, shape width {:?}, wraps {:?}",
+                cell.text(),
+                line.width(),
+                line.wrap_boundaries()
             );
         }
     }

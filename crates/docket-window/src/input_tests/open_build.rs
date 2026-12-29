@@ -233,7 +233,8 @@ fn board_tabs_between_cards_via_the_local_build_shortcut() {
 
     for width in [1198., 658.] {
         let mut s = approved_work(width);
-        let mut observation = crate::open_build::Observation::read(docket_core::herdr::snapshot());
+        let mut observation =
+            crate::open_build::Observation::read(docket_core::herdr::snapshot(), &[]);
         observation
             .shortcuts
             .insert("test-1.2".into(), BuildShortcut::Remote("studio".into()));
@@ -365,7 +366,7 @@ fn focused(s: &mut Session) -> gpui::FocusHandle {
 }
 
 fn refresh(s: &mut Session) {
-    let observed = crate::open_build::Observation::read(docket_core::herdr::snapshot());
+    let observed = crate::open_build::Observation::read(docket_core::herdr::snapshot(), &[]);
     s.shell.update(&mut s.app, |shell, _| {
         shell.set_build_observation(observed);
     });

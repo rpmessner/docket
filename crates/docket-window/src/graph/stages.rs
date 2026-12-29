@@ -31,34 +31,6 @@ fn label(stage: Option<&Stage>) -> &str {
     }
 }
 
-pub(super) fn metadata(stage: Option<&Stage>, id: &str, t: Theme) -> Div {
-    let _: &str = id;
-    let label = label(stage);
-    div()
-        .ml_auto()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(t.colors[0]))
-                .map(crate::hit!(format!("node {id} {label}")))
-                .child(label.to_owned()),
-        )
-        .when(stage.is_some_and(|stage| stage.off_graph), |row| {
-            row.child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(t.foreground))
-                    .map(crate::hit!(format!("node {id} Off graph")))
-                    .child("· Off graph"),
-            )
-        })
-}
-
 #[derive(Default)]
 pub(super) struct Counts<'a> {
     stages: BTreeMap<&'a str, usize>,
