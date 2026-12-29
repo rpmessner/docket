@@ -186,6 +186,7 @@ mod tests {
             size: Size::Medium,
             go_at: at("2026-12-19T09:00:00Z"),
             unblocks: 0,
+            first: None,
         }
     }
 

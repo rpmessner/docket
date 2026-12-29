@@ -1415,6 +1415,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "first",
+        "Change the machine-wide First order without changing approval.",
+        "<id> (add|earlier|later|remove) --owner",
+        "Add puts a ticket or epic at the end of First and clears its own pause. Earlier and later move one place at a time. Run in the ticket's main checkout.",
+        &[("--owner", "", "Required.")],
+        ["first app-1 add --owner", "first app-1 earlier --owner"],
+        "Ticket ID, First place and total (null if removed), and whether it resumed."
+    ),
+    command!(
+        Write,
         "pause",
         "Pause new builds for a ticket or epic without changing approval.",
         "<id> [--until <ticket-id>] --owner",

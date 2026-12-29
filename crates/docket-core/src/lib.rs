@@ -13,6 +13,7 @@ pub mod design_review;
 pub mod doc;
 pub mod evidence;
 pub mod factory;
+pub mod first;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
@@ -50,9 +51,9 @@ pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, PauseBuilds,
-    PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt,
-    Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, FirstReceipt, GoReceipt, ParkedEpic,
+    PauseBuilds, PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage,
+    TriageReceipt, Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{

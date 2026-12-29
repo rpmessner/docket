@@ -106,7 +106,9 @@ fn cases() -> &'static [(Job, &'static str)] {
 
 const PULL_GATE: &[(Job, &str)] = &[(Job::Write, "pull record-gate URL HEAD pass command")];
 
-const PAUSES: &[(Job, &str)] = &[
+const STEERING: &[(Job, &str)] = &[
+    (Job::Write, "first a-1 add --owner"),
+    (Job::Write, "first a-1 earlier --owner --json"),
     (Job::Write, "pause ID --until OTHER --owner"),
     (Job::Write, "resume ID --owner"),
 ];
@@ -207,7 +209,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
         .chain(TICKET_STATE)
-        .chain(PAUSES)
+        .chain(STEERING)
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)

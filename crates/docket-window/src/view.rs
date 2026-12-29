@@ -459,16 +459,23 @@ impl Shell {
             {
                 return;
             }
+            if s.first_open_key(e, window, cx) {
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
                 if s.pairing.open() {
                     s.pairing_cancel(cx);
                     cx.notify();
-                } else if s.go.menu.take().is_some() {
-                    cx.notify();
-                } else {
-                    s.navigate(Event::Close, cx);
+                } else if !s.first_escape(window, cx) {
+                    if s.go.menu.take().is_some() {
+                        cx.notify();
+                    } else {
+                        s.navigate(Event::Close, cx);
+                    }
                 }
             } else if e.keystroke.key == "tab" {
                 if e.keystroke.modifiers.shift {

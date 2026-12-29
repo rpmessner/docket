@@ -117,6 +117,7 @@ impl Shell {
     }
     pub(super) fn refresh_drawer(&mut self) {
         self.reconcile_pause_reader();
+        self.reconcile_first_reader();
         let next = self.read_drawer();
         if self.drawer.document_path != next.document_path
             || (next.document_path.is_some() && self.drawer.blocks != next.blocks)

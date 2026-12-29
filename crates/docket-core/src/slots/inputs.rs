@@ -151,5 +151,6 @@ pub fn job_at(
         size: size.unwrap_or_default(),
         go_at,
         unblocks: unblocks.get(id).copied().unwrap_or(0),
+        first: None,
     })
 }
