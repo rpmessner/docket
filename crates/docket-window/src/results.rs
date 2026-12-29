@@ -1,5 +1,5 @@
 //! The Results tab (docket-u0h): a research build's notes, read in place,
-//! commented by section, and finished with Send back or a split Accept.
+//! commented by section, and finished with Send back or Accept.
 //!
 //! Where a research ticket stands lives in docket-core (`question::review`);
 //! this module owns only what the owner is doing in the pane.
@@ -18,32 +18,27 @@ use std::{
 mod view;
 
 docket_fsm::machine! {
-    states { Reading, Composing, Choosing, Finished }
-    events { Comment, Save, Cancel, Remove, Menu, Finish, Leave }
+    states { Reading, Composing, Finished }
+    events { Comment, Save, Cancel, Remove, Finish, Leave }
     effects { OpenComposer, CloseComposer, SaveDraft, RemoveDraft, Publish, ClearReceipt }
     refusals { NothingOpen, Unsaved, Done }
     transitions {
-        Reading | Composing | Choosing + Comment => Composing / [OpenComposer];
+        Reading | Composing + Comment => Composing / [OpenComposer];
         Composing + Save => Reading / [SaveDraft, CloseComposer];
         Composing + Cancel => Reading / [CloseComposer];
-        Choosing + Cancel => Reading;
-        Reading | Choosing + Remove => Reading / [RemoveDraft];
-        Reading + Menu => Choosing;
-        Choosing + Menu => Reading;
-        Reading | Choosing + Finish => Finished / [Publish];
-        Reading | Composing | Choosing + Leave => Reading / [CloseComposer];
+        Reading + Remove => Reading / [RemoveDraft];
+        Reading + Finish => Finished / [Publish];
+        Reading | Composing + Leave => Reading / [CloseComposer];
         Finished + Leave => Reading / [ClearReceipt];
     }
     refuse {
         Finished + Comment => Done;
-        Reading | Choosing + Save => NothingOpen;
+        Reading + Save => NothingOpen;
         Finished + Save => Done;
         Reading + Cancel => NothingOpen;
         Finished + Cancel => Done;
         Composing + Remove => Unsaved;
         Finished + Remove => Done;
-        Composing + Menu => Unsaved;
-        Finished + Menu => Done;
         Composing + Finish => Unsaved;
         Finished + Finish => Done;
     }
@@ -584,11 +579,6 @@ impl Shell {
         } else {
             self.results_step(Event::Remove);
         }
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_next(&mut self, cx: &mut Context<Self>) {
-        self.results_step(Event::Menu);
         cx.notify();
     }
 

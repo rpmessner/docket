@@ -965,10 +965,10 @@ impl Shell {
         if h.kind == Kind::Design && self.superseded_by(id).is_some() {
             return (card, None);
         }
-        let (inputs, actions) = self.responses(q, desk, t, cx);
+        let (inputs, actions) = self.responses(q, desk, confirm, t, cx);
         let rendered = card.children(self.delivery_notice(q, t));
         if desk {
-            (rendered.child(inputs), Some(actions.children(confirm)))
+            (rendered.child(inputs), Some(actions))
         } else {
             (rendered.child(inputs.child(actions)), None)
         }
@@ -1068,7 +1068,14 @@ impl Shell {
             })),
         )
     }
-    fn responses(&self, q: &Question, desk: bool, t: Theme, cx: &Context<Self>) -> (Div, Div) {
+    fn responses(
+        &self,
+        q: &Question,
+        desk: bool,
+        confirm: Option<gpui::Stateful<Div>>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Div) {
         let id = &q.header.id;
         let inputs =
             Inputs {
@@ -1081,13 +1088,143 @@ impl Shell {
                 }),
                 dismiss: self.timed_out_target(q).is_some(),
             };
-        let chat = q
-            .header
-            .ticket
-            .as_deref()
-            .and_then(|ticket| self.local_chat(ticket, t, cx));
-        Self::answer_sections(q, t, cx, inputs, chat, self.reply_to(id), desk)
+        let ticket = q.header.ticket.as_deref();
+        let reply = self.reply_to(id);
+        if desk {
+            let chat = ticket.and_then(|ticket| self.desk_chat(ticket, t, cx));
+            return Self::desk_answer_sections(q, t, cx, inputs, chat, confirm, reply);
+        }
+        let chat = ticket.and_then(|ticket| self.local_chat(ticket, t, cx));
+        Self::answer_sections(q, t, cx, inputs, chat, reply)
     }
+
+    pub(crate) fn desk_answer_sections(
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+        mut inputs: Inputs<'_>,
+        chat: Option<(Div, Option<Div>)>,
+        confirm: Option<gpui::Stateful<Div>>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+    ) -> (Div, Div) {
+        use crate::menu::row::{Item, desk_footer};
+        let h = &q.header;
+        let mut body = stack()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(kit::tab_key);
+        let mut primary = div().children(confirm);
+        let mut menu = Vec::new();
+        let item = |label, icon, response: Response| {
+            let reply = reply.clone();
+            Item::action(label, icon, move |shell, _, cx| {
+                reply(shell, response.clone(), cx);
+            })
+        };
+        if waiting(q) {
+            let mut always = inputs.always.take();
+            let choices = matches!(h.kind, Kind::Choice | Kind::Multi);
+            if inputs.online && choices {
+                body = body.child(Self::options(
+                    q,
+                    t,
+                    cx,
+                    inputs.marked,
+                    always.take(),
+                    reply.clone(),
+                ));
+            }
+            let (fields, written) =
+                Self::desk_written_answer(body, h.kind, &inputs, t, cx, reply.clone());
+            let typed = written.is_some();
+            body = fields.children(always);
+            primary = primary.children(written);
+            if !inputs.online {
+                return (body, div());
+            }
+            if h.kind == Kind::Confirm {
+                if typed {
+                    menu.push(item(
+                        "Accept the recommendation",
+                        Icon::Approved,
+                        Response::Accept,
+                    ));
+                } else {
+                    primary = primary.child(Self::response_buttons(t, cx, reply.clone())(
+                        "accept",
+                        "Accept",
+                        true,
+                        Response::Accept,
+                    ));
+                }
+            }
+            menu.push(item(
+                "Ask for more evidence",
+                Icon::Document,
+                Response::RequestEvidence,
+            ));
+            if h.status == Status::Open {
+                menu.push(item("Not now", Icon::Archive, Response::SetAside));
+            }
+        } else if inputs.online && h.status == Status::Answered {
+            primary = primary.child(Self::response_buttons(t, cx, reply.clone())(
+                "reopen",
+                "Change answer",
+                false,
+                Response::Reopen,
+            ));
+        }
+        if inputs.online && inputs.resend {
+            menu.push(item("Resend", Icon::Refresh, Response::Resend));
+        }
+        if inputs.online && inputs.dismiss {
+            let id = h.id.clone();
+            menu.push(Item::action("Dismiss", Icon::Error, move |s, _, cx| {
+                s.dismiss_notice(&id);
+                cx.notify();
+            }));
+        }
+        (
+            body,
+            desk_footer("question", &h.id, primary, menu, chat, t, cx.weak_entity()),
+        )
+    }
+    fn desk_written_answer(
+        mut body: Div,
+        kind: Kind,
+        inputs: &Inputs<'_>,
+        t: Theme,
+        cx: &Context<Self>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
+    ) -> (Div, Option<gpui::Stateful<Div>>) {
+        let Some(input) = inputs.editor else {
+            return (body, None);
+        };
+        body = body
+            .child(label(
+                if kind == Kind::Text {
+                    "Write your answer"
+                } else {
+                    "Or write an answer"
+                },
+                t,
+            ))
+            .child(input.clone());
+        if !inputs.online || (kind != Kind::Design && input.read(cx).text.trim().is_empty()) {
+            return (body, None);
+        }
+        let (style, caption, inline) = match kind {
+            Kind::Design => (kind, "Send written answer", true),
+            Kind::Choice | Kind::Multi => (kind, "Send answer", true),
+            Kind::Confirm | Kind::Text | Kind::Review => (Kind::Text, "Send answer", false),
+        };
+        let button = Self::write_answer_button(style, caption, input.clone(), t, cx, reply);
+        if inline {
+            (body.child(row().child(button)), None)
+        } else {
+            (body, Some(button))
+        }
+    }
+
     fn write_answer_button(
         kind: Kind,
         label: &'static str,
@@ -1107,17 +1244,6 @@ impl Shell {
                 let text = input.read(cx).text.clone();
                 reply(s, Response::Write(text), cx);
             }))
-    }
-    pub(crate) fn answer_controls(
-        q: &Question,
-        t: Theme,
-        cx: &Context<Self>,
-        inputs: Inputs<'_>,
-        chat: Option<Div>,
-        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
-    ) -> Div {
-        let (fields, actions) = Self::answer_sections(q, t, cx, inputs, chat, reply, false);
-        fields.child(actions)
     }
 
     fn response_buttons<'a>(
@@ -1164,7 +1290,6 @@ impl Shell {
         inputs: Inputs<'_>,
         mut chat: Option<Div>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
-        desk: bool,
     ) -> (Div, Div) {
         let h = &q.header;
         let button = Self::response_buttons(t, cx, reply.clone());
@@ -1172,21 +1297,12 @@ impl Shell {
         let mut body = stack()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(kit::tab_key);
-        let mut actions = if desk {
-            row().flex_wrap().justify_end()
-        } else {
-            row().justify_between()
-        };
-        let mut accept = None;
+        let mut actions = row().justify_between();
         let mut always = inputs.always;
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
                 let button = button("accept", "Accept", true, Response::Accept);
-                if desk {
-                    accept = Some(button);
-                } else {
-                    body = body.child(row().child(button).children(chat.take()));
-                }
+                body = body.child(row().child(button).children(chat.take()));
             }
             if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
                 body = body.child(Self::options(
@@ -1212,22 +1328,9 @@ impl Shell {
                 if !inputs.online {
                     return (body, div());
                 }
-                let inline = desk && h.kind == Kind::Design;
-                let submit = Self::write_answer_button(
-                    h.kind,
-                    if inline {
-                        "Send written answer"
-                    } else {
-                        "Send answer"
-                    },
-                    input.clone(),
-                    t,
-                    cx,
-                    reply,
-                );
-                if inline {
-                    body = body.child(row().child(submit));
-                } else if let Some(always) = always {
+                let submit =
+                    Self::write_answer_button(h.kind, "Send answer", input.clone(), t, cx, reply);
+                if let Some(always) = always {
                     actions = actions.child(row().child(submit).child(always));
                 } else {
                     actions = actions.child(submit);
@@ -1244,14 +1347,7 @@ impl Shell {
             );
             let later = (h.status == Status::Open)
                 .then(|| button("later", "Not now", false, Response::SetAside));
-            actions = actions.child(if desk {
-                row().child(ask).children(later).ml_auto()
-            } else {
-                secondary_actions(t, ask, later).ml_auto()
-            });
-            if desk && h.kind == Kind::Design {
-                body = body.children(chat.take());
-            }
+            actions = actions.child(secondary_actions(t, ask, later).ml_auto());
         } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
         }
@@ -1261,7 +1357,7 @@ impl Shell {
         if inputs.online && inputs.dismiss {
             actions = actions.child(Self::dismiss_button(&h.id, t, cx));
         }
-        (body, actions.children(chat).children(accept))
+        (body, actions.children(chat))
     }
     fn options(
         q: &Question,

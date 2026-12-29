@@ -366,7 +366,7 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
     s.hit("Decisions");
     s.hit(&format!("decision {title}"));
-    s.hit("Not now");
+    s.row_action(&id, "Not now");
     assert_eq!(
         store.show(&id).unwrap().header.status,
         question::State::SetAside
@@ -383,7 +383,8 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     s.wait(201);
     s.hit(&format!("decision {title}"));
     s.bounds("Accept");
-    assert!(!s.visible("Not now"));
+    s.hit(&format!("More actions for {id}"));
+    assert!(!s.visible("menu Not now"));
     assert!(
         !s.visible("question needs you"),
         "a set-aside reader still asks for attention"

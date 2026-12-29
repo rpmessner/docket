@@ -9,7 +9,7 @@ fn every_state_event_pair_is_declared_once() {
             assert!(seen.insert(format!("{from:?} {:?}", row.event)), "{row:?}");
         }
     }
-    assert_eq!(seen.len(), 4 * 7);
+    assert_eq!(seen.len(), 3 * 6);
 }
 
 #[test]
@@ -19,7 +19,7 @@ fn a_comment_must_be_saved_or_cancelled_before_finishing() {
         (open.to, open.effects),
         (State::Composing, &[Effect::OpenComposer][..])
     );
-    for event in [Event::Finish, Event::Menu, Event::Remove] {
+    for event in [Event::Finish, Event::Remove] {
         assert!(step(State::Composing, event).is_err(), "{event:?}");
     }
     let saved = step(State::Composing, Event::Save).expect("save");
@@ -29,7 +29,7 @@ fn a_comment_must_be_saved_or_cancelled_before_finishing() {
 
 #[test]
 fn a_finished_review_is_read_only_until_the_owner_leaves() {
-    let done = step(State::Choosing, Event::Finish).expect("finish");
+    let done = step(State::Reading, Event::Finish).expect("finish");
     assert_eq!(
         (done.to, done.effects),
         (State::Finished, &[Effect::Publish][..])
@@ -39,7 +39,6 @@ fn a_finished_review_is_read_only_until_the_owner_leaves() {
         Event::Save,
         Event::Cancel,
         Event::Remove,
-        Event::Menu,
         Event::Finish,
     ] {
         assert!(step(State::Finished, event).is_err(), "{event:?}");

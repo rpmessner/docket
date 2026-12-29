@@ -2,7 +2,10 @@ use super::{
     Click, Phase, Project, Reviewed, Session, Shell, Target, Theme, card, failure, feedback, line,
     row, stack,
 };
-use crate::steps::{Field, history_row};
+use crate::{
+    menu::row::{Item, desk_footer},
+    steps::{Field, history_row},
+};
 use docket_core::steps::{OwnerStep, State};
 use gpui::{Div, SharedString, div, prelude::*};
 
@@ -120,18 +123,34 @@ impl Controls {
         if !open {
             return body;
         }
-        actions = actions
-            .child(self.edit("Add result", Some(Field::Result), t, cx))
-            .child(self.edit("Cannot do", Some(Field::Reason), t, cx))
-            .children(
-                shell
-                    .machines
-                    .far_chat(&self.key.project, step.ticket.as_deref(), t, cx),
-            );
-        if self.online {
-            actions = actions.child(self.send("Done", Click::Complete, t, cx));
-        }
-        body.child(actions)
+        let items = [
+            (Field::Result, "Done with a result", super::Icon::Pen),
+            (Field::Reason, "Cannot do", super::Icon::Error),
+        ]
+        .into_iter()
+        .map(|(field, label, icon)| {
+            let key = self.key.clone();
+            let reviewed = self.reviewed.clone();
+            Item::action(label, icon, move |shell, w, cx| {
+                shell.edit_far_step(&key, &reviewed, Some(field), t, w, cx);
+            })
+        })
+        .collect();
+        let chat = shell
+            .machines
+            .desk_chat(&self.key.project, step.ticket.as_deref(), t, cx);
+        let primary = div().when(self.online, |d| {
+            d.child(self.send("Done", Click::Complete, t, cx))
+        });
+        body.child(desk_footer(
+            "far-step",
+            &step.id,
+            primary,
+            items,
+            chat,
+            t,
+            cx.weak_entity(),
+        ))
     }
 }
 fn description(step: &OwnerStep, source: &str, t: Theme, cx: &Context<Shell>) -> Div {

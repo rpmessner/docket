@@ -83,6 +83,44 @@ struct Trigger {
 enum Placement {
     Below,
     Above,
+    AboveLeft,
+}
+
+pub(crate) fn desk_footer(
+    scope: &str,
+    id: &str,
+    primary: impl IntoElement,
+    items: Vec<Item>,
+    chat: Option<(Div, Option<Div>)>,
+    t: Theme,
+    shell: WeakEntity<Shell>,
+) -> Div {
+    let (chat, error) = chat.map_or((None, None), |(button, error)| (Some(button), error));
+    let tools = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(chat)
+        .children(trigger(scope, id, items, t, Placement::AboveLeft, shell));
+    // Paired lists can show several cards at once. Scope each tool's keyed focus here.
+    div().child(
+        div()
+            .id(SharedString::from(format!("desk-footer-{scope}-{id}")))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .on_key_down(kit::tab_key)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(tools)
+                    .child(primary),
+            )
+            .children(error),
+    )
 }
 
 pub(crate) fn rail(
@@ -99,7 +137,14 @@ pub(crate) fn rail(
         .justify_end()
         .gap_1()
         .child(primary);
-    line.children(trigger(scope, ticket, items, t, Placement::Below, cx))
+    line.children(trigger(
+        scope,
+        ticket,
+        items,
+        t,
+        Placement::Below,
+        cx.weak_entity(),
+    ))
 }
 
 pub(crate) fn footer_menu(
@@ -109,7 +154,7 @@ pub(crate) fn footer_menu(
     t: Theme,
     cx: &Context<Shell>,
 ) -> Option<impl IntoElement> {
-    trigger(scope, ticket, items, t, Placement::Above, cx)
+    trigger(scope, ticket, items, t, Placement::Above, cx.weak_entity())
 }
 
 fn trigger(
@@ -118,14 +163,14 @@ fn trigger(
     items: Vec<Item>,
     t: Theme,
     placement: Placement,
-    cx: &Context<Shell>,
+    shell: WeakEntity<Shell>,
 ) -> Option<Trigger> {
     (!items.is_empty()).then(|| Trigger {
         key: format!("row-menu-{scope}-{ticket}").into(),
         ticket: ticket.into(),
         items,
         theme: t,
-        shell: cx.weak_entity(),
+        shell,
         placement,
     })
 }
@@ -264,12 +309,13 @@ fn overlay(
     placement: Placement,
     cx: &App,
 ) -> Stateful<Div> {
-    let (edge, attach, offset) = match placement {
-        Placement::Below => (Anchor::TopRight, Anchor::BottomRight, px(2.)),
-        Placement::Above => (Anchor::BottomRight, Anchor::TopRight, px(-2.)),
+    let (edge, attach, offset, width) = match placement {
+        Placement::Below => (Anchor::TopRight, Anchor::BottomRight, px(2.), px(202.)),
+        Placement::Above => (Anchor::BottomRight, Anchor::TopRight, px(-2.), px(202.)),
+        Placement::AboveLeft => (Anchor::BottomLeft, Anchor::TopLeft, px(-2.), px(246.)),
     };
     let measure = actions.state.clone();
-    let panel = panel(actions, ticket, t, cx);
+    let panel = panel(actions, ticket, t, cx).w(width);
     anchor
         .child(
             canvas(
@@ -311,7 +357,6 @@ fn panel(actions: &Actions, ticket: &str, t: Theme, cx: &App) -> Stateful<Div> {
     let outside = actions.state.clone();
     let selected = outside.read(cx).menu.highlight();
     let surface = kit::menu_panel(t)
-        .w(px(202.))
         .map(crate::hit!(format!("row menu {ticket}")))
         .id("row-menu-panel")
         .role(Role::Menu)

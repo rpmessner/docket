@@ -2131,6 +2131,11 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     s.hit("pull row");
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
+    s.hit("More actions for PR #7");
+    s.bounds("Send back is available when there are blockers.");
+    s.list_key("enter");
+    assert!(!s.visible("Reason (optional)"));
+    s.list_key("escape");
     s.hit("Approve");
     assert_approved(&store, ALPHA_PULL, HEAD);
     s.hit("Close");

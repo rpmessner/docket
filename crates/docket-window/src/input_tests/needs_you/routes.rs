@@ -49,6 +49,57 @@ fn narrow_back_returns_focus_to_the_row_and_resume_reopens_it() {
 }
 
 #[test]
+fn question_footer_restores_accept_when_the_draft_is_cleared() {
+    let mut s = Session::sized(1198., 854.);
+    let (_, id) = s.ask(None);
+    s.hit("decision Ready?");
+    let menu = format!("More actions for {id}");
+    let trigger = s.bounds(&menu);
+    assert!(trigger.right() < s.bounds("Accept").left());
+    assert!(!s.visible("Send answer"));
+
+    let draft = "Keep this on the departures board.";
+    s.type_answer_draft(&id, draft);
+    assert!(trigger.right() < s.bounds("Send answer").left());
+    assert!(!s.visible("Accept"));
+    s.hit(&menu);
+    assert!(s.bounds("menu Accept the recommendation").bottom() < trigger.top());
+    s.bounds("menu Ask for more evidence");
+    s.bounds("menu Not now");
+    s.list_key("escape");
+
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.replace_text_in_range(Some(0..draft.len()), "", w, cx);
+            });
+        })
+        .unwrap();
+    s.draw();
+    assert!(s.visible("Accept"));
+    assert!(!s.visible("Send answer"));
+}
+
+#[test]
+fn a_typed_question_can_still_accept_the_recommendation_by_keyboard() {
+    let mut s = Session::sized(1198., 854.);
+    let (store, id) = s.ask(None);
+    s.hit("decision Ready?");
+    s.type_answer_draft(&id, "An alternative answer");
+    s.hit(&format!("More actions for {id}"));
+    s.list_key("escape");
+    s.list_key("down");
+    s.list_key("enter");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(question::Action::Accept)
+    );
+}
+
+#[test]
 fn draft_survives_queue_switching_and_resize_then_saves() {
     let mut s = Session::sized(1198., 854.);
     let (store, id) = s.ask(None);
