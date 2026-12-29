@@ -1,4 +1,4 @@
-use crate::{Shell, editor::Editor, kit, theme::Theme};
+use crate::{Shell, editor::Editor, kit, theme::Theme, triage_page::Selection};
 use docket_core::{
     PauseBuilds, PauseImpact, PauseReceipt, Repository, Role, Status, Ticket, TicketType,
 };
@@ -211,6 +211,41 @@ impl Shell {
         Some(builds)
     }
 
+    pub(super) fn triage_pause_for(
+        &mut self,
+        selection: &Selection,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.pause.state, State::Closed | State::Receipt)
+            && self
+                .triage_lookup(selection)
+                .is_some_and(|(repo, ticket)| self.pause_action(repo, ticket).is_some())
+        {
+            self.resume_from_triage(&selection.root, &selection.id, cx);
+            self.open_pause(w, cx);
+        }
+    }
+
+    pub(super) fn triage_resume_for(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        if self.triage_resume_available() {
+            self.resume_from_triage(&selection.root, &selection.id, cx);
+            self.save_pause(
+                Target {
+                    root: selection.root,
+                    id: selection.id,
+                },
+                Write::Resume,
+                false,
+                cx,
+            );
+        }
+    }
+
+    fn triage_resume_available(&self) -> bool {
+        matches!(self.pause.state, State::Closed | State::Receipt)
+    }
+
     fn open_pause(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some((repo, ticket)) = self.pause_ticket() else {
             return;
@@ -332,13 +367,8 @@ impl Shell {
                 }
                 if !matches!(event, Event::Error) {
                     shell.last_write = Some(Instant::now());
-                    if let Some(repo) = snapshot
-                        && let Some(checkout) = shell
-                            .model
-                            .as_mut()
-                            .and_then(|m| m.repos.iter_mut().find(|r| r.root == target.root))
-                    {
-                        checkout.health = crate::model::Health::Readable(Box::new(repo));
+                    if let Some(repo) = snapshot {
+                        shell.install_triage_snapshot(repo);
                     }
                     shell.graph.invalidate();
                     shell.refresh_drawer();
@@ -390,10 +420,7 @@ impl Shell {
     ) -> Stateful<Div> {
         let target = Target::new(repo, ticket);
         let id = format!("triage-resume-{}", ticket.id);
-        let enabled = !matches!(
-            self.pause.state,
-            State::Saving | State::Confirming | State::Picking | State::Failed
-        );
+        let enabled = self.triage_resume_available();
         let state = if enabled {
             kit::State::Rest
         } else {
@@ -410,8 +437,13 @@ impl Shell {
             .map(crate::hit!(format!("Resume {}", ticket.id)))
             .when(enabled, |button| {
                 button.on_click(cx.listener(move |s, _, _, cx| {
-                    s.resume_from_triage(&target.root, &target.id, cx);
-                    s.save_pause(target.clone(), Write::Resume, false, cx);
+                    s.triage_resume_for(
+                        Selection {
+                            root: target.root.clone(),
+                            id: target.id.clone(),
+                        },
+                        cx,
+                    );
                     cx.stop_propagation();
                 }))
             })
@@ -452,9 +484,9 @@ impl Shell {
         };
         if self.screen == crate::State::Triage {
             let saved = receipt.filter(|receipt| receipt.record() == repo.pause_for(&ticket.id))?;
-            return Some(
-                triage_receipt(ticket, saved.record().is_some(), t).child(undo(saved, target)),
-            );
+            let child = self.triage_child_is_open(repo, ticket);
+            let notice = triage_receipt(ticket, saved.record().is_some(), child, t);
+            return Some(notice.child(undo(saved, target)));
         }
         let Some(pause) = repo.pause_for(&ticket.id) else {
             let receipt = receipt.filter(|receipt| receipt.record().is_none())?;
@@ -765,7 +797,7 @@ fn until_option(in_triage: bool, title: Option<&str>) -> String {
     }
 }
 
-fn triage_receipt(ticket: &Ticket, paused: bool, t: Theme) -> Div {
+fn triage_receipt(ticket: &Ticket, paused: bool, inline_child: bool, t: Theme) -> Div {
     let message = if paused { "Paused" } else { "Resumed" };
     div()
         .flex()
@@ -774,6 +806,13 @@ fn triage_receipt(ticket: &Ticket, paused: bool, t: Theme) -> Div {
         .px_2()
         .py_1()
         .bg(rgb(t.wash(t.accent, 9)))
+        .when(inline_child, |d| {
+            d.rounded_md()
+                .border_1()
+                .border_color(rgb(t.accent))
+                .px_3()
+                .py_2()
+        })
         .child(format!("{message} {}.", ticket.title))
 }
 

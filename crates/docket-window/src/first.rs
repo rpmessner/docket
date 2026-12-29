@@ -1,4 +1,4 @@
-use crate::{Shell, kit, theme::Theme};
+use crate::{Shell, kit, theme::Theme, triage_page::Selection};
 use docket_core::{
     Approval, Decision, FirstReceipt, Repository, Role, Status, Ticket, first::Move,
 };
@@ -59,6 +59,7 @@ enum Write {
 pub(super) struct Panel {
     state: State,
     target: Option<Target>,
+    board_origin: Option<Target>,
     position: Option<FocusHandle>,
     pending: Option<Write>,
     receipt: Option<(FirstReceipt, &'static str)>,
@@ -69,6 +70,7 @@ impl Default for Panel {
         Self {
             state: State::Idle,
             target: None,
+            board_origin: None,
             position: None,
             pending: None,
             receipt: None,
@@ -117,7 +119,7 @@ fn notice(t: Theme) -> Div {
         .bg(rgb(t.background))
 }
 
-fn feedback(movement: Move, receipt: &FirstReceipt, needs_approval: bool) -> &'static str {
+fn feedback(movement: &Move, receipt: &FirstReceipt, needs_approval: bool) -> &'static str {
     match movement {
         Move::Add if receipt.resumed() => "Resumed and added to First.",
         Move::Add if needs_approval => "Added to First. Still needs your approval.",
@@ -128,6 +130,8 @@ fn feedback(movement: Move, receipt: &FirstReceipt, needs_approval: bool) -> &'s
         Move::Earlier => "Moved earlier in First.",
         Move::Later => "Moved later in First.",
         Move::Remove => "Removed from First.",
+        Move::Place(_) if receipt.resumed() => "Resumed and moved to First.",
+        Move::Place(_) => "Moved in First.",
     }
 }
 
@@ -146,7 +150,12 @@ impl Shell {
     }
 
     pub(super) fn reconcile_first_reader(&mut self) {
-        if self.first.state != State::Saving && self.first.target != self.first_target() {
+        let reader = self
+            .first
+            .board_origin
+            .as_ref()
+            .or(self.first.target.as_ref());
+        if self.first.state != State::Saving && reader != self.first_target().as_ref() {
             self.first = Panel::default();
         }
     }
@@ -221,15 +230,67 @@ impl Shell {
         }
     }
 
-    fn save_first(&mut self, target: Target, write: Write, retry: bool, cx: &mut Context<Self>) {
-        if self.first_target().as_ref() != Some(&target) {
+    pub(super) fn triage_first_available(&self) -> bool {
+        matches!(self.first.state, State::Idle | State::Preview)
+    }
+
+    pub(super) fn triage_move_first(
+        &mut self,
+        selection: Selection,
+        movement: Move,
+        cx: &mut Context<Self>,
+    ) {
+        if self.screen != crate::State::Triage || !self.triage_first_available() {
             return;
         }
+        let Some(origin) = self.first_target() else {
+            return;
+        };
+        self.write_first(
+            Target {
+                root: selection.root,
+                id: selection.id,
+            },
+            Write::Move(movement),
+            false,
+            Some(origin),
+            cx,
+        );
+    }
+
+    fn save_first(&mut self, target: Target, write: Write, retry: bool, cx: &mut Context<Self>) {
+        let origin = if (retry || matches!(write, Write::Undo(_)))
+            && self.first.target.as_ref() == Some(&target)
+        {
+            self.first.board_origin.clone()
+        } else {
+            None
+        };
+        if self.first_target().as_ref() == Some(origin.as_ref().unwrap_or(&target)) {
+            self.write_first(target, write, retry, origin, cx);
+        }
+    }
+
+    fn write_first(
+        &mut self,
+        target: Target,
+        write: Write,
+        retry: bool,
+        board_origin: Option<Target>,
+        cx: &mut Context<Self>,
+    ) {
         let repo = if self.screen == crate::State::Triage {
-            self.triage_ticket().map(|(repo, _)| repo)
+            self.triage_lookup(&Selection {
+                root: target.root.clone(),
+                id: target.id.clone(),
+            })
+            .map(|(repo, _)| repo)
         } else {
             self.repo()
         };
+        if repo.is_none() {
+            return;
+        }
         let needs_approval = repo
             .and_then(|repo| repo.get(&target.id))
             .is_some_and(|ticket| matches!(ticket.decision(), Decision::Undecided));
@@ -242,6 +303,10 @@ impl Shell {
             return;
         }
         self.first.target = Some(target.clone());
+        self.first.board_origin = board_origin;
+        if matches!(write, Write::Move(_)) {
+            self.first.receipt = None;
+        }
         self.first.pending = Some(write.clone());
         let roots = self
             .model
@@ -253,13 +318,17 @@ impl Shell {
             let (result, snapshot) = cx
                 .background_spawn(async move {
                     let result = match write {
-                        Write::Move(movement) => {
-                            Repository::move_first(&root, &id, movement, &roots, Some(Role::Owner))
-                                .map(|receipt| {
-                                    let text = feedback(movement, &receipt, needs_approval);
-                                    Some((receipt, text))
-                                })
-                        }
+                        Write::Move(movement) => Repository::move_first(
+                            &root,
+                            &id,
+                            movement.clone(),
+                            &roots,
+                            Some(Role::Owner),
+                        )
+                        .map(|receipt| {
+                            let text = feedback(&movement, &receipt, needs_approval);
+                            Some((receipt, text))
+                        }),
                         Write::Undo(receipt) => receipt.undo(Role::Owner).map(|()| None),
                     };
                     let snapshot = if result.is_ok() {
@@ -286,12 +355,8 @@ impl Shell {
                         shell.first.receipt = receipt;
                         shell.first.pending = None;
                         shell.last_write = Some(Instant::now());
-                        if let Some(repo) = snapshot
-                            && let Some(checkout) = shell.model.as_mut().and_then(|model| {
-                                model.repos.iter_mut().find(|row| row.root == target.root)
-                            })
-                        {
-                            checkout.health = crate::model::Health::Readable(Box::new(repo));
+                        if let Some(repo) = snapshot {
+                            shell.install_triage_snapshot(repo);
                         }
                         shell.graph.invalidate();
                         shell.refresh_drawer();
@@ -332,6 +397,20 @@ impl Shell {
             .collect()
     }
 
+    pub(super) fn triage_board_move_notice(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        self.first.board_origin.as_ref()?;
+        let target = self.first.target.as_ref()?;
+        let (repo, ticket) = self.triage_lookup(&Selection {
+            root: target.root.clone(),
+            id: target.id.clone(),
+        })?;
+        self.first_notice(repo, ticket, t, cx)
+    }
+
+    pub(super) fn triage_board_move_active(&self) -> bool {
+        self.first.board_origin.is_some()
+    }
+
     pub(crate) fn first_notice(
         &self,
         repo: &Repository,
@@ -349,27 +428,10 @@ impl Shell {
             .then(|| self.first_pending_approval(repo, ticket))
             .flatten();
         if self.first.target.as_ref() == Some(&target) {
+            let board_move = in_triage && self.triage_board_move_active();
             match self.first.state {
                 State::Saving => return Some(notice(t).child("Saving…")),
-                State::Failed => {
-                    let pending = self.first.pending.clone()?;
-                    return Some(
-                        notice(t)
-                            .child(div().flex_1().child("Couldn't save that. Nothing changed."))
-                            .child(
-                                button(t, "first-cancel", "Cancel", true)
-                                    .on_click(cx.listener(|s, _, w, cx| s.dismiss_first(w, cx))),
-                            )
-                            .child(Self::first_button(
-                                t,
-                                "first-retry",
-                                "Try again",
-                                Some((target, pending)),
-                                true,
-                                cx,
-                            )),
-                    );
-                }
+                State::Failed => return self.first_failure(target, ticket, board_move, t, cx),
                 State::Idle | State::Preview => (),
             }
             if let Some((receipt, text)) = &self.first.receipt {
@@ -383,10 +445,21 @@ impl Shell {
                     };
                     return Some(
                         notice(t)
+                            .when(board_move, |d| {
+                                d.border_color(rgb(t.accent))
+                                    .bg(rgb(t.wash(t.accent, 8)))
+                                    .py_2()
+                            })
                             .child(
                                 div()
                                     .flex_1()
-                                    .when(!own_approval, |row| row.child(*text))
+                                    .when(!own_approval, |row| {
+                                        row.child(if board_move && *text == "Added to First." {
+                                            format!("Put {} first.", ticket.title)
+                                        } else {
+                                            (*text).to_owned()
+                                        })
+                                    })
                                     .children(
                                         pending
                                             .map(|work| Self::first_approval_link(work, label, cx)),
@@ -417,6 +490,49 @@ impl Shell {
                 .text_color(rgb(t.muted))
                 .child("Do first also resumes this ticket.")
         })
+    }
+
+    fn first_failure(
+        &self,
+        target: Target,
+        ticket: &Ticket,
+        board_move: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let pending = self.first.pending.clone()?;
+        let (text, action) = if board_move {
+            (
+                format!(
+                    "Couldn’t save the move. “{}” is back where it was.",
+                    ticket.title
+                ),
+                "Dismiss",
+            )
+        } else {
+            ("Couldn't save that. Nothing changed.".into(), "Cancel")
+        };
+        Some(
+            notice(t)
+                .when(board_move, |d| {
+                    d.border_color(rgb(t.needs_you))
+                        .bg(rgb(t.wash(t.needs_you, 8)))
+                        .py_2()
+                })
+                .child(div().flex_1().child(text))
+                .child(
+                    button(t, "first-cancel", action, true)
+                        .on_click(cx.listener(|s, _, w, cx| s.dismiss_first(w, cx))),
+                )
+                .child(Self::first_button(
+                    t,
+                    "first-retry",
+                    "Try again",
+                    Some((target, pending)),
+                    true,
+                    cx,
+                )),
+        )
     }
 
     fn first_pending_approval(
