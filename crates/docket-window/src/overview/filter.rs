@@ -1,11 +1,8 @@
 use super::{FILTERS, Overview};
-use crate::{
-    Shell, kit,
-    theme::{Icon, Theme},
-};
+use crate::{Shell, kit, theme::Theme};
 use gpui::{
     Bounds, Div, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels, Window, canvas, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 
 #[derive(Clone, Default)]
@@ -112,24 +109,7 @@ impl Overview {
                 }
             }))
             .children(FILTERS.into_iter().enumerate().map(|(i, (label, _))| {
-                let face = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .h(px(32.))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(self.picker.active == Some(i), |d| {
-                        d.bg(rgb(t.wash(t.accent, 15)))
-                    })
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .when(i == current, |d| d.child(Icon::Check.draw(16., t.accent))),
-                    )
-                    .child(label);
-                kit::menu_item(face, label, label.into())
+                kit::menu_choice(t, label, self.picker.active == Some(i), i == current)
                     .on_mouse_move(cx.listener(move |s, _, _, cx| {
                         if s.graph.map.picker.active != Some(i) {
                             s.graph.map.picker.active = Some(i);
