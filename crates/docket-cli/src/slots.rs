@@ -403,13 +403,13 @@ impl Machine {
         reader: &'a Repository,
         config: &Config,
         pulls: &(impl Fn(&Path) -> Pulls + Sync),
-        history: &io::Result<History>,
+        history: Option<&History>,
         poll: Option<&mut poll::Poll>,
     ) -> io::Result<(Vec<Project<'a>>, BTreeMap<String, CollisionProject>)> {
         // Reconciliation may require a fresh forge read. The unlocked history is
         // only a hint; the actual rank and observation check use the locked read.
-        let (previous, history_len) = history.as_ref().map_or_else(
-            |_| (Cow::default(), None),
+        let (previous, history_len) = history.map_or_else(
+            || (Cow::default(), None),
             |history| match poll {
                 Some(poll) => poll.before_git(history).map_or_else(
                     |_| (Cow::default(), None),
@@ -479,7 +479,7 @@ impl Machine {
             Read {
                 snapshot: herdr::snapshot,
                 pulls: pull_source,
-                history: machine_history(),
+                data_dir: docket_platform::data_dir(),
                 poll: None,
                 notify: |lines: &[WaitLine]| self.notify(reader, config, lines),
             },
@@ -502,7 +502,7 @@ impl Machine {
         let Read {
             snapshot,
             pulls,
-            history,
+            data_dir,
             mut poll,
             notify,
         } = source;
@@ -518,12 +518,17 @@ impl Machine {
         {
             built.insert(ticket.to_owned());
         }
+        let store = data_dir.map(|dir| {
+            let history = History::new(&dir);
+            (dir, history)
+        });
+        let history = store.as_ref().ok().map(|(_, history)| history);
         let (mut projects, collision) =
-            self.prepare_projects(reader, config, &pulls, &history, poll.as_deref_mut())?;
+            self.prepare_projects(reader, config, &pulls, history, poll.as_deref_mut())?;
         // The snapshot is taken under the lock, so readers see builds in order.
-        let locked = history.and_then(|history| {
+        let locked = store.and_then(|(dir, history)| {
             let lock = history.lock(lock_wait)?;
-            Ok((history, lock))
+            Ok((dir, history, lock))
         });
         let Ok(mut snapshot) = snapshot() else {
             return Ok((None, reader_facts(projects), Slots::Unranked));
@@ -534,12 +539,9 @@ impl Machine {
         let mut offered = BTreeSet::new();
         let slots = match locked {
             Err(error) => Slots::Paused(error),
-            Ok((history, lock)) => {
+            Ok((dir, history, lock)) => {
                 let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
-                let first = docket_core::first::List::read_settled(
-                    &docket_platform::data_dir()?,
-                    &sources,
-                )?;
+                let first = docket_core::first::List::read_settled(&dir, &sources)?;
                 let first = first.places(&sources);
                 for project in &mut projects {
                     project.facts.pauses = project
@@ -563,7 +565,7 @@ impl Machine {
                 {
                     job.first = first.get(&job.ticket).copied();
                 }
-                self.observe_foreman(reader, &mut input, &mut snapshot, request.foreman)?;
+                self.observe_foreman(&dir, reader, &mut input, &mut snapshot, request.foreman)?;
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
                     None => history.read_replay().map(|lines| {
@@ -604,14 +606,15 @@ impl Machine {
 
     fn observe_foreman(
         &self,
+        data: &Path,
         reader: &Repository,
         input: &mut RankInput,
         snapshot: &mut Snapshot,
         foreman: bool,
     ) -> io::Result<()> {
-        let ledger = crate::connect::Ledger::read()?;
+        let ledger = crate::connect::Ledger::read_in(data)?;
         input.observe_foreman_in_snapshot(snapshot, &ledger);
-        if !foreman && crate::connect::connected()? {
+        if !foreman && crate::connect::connected_in(data)? {
             input.foreman_projects.extend(
                 self.others
                     .iter()
@@ -745,7 +748,7 @@ fn launch_worktree_error(
 struct Read<'a, Observe, PullSource, Notify> {
     snapshot: Observe,
     pulls: PullSource,
-    history: io::Result<History>,
+    data_dir: io::Result<PathBuf>,
     poll: Option<&'a mut poll::Poll>,
     notify: Notify,
 }
