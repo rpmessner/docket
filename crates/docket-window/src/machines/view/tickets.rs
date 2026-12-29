@@ -4,8 +4,11 @@ mod navigation;
 mod reader;
 use super::super::{Finder, Selection, State};
 use super::{Session, Shell, Theme, age, line, row, stack};
-use crate::kit;
-use crate::view::panes::{decision_tab, group};
+use crate::{
+    kit,
+    menu::row::{Item, trailing_desk_footer},
+    view::panes::{decision_tab, group},
+};
 use docket_core::{
     graph::State as Work,
     remote::{Kind, Project, TicketRow},
@@ -572,20 +575,37 @@ impl<'a> View<'a> {
                         }
                     })),
             );
-            if self.finder == Finder::Backlog
-                && item.backlogged == Some(true)
-                && self.s.prefs.page.project.as_ref() == Some(&p.key)
-                && let Some(target) = self.shell.machines.work_control(&item.id)
-            {
-                cards = cards.child(row().justify_end().child(target.button(
-                    "Bring back",
-                    "bring_back",
-                    self.t,
-                    self.cx,
-                )));
-            }
         }
         cards
+    }
+
+    fn backlog_actions(&self, project: &Project, item: &TicketRow) -> Div {
+        let target = (item.backlogged == Some(true)
+            && self.s.prefs.page.project.as_ref() == Some(&project.key))
+        .then(|| self.shell.machines.work_control(&item.id))
+        .flatten();
+        let label = if item.ticket_type == "epic" {
+            "Bring back epic"
+        } else {
+            "Bring back"
+        };
+        let primary = target.map(|target| {
+            div()
+                .id("bring-back-hit")
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(target.button(label, "bring_back", self.t, self.cx))
+        });
+        trailing_desk_footer(
+            &format!("far-backlog-{}", project.key),
+            &item.id,
+            div().children(primary),
+            vec![Item::copy(&item.id)],
+            None,
+            self.t,
+            self.cx.weak_entity(),
+        )
+        .w(px(160.))
+        .flex_none()
     }
 
     fn card(&self, project: &Project, item: &TicketRow) -> Div {
@@ -626,7 +646,14 @@ impl<'a> View<'a> {
                     .child(t.pill(ink).child(pane.plain(self.cx, label)))
                     .child(line(item.id.clone()))
                     .child(div().flex_1())
-                    .child(pane.plain(self.cx, format!("P{}", item.priority))),
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("priority {}", item.id)))
+                            .child(pane.plain(self.cx, format!("P{}", item.priority))),
+                    )
+                    .when(self.finder == Finder::Backlog, |d| {
+                        d.child(self.backlog_actions(project, item))
+                    }),
             )
             .child(line(item.title.clone()).text_size(px(14.)));
         if !item.blocked_by.is_empty() {

@@ -1,6 +1,9 @@
 use super::super::text_line;
 use super::{Project, Selection, View, line, row, stack, status};
-use crate::selection::Pane::{Reader, Title};
+use crate::{
+    kit::{self, LinkArrow, State},
+    selection::Pane::{Reader, Title},
+};
 use docket_core::remote::TicketRow;
 use gpui::{Div, prelude::*, px, rgb};
 
@@ -18,10 +21,14 @@ impl View<'_> {
             back.tickets.selection = None;
             format!("Back to {}", format!("{:?}", self.finder).to_lowercase())
         };
-        let button = t.button("return", label, false).on_click(
-            self.cx
-                .listener(move |shell, _, _, cx| shell.machine_page(back.clone(), cx)),
-        );
+        #[cfg(test)]
+        let target = label.clone();
+        let back_link = kit::navigation_link(t, "return", label, LinkArrow::Back, State::Rest)
+            .map(crate::hit!(target))
+            .on_click(
+                self.cx
+                    .listener(move |shell, _, _, cx| shell.machine_page(back.clone(), cx)),
+            );
         let mut drawer = stack()
             .p_4()
             .flex_1()
@@ -36,7 +43,7 @@ impl View<'_> {
             .and_then(|section| section.rows.as_ref())
             .and_then(|rows| rows.iter().find(|r| r.id == sel.ticket))
         else {
-            return drawer.child(button).child(self.warning(format!(
+            return drawer.child(back_link).child(self.warning(format!(
                 "Unavailable on {}: ticket not found.",
                 self.machine
             )));
@@ -49,7 +56,7 @@ impl View<'_> {
                     .child(t.pill(t.color(ink)).child(state))
                     .child(Title.plain(self.cx, format!("P{}", ticket.priority)))
                     .child(gpui::div().flex_1())
-                    .child(button),
+                    .child(back_link),
             )
             .child(
                 text_line(Title, self.cx, ticket.title.clone())
@@ -128,12 +135,17 @@ impl View<'_> {
                 ..sel.clone()
             });
             links = links.child(
-                self.t
-                    .button(("far-doc", i), d.name.clone(), false)
-                    .on_click(
-                        self.cx
-                            .listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
-                    ),
+                kit::navigation_link(
+                    self.t,
+                    ("far-doc", i),
+                    d.name.clone(),
+                    LinkArrow::Forward,
+                    State::Rest,
+                )
+                .on_click(
+                    self.cx
+                        .listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
+                ),
             );
         }
         links

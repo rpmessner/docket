@@ -658,9 +658,9 @@ For a login prompt, run `hc machine login NAME` in a terminal.
 A machine's tab works like **Local**: the same Board, List and Graph, selectable text,
 pictures with the picker and viewer in visual approvals, and **Chat about this**, which
 starts a missing chat session on that machine. A green bar names the machine; actions
-there apply to it only. On a pull request recorded by another machine, **Approve on
-NAME** stays off and the card reads **Pair both windows to approve here**: approve in
-that machine's own window until signed approval is set up.
+there apply to it only. When a pull request on another machine needs pairing, the card
+shows **Pair windows** and its **⋯** menu explains why **Approve** is unavailable.
+You can still approve in that machine's own window.
 
 ### Machines follow desktop installs
 
