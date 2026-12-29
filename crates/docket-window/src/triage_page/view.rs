@@ -5,6 +5,7 @@ use super::{
 use crate::{Shell, kit, theme::Theme};
 use docket_core::{
     Status, TicketType,
+    first::{Move, Placement},
     ticket_state::{
         State,
         blocked::{Group, Target, TicketRef},
@@ -104,6 +105,11 @@ impl Face {
                     t.pill(t.accent)
                         .min_w(px(20.))
                         .justify_center()
+                        .map(crate::hit!(format!(
+                            "Triage place {}: {}",
+                            target.id,
+                            n.saturating_add(1)
+                        )))
                         .child(n.saturating_add(1).to_string()),
                 )
             })
@@ -476,19 +482,19 @@ impl<'a> Page<'a> {
                 "First",
                 "In the order you chose",
                 "Nothing is first, so docket picks the order. Drag work here, or select it and choose Do first.",
-                &self.first,
+                &self.lanes.first,
             ),
             Lane::InTurn => (
                 "In turn",
                 "In project order",
                 "No work in this lane.",
-                &self.in_turn,
+                &self.lanes.in_turn,
             ),
             Lane::Paused => (
                 "Paused",
                 "Nothing new starts",
                 "Nothing is paused.",
-                &self.paused,
+                &self.lanes.paused,
             ),
         };
         let tail = Landing::Lane(lane);
@@ -574,6 +580,7 @@ impl<'a> Page<'a> {
         cx: &Context<Shell>,
     ) -> gpui::AnyElement {
         let rows: Vec<_> = self
+            .lanes
             .in_turn
             .iter()
             .filter_map(|&key| self.face(key, selected, paint.day, shell, cx.has_active_drag()))
@@ -732,6 +739,26 @@ impl<'a> Page<'a> {
             .child(holds)
     }
 
+    fn first_moves(&self, key: TicketRef<'a>, all_projects: bool) -> Option<[Option<Move>; 2]> {
+        if all_projects {
+            let index = self.order(key)?;
+            return Some([
+                (index > 0).then_some(Move::Earlier),
+                (index.saturating_add(1) < self.first.len()).then_some(Move::Later),
+            ]);
+        }
+        let visible = &self.lanes.first;
+        let index = visible.iter().position(|&card| card == key)?;
+        let earlier = index
+            .checked_sub(1)
+            .and_then(|index| visible.get(index))
+            .map(|card| Move::Place(Placement::Before(card.id.to_owned())));
+        let later = visible
+            .get(index.saturating_add(1))
+            .map(|card| Move::Place(Placement::After(card.id.to_owned())));
+        Some([earlier, later])
+    }
+
     fn strip(
         &self,
         key: TicketRef<'a>,
@@ -765,7 +792,7 @@ impl<'a> Page<'a> {
             let mut first = shell
                 .triage_first_controls(
                     (repo, ticket),
-                    order.map(|index| (index, self.first.len())),
+                    self.first_moves(key, shell.all_projects()),
                     t,
                     cx,
                 )
@@ -849,9 +876,11 @@ fn lane_heading(t: Theme, name: &'static str, hint: &'static str, count: usize) 
         .border_b_1()
         .border_color(rgb(t.border))
         .child(
-            line()
-                .child(title(name).text_size(px(16.)))
-                .child(t.pill(t.muted).child(count.to_string())),
+            line().child(title(name).text_size(px(16.))).child(
+                t.pill(t.muted)
+                    .map(crate::hit!(format!("Triage {name} count {count}")))
+                    .child(count.to_string()),
+            ),
         )
         .child(small(t, hint))
 }
@@ -886,7 +915,7 @@ impl Shell {
         let now = Timestamp::now();
         let day = now.to_zoned(jiff::tz::TimeZone::system()).date();
         let page = Page::read(self, now);
-        let scroll_columns = !narrow && page.in_turn.len() > INLINE_CARD_LIMIT;
+        let scroll_columns = !narrow && page.lanes.in_turn.len() > INLINE_CARD_LIMIT;
         let unreadable: Vec<_> = self
             .triage_projects()
             .filter(|project| project.readable().is_none())
@@ -896,9 +925,10 @@ impl Shell {
             .triage_page
             .selected
             .as_ref()
+            .filter(|selected| self.triage_in_scope(&selected.root))
             .map(Selection::key)
             .filter(|k| page.cards.contains_key(k))
-            .or_else(|| page.default_selection());
+            .or_else(|| page.lanes.default_selection());
         let header = stack()
             .flex_none()
             .gap_1()
@@ -919,7 +949,7 @@ impl Shell {
                         .rounded_full()
                         .bg(rgb(t.border))
                 }))
-        } else if page.default_selection().is_none() && unreadable.is_empty() {
+        } else if page.lanes.default_selection().is_none() && unreadable.is_empty() {
             box_face(t)
                 .p_4()
                 .child("No open work. New tickets show here once they’re filed.")

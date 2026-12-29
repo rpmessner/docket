@@ -74,8 +74,17 @@ impl Shell {
             .filter_map(crate::model::Checkout::readable)
     }
 
+    fn triage_in_scope(&self, root: &Path) -> bool {
+        self.all_projects() || self.checkout_root() == Some(root)
+    }
+
     pub(super) fn triage_ticket(&self) -> Option<(&Repository, &Ticket)> {
-        self.triage_lookup(self.triage_page.selected.as_ref()?)
+        let selected = self
+            .triage_page
+            .selected
+            .as_ref()
+            .filter(|selected| self.triage_in_scope(&selected.root))?;
+        self.triage_lookup(selected)
     }
 
     pub(super) fn triage_lookup(&self, target: &Selection) -> Option<(&Repository, &Ticket)> {
@@ -88,10 +97,11 @@ impl Shell {
     pub(super) fn prepare_triage_page(&mut self, cx: &mut Context<Self>) {
         if self.screen == State::Triage && self.model.is_some() && self.triage_ticket().is_none() {
             let selection = Page::read(self, Timestamp::now())
+                .lanes
                 .default_selection()
                 .and_then(Selection::new);
-            if let Some(selection) = selection {
-                self.select_triage(selection, cx);
+            if self.set_triage_selection(selection) {
+                cx.notify();
             }
         }
     }
@@ -128,14 +138,22 @@ impl Shell {
     }
 
     fn select_triage(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        if self.triage_page.selected.as_ref() != Some(&selection) {
-            self.triage_page.selected = Some(selection);
-            self.triage_page.dependencies = ScrollHandle::default();
-            self.reconcile_first_reader();
-            self.reconcile_pause_reader();
-            self.popup.dismiss();
+        if self.triage_in_scope(&selection.root) || self.use_triage_project(&selection.root) {
+            self.set_triage_selection(Some(selection));
+            cx.notify();
         }
-        cx.notify();
+    }
+
+    fn set_triage_selection(&mut self, selection: Option<Selection>) -> bool {
+        if self.triage_page.selected == selection {
+            return false;
+        }
+        self.triage_page.selected = selection;
+        self.triage_page.dependencies = ScrollHandle::default();
+        self.reconcile_first_reader();
+        self.reconcile_pause_reader();
+        self.popup.dismiss();
+        true
     }
 
     fn use_triage_project(&mut self, root: &Path) -> bool {
@@ -231,13 +249,32 @@ enum Lane {
     Paused,
 }
 
-struct Page<'a>(docket_core::triage::Page<'a>);
+struct Lanes<'a> {
+    first: Vec<TicketRef<'a>>,
+    in_turn: Vec<TicketRef<'a>>,
+    paused: Vec<TicketRef<'a>>,
+}
+
+impl<'a> Lanes<'a> {
+    fn default_selection(&self) -> Option<TicketRef<'a>> {
+        self.first
+            .first()
+            .or_else(|| self.in_turn.first())
+            .or_else(|| self.paused.first())
+            .copied()
+    }
+}
+
+struct Page<'a> {
+    machine: docket_core::triage::Page<'a>,
+    lanes: Lanes<'a>,
+}
 
 impl<'a> std::ops::Deref for Page<'a> {
     type Target = docket_core::triage::Page<'a>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.machine
     }
 }
 
@@ -245,18 +282,26 @@ impl<'a> Page<'a> {
     fn read(shell: &'a Shell, now: Timestamp) -> Self {
         let repos: Vec<_> = shell.triage_sources().collect();
         let selected = shell.triage_page.selected.as_ref().map(Selection::key);
-        Self(docket_core::triage::Page::read(
-            &repos,
-            selected,
-            now,
-            |repo, ticket| {
-                let facts = shell.ticket_facts(repo, ticket);
-                let answer = ticket_state::decide(&facts, now);
-                let blockers =
-                    shell.ticket_blocked_targets(repo, ticket, facts.wait, answer, &repos);
-                (answer, facts.wait, blockers)
-            },
-        ))
+        let machine = docket_core::triage::Page::read(&repos, selected, now, |repo, ticket| {
+            let facts = shell.ticket_facts(repo, ticket);
+            let answer = ticket_state::decide(&facts, now);
+            let blockers = shell.ticket_blocked_targets(repo, ticket, facts.wait, answer, &repos);
+            (answer, facts.wait, blockers)
+        });
+        // Only the columns are scoped. Places and dependencies use the full machine read.
+        let visible = |cards: &[TicketRef<'a>]| {
+            cards
+                .iter()
+                .copied()
+                .filter(|key| key.project.is_some_and(|root| shell.triage_in_scope(root)))
+                .collect()
+        };
+        let lanes = Lanes {
+            first: visible(&machine.first),
+            in_turn: visible(&machine.in_turn),
+            paused: visible(&machine.paused),
+        };
+        Self { machine, lanes }
     }
 }
 

@@ -162,6 +162,137 @@ fn triage_accounts_for_dependencies_that_are_not_named_causes() {
     assert!(!s.visible("and 1 other ticket"));
 }
 
+fn projects_with_interleaved_first() -> Session {
+    use docket_core::{Repository, Role, first};
+    let (mut shell, dir) = Session::fixture_shell();
+    let roots = [dir.path().join("alpha"), dir.path().join("beta")];
+    for id in ["test-1", "test-1.1"] {
+        std::fs::remove_file(roots[1].join(format!("tickets/{id}.md"))).unwrap();
+    }
+    for (project, id, title, blockers) in [
+        (0, "test-2", "Open the pier", "[beta-3]"),
+        (0, "test-3", "Check the life jackets", "[]"),
+        (0, "test-4", "Print berth numbers", "[]"),
+        (1, "beta-1", "Plan the harvest", "[]"),
+        (1, "beta-2", "Sort the apples", "[]"),
+        (1, "beta-3", "Inspect the irrigation pump", "[]"),
+        (1, "beta-4", "Paint the packing shed", "[]"),
+    ] {
+        let text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("blocked_by: []", &format!("blocked_by: {blockers}"));
+        std::fs::File::create_new(roots[project].join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let data = docket_platform::data_dir().unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::File::create_new(first::path(&data))
+        .unwrap()
+        .write_all(br#"["beta-1", "test-2", "beta-2", "test-3"]"#)
+        .unwrap();
+    for (root, id) in roots.iter().zip(["test-4", "beta-4"]) {
+        Repository::pause(root, id, None, &roots, Some(Role::Owner)).unwrap();
+    }
+    Repository::load(&roots[0])
+        .unwrap()
+        .edit_go("test-2", true, Some(Role::Owner))
+        .unwrap();
+    let mut model = crate::model::Model::default();
+    model.routing.repos = roots.to_vec();
+    for root in &roots {
+        model.add_repo(Repository::load_with(root, Some(&roots)).unwrap());
+    }
+    shell.model = Some(model);
+    shell.live = Some(std::collections::BTreeSet::new());
+    Session::with_shell(shell, dir, 1600., 1000.)
+}
+
+#[test]
+fn triage_project_switch_scopes_lanes_without_losing_machine_wide_order_or_blockers() {
+    use docket_core::first;
+    let name = "triage_project_switch_scopes_lanes_without_losing_machine_wide_order_or_blockers";
+    if !super::wake::isolated_case(name, &format!("input_tests::triage_page::{name}")) {
+        return;
+    }
+    let mut s = projects_with_interleaved_first();
+    let data = docket_platform::data_dir().unwrap();
+    s.hit("Project picker");
+    s.hit("Choose beta");
+    s.hit("List");
+    s.hit("Project picker");
+    s.hit("Choose alpha");
+    s.hit("Triage");
+    assert!(s.visible("Triage First count 2"));
+    assert!(s.visible("Triage In turn count 1"));
+    assert!(s.visible("Triage Paused count 1"));
+    for n in 1..=4 {
+        assert!(s.visible(&format!("Triage card test-{n}")));
+        assert!(!s.visible(&format!("Triage card beta-{n}")));
+    }
+    assert!(s.visible("Triage place test-2: 2"));
+    assert!(s.visible("Triage place test-3: 4"));
+    assert!(s.visible("Triage selected test-2"));
+    s.hit("Triage card test-2");
+    assert!(s.visible("Waits for · 1 ticket"));
+    assert!(s.visible("link caption Needs your approval · Inspect the irrigation pump"));
+
+    s.hit("Project picker");
+    s.hit("Choose beta");
+    assert_eq!(s.state().tickets, "Triage");
+    assert!(s.visible("Triage selected beta-1"));
+    for n in 1..=4 {
+        assert!(s.visible(&format!("Triage card beta-{n}")));
+        assert!(!s.visible(&format!("Triage card test-{n}")));
+    }
+    s.hit("Triage card beta-3");
+    s.hit("Open the pier");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    assert!(s.visible("Triage selected test-2"));
+
+    s.hit("Project picker");
+    s.hit("Choose All projects");
+    assert!(s.state().all_projects);
+    for count in ["First count 4", "In turn count 2", "Paused count 2"] {
+        assert!(s.visible(&format!("Triage {count}")));
+    }
+    for lane in [
+        &["beta-1", "test-2", "beta-2", "test-3"][..],
+        &["test-1", "beta-3"],
+        &["test-4", "beta-4"],
+    ] {
+        for pair in lane.windows(2) {
+            let upper = s.bounds(&format!("Triage card {}", pair[0]));
+            let lower = s.bounds(&format!("Triage card {}", pair[1]));
+            assert!(upper.bottom() <= lower.top(), "wrong order: {pair:?}");
+        }
+    }
+
+    s.hit("Project picker");
+    s.hit("Choose alpha");
+    s.hit("Triage card test-2");
+    s.hit("Move earlier");
+    assert_eq!(
+        first::List::read(&data).unwrap().ids(),
+        ["beta-1", "test-2", "beta-2", "test-3"]
+    );
+    s.hit("Move later");
+    s.draw();
+    assert_eq!(
+        first::List::read(&data).unwrap().ids(),
+        ["beta-1", "beta-2", "test-3", "test-2"]
+    );
+    assert!(s.visible("Triage place test-2: 4"));
+    s.hit("Move earlier");
+    s.draw();
+    assert_eq!(
+        first::List::read(&data).unwrap().ids(),
+        ["beta-1", "beta-2", "test-2", "test-3"]
+    );
+}
+
 #[test]
 fn triage_wide_in_turn_scrolls_to_work_below_the_fold() {
     let mut s = Session::sized(1600., 1000.);
