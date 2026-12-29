@@ -1,4 +1,7 @@
-use super::{Fold, Lanes, Page, Shell, Theme, Ticket, View, control, key, muted, row, stack, tone};
+use super::{
+    Card, Fold, Lanes, Page, Shell, Theme, Ticket, View, control, deck_rank, fact, key, muted, row,
+    stack, tone,
+};
 use crate::{backlog::Place, menu::row as menu, model, theme::Icon};
 use docket_core::{Repository, TicketType, graph::State};
 use gpui::{Div, FontWeight, Stateful, div, prelude::*, px, relative, rgb};
@@ -199,6 +202,35 @@ impl View<'_> {
         ))
     }
 
+    fn epic_ticket_status(&self, card: &Card, blocker: Option<&str>) -> Div {
+        let t = self.t;
+        let state = card.state.label();
+        let detail = blocker.map_or_else(|| fact(card), str::to_owned);
+        let reason = if detail.is_empty() || detail == state {
+            String::new()
+        } else {
+            format!(" · {detail}")
+        };
+        // Same ticket and queue place as the lane card. Child activity is a separate line.
+        row()
+            .items_center()
+            .gap_0()
+            .text_size(px(12.))
+            .map(crate::hit!(format!(
+                "Home epic ticket {} {state}{reason}",
+                card.ticket.id
+            )))
+            .child(muted(t, "Epic ticket: ").flex_none())
+            .child(
+                div()
+                    .text_color(rgb(tone(t, card.state)))
+                    .flex_none()
+                    .child(state),
+            )
+            .children(deck_rank(card).map(|rank| muted(t, format!(" {rank}")).flex_none()))
+            .child(muted(t, reason).truncate())
+    }
+
     fn epic_row(&self, repo: &Repository, epic: &Epic<'_>, cx: &Context<Shell>) -> Div {
         let t = self.t;
         let id = &epic.ticket.id;
@@ -225,26 +257,39 @@ impl View<'_> {
             Activity::Finished => t.closed,
             Activity::Waiting => t.muted,
         };
-        let info = row()
+        let waiting = epic
+            .blocker
+            .map(|(reason, count)| format!("· {count} waiting for: {reason}"));
+        let rollup = row()
             .items_center()
             .gap_2()
+            .text_size(px(12.))
+            .map(crate::hit!(
+                format!(
+                    "Home epic child work {id} {} {}",
+                    epic.summary,
+                    waiting.as_deref().unwrap_or_default()
+                )
+                .trim_end()
+                .to_owned()
+            ))
+            .when(
+                epic.own.is_some() || matches!(epic.activity, Activity::Moving | Activity::Held),
+                |d| d.child(muted(t, "Child work:").flex_none()),
+            )
             .child(
                 div()
-                    .text_size(px(12.))
                     .flex_none()
                     .text_color(rgb(hue))
                     .child(epic.summary.clone()),
             )
-            .children(epic.blocker.map(|reason| {
-                let prefix = if epic.activity == Activity::Moving {
-                    "· Waiting for: "
-                } else {
-                    "· "
-                };
-                muted(t, format!("{prefix}{reason}"))
-                    .text_size(px(12.))
-                    .truncate()
-            }));
+            .children(waiting.map(|reason| muted(t, reason).truncate()));
+        let info = stack()
+            .gap_0()
+            .when_some(epic.own, |d, (card, blocker)| {
+                d.py(px(3.)).child(self.epic_ticket_status(card, blocker))
+            })
+            .child(rollup);
         let count = muted(t, progress).text_size(px(12.));
         let entry = if self.width >= ALIGNED {
             table_row()

@@ -17,7 +17,8 @@ pub(super) struct Epic<'a> {
     pub total: usize,
     pub activity: Activity,
     pub summary: String,
-    pub blocker: Option<&'a str>,
+    pub blocker: Option<(&'a str, usize)>,
+    pub own: Option<(&'a Card, Option<&'a str>)>,
     pub depth: usize,
 }
 
@@ -62,6 +63,7 @@ impl Work {
         repo: &Repository,
         ticket: &'a Ticket,
         groups: &'a [Group],
+        own: Option<(&'a Card, Option<&'a str>)>,
     ) -> Option<Epic<'a>> {
         if self.has_open && !self.has_unparked {
             return None;
@@ -71,8 +73,9 @@ impl Work {
             .blockers
             .into_iter()
             .max_by_key(|&(index, n)| (n, std::cmp::Reverse(index)))
-            .and_then(|(index, _)| groups.get(index))
-            .map(blocker_title);
+            .and_then(|(index, count)| {
+                groups.get(index).map(|group| (blocker_title(group), count))
+            });
         let (activity, summary) = if self.moving != [0; 3] {
             let summary = self
                 .moving
@@ -99,6 +102,7 @@ impl Work {
             activity,
             summary,
             blocker,
+            own,
             depth: 0,
         })
     }
@@ -170,11 +174,17 @@ impl<'a> Project<'a> {
         let mut rows: Vec<_> = epics
             .into_iter()
             .filter_map(|ticket| {
-                work.remove(ticket.id.as_str()).unwrap_or_default().row(
-                    repo,
-                    ticket,
-                    &lanes.blocked,
-                )
+                let id = ticket.id.as_str();
+                let own = cards
+                    .get(id)
+                    .filter(|card| card.state != TicketState::NeedsApproval)
+                    .map(|&card| {
+                        let reason = blockers.get(id).and_then(|&index| lanes.blocked.get(index));
+                        (card, reason.map(|group| group.label.as_str()))
+                    });
+                work.remove(id)
+                    .unwrap_or_default()
+                    .row(repo, ticket, &lanes.blocked, own)
             })
             .collect();
         rows.sort_by_key(|row| (row.activity, row.total == 0, row.ticket.title.as_str()));

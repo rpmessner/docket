@@ -171,6 +171,14 @@ fn age(seconds: i64) -> String {
     }
 }
 
+fn deck_rank(card: &Card) -> Option<String> {
+    if let Some(Deck::Queued { place }) = card.deck {
+        Some(format!("#{place}"))
+    } else {
+        None
+    }
+}
+
 fn fact(card: &Card) -> String {
     let reason = card.reason.as_deref().unwrap_or_default();
     let mut label = match (reason, card.age) {
@@ -443,10 +451,7 @@ impl View<'_> {
         let t = self.t;
         let ticket = &card.ticket;
         let project = ticket.root.as_deref().filter(|_| self.all).map(model::name);
-        let rank = match card.deck {
-            Some(Deck::Queued { place }) => Some(format!("#{place}")),
-            _ => None,
-        };
+        let rank = deck_rank(card);
         let mut style = w.text_style();
         style.font_family = crate::theme::ui_font(cx).into();
         let id_width = u32::from(
@@ -666,6 +671,7 @@ impl View<'_> {
                     );
                     let target = ticket.clone();
                     div()
+                        .map(crate::hit!(format!("Home held ticket {}", ticket.id)))
                         .ml_1()
                         .pl_2()
                         .py_1()

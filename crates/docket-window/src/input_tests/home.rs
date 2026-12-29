@@ -105,6 +105,62 @@ fn home_names_standalone_work_that_is_not_in_a_lane() {
 }
 
 #[test]
+fn home_agrees_on_the_epic_ticket_and_counts_distinct_blocked_work() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    let write = |id: &str, title: &str, parent: &str, kind: &str, blocked_by: &str| {
+        let text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("parent: null", &format!("parent: {parent}"))
+            .replace("type: task", &format!("type: {kind}"))
+            .replace("blocked_by: []", &format!("blocked_by: [{blocked_by}]"));
+        File::create(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    write("test-2", "Pier checks", "test-1", "epic", "");
+    write("test-9", "Approve dock access", "null", "task", "");
+    for (id, title, parent) in [
+        ("test-1.1", "Check north gauge", "test-1"),
+        ("test-1.2", "Check south gauge", "test-1"),
+        ("test-2.1", "Check east gauge", "test-2"),
+        ("test-2.2", "Check west gauge", "test-2"),
+        ("test-3", "Audit berth markers", "null"),
+    ] {
+        write(id, title, parent, "task", "test-9");
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for id in ["test-1", "test-2", "test-3"] {
+        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
+    }
+    let mut model = crate::model::Model::default();
+    model.add_repo(repo);
+    shell.model = Some(model);
+    shell.live = Some(BTreeSet::new());
+    shell.home.fixture(vec![root], Page::default());
+    let mut s = Session::with_shell(shell, dir, 1600., 1220.);
+    send(&mut s, Action::Home);
+    assert!(s.visible("Home On deck 2"));
+    assert!(s.visible("Home fact test-1 Not in line yet"));
+    assert!(s.visible("Home epic ticket test-1 On deck · Not in line yet"));
+    assert!(s.visible("Home epic child work test-1 Held · 4 waiting for: Approve dock access"));
+    assert!(s.visible("Home epic child work test-2 Held · 2 waiting for: Approve dock access"));
+    assert!(s.visible("Home work test-3 Blocked"));
+    assert!(s.visible("Home Blocked 5"));
+    s.hit("▸ 5 held");
+    for id in ["test-1.1", "test-1.2", "test-2.1", "test-2.2", "test-3"] {
+        assert!(
+            s.visible(&format!("Home held ticket {id}")),
+            "missing blocked ticket: {id}"
+        );
+    }
+    assert!(!s.visible("Home held ticket test-1"));
+    assert!(!s.visible("Home held ticket test-2"));
+}
+
+#[test]
 fn home_nests_finished_epics_and_opens_the_existing_close_confirmation() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
