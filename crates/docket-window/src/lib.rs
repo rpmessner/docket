@@ -35,6 +35,7 @@ mod executable;
 mod go;
 mod graph;
 mod history;
+pub mod home;
 #[cfg(test)]
 mod input_tests;
 
@@ -101,6 +102,7 @@ struct Shell {
     model: Option<Model>,
     journal: Option<journal::Journal>,
     scroll: control::Scroll,
+    home: home::Home,
     size: gpui::Size<gpui::Pixels>,
     scale: f32,
     appearance: Option<docket_platform::Appearance>,
@@ -188,6 +190,7 @@ impl Shell {
     fn new(
         path: PathBuf,
         read_slots: Option<SlotReader>,
+        read_home: Option<home::Reader>,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -284,7 +287,12 @@ impl Shell {
         if let Err(e) = server::listen(window, cx) {
             drop(writeln!(io::stderr(), "docket window socket: {e}"));
         }
-        Self::desktop_shell(started, window.is_window_active())
+        let mut shell = Self::desktop_shell(started, window.is_window_active());
+        if let Some(reader) = read_home {
+            shell.home.enable();
+            Self::poll_home(reader, cx);
+        }
+        shell
     }
 
     fn desktop_shell(started: Instant, active: bool) -> Self {
@@ -327,6 +335,7 @@ impl Shell {
             divider_focus: None,
             journal,
             scroll: control::Scroll::default(),
+            home: home::Home::default(),
             size: gpui::Size::default(),
             scale: 1.,
             appearance: None,
@@ -818,17 +827,32 @@ pub fn run() -> io::Result<()> {
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_on(initial: Option<String>) -> io::Result<()> {
-    launch(initial, None)
+    launch(initial, None, None)
 }
 
 /// Open the window with the shared capacity reader used by the CLI.
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_with_slots(initial: Option<String>, read_slots: SlotReader) -> io::Result<()> {
-    launch(initial, Some(read_slots))
+    launch(initial, Some(read_slots), None)
 }
 
-fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result<()> {
+/// Open the window with the shared capacity and Home readers used by the CLI.
+/// # Errors
+/// Returns setup and window creation failures.
+pub fn run_with_readers(
+    initial: Option<String>,
+    read_slots: SlotReader,
+    read_home: home::Reader,
+) -> io::Result<()> {
+    launch(initial, Some(read_slots), Some(read_home))
+}
+
+fn launch(
+    initial: Option<String>,
+    read_slots: Option<SlotReader>,
+    read_home: Option<home::Reader>,
+) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -846,7 +870,7 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
                     Shell::observe_dock_badge(cx, set_badge);
                 }
                 let ranked = read_slots.is_some();
-                let mut shell = Shell::new(path, read_slots, window, cx);
+                let mut shell = Shell::new(path, read_slots, read_home, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
                     shell.pairing.peer = peer;
                 }

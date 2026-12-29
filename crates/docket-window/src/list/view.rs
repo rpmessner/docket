@@ -309,12 +309,18 @@ impl Shell {
     pub(crate) fn view_all(&mut self, epic: Option<&str>, state: State, cx: &mut Context<Self>) {
         self.open_filtered_list(|f| f.preset(epic, state), cx);
     }
-    pub(crate) fn open_stalled_list(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
-        if self.repo().is_none_or(|repo| repo.root != root) {
-            return;
-        }
-        if self.all_projects() {
-            self.choose_project(root.to_owned(), cx);
+    pub(crate) fn open_stalled_list(
+        &mut self,
+        root: Option<&std::path::Path>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(root) = root {
+            if self.repo().is_none_or(|repo| repo.root != root) {
+                return;
+            }
+            if self.all_projects() {
+                self.choose_project(root.to_owned(), cx);
+            }
         }
         self.open_filtered_list(
             |filters| {

@@ -15,7 +15,7 @@ use std::{
 #[derive(Default, Serialize)]
 pub(super) struct Lane<'a> {
     count: usize,
-    causes: Vec<Group<'a>>,
+    pub(super) causes: Vec<Group<'a>>,
 }
 
 pub(super) fn read<'a>(
@@ -131,7 +131,7 @@ impl<'a> Lookup<'a> {
             .hold_wait(ticket)
             .into_iter()
             .chain(record.ask_waits(ticket))
-            .chain(record.blockers(ticket, slots, live))
+            .chain(record.blockers(ticket, slots, Some(live)))
             .chain([primary])
             .map(|wait| self.target(record, ticket, key, wait))
             .collect()

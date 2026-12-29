@@ -4,9 +4,8 @@ mod view;
 use crate::{Event, Shell, State};
 use docket_core::{
     Repository, Status, Ticket, TicketType,
-    pickup::HoldKind,
     ticket_state::{
-        Answer, Cause, State as TicketState,
+        self, Answer, Cause, Wait,
         blocked::{self, Group, Target, TicketRef},
     },
 };
@@ -211,78 +210,7 @@ struct Card<'a> {
     ticket: &'a Ticket,
     project: String,
     answer: Answer<'a>,
-}
-
-impl<'a> Card<'a> {
-    fn blockers(
-        &self,
-        shell: &'a Shell,
-        target: TicketRef<'a>,
-        hold: Option<&'a docket_core::pickup::Hold>,
-        waits: BTreeSet<TicketRef<'a>>,
-    ) -> Vec<Target<'a>> {
-        if self.answer.state != Some(TicketState::Blocked) {
-            return Vec::new();
-        }
-        let reason = self.answer.reason.unwrap_or("No recorded reason");
-        let primary = self
-            .answer
-            .cause
-            .and_then(|cause| self.target(target, cause, reason, hold));
-        let ask = shell
-            .status_ask(self.repo, self.ticket)
-            .and_then(|wait| self.target(target, wait.cause, wait.explanation, hold));
-        let recorded = hold
-            .and_then(crate::display_state::hold_wait)
-            .and_then(|wait| self.target(target, wait.cause, wait.explanation, hold));
-        waits
-            .into_iter()
-            .map(|ticket| Target::Ticket { ticket })
-            .chain(primary)
-            .chain(ask)
-            .chain(recorded)
-            .collect()
-    }
-
-    fn target(
-        &self,
-        target: TicketRef<'a>,
-        cause: Cause<'a>,
-        reason: &'a str,
-        hold: Option<&docket_core::pickup::Hold>,
-    ) -> Option<Target<'a>> {
-        let project = target.project;
-        Some(match cause {
-            Cause::Ticket { .. } => return None,
-            Cause::Owner if hold.is_some_and(|hold| hold.kind() == Some(HoldKind::Instruction)) => {
-                Target::Other { project, reason }
-            }
-            Cause::Owner if hold.is_some_and(|hold| hold.kind() == Some(HoldKind::Owner)) => {
-                Target::Owner {
-                    ticket: target,
-                    reason,
-                }
-            }
-            Cause::Owner => docket_core::pickup::map_epic(self.repo, self.ticket).map_or(
-                Target::Owner {
-                    ticket: target,
-                    reason,
-                },
-                |id| Target::Planning {
-                    map: key(self.repo, id),
-                },
-            ),
-            Cause::Question { id } => Target::Question {
-                ask: key(self.repo, id),
-            },
-            Cause::Step { id } => Target::Step {
-                ask: key(self.repo, id),
-            },
-            Cause::Pull { url } => Target::Pull { project, url },
-            Cause::Date { at } => Target::Date { project, at },
-            Cause::Other => Target::Other { project, reason },
-        })
-    }
+    recorded_wait: Option<Wait<'a>>,
 }
 
 type Edges<'a> = BTreeMap<TicketRef<'a>, Vec<TicketRef<'a>>>;
@@ -337,13 +265,15 @@ fn catalog<'a>(
         });
         tickets.sort_by(|a, b| docket_core::natural_cmp(&a.id, &b.id));
         cards.extend(tickets.into_iter().map(|ticket| {
+            let facts = shell.ticket_facts(repo, ticket);
             (
                 key(repo, &ticket.id),
                 Card {
                     repo,
                     ticket,
                     project: project.clone(),
-                    answer: shell.ticket_answer(repo, ticket, now),
+                    answer: ticket_state::decide(&facts, now),
+                    recorded_wait: facts.wait,
                 },
             )
         }));
@@ -395,20 +325,7 @@ impl<'a> Page<'a> {
         let mut nodes = Vec::new();
         for (target, card) in ordered {
             let ticket = card.ticket;
-            let paused_by = card.repo.pause_for(target.id);
-            if !ticket.is_backlogged() && ticket.status() != Status::Closed {
-                if paused_by.is_some_and(|pause| pause.ticket == target.id) {
-                    page.paused.push(target);
-                } else if visible(&card) && paused_by.is_none() && page.order(target).is_none() {
-                    page.in_turn.push(target);
-                }
-                if let Some(parent) = ticket.parent.as_deref() {
-                    page.children
-                        .entry(key(card.repo, parent))
-                        .or_default()
-                        .push(target);
-                }
-            }
+            page.place_card(target, &card);
             let dependency = |id: &'a str| TicketRef {
                 project: if card.repo.get(id).is_some() {
                     target.project
@@ -419,27 +336,38 @@ impl<'a> Page<'a> {
                 },
                 id,
             };
-            let hold = shell
-                .model
-                .as_ref()
-                .and_then(|m| m.status_holds.get(&card.repo.root)?.get(target.id));
             let mut waits: BTreeSet<_> = ticket
                 .blocked_by
                 .iter()
                 .filter(|id| !card.repo.blocker_closed(ticket, id))
                 .map(|id| dependency(id))
                 .collect();
-            if let Some(hold) = hold.filter(|hold| hold.kind() == Some(HoldKind::Ticket)) {
-                waits.insert(dependency(&hold.waits_on));
+            for cause in card
+                .answer
+                .cause
+                .into_iter()
+                .chain(card.recorded_wait.map(|wait| wait.cause))
+            {
+                if let Cause::Ticket { id } = cause {
+                    waits.insert(dependency(id));
+                }
             }
-            if let Some(Cause::Ticket { id }) = card.answer.cause {
-                waits.insert(dependency(id));
+            let blockers = shell.ticket_blocked_targets(
+                card.repo,
+                ticket,
+                card.recorded_wait,
+                card.answer,
+                &repos,
+            );
+            for &blocker in &blockers {
+                if let Target::Ticket { ticket } = blocker {
+                    waits.insert(ticket);
+                }
             }
             page.waits.insert(target, waits.iter().copied().collect());
-            for blocker in &waits {
-                page.holds.entry(*blocker).or_default().push(target);
+            for blocker in waits {
+                page.holds.entry(blocker).or_default().push(target);
             }
-            let blockers = card.blockers(shell, target, hold, waits);
             nodes.push(blocked::Ticket {
                 key: target,
                 title: &ticket.title,
@@ -451,6 +379,24 @@ impl<'a> Page<'a> {
         page.reasons = blocked::reasons(&nodes, |_| true, |target| page.paused_by(target), now);
         page.index_first_dependencies();
         page
+    }
+
+    fn place_card(&mut self, target: TicketRef<'a>, card: &Card<'a>) {
+        if card.ticket.is_backlogged() || card.ticket.status() == Status::Closed {
+            return;
+        }
+        let paused_by = card.repo.pause_for(target.id);
+        if paused_by.is_some_and(|pause| pause.ticket == target.id) {
+            self.paused.push(target);
+        } else if visible(card) && paused_by.is_none() && self.order(target).is_none() {
+            self.in_turn.push(target);
+        }
+        if let Some(parent) = card.ticket.parent.as_deref() {
+            self.children
+                .entry(key(card.repo, parent))
+                .or_default()
+                .push(target);
+        }
     }
 
     fn index_first_dependencies(&mut self) {

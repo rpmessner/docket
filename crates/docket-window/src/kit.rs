@@ -6,7 +6,8 @@ use gpui::{
 
 mod navigation;
 pub(crate) use navigation::{
-    LinkArrow, heading_disclosure, inline_link, list_disclosure, navigation_link,
+    LinkArrow, flat_button, heading_disclosure, inline_link, list_disclosure, navigation_link,
+    scroll_pane,
 };
 
 type Button = Stateful<Div>;

@@ -1,4 +1,6 @@
 mod blocked;
+#[cfg(feature = "window")]
+pub(super) mod home;
 mod pulls;
 
 use crate::{CliError, output, slots::preview};
@@ -64,6 +66,9 @@ struct Report<'a> {
     slot_order: &'static str,
     projects: Vec<Project<'a>>,
     blocked: blocked::Lane<'a>,
+    #[cfg(feature = "window")]
+    #[serde(skip)]
+    free_slots: Option<usize>,
 }
 
 struct Records {
@@ -260,7 +265,7 @@ impl Records {
         &'a self,
         ticket: &'a Ticket,
         slot: &'a Slots<'a>,
-        live: &'a BTreeMap<String, Build>,
+        live: Option<&BTreeMap<String, Build>>,
     ) -> impl Iterator<Item = Wait<'a>> {
         let dependencies = ticket
             .blocked_by
@@ -279,24 +284,29 @@ impl Records {
                 cause: Cause::Ticket { id },
                 since: None,
             })
-            .chain(collisions.into_iter().flatten().filter_map(|blocker| {
-                live.get(&blocker.source)
-                    .is_some_and(|build| build.turn == Turn::Working)
-                    .then_some(Wait {
+            .chain(
+                collisions
+                    .into_iter()
+                    .flatten()
+                    .filter(move |blocker| {
+                        live.and_then(|live| live.get(&blocker.source))
+                            .is_some_and(|build| build.turn == Turn::Working)
+                    })
+                    .map(|blocker| Wait {
                         explanation: "Same files as a running build",
                         cause: Cause::Ticket {
                             id: &blocker.source,
                         },
                         since: None,
-                    })
-            }))
+                    }),
+            )
     }
 
     fn rows<'a>(
         &'a self,
         slots: &'a Slots<'a>,
         live: &'a BTreeMap<String, Build>,
-        observed: bool,
+        herdr: &Observation,
         github: &pulls::Current<'a>,
         now: Timestamp,
     ) -> Vec<Row<'a>> {
@@ -335,10 +345,13 @@ impl Records {
                         },
                     },
                     unreadable: self.unreadable(ticket),
-                    herdr: if observed {
-                        Herdr::Fresh(live.get(&ticket.id).copied())
-                    } else {
-                        Herdr::Unavailable
+                    herdr: match (herdr.status, herdr.last_observed_at) {
+                        ("fresh", _) => Herdr::Fresh(live.get(&ticket.id).copied()),
+                        ("last", Some(observed_at)) => Herdr::Last {
+                            build: live.get(&ticket.id).copied(),
+                            observed_at,
+                        },
+                        _ => Herdr::Unavailable,
                     },
                     wait: self.recorded_wait(ticket),
                     stage,
@@ -355,7 +368,9 @@ impl Records {
                             .labels
                             .iter()
                             .any(|label| label == "wayfinder:research"),
-                    blocker: self.blockers(ticket, slots, live).next(),
+                    blocker: self
+                        .blockers(ticket, slots, (herdr.status == "fresh").then_some(live))
+                        .next(),
                     test_running: false,
                     pull,
                     pull_as_of,
@@ -500,7 +515,7 @@ pub(super) fn run(all: bool, json: bool) -> Result<(), CliError> {
     } else {
         vec![Repository::main_checkout(&env::current_dir()?)?]
     };
-    report(&config, &selected, json, |report, _| {
+    Readers::default().report(&config, &selected, json, |report, _| {
         if json {
             output::json(report)
         } else {
@@ -519,7 +534,7 @@ pub(super) fn stalled(
         return writeln!(io::stdout().lock(), "0 stuck").map_err(CliError::Stdout);
     }
     let main = Repository::main_checkout(&repo.root)?;
-    report(config, &[main], false, |report, snapshot| {
+    Readers::default().report(config, &[main], false, |report, snapshot| {
         let owns = output::queue_filter(repo, scope, snapshot)?;
         human_stalled(
             report,
@@ -588,26 +603,23 @@ fn read_records(
     (paths, records)
 }
 
-fn report(
+#[derive(Default)]
+struct Readers {
+    github: BTreeMap<PathBuf, pulls::Reader>,
+    herdr: Option<(Timestamp, BTreeMap<String, Build>)>,
+}
+
+fn observe_pulls<'a>(
     config: &Config,
-    selected: &[PathBuf],
-    with_blocked: bool,
-    render: impl FnOnce(&Report<'_>, Option<&Snapshot>) -> Result<(), CliError>,
-) -> Result<(), CliError> {
-    let (paths, records) = read_records(config, selected, with_blocked);
-    let limits = Limits::read(&docket_platform::window_config()?)?;
-    let mut fetch: BTreeSet<_> = records.iter().flatten().map(|r| r.main.clone()).collect();
-    if limits.global.is_some() {
-        fetch.extend(roots(config));
-    }
-    let indexes = pulls::indexes(&fetch);
-    let mut readers: Vec<_> = records.iter().map(|_| pulls::Reader::default()).collect();
-    let github: Vec<_> = records
+    records: &[Result<Records, CliError>],
+    indexes: &BTreeMap<PathBuf, pulls::Index>,
+    readers: &'a mut [pulls::Reader],
+) -> Vec<pulls::Current<'a>> {
+    records
         .iter()
-        .zip(&mut readers)
+        .zip(readers)
         .map(|(records, reader)| {
-            let at = Timestamp::now();
-            reader.refresh(at, || {
+            reader.refresh(Timestamp::now(), || {
                 let r = records.as_ref().map_err(|_project_unreadable| ())?;
                 indexes
                     .get(&r.main)
@@ -615,81 +627,136 @@ fn report(
                     .observations(config, &r.main, &r.pull_holds())
             })
         })
-        .collect();
-    let (history, slot_history_error) =
-        match History::new(&docket_platform::data_dir()?).read_replay_passive() {
-            Ok(history) => (history, None),
-            Err(error) => (Vec::new(), Some(error.to_string())),
-        };
-    let (snapshot, live, last_observed_at) = match observe(&records) {
-        Ok((snapshot, live)) => (Some(snapshot), live, Some(Timestamp::now())),
-        Err(_offline) => (None, BTreeMap::new(), None),
-    };
-    let now = Timestamp::now();
-    let input = snapshot
-        .as_ref()
-        .filter(|_| limits.global.is_some() && slot_history_error.is_none())
-        .map(|snapshot| preview::Input {
-            config,
-            limits: &limits,
-            snapshot,
-            history: &history,
-            now,
-        });
-    let ranked = start_order(input, &records, &indexes);
-    let slot_order = if limits.global.is_none() {
-        "not_configured"
-    } else if ranked.is_some() {
-        "fresh"
-    } else {
-        "unavailable"
-    };
-    let slots = Slots::read(&history, ranked.as_ref());
-    let errors: Vec<_> = records
-        .iter()
-        .map(|r| r.as_ref().err().map(ToString::to_string))
-        .collect();
-    let mut projects: Vec<_> = paths
-        .iter()
-        .zip(&records)
-        .zip(&errors)
-        .zip(&github)
-        .map(|(((root, records), error), github)| {
-            let records = records.iter().next();
-            Project {
-                root,
-                tickets: records.map_or_else(Vec::new, |r| {
-                    r.rows(&slots, &live, snapshot.is_some(), github, now)
-                }),
-                github: github.observation(now),
-                warnings: records.map_or(&[], |r| r.warnings.as_slice()),
-                error: error.as_deref(),
+        .collect()
+}
+
+impl Readers {
+    fn observe_herdr(
+        &mut self,
+        records: &[Result<Records, CliError>],
+    ) -> (Option<Snapshot>, Observation) {
+        let snapshot = match observe(records) {
+            Ok((snapshot, live)) => {
+                self.herdr = Some((Timestamp::now(), live));
+                Some(snapshot)
             }
-        })
-        .collect();
-    let blocked = if with_blocked {
-        blocked::read(&projects, &records, selected, &slots, &live, now)
-    } else {
-        blocked::Lane::default()
-    };
-    projects.truncate(selected.len());
-    let report = Report {
-        observed_at: now,
-        herdr: Observation {
-            status: if last_observed_at.is_some() {
-                "fresh"
-            } else {
-                "unavailable"
+            Err(_offline) => None,
+        };
+        let last_observed_at = self.herdr.as_ref().map(|(at, _)| *at);
+        let status = match (snapshot.is_some(), last_observed_at) {
+            (true, _) => "fresh",
+            (false, Some(_)) => "last",
+            (false, None) => "unavailable",
+        };
+        (
+            snapshot,
+            Observation {
+                status,
+                last_observed_at,
+                age_seconds: last_observed_at
+                    .map(|at| Timestamp::now().duration_since(at).as_secs().max(0)),
             },
-            last_observed_at,
-            age_seconds: last_observed_at.map(|at| now.duration_since(at).as_secs().max(0)),
-        },
-        slot_history_error,
-        slot_order,
-        projects,
-        blocked,
-    };
-    render(&report, snapshot.as_ref())
+        )
+    }
+
+    fn report(
+        &mut self,
+        config: &Config,
+        selected: &[PathBuf],
+        with_blocked: bool,
+        render: impl FnOnce(&Report<'_>, Option<&Snapshot>) -> Result<(), CliError>,
+    ) -> Result<(), CliError> {
+        let (paths, records) = read_records(config, selected, with_blocked);
+        let limits = Limits::read(&docket_platform::window_config()?)?;
+        let mut fetch: BTreeSet<_> = records.iter().flatten().map(|r| r.main.clone()).collect();
+        if limits.global.is_some() {
+            fetch.extend(roots(config));
+        }
+        let indexes = pulls::indexes(&fetch);
+        let mut readers = std::mem::take(&mut self.github);
+        let mut readers_for_paths: Vec<_> = paths
+            .iter()
+            .map(|root| readers.remove(root).unwrap_or_default())
+            .collect();
+        let github = observe_pulls(config, &records, &indexes, &mut readers_for_paths);
+        let (history, slot_history_error) =
+            match History::new(&docket_platform::data_dir()?).read_replay_passive() {
+                Ok(history) => (history, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
+        let (snapshot, herdr) = self.observe_herdr(&records);
+        let now = Timestamp::now();
+        let no_builds = BTreeMap::new();
+        let live = self.herdr.as_ref().map_or(&no_builds, |(_, builds)| builds);
+        let input = snapshot
+            .as_ref()
+            .filter(|_| limits.global.is_some() && slot_history_error.is_none())
+            .map(|snapshot| preview::Input {
+                config,
+                limits: &limits,
+                snapshot,
+                history: &history,
+                now,
+            });
+        let ranked = start_order(input, &records, &indexes);
+        let slot_order = if limits.global.is_none() {
+            "not_configured"
+        } else if ranked.is_some() {
+            "fresh"
+        } else {
+            "unavailable"
+        };
+        let slots = Slots::read(&history, ranked.as_ref());
+        let errors: Vec<_> = records
+            .iter()
+            .map(|r| r.as_ref().err().map(ToString::to_string))
+            .collect();
+        let mut projects: Vec<_> = paths
+            .iter()
+            .zip(&records)
+            .zip(&errors)
+            .zip(&github)
+            .map(|(((root, records), error), github)| {
+                let records = records.iter().next();
+                Project {
+                    root,
+                    tickets: records
+                        .map_or_else(Vec::new, |r| r.rows(&slots, live, &herdr, github, now)),
+                    github: github.observation(now),
+                    warnings: records.map_or(&[], |r| r.warnings.as_slice()),
+                    error: error.as_deref(),
+                }
+            })
+            .collect();
+        let blocked = if with_blocked {
+            // Historical terminals aren't evidence of a current path collision.
+            blocked::read(
+                &projects,
+                &records,
+                selected,
+                &slots,
+                if snapshot.is_some() { live } else { &no_builds },
+                now,
+            )
+        } else {
+            blocked::Lane::default()
+        };
+        projects.truncate(selected.len());
+        let report = Report {
+            observed_at: now,
+            herdr,
+            slot_history_error,
+            slot_order,
+            projects,
+            blocked,
+            #[cfg(feature = "window")]
+            free_slots: ranked.as_ref().map(|line| line.free),
+        };
+        let result = render(&report, snapshot.as_ref());
+        readers.extend(paths.into_iter().zip(readers_for_paths));
+        self.github = readers;
+        result
+    }
 }
 
 fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {

@@ -153,10 +153,11 @@ impl Shell {
             (
                 "Board",
                 Event::Home,
-                matches!(
-                    self.screen,
-                    State::Dashboard | State::Reading | State::Document
-                ),
+                !self.home_finder()
+                    && matches!(
+                        self.screen,
+                        State::Dashboard | State::Reading | State::Document
+                    ),
             ),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
@@ -607,7 +608,9 @@ impl Shell {
                 .when(!(bookends && layout.narrow()), |pane| {
                     pane.child(self.ticket_tabs(t, cx))
                 });
-            if let Some(repo) = self.repo().or_else(|| {
+            if self.home_finder() && self.finder_visible() && !self.desk.step_preview.is_open() {
+                left = left.child(self.home_view(t, w, cx));
+            } else if let Some(repo) = self.repo().or_else(|| {
                 self.ticket_repos()
                     .first()
                     .copied()
