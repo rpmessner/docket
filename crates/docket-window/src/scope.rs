@@ -268,6 +268,7 @@ impl Shell {
         self.uncover()?;
         self.viewer = None;
         self.scope_event(Event::Combine);
+        self.home.epic = None;
         if ledger {
             self.layout(crate::desk::Event::Decisions);
             return Ok(());

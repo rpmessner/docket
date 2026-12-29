@@ -1,6 +1,7 @@
 use super::{Card, Fold, Group, Lane, Lanes, Link, Page, Ticket, TicketState};
 use crate::{Event, Shell, kit, model, theme::Theme};
 use docket_core::{
+    Repository,
     graph::State,
     ticket_state::{Deck, blocked::Category},
 };
@@ -27,11 +28,14 @@ impl Shell {
         } else {
             self.single_width()
         };
+        let epic = self.home_epic();
+        let filter = self.home.epic.as_ref().filter(|_| epic.is_some());
         let view = View {
             shell: self,
             t,
             width,
-            all: self.all_projects(),
+            all: self.all_projects() && epic.is_none(),
+            filtered: epic.is_some(),
             limit: 5usize.saturating_add(
                 usize::try_from(u32::from(w.viewport_size().height).saturating_sub(900) / 74)
                     .into_iter()
@@ -48,7 +52,10 @@ impl Shell {
                     .child("Home"),
             )
             .child(muted(t, project.unwrap_or_else(|| "All projects".into())).text_sm());
-        let mut content = stack().w_full().p(px(18.)).gap(px(13.)).child(title);
+        let mut content = stack().w_full().px(px(18.)).pb(px(18.)).gap(px(13.));
+        if epic.is_none() {
+            content = content.pt(px(18.)).child(title);
+        }
         if let Some((_, page)) = self
             .home
             .reading
@@ -58,15 +65,19 @@ impl Shell {
             for (i, problem) in page.problems.iter().enumerate() {
                 content = content.child(view.notice(i, problem, cx));
             }
-            let lanes = self.home_lanes(&scope, page);
+            let lanes = self.home_lanes(&scope, epic, page);
             if lanes.has_tickets {
                 content = content
                     .children(view.stuck(&lanes, w, cx))
                     .child(view.lanes(&lanes, page, w, cx));
+            } else if epic.is_some() {
+                content = content.child(view.panel().child(view.empty("No tickets yet.")));
             } else if page.has_readable_project {
                 content = content.child(view.empty("No tickets yet."));
             }
-            if page.has_readable_project || lanes.has_tickets {
+            if let Some((repo, parent)) = epic {
+                content = content.children(view.epic_overview(repo, parent, &lanes, page, cx));
+            } else if page.has_readable_project || lanes.has_tickets {
                 content = content.child(view.overview(&scope, &lanes, page, cx));
             }
         } else {
@@ -74,7 +85,20 @@ impl Shell {
                 .child(muted(t, "Reading tickets and builds…"))
                 .child(view.skeleton());
         }
-        kit::scroll_pane(t, "home-scroll", "Home", self.home.scroll.clone()).child(content)
+        if let Some(((repo, epic), filter)) = epic.zip(filter) {
+            stack()
+                .id("home-epic")
+                .flex_1()
+                .min_h_0()
+                .gap_0()
+                .child(view.epic_header(repo, epic, cx))
+                .child(
+                    kit::scroll_pane(t, "home-epic-scroll", "Epic tickets", filter.scroll.clone())
+                        .child(content),
+                )
+        } else {
+            kit::scroll_pane(t, "home-scroll", "Home", self.home.scroll.clone()).child(content)
+        }
     }
 }
 
@@ -82,6 +106,7 @@ struct View<'a> {
     shell: &'a Shell,
     t: Theme,
     all: bool,
+    filtered: bool,
     width: u32,
     limit: usize,
 }
@@ -279,7 +304,92 @@ impl View<'_> {
         }))
     }
 
+    fn epic_header(
+        &self,
+        repo: &Repository,
+        epic: &docket_core::Ticket,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let t = self.t;
+        let (closed, total) = repo.epic_counts(&epic.id).unwrap_or_default();
+        let back = control(
+            t,
+            "home-epic-back",
+            "Back to Home",
+            row()
+                .gap_1()
+                .items_center()
+                .text_color(rgb(t.accent))
+                .child("‹ Home"),
+            cx,
+            Shell::return_home_epic,
+        )
+        .h(px(30.))
+        .text_size(px(16.))
+        .hover(Styled::underline);
+        let escape = muted(t, "Esc")
+            .border_1()
+            .border_color(rgb(t.border))
+            .rounded(px(4.))
+            .px(px(5.))
+            .text_size(px(11.));
+        let chip = row()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(px(5.))
+            .border_1()
+            .border_color(rgb(t.wash(t.accent, 35)))
+            .bg(rgb(t.wash(t.accent, 12)))
+            .child(muted(t, "Epic:").text_size(px(12.)))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(epic.title.clone())
+                    .map(crate::hit!(format!("Home filtered to {}", epic.id))),
+            )
+            .children(
+                (total > 0)
+                    .then(|| muted(t, format!("· {closed} of {total} closed")).text_size(px(12.))),
+            );
+        row()
+            .flex_none()
+            .items_center()
+            .flex_wrap()
+            .px(px(18.))
+            .pt(px(18.))
+            .pb(px(13.))
+            .child(
+                row()
+                    .gap_2()
+                    .items_center()
+                    .flex_none()
+                    .child(back)
+                    .child(escape),
+            )
+            .child(chip)
+            .children(
+                (total > 0)
+                    .then(|| self.shell.home_epic_coordinator(repo, epic, t, cx))
+                    .flatten(),
+            )
+    }
+
+    fn folded(&self, fold: &Fold) -> bool {
+        let home = &self.shell.home;
+        if let Some(epic) = home.epic.as_ref().filter(|_| self.filtered) {
+            epic.folds.contains(fold)
+        } else {
+            home.folds.contains(fold)
+        }
+    }
+
     fn toggle(&self, fold: Fold, label: &str, cx: &Context<Shell>) -> Stateful<Div> {
+        let filtered = self.filtered;
         link(
             self.t,
             SharedString::from(format!("home-fold:{fold:?}")),
@@ -287,8 +397,16 @@ impl View<'_> {
             self.t.accent,
             cx,
             move |shell, cx| {
-                if !shell.home.folds.remove(&fold) {
-                    shell.home.folds.insert(fold.clone());
+                let folds = if filtered {
+                    let Some(epic) = &mut shell.home.epic else {
+                        return;
+                    };
+                    &mut epic.folds
+                } else {
+                    &mut shell.home.folds
+                };
+                if !folds.remove(&fold) {
+                    folds.insert(fold.clone());
                 }
                 cx.notify();
             },
@@ -424,7 +542,7 @@ impl View<'_> {
             return panel.child(self.empty(empty));
         }
         let fold = Fold::Lane(lane);
-        let expanded = self.shell.home.folds.contains(&fold);
+        let expanded = self.folded(&fold);
         let take = if expanded { count } else { self.limit };
         panel
             .child(
@@ -598,7 +716,7 @@ impl View<'_> {
     fn cause(&self, group: &Group, page: &Lanes, cx: &Context<Shell>) -> Div {
         let t = self.t;
         let fold = Fold::Group(group.tickets.clone());
-        let expanded = self.shell.home.folds.contains(&fold);
+        let expanded = self.folded(&fold);
         let summary = row()
             .items_start()
             .gap_1()
