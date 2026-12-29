@@ -5,7 +5,7 @@ use crate::{
 };
 use docket_platform::checkout;
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path, time::Duration};
+use std::{collections::BTreeMap, io, path::Path, time::Duration};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PullOutcome {
@@ -117,6 +117,38 @@ pub fn outcomes(
     rows.into_iter()
         .map(|row| routes.review(&repo, row).map(|(result, _)| result))
         .collect()
+}
+
+/// Recent, confirmed merges for tickets named by the same association as review.
+/// Projects without a forge remote have no merge evidence.
+///
+/// # Errors
+/// Returns an error if configured GitHub outcomes cannot be read.
+pub fn recent_merges(root: &Path) -> Result<BTreeMap<String, jiff::Timestamp>, &'static str> {
+    let Some(repo) = crate::Repository::code_remote(root).and_then(|r| r.repo().cloned()) else {
+        return Ok(BTreeMap::new());
+    };
+    let rows: Vec<ResultRow> =
+        serde_json::from_slice(&github(root, forge::recent_outcomes(&repo))?)
+            .map_err(|_error| "Invalid GitHub reply")?;
+    let mut merged = BTreeMap::new();
+    for row in rows.into_iter().filter(|row| row.state == "MERGED") {
+        let p = row.pull;
+        if p.number == 0 || !repo.pull(p.number).eq_ignore_ascii_case(&p.url) {
+            return Err("Unexpected GitHub pull URL");
+        }
+        let at = row
+            .closed_at
+            .parse::<jiff::Timestamp>()
+            .map_err(|_error| "Invalid closure time")?;
+        for id in forge::review_tickets(&p.head, &p.body) {
+            merged
+                .entry(id)
+                .and_modify(|old: &mut jiff::Timestamp| *old = (*old).max(at))
+                .or_insert(at);
+        }
+    }
+    Ok(merged)
 }
 
 fn configured(root: &Path) -> io::Result<Config> {

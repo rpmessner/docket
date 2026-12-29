@@ -3,6 +3,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod view;
+mod work;
 
 use crate::{Event, Shell, State};
 use docket_core::{
@@ -26,6 +27,8 @@ pub struct Page {
     pub free_slots: Option<usize>,
     pub order_pending: bool,
     pub has_readable_project: bool,
+    pub closures: BTreeMap<PathBuf, BTreeMap<String, (i64, usize)>>,
+    pub merged: BTreeMap<PathBuf, BTreeMap<String, jiff::Timestamp>>,
 }
 
 #[derive(Default)]
@@ -90,10 +93,17 @@ impl Lane {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Day {
+    Today,
+    Yesterday,
+}
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Fold {
     Lane(Lane),
     Group(Vec<Ticket>),
+    Landed(Day),
 }
 
 #[derive(Default)]

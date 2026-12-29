@@ -123,6 +123,10 @@ impl Picker {
         });
         repos
     }
+    pub(crate) fn project_order(model: &model::Model) -> Vec<PathBuf> {
+        ProjectOrder::read(model).roots
+    }
+
     fn choices(&self, model: &model::Model, menu: &Menu) -> Vec<Choice> {
         let query = menu.query.to_lowercase();
         let mut choices = vec![Choice::All];

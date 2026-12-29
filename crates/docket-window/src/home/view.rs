@@ -9,6 +9,8 @@ use gpui::{
     rgb,
 };
 
+mod overview;
+
 const WIDE: u32 = 1320;
 const THREE: u32 = 870;
 
@@ -64,12 +66,15 @@ impl Shell {
             } else if page.has_readable_project {
                 content = content.child(view.empty("No tickets yet."));
             }
+            if page.has_readable_project || lanes.has_tickets {
+                content = content.child(view.overview(&scope, &lanes, page, cx));
+            }
         } else {
             content = content
                 .child(muted(t, "Reading tickets and builds…"))
                 .child(view.skeleton());
         }
-        kit::scroll_pane(t, "home-scroll", "Home lanes", self.home.scroll.clone()).child(content)
+        kit::scroll_pane(t, "home-scroll", "Home", self.home.scroll.clone()).child(content)
     }
 }
 
@@ -163,6 +168,14 @@ fn age(seconds: i64) -> String {
         format!("{} min", seconds / 60)
     } else {
         format!("{} h", seconds / 3600)
+    }
+}
+
+fn deck_rank(card: &Card) -> Option<String> {
+    if let Some(Deck::Queued { place }) = card.deck {
+        Some(format!("#{place}"))
+    } else {
+        None
     }
 }
 
@@ -438,10 +451,7 @@ impl View<'_> {
         let t = self.t;
         let ticket = &card.ticket;
         let project = ticket.root.as_deref().filter(|_| self.all).map(model::name);
-        let rank = match card.deck {
-            Some(Deck::Queued { place }) => Some(format!("#{place}")),
-            _ => None,
-        };
+        let rank = deck_rank(card);
         let mut style = w.text_style();
         style.font_family = crate::theme::ui_font(cx).into();
         let id_width = u32::from(
@@ -537,7 +547,12 @@ impl View<'_> {
                 .child(title)
         })
         .when(!fact.is_empty(), |d| {
-            d.child(muted(t, fact).text_size(px(11.5)).truncate())
+            d.child(
+                muted(t, fact.clone())
+                    .map(crate::hit!(format!("Home fact {} {fact}", ticket.id)))
+                    .text_size(px(11.5))
+                    .truncate(),
+            )
         })
     }
 
@@ -656,6 +671,7 @@ impl View<'_> {
                     );
                     let target = ticket.clone();
                     div()
+                        .map(crate::hit!(format!("Home held ticket {}", ticket.id)))
                         .ml_1()
                         .pl_2()
                         .py_1()

@@ -45,6 +45,9 @@ struct Row<'a> {
 #[derive(Serialize)]
 struct Project<'a> {
     root: &'a Path,
+    #[cfg(feature = "window")]
+    #[serde(skip)]
+    repo: Option<&'a Repository>,
     tickets: Vec<Row<'a>>,
     github: Observation,
     warnings: &'a [String],
@@ -720,6 +723,8 @@ impl Readers {
                 let records = records.iter().next();
                 Project {
                     root,
+                    #[cfg(feature = "window")]
+                    repo: records.map(|r| &r.repo),
                     tickets: records
                         .map_or_else(Vec::new, |r| r.rows(&slots, live, &herdr, github, now)),
                     github: github.observation(now),

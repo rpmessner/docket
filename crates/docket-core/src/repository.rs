@@ -516,7 +516,9 @@ impl Repository {
         (work.open_descendants == 0).then_some(work.children)
     }
 
-    pub(crate) fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
+    /// Counts the closed and total direct children of an epic, including Backlog.
+    #[must_use]
+    pub fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
         self.work.get(id).map(|work| (work.closed, work.children))
     }
 

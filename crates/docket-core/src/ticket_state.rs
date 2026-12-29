@@ -159,6 +159,9 @@ pub enum Pull<'a> {
         clock: MergeClock,
         conflict: bool,
     },
+    Merged {
+        at: Timestamp,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +374,7 @@ const RULES: &[Guard] = &[
     backlog,
     unreadable,
     working,
+    merged,
     recorded_wait,
     failed,
     merge_dependency,
@@ -473,6 +477,17 @@ fn working<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
         round: r.facts.round,
         ..Match::new(Event::Working, Some(reason), r.facts.stage_at)
     })
+}
+
+fn merged<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let Pull::Merged { at } = r.facts.pull else {
+        return None;
+    };
+    Some(Match::new(
+        Event::Handoff,
+        Some("Merged, not closed"),
+        Some(at),
+    ))
 }
 
 fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {

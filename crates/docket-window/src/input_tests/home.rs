@@ -65,11 +65,11 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
         assert!(!paints_selection(&mut s, tab), "Home highlights {tab}");
     }
     assert!(s.visible("Home On deck 6"));
-    assert!(s.visible("Queue card 5"));
-    assert!(!s.visible("Queue card 6"));
+    assert!(s.visible("Home number test-5"));
+    assert!(!s.visible("Home number test-6"));
     s.hit("Show 1 more");
     s.draw();
-    assert!(s.visible("Queue card 6"));
+    assert!(s.visible("Home number test-6"));
     s.dispatch(PlatformInput::KeyDown(KeyDownEvent {
         keystroke: Keystroke {
             key: "enter".into(),
@@ -80,12 +80,201 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
         prefer_character_input: false,
     }));
     s.draw();
-    assert!(!s.visible("Queue card 6"));
+    assert!(!s.visible("Home number test-6"));
     send(&mut s, Action::Board);
     s.draw();
     assert_eq!(s.state().tickets, "Dashboard");
     assert!(paints_selection(&mut s, "Board"));
     assert!(!s.visible("Queue card 5"));
+}
+
+#[test]
+fn home_names_standalone_work_that_is_not_in_a_lane() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    write_ticket(&root, "test-2", "Check the harbor gauges");
+    let mut model = crate::model::Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    shell.home.fixture(vec![root], Page::default());
+    let mut s = Session::with_shell(shell, dir, 1600., 1000.);
+    send(&mut s, Action::Home);
+    assert!(s.visible("Home work test-2 Needs your approval"));
+    s.hit("Home work test-2 Needs your approval");
+    assert_eq!(s.state().selection.as_deref(), Some("test-2"));
+}
+
+#[test]
+fn home_agrees_on_the_epic_ticket_and_counts_distinct_blocked_work() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    let write = |id: &str, title: &str, parent: &str, kind: &str, blocked_by: &str| {
+        let text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("parent: null", &format!("parent: {parent}"))
+            .replace("type: task", &format!("type: {kind}"))
+            .replace("blocked_by: []", &format!("blocked_by: [{blocked_by}]"));
+        File::create(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    write("test-2", "Pier checks", "test-1", "epic", "");
+    write("test-9", "Approve dock access", "null", "task", "");
+    for (id, title, parent) in [
+        ("test-1.1", "Check north gauge", "test-1"),
+        ("test-1.2", "Check south gauge", "test-1"),
+        ("test-2.1", "Check east gauge", "test-2"),
+        ("test-2.2", "Check west gauge", "test-2"),
+        ("test-3", "Audit berth markers", "null"),
+    ] {
+        write(id, title, parent, "task", "test-9");
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for id in ["test-1", "test-2", "test-3"] {
+        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
+    }
+    let mut model = crate::model::Model::default();
+    model.add_repo(repo);
+    shell.model = Some(model);
+    shell.live = Some(BTreeSet::new());
+    shell.home.fixture(vec![root], Page::default());
+    let mut s = Session::with_shell(shell, dir, 1600., 1220.);
+    send(&mut s, Action::Home);
+    assert!(s.visible("Home On deck 2"));
+    assert!(s.visible("Home fact test-1 Not in line yet"));
+    assert!(s.visible("Home epic ticket test-1 On deck · Not in line yet"));
+    assert!(s.visible("Home epic child work test-1 Held · 4 waiting for: Approve dock access"));
+    assert!(s.visible("Home epic child work test-2 Held · 2 waiting for: Approve dock access"));
+    assert!(s.visible("Home work test-3 Blocked"));
+    assert!(s.visible("Home Blocked 5"));
+    s.hit("▸ 5 held");
+    for id in ["test-1.1", "test-1.2", "test-2.1", "test-2.2", "test-3"] {
+        assert!(
+            s.visible(&format!("Home held ticket {id}")),
+            "missing blocked ticket: {id}"
+        );
+    }
+    assert!(!s.visible("Home held ticket test-1"));
+    assert!(!s.visible("Home held ticket test-2"));
+}
+
+#[test]
+fn home_nests_finished_epics_and_opens_the_existing_close_confirmation() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    Repository::write(&root, |repo| {
+        let mut child =
+            super::proposed_task(repo, "Archive the chart".into(), Some("test-1".into()))?;
+        child.id = "test-2".into();
+        child.ticket_type = docket_core::TicketType::Epic;
+        Ok(child)
+    })
+    .unwrap();
+    Repository::load(&root)
+        .unwrap()
+        .edit_go("test-2", true, Some(Role::Owner))
+        .unwrap();
+    Repository::write(&root, |repo| {
+        let mut task = super::proposed_task(repo, "Check the index".into(), Some("test-2".into()))?;
+        task.transition(docket_core::status::Event::Close, &task.created.clone());
+        task.close_reason = Some("Verified".into());
+        Ok(task)
+    })
+    .unwrap();
+    let repo = Repository::load(&root).unwrap();
+    assert_eq!(repo.epic_counts("test-2"), Some((1, 1)));
+    assert_eq!(repo.finished_epic("test-2"), Some(1));
+    let mut model = crate::model::Model::default();
+    model.add_repo(repo);
+    shell.model = Some(model);
+    shell.home.fixture(vec![root.clone()], Page::default());
+    let mut s = Session::with_shell(shell, dir, 1600., 1000.);
+    send(&mut s, Action::Home);
+    assert!(
+        s.bounds("Home epic test-1 0/2 Not started").top()
+            < s.bounds("Home epic test-2 1/1 All done").top()
+    );
+    assert!(s.bounds("Read me").left() < s.bounds("Archive the chart").left());
+    s.hit("More actions for test-1");
+    assert!(s.visible("Move to Backlog test-1"));
+    assert!(!s.visible("Close epic test-1"));
+    s.hit("More actions for test-1");
+    s.row_action("test-2", "Close epic");
+    assert!(s.visible("close confirmation test-2"));
+    s.hit("test-2 Cancel");
+    assert!(!s.visible("close confirmation test-2"));
+    assert!(
+        Repository::load(&root)
+            .unwrap()
+            .open_ticket("test-2")
+            .is_some()
+    );
+}
+
+#[test]
+fn home_shows_merge_until_close_then_the_latest_five_landed() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    let today = jiff::Zoned::now().date().to_string();
+    for n in 2..=8 {
+        write_ticket(&root, &format!("test-{n}"), &format!("Map change {n}"));
+    }
+    let close = |n| {
+        let id = format!("test-{n}");
+        Repository::write(&root, |repo| {
+            let mut row = repo.get(&id).unwrap().clone();
+            row.transition(docket_core::status::Event::Close, &today);
+            row.close_reason = Some("Verified".into());
+            Ok(row)
+        })
+        .unwrap();
+    };
+    for n in 2..=7 {
+        close(n);
+    }
+    let mut model = crate::model::Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    let mut page = Page::default();
+    page.merged
+        .entry(root.clone())
+        .or_default()
+        .insert("test-8".into(), jiff::Timestamp::now());
+    page.closures.insert(
+        root.clone(),
+        (2..=7).map(|n| (format!("test-{n}"), (0, n))).collect(),
+    );
+    shell.home.fixture(vec![root.clone()], page);
+    let mut s = Session::with_shell(shell, dir, 1600., 1000.);
+    send(&mut s, Action::Home);
+    assert!(s.visible("Home Finishing up 1"));
+    assert!(s.visible("Home fact test-8 Merged, not closed"));
+    assert!(s.visible("Landed Today 6"));
+    assert!(!s.visible("Landed test-8"));
+    assert!(!s.visible("Landed test-2"));
+    s.hit("Show 1 more ↓");
+    assert!(s.visible("Landed test-2"));
+    s.hit("Show fewer ↑");
+    assert!(!s.visible("Landed test-2"));
+    close(8);
+    s.shell.update(&mut s.app, |shell, cx| {
+        let mut model = crate::model::Model::default();
+        model.add_repo(Repository::load(&root).unwrap());
+        assert!(shell.install(model, std::time::Instant::now(), cx));
+        let mut page = Page::default();
+        page.closures.insert(
+            root.clone(),
+            (2..=8).map(|n| (format!("test-{n}"), (0, n))).collect(),
+        );
+        shell.home.fixture(vec![root.clone()], page);
+    });
+    s.draw();
+    assert!(s.visible("Home Finishing up 0"));
+    assert!(s.visible("Landed Today 7"));
+    assert!(s.visible("Landed test-8"));
+    assert!(s.bounds("Landed test-8").top() < s.bounds("Landed test-7").top());
 }
 
 #[test]
