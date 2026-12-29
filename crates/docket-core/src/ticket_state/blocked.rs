@@ -27,6 +27,9 @@ pub enum Target<'a> {
         project: Option<&'a Path>,
         at: Timestamp,
     },
+    Machine {
+        name: &'a str,
+    },
     Planning {
         map: TicketRef<'a>,
     },
@@ -240,6 +243,7 @@ fn describe<'a>(
             let prefix = if at < now { "Was due" } else { "Due" };
             format!("{prefix} {}", at.strftime("%-d %B"))
         }
+        Target::Machine { name } => name.to_owned(),
         Target::Planning { .. } => "Planning you're doing in chat".into(),
         Target::Owner { reason, .. } | Target::Other { reason, .. } => reason.to_owned(),
         Target::Question { ask } | Target::Step { ask } => ask.id.to_owned(),
@@ -262,7 +266,7 @@ fn category(target: Target<'_>, by_key: &Catalog<'_, '_>) -> Category {
             | Target::Question { .. }
             | Target::Step { .. }
             | Target::Pull { .. } => Category::WaitingForYou,
-            Target::Date { .. } => Category::DatesAndMachines,
+            Target::Date { .. } | Target::Machine { .. } => Category::DatesAndMachines,
             Target::Other { .. } => Category::OtherReasons,
             Target::Ticket { .. } | Target::Cycle { .. } => Category::OtherWork,
         }
@@ -280,7 +284,10 @@ fn target_order(a: Target<'_>, b: Target<'_>) -> Ordering {
         | Target::Planning { map: ticket }
         | Target::Owner { ticket, .. } => Some(ticket),
         Target::Question { ask } | Target::Step { ask } => Some(ask),
-        Target::Date { .. } | Target::Pull { .. } | Target::Other { .. } => None,
+        Target::Date { .. }
+        | Target::Machine { .. }
+        | Target::Pull { .. }
+        | Target::Other { .. } => None,
     };
     match (anchor(a), anchor(b)) {
         (Some(a), Some(b)) => ticket_order(a, b),
