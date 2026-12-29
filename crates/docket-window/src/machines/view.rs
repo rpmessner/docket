@@ -102,7 +102,7 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
     [
         s.questions.rows.as_ref().map(|v| {
             v.iter()
-                .filter(|q| crate::questions::waiting(&q.question))
+                .filter(|q| crate::questions::open_decision(&q.question))
                 .count()
         }),
         s.steps
@@ -254,7 +254,8 @@ impl Shell {
         let local = self.model.as_ref().map(|m| {
             tally(m.active_projects().flat_map(|(i, repo)| {
                 [
-                    (!m.unreadable_questions.contains(&repo.root)).then(|| self.waiting_count(i)),
+                    (!m.unreadable_questions.contains(&repo.root))
+                        .then(|| self.open_decision_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
                     self.pull_count(i),
                     Some(self.go_count(i)),
@@ -262,22 +263,39 @@ impl Shell {
             }))
         });
 
+        let open_decisions =
+            selected.is_none() && local.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
         #[cfg(test)]
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        let anchor = if grouped { div() } else { kit::group(t).p_0() };
-        let local_tab = anchor.child(
-            kit::rail_tab(
-                t,
-                "machine-local",
-                "Local".into(),
-                grouped && selected.is_none(),
-                grouped,
-                self.compact_bar(),
+        let compact = self.compact_bar();
+        let (anchor, tab) = if grouped {
+            (
+                div(),
+                kit::rail_tab(
+                    t,
+                    "machine-local",
+                    "Local".into(),
+                    selected.is_none(),
+                    true,
+                    compact,
+                ),
             )
-            .when(!grouped, |b| b.role(gpui::Role::Label))
-            .when_some(
+        } else {
+            (
+                kit::group(t).p_0(),
+                kit::standalone_rail_button(
+                    t,
+                    "machine-local",
+                    "Local".into(),
+                    open_decisions,
+                    compact,
+                ),
+            )
+        };
+        let local_tab = anchor.child(
+            tab.when_some(
                 self.picker
                     .machine_focus
                     .as_ref()
@@ -299,6 +317,16 @@ impl Shell {
             .map(crate::hit!(local_label))
             .when(selected.is_some(), |b| {
                 b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
+            })
+            .when(open_decisions, |b| {
+                b.aria_label("Local decisions across all projects")
+                    .on_click(cx.listener(|s, _, w, cx| s.open_all_local_decisions(w, cx)))
+                    .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                        if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            s.open_all_local_decisions(w, cx);
+                        }
+                    }))
             }),
         );
         local_tab

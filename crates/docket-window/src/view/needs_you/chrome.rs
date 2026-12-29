@@ -335,6 +335,12 @@ impl Shell {
         self.review_desk_menu(Menu::Queue, trigger, items, t, cx)
     }
 
+    pub(crate) fn open_all_local_decisions(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.show_all().is_ok() {
+            self.open_decision_list(None, w, cx);
+        }
+    }
+
     fn open_decision_list(&mut self, kind: Option<Kind>, w: &mut Window, cx: &mut Context<Self>) {
         self.begin_visit();
         let panel = &mut self.desk.needs_you;
