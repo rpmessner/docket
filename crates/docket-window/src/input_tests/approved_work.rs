@@ -111,6 +111,79 @@ fn sized_fixture(width: f32, height: f32) -> Session {
 }
 
 #[test]
+fn reader_approves_an_undecided_ticket_in_one_click() {
+    let mut s = fixture(1150.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-2".into()))
+            .unwrap();
+    });
+    s.draw();
+    s.bounds("reader Not decided");
+    assert!(
+        s.visible("Approve"),
+        "Approve is visible without opening a menu"
+    );
+    s.hit("Approve");
+    s.bounds("reader Approved");
+}
+
+#[test]
+fn reader_approve_and_more_actions_are_consecutive_tab_stops() {
+    use super::kit::key;
+    let mut s = fixture(1150.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-2".into()))
+            .unwrap();
+    });
+    s.draw();
+    s.hit("More actions for test-2");
+    for k in ["escape", "shift-tab", "tab", "down"] {
+        key(&mut s, k);
+    }
+    s.bounds("row menu test-2");
+    for k in ["escape", "shift-tab", "enter"] {
+        key(&mut s, k);
+    }
+    s.bounds("reader Approved");
+}
+
+#[test]
+fn reader_names_the_missing_answer_without_opening_more_actions() {
+    let mut s = Session::sized(658., 900.);
+    let root = s.dir.path().join("alpha");
+    let ticket = root.join("tickets/test-1.1.md");
+    let complete = fs::read_to_string(&ticket).unwrap();
+    let (before, rest) = complete.split_once("## How to check").unwrap();
+    let (_, after) = rest.split_once("## Risk or cost").unwrap();
+    fs::File::create(&ticket)
+        .unwrap()
+        .write_all(format!("{before}## Risk or cost{after}").as_bytes())
+        .unwrap();
+    let mut model = Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model = Some(model);
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
+    s.hit("test-1.1");
+    s.bounds("Can’t approve yet. Missing: How to check.");
+    s.hit("Approve");
+    s.bounds("reader Not decided");
+    assert!(!s.visible("row menu test-1.1"));
+    assert!(
+        Repository::load(&root)
+            .unwrap()
+            .get("test-1.1")
+            .unwrap()
+            .own_go()
+            .is_none()
+    );
+}
+
+#[test]
 fn ticket_actions_capture() {
     let Some(dir) = std::env::var_os("DOCKET_ACTION_SHOTS") else {
         return;
@@ -124,10 +197,8 @@ fn ticket_actions_capture() {
                 .unwrap();
         });
         s.draw();
-        if s.visible("Approval") {
-            s.hit("Approval");
-            s.draw();
-        }
+        s.hit("More actions for test-5");
+        s.draw();
         s.save_offscreen_fixture(&dir, &format!("reader-{width}"));
         let mut s = Session::sized(width, 930.);
         s.hit("Epic map");
@@ -154,20 +225,20 @@ fn approval_overlay_preserves_body_and_fits_window() {
         });
         s.draw();
         let body = s.bounds("reader body");
-        let trigger = s.bounds("Approval");
-        s.hit("Approval");
-        s.assert_menu_stays_open("approval overlay");
+        let trigger = s.bounds("More actions for test-5");
+        s.hit("More actions for test-5");
+        s.assert_menu_stays_open("row menu test-5");
         assert_eq!(s.bounds("reader body"), body);
-        let menu = s.bounds("approval overlay");
+        let menu = s.bounds("row menu test-5");
         assert!(menu.left() >= gpui::px(0.) && menu.right() <= gpui::px(width));
         assert!(menu.bottom() <= trigger.top() && menu.top() >= body.top());
-        assert_eq!(menu.right(), trigger.right());
+        assert!((menu.right() - trigger.right()).abs() <= gpui::px(1.));
         assert!(menu.bottom() > body.top());
         s.assert_ink("reader Approved", |t| t.colors[1]);
         s.hit("reader Approved");
         s.draw();
-        assert!(!s.visible("approval overlay"));
-        assert!(s.visible("Approval"));
+        assert!(!s.visible("row menu test-5"));
+        assert!(s.visible("More actions for test-5"));
     }
 }
 
@@ -181,8 +252,8 @@ fn reader_pause_confirmation_keeps_approval_and_names_its_impact() {
         shell.live = Some(std::collections::BTreeSet::new());
     });
     s.draw();
-    assert!(s.visible("Pause"));
-    s.hit("Pause");
+    assert!(!s.visible("Pause test-5"));
+    s.row_action("test-5", "Pause");
     s.draw();
     assert!(s.visible("1 ticket won’t start. 0 running builds will finish."));
     assert!(s.visible("reader Approved"));
@@ -204,8 +275,8 @@ fn reader_pause_confirmation_keeps_approval_and_names_its_impact() {
     assert!(s.visible("Recalculate transfer times when an express train skips a station (test-6)"));
     s.hit("Cancel pause");
     s.draw();
-    assert!(s.visible("Pause"));
-    assert!(s.visible("Approval"));
+    s.hit("More actions for test-5");
+    assert!(s.visible("Pause test-5"));
 }
 
 #[test]
@@ -217,13 +288,12 @@ fn reader_approval_and_undo() {
             .unwrap();
     });
     s.draw();
-    s.hit("Approval");
-    s.draw();
-    assert!(s.visible("Remove Go"));
+    s.hit("More actions for test-5");
+    assert!(s.visible("Remove approval test-5"));
     s.list_key("escape");
-    assert!(!s.visible("Remove Go"));
-    assert!(s.visible("Move to Backlog"));
-    s.hit("Move to Backlog");
+    assert!(!s.visible("Remove approval test-5"));
+    s.bounds("reader Approved");
+    s.row_action("test-5", "Move to Backlog");
     s.draw();
     assert!(s.visible("reader Backlog"));
     s.hit("Undo");
@@ -240,15 +310,17 @@ fn approval_menu_keyboard_and_build_lock() {
             .unwrap();
     });
     s.draw();
-    super::kit::key(&mut s, "tab");
-    super::kit::key(&mut s, "tab");
-    super::kit::key(&mut s, "enter");
-    assert!(s.visible("Remove Go"));
-    assert!(s.visible("Both actions are locked during a build."));
-    s.hit("Move to Backlog");
+    s.hit("More actions for test-6");
+    super::kit::key(&mut s, "escape");
+    assert!(!s.visible("row menu test-6"));
+    super::kit::key(&mut s, "down");
+    assert!(s.visible("Remove approval test-6"));
+    assert!(s.visible("Actions are locked during a build."));
+    s.hit("Move to Backlog test-6");
+    s.hit("Remove approval test-6");
     s.draw();
     assert!(s.visible("reader Approved"));
-    assert!(!s.visible("Remove Go"));
+    assert!(s.visible("row menu test-6"));
 }
 
 #[test]
@@ -294,10 +366,10 @@ fn reader_unmarked_park_then_approve() {
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
     });
     s.draw();
-    s.hit("Move to Backlog");
+    s.row_action("test-1.1", "Move to Backlog");
     s.list_key("escape");
-    assert!(s.visible("Approval"));
-    s.hit("Move to Backlog");
+    assert!(s.visible("Approve"));
+    s.row_action("test-1.1", "Move to Backlog");
     s.list_key("enter");
     let root = s.dir.path().join("alpha");
     let load = || Repository::load(&root).unwrap();
@@ -309,8 +381,7 @@ fn reader_unmarked_park_then_approve() {
     });
     s.draw();
     assert!(s.visible("reader Backlog"));
-    s.hit("Approval");
-    assert!(!s.visible("Move to Backlog"));
+    assert!(!s.visible("More actions for test-1.1"));
     s.hit("Approve");
     s.draw();
     assert!(load().get("test-1.1").unwrap().own_go().is_some());
@@ -460,7 +531,7 @@ fn owner_wait_project_approved_and_step_can_park() {
     s.hit("Your steps");
     s.hit(&link);
     s.bounds("reader Approved");
-    s.hit("Move to Backlog");
+    s.row_action("test-2", "Move to Backlog");
     s.bounds("reader Backlog");
 }
 

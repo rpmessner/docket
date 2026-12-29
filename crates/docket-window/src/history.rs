@@ -195,7 +195,6 @@ impl Shell {
         if let Some(before) = self.history.leaving.take() {
             if let Some(after) = self.entry() {
                 if before.place != after.place {
-                    self.go.menu = None;
                     self.selection.clear();
                 }
                 self.history.visit(before, after);

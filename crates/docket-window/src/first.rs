@@ -162,7 +162,6 @@ impl Shell {
             .is_some_and(|effects| effects.contains(&Effect::Focus))
         {
             self.first.target = Some(target.clone());
-            self.go.menu = None;
             let focus = self.first.position.get_or_insert_with(|| cx.focus_handle());
             w.focus(focus, cx);
             cx.notify();
@@ -234,7 +233,6 @@ impl Shell {
         {
             return;
         }
-        self.go.menu = None;
         self.first.target = Some(target.clone());
         self.first.pending = Some(write.clone());
         let roots = self
@@ -638,16 +636,19 @@ impl Shell {
         &self,
         repo: &Repository,
         ticket: &Ticket,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<crate::menu::row::Item> {
         let target = Target::new(repo, ticket);
         if !eligible(ticket) || approved(ticket) || repo.first_list().index(&ticket.id).is_some() {
             return None;
         }
-        let write = self.first_write(target, Move::Add)?;
-        let item = kit::text_menu_item(t, "approval-menu-first", "Do first", true);
-        Some(Self::bind_first(item, write, false, cx))
+        let (target, write) = self.first_write(target, Move::Add)?;
+        Some(crate::menu::row::Item::action(
+            "Do first",
+            crate::theme::Icon::Pin,
+            move |s, _, cx| {
+                s.save_first(target.clone(), write.clone(), false, cx);
+            },
+        ))
     }
 
     fn first_write(&self, target: Target, movement: Move) -> Option<(Target, Write)> {

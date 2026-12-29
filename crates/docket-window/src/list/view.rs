@@ -389,7 +389,7 @@ impl Shell {
             "/" if !search.editor.read(cx).focus.is_focused(w) => {
                 search.editor.read(cx).focus.clone().focus(w, cx);
             }
-            "escape" => {
+            "escape" if !self.desk.layout.reading() => {
                 self.search = None;
                 self.search_for("", cx);
                 cx.notify();
