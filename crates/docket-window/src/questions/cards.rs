@@ -52,26 +52,6 @@ fn stack() -> Div {
 fn row() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
 }
-fn secondary_actions(
-    t: Theme,
-    ask: gpui::Stateful<Div>,
-    later: Option<gpui::Stateful<Div>>,
-) -> Div {
-    match (t.is_light(), later) {
-        (true, Some(later)) => {
-            let fill = rgb(t.wash(t.foreground, 10));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(ask.bg(fill))
-                .child(later.bg(fill))
-        }
-        (_, later) => kit::group(t)
-            .child(ask.border_0())
-            .children(later.map(Styled::border_0)),
-    }
-}
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
 }
@@ -1094,20 +1074,55 @@ impl Shell {
             let chat = ticket.and_then(|ticket| self.desk_chat(ticket, t, cx));
             return Self::desk_answer_sections(q, t, cx, inputs, chat, confirm, reply);
         }
+        if waiting(q) {
+            let chat = ticket.and_then(|ticket| self.desk_chat(ticket, t, cx));
+            let (body, footer) = Self::answer_parts(q, false, t, cx, inputs, confirm, reply);
+            let footer = footer.map_or_else(div, |(primary, menu)| {
+                crate::menu::row::card_footer(id, primary, menu, chat, t, cx.weak_entity())
+            });
+            return (body, footer);
+        }
         let chat = ticket.and_then(|ticket| self.local_chat(ticket, t, cx));
-        Self::answer_sections(q, t, cx, inputs, chat, reply)
+        let body = stack()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(kit::tab_key);
+        (body, Self::recorded_actions(q, t, cx, &inputs, chat, reply))
     }
 
     pub(crate) fn desk_answer_sections(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
-        mut inputs: Inputs<'_>,
+        inputs: Inputs<'_>,
         chat: Option<(Div, Option<Div>)>,
         confirm: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> (Div, Div) {
-        use crate::menu::row::{Item, desk_footer};
+        let (body, footer) = Self::answer_parts(q, true, t, cx, inputs, confirm, reply);
+        let footer = footer.map_or_else(div, |(primary, menu)| {
+            crate::menu::row::desk_footer(
+                "question",
+                &q.header.id,
+                primary,
+                menu,
+                chat,
+                t,
+                cx.weak_entity(),
+            )
+        });
+        (body, footer)
+    }
+
+    fn answer_parts(
+        q: &Question,
+        desk: bool,
+        t: Theme,
+        cx: &Context<Self>,
+        mut inputs: Inputs<'_>,
+        confirm: Option<gpui::Stateful<Div>>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+    ) -> (Div, Option<(Div, Vec<crate::menu::row::Item>)>) {
+        use crate::menu::row::Item;
         let h = &q.header;
         let mut body = stack()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1134,12 +1149,12 @@ impl Shell {
                 ));
             }
             let (fields, written) =
-                Self::desk_written_answer(body, h.kind, &inputs, t, cx, reply.clone());
+                Self::written_answer(body, h.kind, desk, &inputs, t, cx, reply.clone());
             let typed = written.is_some();
             body = fields.children(always);
             primary = primary.children(written);
             if !inputs.online {
-                return (body, div());
+                return (body, None);
             }
             if h.kind == Kind::Confirm {
                 if typed {
@@ -1183,14 +1198,12 @@ impl Shell {
                 cx.notify();
             }));
         }
-        (
-            body,
-            desk_footer("question", &h.id, primary, menu, chat, t, cx.weak_entity()),
-        )
+        (body, Some((primary, menu)))
     }
-    fn desk_written_answer(
+    fn written_answer(
         mut body: Div,
         kind: Kind,
+        desk: bool,
         inputs: &Inputs<'_>,
         t: Theme,
         cx: &Context<Self>,
@@ -1213,7 +1226,8 @@ impl Shell {
             return (body, None);
         }
         let (style, caption, inline) = match kind {
-            Kind::Design => (kind, "Send written answer", true),
+            Kind::Design if desk => (kind, "Send written answer", true),
+            Kind::Design => (kind, "Send answer", false),
             Kind::Choice | Kind::Multi => (kind, "Send answer", true),
             Kind::Confirm | Kind::Text | Kind::Review => (Kind::Text, "Send answer", false),
         };
@@ -1283,81 +1297,28 @@ impl Shell {
         }))
     }
 
-    fn answer_sections(
+    fn recorded_actions(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
-        inputs: Inputs<'_>,
-        mut chat: Option<Div>,
+        inputs: &Inputs<'_>,
+        chat: Option<Div>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
-    ) -> (Div, Div) {
+    ) -> Div {
         let h = &q.header;
-        let button = Self::response_buttons(t, cx, reply.clone());
-        // Expanding a compact title on press moves the button before release.
-        let mut body = stack()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_key_down(kit::tab_key);
-        let mut actions = row().justify_between();
-        let mut always = inputs.always;
-        if waiting(q) {
-            if inputs.online && h.kind == Kind::Confirm {
-                let button = button("accept", "Accept", true, Response::Accept);
-                body = body.child(row().child(button).children(chat.take()));
-            }
-            if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
-                body = body.child(Self::options(
-                    q,
-                    t,
-                    cx,
-                    inputs.marked,
-                    always.take(),
-                    reply.clone(),
-                ));
-            }
-            if let Some(input) = inputs.editor {
-                body = body
-                    .child(label(
-                        if h.kind == Kind::Text {
-                            "Write your answer"
-                        } else {
-                            "Or write an answer"
-                        },
-                        t,
-                    ))
-                    .child(input.clone());
-                if !inputs.online {
-                    return (body, div());
-                }
-                let submit =
-                    Self::write_answer_button(h.kind, "Send answer", input.clone(), t, cx, reply);
-                if let Some(always) = always {
-                    actions = actions.child(row().child(submit).child(always));
-                } else {
-                    actions = actions.child(submit);
-                }
-            }
-            if !inputs.online {
-                return (body, div());
-            }
-            let ask = button(
-                "ask",
-                "Ask for more evidence",
-                false,
-                Response::RequestEvidence,
-            );
-            let later = (h.status == Status::Open)
-                .then(|| button("later", "Not now", false, Response::SetAside));
-            actions = actions.child(secondary_actions(t, ask, later).ml_auto());
-        } else if inputs.online && h.status == Status::Answered {
-            actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
-        }
-        if inputs.online && inputs.resend {
-            actions = actions.child(button("retry", "Resend", false, Response::Resend));
-        }
-        if inputs.online && inputs.dismiss {
-            actions = actions.child(Self::dismiss_button(&h.id, t, cx));
-        }
-        (body, actions.children(chat))
+        let button = Self::response_buttons(t, cx, reply);
+        row()
+            .justify_between()
+            .when(h.status == Status::Answered, |actions| {
+                actions.child(button("reopen", "Change answer", false, Response::Reopen))
+            })
+            .when(inputs.resend, |actions| {
+                actions.child(button("retry", "Resend", false, Response::Resend))
+            })
+            .when(inputs.dismiss, |actions| {
+                actions.child(Self::dismiss_button(&h.id, t, cx))
+            })
+            .children(chat)
     }
     fn options(
         q: &Question,
