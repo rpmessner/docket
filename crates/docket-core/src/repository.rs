@@ -389,7 +389,7 @@ impl Repository {
             let ticket = columns::ticket_id(&path)
                 .and_then(|id| tickets.get_mut(id))
                 .ok_or_else(|| invalid(&path, "column record has no matching ticket"))?;
-            ticket.column_move = crate::column::Saved(columns::read(&path)?);
+            ticket.column_move = columns::read(&path)?;
         }
         let mut repository = Self {
             root: root.into(),

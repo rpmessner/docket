@@ -138,12 +138,15 @@ impl Ticket {
     /// The board column, independent of Go and all legacy or live projections.
     #[must_use]
     pub const fn column(&self) -> crate::column::Column {
-        self.column_move.column()
+        match &self.column_move {
+            Some(saved) => saved.column(),
+            None => crate::column::Column::Backlog,
+        }
     }
 
     #[must_use]
     pub const fn column_move(&self) -> Option<&crate::column::Move> {
-        self.column_move.0.as_ref()
+        self.column_move.as_ref()
     }
 
     pub(crate) fn load_mark(&mut self, go: GoMark) {
@@ -268,8 +271,8 @@ pub struct Ticket {
     pub foreign_blockers: std::collections::BTreeMap<String, crate::ForeignBlocker>,
     pub body: String,
     pub close_reason: Option<String>,
-    #[serde(rename = "column")]
-    pub(crate) column_move: crate::column::Saved,
+    #[serde(skip)]
+    pub(crate) column_move: Option<crate::column::Move>,
     pub closed: Option<String>,
     pub created: String,
     pub discovered_from: Option<String>,
