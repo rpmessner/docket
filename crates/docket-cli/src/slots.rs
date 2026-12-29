@@ -563,7 +563,7 @@ impl Machine {
                 {
                     job.first = first.get(&job.ticket).copied();
                 }
-                input.observe_foreman_in_snapshot(&mut snapshot)?;
+                self.observe_foreman(reader, &mut input, &mut snapshot, request.foreman)?;
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
                     None => history.read_replay().map(|lines| {
@@ -600,6 +600,33 @@ impl Machine {
             }
         }
         Ok((Some(snapshot), reader_facts(projects), slots))
+    }
+
+    fn observe_foreman(
+        &self,
+        reader: &Repository,
+        input: &mut RankInput,
+        snapshot: &mut Snapshot,
+        foreman: bool,
+    ) -> io::Result<()> {
+        let ledger = crate::connect::Ledger::read()?;
+        input.observe_foreman_in_snapshot(snapshot, &ledger);
+        if !foreman && crate::connect::connected()? {
+            input.foreman_projects.extend(
+                self.others
+                    .iter()
+                    .filter_map(|(_, repo)| repo.prefix().map(str::to_owned)),
+            );
+            if self.reader_root.is_some()
+                && let Some(prefix) = reader.prefix()
+            {
+                input.foreman_projects.insert(prefix.to_owned());
+            }
+            input
+                .foreman_resumes
+                .extend(ledger.resumable().map(str::to_owned));
+        }
+        Ok(())
     }
 
     /// The project whose ticket prefix this is, by its configured root.
@@ -659,11 +686,7 @@ fn offer_grants(
     let mut offered = BTreeSet::new();
     let live = snapshot.live_build_turns();
     for grant in grants {
-        if !matches!(
-            grant.job,
-            JobKind::New | JobKind::DesignRound | JobKind::AfterPick | JobKind::Resume
-        ) || live.contains_key(&grant.ticket)
-        {
+        if !reading::foreman_start(grant.job, true) || live.contains_key(&grant.ticket) {
             continue;
         }
         if let Some(project) = projects
@@ -785,6 +808,8 @@ struct RankInput {
     live_builds: BTreeMap<String, Option<BuildObservation>>,
     running: Vec<Occupied>,
     managed: BTreeMap<String, usize>,
+    foreman_projects: BTreeSet<String>,
+    foreman_resumes: BTreeSet<String>,
     owner_stopped: BTreeSet<String>,
     startable: Vec<Job>,
     specified: BTreeSet<String>,
@@ -980,6 +1005,8 @@ impl RankInput {
             live_builds: snapshot.live_build_turns(),
             running: running_slots(snapshot),
             managed: BTreeMap::new(),
+            foreman_projects: BTreeSet::new(),
+            foreman_resumes: BTreeSet::new(),
             owner_stopped,
             startable,
             specified,
@@ -993,16 +1020,19 @@ impl RankInput {
         }
     }
 
-    fn observe_foreman_in_snapshot(&mut self, snapshot: &mut Snapshot) -> io::Result<()> {
+    fn observe_foreman_in_snapshot(
+        &mut self,
+        snapshot: &mut Snapshot,
+        ledger: &crate::connect::Ledger,
+    ) {
         let observed = self.running.len();
-        self.observe_foreman(&crate::connect::Ledger::read()?);
+        self.observe_foreman(ledger);
         snapshot.builds.extend(
             self.running
                 .iter()
                 .skip(observed)
                 .map(|build| build.ticket.clone()),
         );
-        Ok(())
     }
 
     fn observe_foreman(&mut self, ledger: &crate::connect::Ledger) {
@@ -1069,6 +1099,10 @@ impl RankInput {
             reading::ManagedRuns {
                 consumed: Some(&self.managed),
                 coordinator: request.foreman,
+                priority: (!self.foreman_projects.is_empty()).then_some(reading::ForemanPriority {
+                    projects: &self.foreman_projects,
+                    resumes: &self.foreman_resumes,
+                }),
             },
         )?;
         // Only the window's read shows forecasts; a coordinator's never does.

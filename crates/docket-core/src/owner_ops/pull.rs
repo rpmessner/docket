@@ -181,6 +181,11 @@ impl<'a> Approval<'a> {
     ) -> Result<ApprovalNotice, ApprovalError> {
         let store = Store::local(&self.pull.url, root, watched)
             .map_err(|_verdict| ApprovalError::Unavailable)?;
+        // Foreman can finish as soon as the receipt is visible. Capture its
+        // ownership before publishing so a late legacy paste cannot follow it.
+        let foreman =
+            crate::foreman::owns_pull(root, &self.pull.url, Some(&self.pull.head_ref_name))
+                .is_ok_and(|held| held);
         let mut refresh = false;
         store
             .publish_checked(&self.pull.head_ref_oid, || {
@@ -214,7 +219,9 @@ impl<'a> Approval<'a> {
         Ok(ApprovalNotice {
             url: self.pull.url.clone(),
             head: self.pull.head_ref_oid.clone(),
+            branch: self.pull.head_ref_name.clone(),
             watched,
+            foreman,
         })
     }
 
