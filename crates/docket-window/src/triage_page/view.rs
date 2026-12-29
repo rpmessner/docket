@@ -550,15 +550,8 @@ impl<'a> Page<'a> {
             .into_any_element()
     }
 
-    fn dependencies(
-        &self,
-        key: TicketRef<'a>,
-        t: Theme,
-        shell: &Shell,
-        cx: &Context<Shell>,
-    ) -> Div {
+    fn waits_for(&self, key: TicketRef<'a>, t: Theme, shell: &Shell, cx: &Context<Shell>) -> Div {
         let mut upstream = self.upstream(key);
-        let downstream = self.downstream(key);
         let reasons = self.reasons(key);
         let waits_for = count_label("Waits for", upstream.len());
         for reason in &reasons {
@@ -571,43 +564,54 @@ impl<'a> Page<'a> {
         }
         let own_approval = self.own_approval(key, t, cx);
         let no_waits = upstream.is_empty() && reasons.is_empty() && own_approval.is_none();
-        let waits =
-            stack()
-                .flex_1()
-                .gap_1()
-                .child(
-                    stack()
-                        .map(crate::hit!(waits_for.as_str()))
-                        .child(title(waits_for).text_size(px(13.))),
-                )
-                .children(own_approval)
-                .children(reasons.iter().enumerate().map(|(i, group)| {
+        stack()
+            .flex_1()
+            .gap_1()
+            .child(
+                stack()
+                    .map(crate::hit!(waits_for.as_str()))
+                    .child(title(waits_for).text_size(px(13.))),
+            )
+            .children(own_approval)
+            .children(
+                reasons.iter().enumerate().map(|(i, group)| {
                     self.reason(group, format!("strip-{i}"), false, t, shell, cx)
-                }))
-                .when(reasons.is_empty(), |d| {
-                    d.when(no_waits, |d| d.child(small(t, "Nothing to show.")))
-                        .children(upstream.iter().map(|k| {
-                            link(
-                                t,
-                                format!("wait-{}", k.id),
-                                self.title(*k).to_owned(),
-                                self.ticket_link(*k),
-                                cx,
-                            )
-                        }))
-                })
-                .when(!reasons.is_empty() && !upstream.is_empty(), |d| {
-                    let count = upstream.len();
-                    let more = format!(
-                        "and {count} other {}",
-                        if count == 1 { "ticket" } else { "tickets" }
-                    );
-                    d.child(
-                        stack()
-                            .map(crate::hit!(more.as_str()))
-                            .child(small(t, more)),
-                    )
-                });
+                }),
+            )
+            .when(reasons.is_empty(), |d| {
+                d.when(no_waits, |d| d.child(small(t, "Nothing to show.")))
+                    .children(upstream.iter().map(|k| {
+                        link(
+                            t,
+                            format!("wait-{}", k.id),
+                            self.title(*k).to_owned(),
+                            self.ticket_link(*k),
+                            cx,
+                        )
+                    }))
+            })
+            .when(!reasons.is_empty() && !upstream.is_empty(), |d| {
+                let count = upstream.len();
+                let more = format!(
+                    "and {count} other {}",
+                    if count == 1 { "ticket" } else { "tickets" }
+                );
+                d.child(
+                    stack()
+                        .map(crate::hit!(more.as_str()))
+                        .child(small(t, more)),
+                )
+            })
+    }
+
+    fn dependencies(
+        &self,
+        key: TicketRef<'a>,
+        t: Theme,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let downstream = self.downstream(key);
         let mut listed: Vec<_> = self
             .first
             .iter()
@@ -658,7 +662,7 @@ impl<'a> Page<'a> {
             .pt_2()
             .border_t_1()
             .border_color(rgb(t.border))
-            .child(waits)
+            .child(self.waits_for(key, t, shell, cx))
             .child(holds)
     }
 
