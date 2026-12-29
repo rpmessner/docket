@@ -1238,6 +1238,7 @@ pub enum Far<'a> {
     Snapshot(&'a [String]),
     Tickets(&'a [String]),
     Home(&'a crate::remote::HomeRequest),
+    Triage,
     Allocation,
     Document(&'a crate::remote::DocumentRequest),
     Image(&'a crate::remote::ImageRequest),
@@ -1281,6 +1282,7 @@ fn far_command<T: DeserializeOwned>(
             })?,
         ),
         Far::Home(request) => (&["snapshot"], serde_json::to_vec(request)?),
+        Far::Triage => (&["snapshot"], br#"{"v":1,"read":"triage"}"#.to_vec()),
         Far::Allocation => (
             &["snapshot"],
             serde_json::to_vec(&crate::remote::Lookup {
@@ -1549,6 +1551,7 @@ printf true
         for op in [
             Far::Snapshot(&[]),
             Far::Tickets(&[]),
+            Far::Triage,
             Far::Allocation,
             Far::Document(&document),
             Far::Image(&image),
@@ -1562,6 +1565,7 @@ printf true
                 | Far::Image(_)
                 | Far::Tickets(_)
                 | Far::Home(_)
+                | Far::Triage
                 | Far::Allocation
                 | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",

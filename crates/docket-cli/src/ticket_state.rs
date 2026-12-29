@@ -3,6 +3,8 @@ mod blocked;
 pub(super) mod home;
 mod pulls;
 pub(super) mod remote_home;
+mod triage;
+pub(super) use triage::remote_triage;
 
 use crate::{CliError, output, slots::preview};
 use docket_core::{
@@ -69,6 +71,8 @@ struct Report<'a> {
     slot_order: &'static str,
     projects: Vec<Project<'a>>,
     blocked: blocked::Lane<'a>,
+    #[serde(skip)]
+    triage: Option<docket_core::remote::TriagePage>,
     #[cfg(feature = "window")]
     #[serde(skip)]
     free_slots: Option<usize>,
@@ -608,6 +612,7 @@ fn read_records(
 
 #[derive(Default)]
 struct Readers {
+    triage: bool,
     github: BTreeMap<PathBuf, pulls::Reader>,
     herdr: Option<(Timestamp, BTreeMap<String, Build>)>,
 }
@@ -751,6 +756,15 @@ impl Readers {
             herdr,
             slot_history_error,
             slot_order,
+            triage: self.triage.then(|| {
+                triage::page(
+                    &projects,
+                    &records,
+                    &slots,
+                    if snapshot.is_some() { live } else { &no_builds },
+                    now,
+                )
+            }),
             projects,
             blocked,
             #[cfg(feature = "window")]

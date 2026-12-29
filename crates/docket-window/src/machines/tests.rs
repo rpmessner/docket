@@ -19,6 +19,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         ticket_version: Some(1),
         home_version: None,
+        triage_version: None,
         signed_approval_version: None,
         revision: None,
         v: 1,
@@ -513,6 +514,18 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn triage_reader_fixture(&mut self, page: remote::TriagePage) {
+        self.selected = Some("work_mac".into());
+        self.fixture("ready", vec![]);
+        self.routes.first_mut().unwrap().name = "Boathouse".into();
+        self.selected = Some("Boathouse".into());
+        let session = self.session_mut().unwrap();
+        session.data.as_mut().unwrap().triage_version = Some(1);
+        session.prefs.page.tickets.view = Some(super::Finder::Triage);
+        session.triage.finish(Some(page), SystemTime::UNIX_EPOCH);
+        session.state = State::Offline;
+    }
+
     pub(crate) fn studio_footer(&mut self, choose: bool) {
         let s = self.session_mut().unwrap();
         let c = s

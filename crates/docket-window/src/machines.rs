@@ -13,6 +13,7 @@ mod signed_approval;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod triage;
 mod view;
 mod visual;
 pub(crate) use visual::{Gallery, Source};
@@ -85,6 +86,7 @@ enum Finder {
     List,
     Graph,
     Timeline,
+    Triage,
     Backlog,
 }
 
@@ -175,6 +177,7 @@ struct Session {
     data: Option<Overview>,
     allocation: Option<docket_core::slots::reading::Allocation>,
     home: home::Reader,
+    triage: triage::Reader,
     ages: BTreeMap<(String, &'static str), SystemTime>,
     revision: revision::Track,
 }
@@ -221,6 +224,7 @@ impl Session {
             data: None,
             allocation: None,
             home: home::Reader::default(),
+            triage: triage::Reader::default(),
             ages: BTreeMap::new(),
             revision: revision::Track::default(),
         }
@@ -242,6 +246,7 @@ impl Session {
                     self.invalidate_document();
                     self.invalidate_home();
                     self.generation = self.generation.wrapping_add(1);
+                    self.triage.next = None;
                     self.lost.get_or_insert_with(SystemTime::now);
                     self.next = Instant::now();
                 }
@@ -294,6 +299,9 @@ impl Session {
     fn showing_tickets(&self) -> bool {
         !self.layout.narrow() || self.prefs.page.tickets.active().is_some()
     }
+    fn reading_triage(&self) -> bool {
+        self.prefs.page.tickets.active() == Some(Finder::Triage)
+    }
     fn needs_tickets(&self) -> bool {
         self.showing_tickets()
             && self.data.as_ref().is_some_and(|data| {
@@ -314,6 +322,13 @@ impl Session {
             || self.data.as_ref().is_none_or(|old| old.store != data.store)
         {
             self.allocation = None;
+        }
+        if self
+            .data
+            .as_ref()
+            .is_none_or(|old| old.store != data.store || old.triage_version != data.triage_version)
+        {
+            self.triage = triage::Reader::default();
         }
         let now = SystemTime::now();
         if let Some(key) = &self.prefs.page.project {
@@ -680,6 +695,7 @@ impl Shell {
         self.discover(cx);
         Self::poll_far_allocation(cx);
         Self::poll_far_home(cx);
+        Self::poll_far_triage(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;

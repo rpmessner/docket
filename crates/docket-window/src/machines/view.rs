@@ -56,19 +56,23 @@ fn reader_status(
     row()
         .flex_none()
         .flex_wrap()
-        .gap_x(px(12.))
-        .gap_y_0()
-        .px(px(18.))
-        .py(px(6.))
+        .when(trailing_detail, |strip| strip.px_4().py_2())
+        .when(!trailing_detail, |strip| {
+            strip.gap_x(px(12.)).gap_y_0().px(px(18.)).py(px(6.))
+        })
         .border_b_1()
         .border_color(rgb(t.border))
-        .bg(rgb(t.wash(ink, 10)))
+        .bg(rgb(t.wash(ink, if trailing_detail { 12 } else { 10 })))
         .child(
             div()
-                .max_w_full()
+                .when(!trailing_detail, |text| text.max_w_full())
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(12.5))
-                .text_color(rgb(if ink == t.identity { t.foreground } else { ink }))
+                .text_size(px(if trailing_detail { 13. } else { 12.5 }))
+                .text_color(rgb(if !trailing_detail && ink == t.identity {
+                    t.foreground
+                } else {
+                    ink
+                }))
                 .child(label),
         )
         .when_some(age, |strip, age| strip.child(t.pill(ink).child(age)))
@@ -77,7 +81,7 @@ fn reader_status(
                 .when(trailing_detail, |strip| strip.child(div().flex_1()))
                 .child(
                     div()
-                        .max_w_full()
+                        .when(!trailing_detail, |text| text.max_w_full())
                         .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(rgb(t.muted))
@@ -905,6 +909,7 @@ impl Shell {
         // When Decisions is beside Home its machine chrome and controls still belong to it.
         let home_only =
             !self.machines.menu && !split && session.is_some_and(|s| s.home_visible(split));
+        let triage = session.is_some_and(Session::reading_triage);
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
@@ -913,7 +918,7 @@ impl Shell {
                     .children(self.revision_line(name, t, cx))
             });
         let body = self.machine_body(root, name, t, window, cx);
-        if self.machines.menu || home_only {
+        if self.machines.menu || home_only || triage {
             return body;
         }
         body.when(
@@ -930,7 +935,15 @@ impl Shell {
     fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
         let session = self.machines.session();
         let state = session.map_or(State::Offline, |s| s.state);
-        let retry = if state == State::Connected && !session.is_some_and(Session::ticket_failure) {
+        let triage = session.is_some_and(Session::reading_triage);
+        let failed = session.is_some_and(|s| {
+            if triage {
+                s.triage.failed || !s.triage.missing_projects().is_empty()
+            } else {
+                s.ticket_failure()
+            }
+        });
+        let retry = if state == State::Connected && !failed {
             "Refresh"
         } else {
             "Retry"
@@ -943,6 +956,7 @@ impl Shell {
             .flex_1()
             .text_color(rgb(t.muted));
         let status = match session {
+            _ if triage => div().flex_1(),
             Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
                 let source = tickets::source(s, t, now).flex_1();
                 if state == State::Connected {
@@ -967,10 +981,14 @@ impl Shell {
             .bg(rgb(t.wash(t.identity, 12)))
             .map(crate::hit!("machine strip"))
             .child(
-                line(format!("Actions apply to {name} only."))
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(t.identity)),
+                line(if triage {
+                    format!("Viewing {name}")
+                } else {
+                    format!("Actions apply to {name} only.")
+                })
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
             .child({
@@ -1004,6 +1022,7 @@ impl Shell {
         if let Some(s) = self.machines.session_mut() {
             s.retry_document();
             s.refresh_home();
+            s.triage.next = None;
         }
         self.machines.visit();
         self.discover(cx);

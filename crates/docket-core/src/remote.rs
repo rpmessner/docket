@@ -6,12 +6,14 @@ pub use home::*;
 mod pulls;
 mod revision;
 mod tickets;
+mod triage;
 pub use actions::*;
 pub use revision::{
     Effect as AgreementEffect, Event as AgreementEvent, State as AgreementState,
     step as agreement_step,
 };
 pub use revision::{PeerRevision, Updater, fresh_event, observe as observe_peer, read_updater};
+pub use triage::{TriageCard, TriagePage, TriageSnapshot};
 mod notify;
 mod outcomes;
 pub use coordinators::*;
@@ -31,6 +33,8 @@ pub struct Overview {
     pub ticket_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_version: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage_version: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_approval_version: Option<u32>,
     /// Running revisions of the peer; absent from snapshots by older peers.

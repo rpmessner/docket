@@ -65,13 +65,13 @@ pub(super) fn read<'a>(
 }
 
 #[derive(Default)]
-struct Lookup<'a> {
+pub(super) struct Lookup<'a> {
     prefixes: BTreeMap<&'a str, Option<&'a Path>>,
-    asks: BTreeMap<TicketRef<'a>, &'a str>,
+    pub(super) asks: BTreeMap<TicketRef<'a>, &'a str>,
 }
 
 impl<'a> Lookup<'a> {
-    fn read(records: &'a [Result<Records, CliError>]) -> Self {
+    pub(super) fn read(records: &'a [Result<Records, CliError>]) -> Self {
         let mut lookup = Self::default();
         for record in records.iter().flatten() {
             let project = Some(record.repo.root.as_path());
@@ -106,7 +106,7 @@ impl<'a> Lookup<'a> {
         self.prefixes.get(prefix).copied().flatten()
     }
 
-    fn targets(
+    pub(super) fn targets(
         &self,
         record: &'a Records,
         ticket: &'a Ticket,

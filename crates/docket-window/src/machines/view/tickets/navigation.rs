@@ -126,7 +126,7 @@ impl Shell {
         let Some(s) = self
             .machines
             .session_mut()
-            .filter(|s| s.showing_tickets() && !s.home_visible(split))
+            .filter(|s| s.showing_tickets() && !s.home_visible(split) && !s.reading_triage())
         else {
             return;
         };
