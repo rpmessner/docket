@@ -576,9 +576,9 @@ impl<'a> Page<'a> {
                 .flex_1()
                 .gap_1()
                 .child(
-                    title(waits_for.clone())
-                        .text_size(px(13.))
-                        .map(crate::hit!(waits_for)),
+                    stack()
+                        .map(crate::hit!(waits_for.as_str()))
+                        .child(title(waits_for).text_size(px(13.))),
                 )
                 .children(own_approval)
                 .children(reasons.iter().enumerate().map(|(i, group)| {
@@ -602,7 +602,11 @@ impl<'a> Page<'a> {
                         "and {count} other {}",
                         if count == 1 { "ticket" } else { "tickets" }
                     );
-                    d.child(small(t, more.clone()).map(crate::hit!(more)))
+                    d.child(
+                        stack()
+                            .map(crate::hit!(more.as_str()))
+                            .child(small(t, more)),
+                    )
                 });
         let mut listed: Vec<_> = self
             .first
