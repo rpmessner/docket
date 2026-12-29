@@ -594,13 +594,13 @@ impl Shell {
     pub(super) fn triage_first_controls(
         &self,
         (repo, ticket): (&Repository, &Ticket),
-        position: Option<(usize, usize)>,
+        moves: Option<[Option<Move>; 2]>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let target = Target::new(repo, ticket);
         let write = |movement| self.first_write(target.clone(), movement);
-        if let Some((index, total)) = position {
+        if let Some([earlier, later]) = moves {
             vec![
                 Self::first_button(
                     t,
@@ -611,28 +611,12 @@ impl Shell {
                     cx,
                 )
                 .map(crate::hit!("Not first")),
-                Self::first_button(
-                    t,
-                    "triage-earlier",
-                    "↑",
-                    (index > 0).then(|| write(Move::Earlier)).flatten(),
-                    false,
-                    cx,
-                )
-                .aria_label("Move earlier")
-                .map(crate::hit!("Move earlier")),
-                Self::first_button(
-                    t,
-                    "triage-later",
-                    "↓",
-                    (index.saturating_add(1) < total)
-                        .then(|| write(Move::Later))
-                        .flatten(),
-                    false,
-                    cx,
-                )
-                .aria_label("Move later")
-                .map(crate::hit!("Move later")),
+                Self::first_button(t, "triage-earlier", "↑", earlier.and_then(write), false, cx)
+                    .aria_label("Move earlier")
+                    .map(crate::hit!("Move earlier")),
+                Self::first_button(t, "triage-later", "↓", later.and_then(write), false, cx)
+                    .aria_label("Move later")
+                    .map(crate::hit!("Move later")),
             ]
         } else {
             let write = write(Move::Add);
