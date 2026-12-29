@@ -417,6 +417,9 @@ impl Shell {
                 .position(|new| new.root == r.root && new.watched() == r.watched())
         });
         self.update_health(&mut model, cx);
+        if let Some(previous) = &self.model {
+            model::observe_build_rounds(&mut model.status_records, &previous.status_records);
+        }
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
         let work_root = self.ledger_work_root().map(std::path::Path::to_owned);
@@ -570,7 +573,7 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                let (next, (stages, status_records)) = cx
+                let (next, (stages, mut status_records)) = cx
                     .background_spawn(async move {
                         let stages = feed.read();
                         (feed, stages)
@@ -580,13 +583,14 @@ impl Shell {
                 if this
                     .update(cx, |shell, cx| {
                         let mut changed = false;
-                        if let Some(model) = &mut shell.model
-                            && (model.stages != stages || model.status_records != status_records)
-                        {
-                            model.stages = stages;
-                            model.status_records = status_records;
-                            shell.graph.invalidate();
-                            changed = true;
+                        if let Some(model) = &mut shell.model {
+                            model::observe_build_rounds(&mut status_records, &model.status_records);
+                            if model.stages != stages || model.status_records != status_records {
+                                model.stages = stages;
+                                model.status_records = status_records;
+                                shell.graph.invalidate();
+                                changed = true;
+                            }
                         }
                         // The active drawer adds its document and evidence directories
                         // to this feed, so those edits need not reload tickets either.

@@ -735,6 +735,58 @@ exit 1
     }
 
     #[test]
+    fn fix_round_does_not_inherit_the_preceding_rounds_stage_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let root = home.join("alpha");
+        setup_forge(&home, &root);
+        executable::install(&home.join("gh"), "#!/bin/sh\nprintf '[]\\n'\n", 0o755);
+        executable::install(
+            &home.join("hc"),
+            r#"#!/bin/sh
+case "$1 $2" in
+  'ls --json') printf '%s\n' '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+  'get t1') printf '%s\n' '{"address":"t1","state":"live","labels":{"ticket":"alpha-1"},"status":{"state":"working"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            0o755,
+        );
+        let dir = root.join("builds/alpha-1");
+        fs::create_dir_all(&dir).unwrap();
+        let brief = dir.join("brief-r4.md");
+        let loop_file = dir.join("loop.md");
+        let record = format!(
+            "# Loop: alpha-1\n\n- Build name: alpha-1\n- Tickets: alpha-1\n- Worktree: {worktree}\n- Branch: feat/alpha-1\n- Base SHA: abc1234\n- Model: fixture\n- Coordinator: t2\n- Terminal: t1\n- Stage log: {{\"at\":\"2026-12-26T10:00:00Z\",\"kind\":\"stage\",\"from\":\"review\",\"to\":\"correct\",\"graph\":\"allowed\"}}\n- Fix rounds: 3\n- Brief: {brief}\n- Report: {report}\n",
+            worktree = root.display(),
+            brief = brief.display(),
+            report = dir.join("report-r4.md").display(),
+        );
+        write(&loop_file, &record);
+        let row = || ticket(state(&home, &root, false), "alpha-1");
+        let without_evidence = row();
+        assert_eq!(without_evidence.state.as_deref(), Some("building"));
+        assert_eq!(without_evidence.round, Some(4));
+        assert_eq!(without_evidence.started_at, None);
+        assert_eq!(without_evidence.age_seconds, None);
+
+        let brief_time: jiff::Timestamp = "2026-12-27T11:00:00Z".parse().unwrap();
+        fs::File::create(&brief)
+            .unwrap()
+            .set_modified(brief_time.into())
+            .unwrap();
+        assert_eq!(row().started_at.as_deref(), Some("2026-12-27T11:00:00Z"));
+
+        write(
+            &loop_file,
+            format!(
+                "{record}- Stage log: {{\"at\":\"2026-12-27T12:00:00Z\",\"kind\":\"stage\",\"from\":\"correct\",\"to\":\"correct\",\"graph\":\"allowed\"}}\n"
+            ),
+        );
+        assert_eq!(row().started_at.as_deref(), Some("2026-12-27T12:00:00Z"));
+    }
+
+    #[test]
     fn repeated_reads_leave_slot_files_and_coordinator_untouched() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
