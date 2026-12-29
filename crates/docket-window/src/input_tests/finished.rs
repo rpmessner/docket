@@ -168,6 +168,27 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
 }
 
 #[test]
+fn finished_epic_confirm_takes_close_epics_place() {
+    let mut s = open(1198., 2);
+    s.hit("Graph");
+    let close = s.bounds("test-1 Close epic");
+    let content = s.bounds("Graph surface");
+
+    s.hit("test-1 Close epic");
+    let confirm = s.bounds("test-1 Confirm");
+    let cancel = s.bounds("test-1 Cancel");
+    assert_eq!(
+        (confirm.right(), confirm.top()),
+        (close.right(), close.top())
+    );
+    assert!(cancel.right() < confirm.left());
+    assert_eq!(s.bounds("Graph surface"), content);
+
+    s.hit("test-1 Cancel");
+    assert_eq!(s.bounds("test-1 Close epic"), close);
+}
+
+#[test]
 fn finished_epic_confirmation_rechecks_children_under_lock() {
     let mut s = open(658., 2);
     let root = s.dir.path().join("alpha");
