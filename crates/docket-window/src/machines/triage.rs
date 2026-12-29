@@ -30,7 +30,7 @@ impl Reader {
             .map_or(&[], |p| p.unreadable.as_slice())
     }
 
-    fn finish(&mut self, page: Option<TriagePage>, now: SystemTime) {
+    pub(super) fn finish(&mut self, page: Option<TriagePage>, now: SystemTime) {
         self.failed = page.is_none();
         if let Some(page) = page {
             if page.unreadable.is_empty() {

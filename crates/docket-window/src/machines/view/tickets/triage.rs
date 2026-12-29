@@ -234,8 +234,9 @@ impl View<'_> {
             );
         let detail = match lane {
             Lane::First => Some(
-                card.waits_for
-                    .first()
+                card.first_summary
+                    .as_ref()
+                    .or_else(|| card.waits_for.first())
                     .cloned()
                     .unwrap_or_else(|| "Nothing is holding this up.".into()),
             ),
@@ -257,8 +258,11 @@ impl View<'_> {
             })
             .child(header)
             .when_some(detail, |d, detail| {
+                #[cfg(test)]
+                let hit = format!("Triage card note {detail}");
                 d.child(
                     small(t, detail)
+                        .map(crate::hit!(hit))
                         .pt_2()
                         .border_t_1()
                         .border_color(rgb(t.border)),
@@ -293,7 +297,9 @@ impl View<'_> {
                 .when(entries.is_empty(), |d| {
                     d.child(small(t, "Nothing to show."))
                 })
-                .children(entries.iter().map(|item| small(t, item.clone())))
+                .children(entries.iter().map(|item| {
+                    small(t, item.clone()).map(crate::hit!(format!("Triage footer row {item}")))
+                }))
         };
         stack()
             .flex_none()

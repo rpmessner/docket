@@ -31,6 +31,8 @@ pub struct TriageCard {
     pub epic: bool,
     pub created: String,
     pub building: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_summary: Option<String>,
     pub waits_for: Vec<String>,
     pub holds_up: Vec<String>,
     pub pause_until: Option<String>,
@@ -50,6 +52,7 @@ impl TriagePage {
                     let card = page.cards.get(&key)?;
                     let mut upstream = page.upstream(key);
                     let mut waits_for = Vec::new();
+                    let mut first_summary = None;
                     if card.answer.state == Some(State::NeedsApproval) {
                         waits_for.push("Needs approval".into());
                     }
@@ -60,7 +63,13 @@ impl TriagePage {
                         for member in &reason.cycle_members {
                             upstream.remove(member);
                         }
-                        waits_for.push(label(page, reason, &ask_title));
+                        let detail = label(page, reason, &ask_title);
+                        if waits_for.is_empty()
+                            && matches!(reason.target, Target::Ticket { ticket } if page.paused_by(ticket).is_some())
+                        {
+                            first_summary = Some(format!("Waits for {detail}"));
+                        }
+                        waits_for.push(detail);
                     }
                     waits_for.extend(upstream.into_iter().map(|k| page.title(k).to_owned()));
                     let downstream = page.downstream(key);
@@ -89,6 +98,7 @@ impl TriagePage {
                         epic: card.ticket.ticket_type == crate::TicketType::Epic,
                         created: card.ticket.created.clone(),
                         building: card.answer.state == Some(State::Building),
+                        first_summary,
                         waits_for,
                         holds_up,
                         pause_until: card
@@ -124,7 +134,7 @@ fn label<'a>(
         Target::Ticket { ticket } => {
             let title = page.title(ticket);
             if page.paused_by(ticket).is_some() {
-                format!("Waits for {title} · Paused")
+                format!("{title} · Paused")
             } else if group.backlog {
                 format!("In Backlog · {title}")
             } else {
