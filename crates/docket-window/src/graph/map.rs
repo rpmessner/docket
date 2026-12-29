@@ -8,13 +8,11 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, rgb};
 use std::collections::BTreeMap;
 
-// The map can hide the graph Escape will reopen. Board's No project
-// tile also hides a real epic, which the next Graph click must resume.
+// The map can hide the graph Escape will reopen.
 pub(crate) struct MapPosition {
     map: Overview,
     current: Option<String>,
     parked: Option<String>,
-    board_only: bool,
 }
 
 impl Viewport {
@@ -24,38 +22,17 @@ impl Viewport {
             ..Self::default()
         }
     }
-    pub(crate) fn reset_board(&mut self) {
-        if self.board_has_map() {
-            self.map = Overview::at_map();
-            self.board_only = false;
-        } else {
-            *self = Self::at_map();
-        }
-    }
-    pub(super) fn board_has_map(&self) -> bool {
-        self.projects().iter().filter(|p| p.id.is_some()).count() >= 3
-    }
     pub(crate) fn current_epic(&self) -> Option<String> {
         self.diagram().map(|d| d.id.clone())
     }
     pub(crate) fn on_map(&self) -> bool {
         self.map.on_map()
     }
-    pub(crate) fn board_epic(&self) -> Option<&str> {
-        if self.on_map() {
-            None
-        } else if self.board_only {
-            Some(crate::board::UNASSIGNED)
-        } else {
-            self.parked_epic.as_deref()
-        }
-    }
     pub(crate) fn map_position(&self) -> MapPosition {
         MapPosition {
             map: self.map.snapshot(),
             current: self.current_epic(),
             parked: self.parked_epic.clone(),
-            board_only: self.board_only,
         }
     }
     pub(crate) fn restore_map(&mut self, position: &MapPosition) {
@@ -63,7 +40,6 @@ impl Viewport {
         self.selected = None;
         self.map = position.map.snapshot();
         self.parked_epic.clone_from(&position.parked);
-        self.board_only = position.board_only;
         if let Some(index) = self
             .diagrams()
             .iter()
@@ -91,14 +67,7 @@ impl Viewport {
                     && !s.desk.layout.reading()
                     && !s.divider.dragging()
                 {
-                    if s.screen.graph() {
-                        drop(s.graph_back());
-                    } else if s.cancel_epic_park(cx) {
-                        cx.stop_propagation();
-                        return;
-                    } else if !s.graph.on_map() {
-                        drop(s.epic_map(None, None));
-                    }
+                    drop(s.graph_back());
                     cx.notify();
                 } else if e.keystroke.key == "tab" && !s.desk.layout.reading() {
                     if e.keystroke.modifiers.shift {
@@ -107,12 +76,8 @@ impl Viewport {
                         window.focus_next(cx);
                     }
                     let g = &s.graph;
-                    if s.screen.graph() {
+                    if !s.all_projects() {
                         g.map.reveal_tile(g.diagrams(), window, s.ticket_width());
-                    } else if g.on_map() && !s.all_projects() {
-                        s.reveal_board_overview(window);
-                    } else {
-                        g.map.reveal_tile(g.projects(), window, s.ticket_width());
                     }
                     cx.notify();
                 }
@@ -157,43 +122,36 @@ impl Shell {
             .px_4();
         let mut empty = true;
         for repo in self.ticket_repos() {
-            let mut tiles = crate::board::projects(repo, self.live.as_ref());
+            let mut tiles = graph::dashboard::projects(repo, self.live.as_ref());
             tiles.retain(|p| p.id.is_some() && map.includes(p.summary.group));
             if tiles.is_empty() {
                 continue;
             }
             empty = false;
             let counts = self.epic_stage_counts(repo);
-            list = list.child(
-                div()
-                    .id(gpui::SharedString::from(
-                        repo.root.to_string_lossy().into_owned(),
-                    ))
-                    .child(Self::section(&repo.root, tiles.len(), t))
-                    .children(self.epic_message(repo, t, cx))
-                    .child(map.group_tiles(
-                        &tiles,
-                        |p, selected| {
-                            div()
-                                .child(
-                                    graph_tile(
-                                        &p.summary,
-                                        p.id(),
-                                        p.title.clone(),
-                                        100,
-                                        selected,
-                                        t,
-                                    )
-                                    .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
-                                )
-                                .children(self.finished_action(repo, p.id(), t, cx))
-                        },
-                        &repo.root,
-                        self.ticket_width(),
-                        t,
-                        cx,
-                    )),
-            );
+            list =
+                list.child(
+                    div()
+                        .id(gpui::SharedString::from(
+                            repo.root.to_string_lossy().into_owned(),
+                        ))
+                        .child(Self::section(&repo.root, tiles.len(), t))
+                        .children(self.epic_message(repo, t, cx))
+                        .child(map.group_tiles(
+                            &tiles,
+                            |p, selected| {
+                                div()
+                                    .child(p.content(t, None, selected).children(
+                                        counts.get(p.id()).and_then(|c| c.row(p.id(), t)),
+                                    ))
+                                    .children(self.finished_action(repo, p.id(), t, cx))
+                            },
+                            &repo.root,
+                            self.ticket_width(),
+                            t,
+                            cx,
+                        )),
+                );
         }
         self.graph.map_keys(
             div()
@@ -218,24 +176,18 @@ impl Shell {
         filter: Option<&str>,
         epic: Option<&str>,
     ) -> Result<(), String> {
-        let board = self.finder() == crate::State::Dashboard;
-        if !(board || self.screen.graph()) || !self.finder_visible() {
-            return Err("Open Board or Graph first.".into());
+        if !self.screen.graph() || !self.finder_visible() {
+            return Err("Open Graph first.".into());
         }
         let g = &mut self.graph;
         let index = epic
             .map(|id| {
-                if board {
-                    g.projects().iter().position(|p| p.id() == id)
-                } else {
-                    g.diagrams().iter().position(|d| d.id == id)
-                }
-                .ok_or("Unknown epic.")
+                g.diagrams()
+                    .iter()
+                    .position(|d| d.id == id)
+                    .ok_or("Unknown epic.")
             })
             .transpose()?;
-        if board {
-            g.map.load(g.projects().len());
-        }
         let (event, group) = g.map.request(filter, index.is_some())?;
         let index = index.unwrap_or(g.current);
         self.move_graph(event, index, group, None)
@@ -248,30 +200,19 @@ impl Shell {
         group: Option<EpicGroup>,
         source: Option<&str>,
     ) -> Result<(), String> {
-        let board = self.finder() == crate::State::Dashboard;
         let width = self.ticket_width();
         self.begin_visit();
         let (mode, next) = self.graph.map.navigate(event, group)?;
         if self.screen.document() {
             self.transition(super::Nav::Close, None)?;
         }
-        if matches!(
-            self.screen,
-            crate::State::GraphReading | crate::State::Reading
-        ) {
+        if self.screen == crate::State::GraphReading {
             self.transition(super::Nav::Close, None)?;
         }
         self.cancel_gesture();
         let g = &mut self.graph;
         g.dismiss_batch();
         g.playback = super::motion::Playback::default();
-        if board {
-            g.board_only = false;
-            if !g.board_has_map() {
-                g.parked_epic = None;
-            }
-            self.scroll.board = gpui::ScrollHandle::default();
-        }
         for effect in next.effects {
             match effect {
                 Effect::ClearLinks | Effect::Rewind => (), // Applied by Overview.
@@ -287,23 +228,32 @@ impl Shell {
                     self.selected = g.diagram().map(|d| d.id.clone());
                 }
                 Effect::Fit => {
-                    if board {
-                        let id = g.projects().get(index).map(Item::id);
-                        if id == Some(crate::board::UNASSIGNED) && g.board_has_map() {
-                            // No project has no graph. Keep the last real epic and camera.
-                            g.board_only = true;
-                            continue;
-                        }
-                        g.parked_epic = id.map(str::to_owned);
-                    } else {
-                        g.current = index;
-                        self.selected = g.diagram().map(|d| d.id.clone());
-                    }
+                    g.current = index;
+                    self.selected = g.diagram().map(|d| d.id.clone());
                     g.open_epic_camera();
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl Item for graph::dashboard::Project {
+    fn id(&self) -> &str {
+        self.id.as_deref().unwrap_or_default()
+    }
+    fn group(&self) -> EpicGroup {
+        self.summary.group
+    }
+    fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
+        graph_tile(
+            &self.summary,
+            self.id(),
+            self.title.clone(),
+            100,
+            selected,
+            t,
+        )
     }
 }
 

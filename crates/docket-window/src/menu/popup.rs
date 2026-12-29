@@ -12,7 +12,6 @@ use std::path::PathBuf;
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) enum Subject {
-    Board(PathBuf, String),
     List(PathBuf, String),
     Pane(&'static str, crate::desk::Event),
     Tab(&'static str, Option<crate::Event>),
@@ -33,7 +32,6 @@ struct Binding {
 #[derive(Clone, Eq, PartialEq)]
 enum Content {
     Plain,
-    Badge(String),
     Retry(String),
     Evidence(Vec<String>),
     Step {
@@ -216,22 +214,13 @@ impl Shell {
             content: Content::Plain,
         };
         let target = match subject {
-            Subject::Board(root, id) | Subject::List(root, id) => {
+            Subject::List(root, id) => {
                 let repo = self
                     .ticket_repos()
                     .into_iter()
                     .find(|repo| &repo.root == root)?;
                 repo.get(id)?;
-                if matches!(subject, Subject::Board(..))
-                    && let Some(q) = self.checkout_questions(root).iter().find(|q| {
-                        q.header.ticket.as_ref() == Some(id) && crate::questions::waiting(q)
-                    })
-                {
-                    key.content = Content::Badge(q.header.id.clone());
-                }
-                Target::Ticket {
-                    question: matches!(key.content, Content::Badge(_)),
-                }
+                Target::Ticket { question: false }
             }
             Subject::Pane(..) | Subject::Tab(..) => Target::Tab,
             Subject::Project(root) => self.project_menu_target(root)?,
@@ -314,8 +303,7 @@ impl Shell {
         let visible = match &key.subject {
             Subject::Selection => self.selection.menu_anchor(None).is_some(),
             Subject::Editor(editor) => crate::editor::has_spot(w, editor, cx),
-            subject @ (Subject::Board(..)
-            | Subject::List(..)
+            subject @ (Subject::List(..)
             | Subject::Pane(..)
             | Subject::Tab(..)
             | Subject::Project(_)
@@ -349,12 +337,8 @@ impl Shell {
         };
         self.popup.invoker = None;
         match key.subject {
-            Subject::Board(root, id) | Subject::List(root, id) => {
-                if action == Action::OpenQuestion
-                    && let Content::Badge(q) = key.content
-                {
-                    self.ticket_question(&root, &q, cx);
-                } else if action == Action::OpenTicket && self.target_project(&root) {
+            Subject::List(root, id) => {
+                if action == Action::OpenTicket && self.target_project(&root) {
                     self.activate(crate::Event::Pick, Some(id), cx);
                 }
             }
@@ -535,9 +519,7 @@ impl Shell {
                 .find(|(_, s)| Some(s) == self.popup.focus.as_ref())
                 .or_else(|| {
                     self.popup.spots.iter().find(|(_, s)| match s {
-                        Subject::Board(_, id) | Subject::List(_, id) => {
-                            self.ticket_id() == Some(id)
-                        }
+                        Subject::List(_, id) => self.ticket_id() == Some(id),
                         Subject::Question(_, id) => {
                             self.desk.engaged.as_ref() == Some(id)
                                 || self.desk.question.as_ref() == Some(id)

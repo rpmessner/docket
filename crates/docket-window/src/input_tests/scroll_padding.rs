@@ -141,7 +141,7 @@ fn reader_and_document_scroll_clear_fixed_bottom_bars() {
     let mut failures = Vec::new();
     for width in [658_u16, 1198] {
         let mut s = fixture(f32::from(width), 700.);
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         s.draw();
 
         // 1. Ticket reader scrolled to end clears the action footer.

@@ -53,7 +53,7 @@ impl RenderOnce for RailNumber {
         let group = if with_id {
             "rail-number"
         } else {
-            "board-number"
+            "card-number"
         };
         div()
             .id(SharedString::from(format!("rail-number-{id}")))
@@ -152,16 +152,16 @@ struct Number {
     theme: Theme,
 }
 
-pub(super) fn board_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
+pub(super) fn breadcrumb_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
     Number {
         id: id.to_owned(),
-        presentation: Presentation::Board,
+        presentation: Presentation::Breadcrumb,
         theme,
     }
 }
 
 enum Presentation {
-    Board,
+    Breadcrumb,
     Tile {
         selected: bool,
     },
@@ -196,7 +196,7 @@ pub(crate) fn tile_copy(id: &str, selected: bool, theme: Theme) -> impl IntoElem
 }
 
 pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme) -> Stateful<Div> {
-    if id.is_empty() || id == crate::board::UNASSIGNED {
+    if id.is_empty() {
         return row;
     }
     row.group("ticket-number").child(Number {
@@ -266,7 +266,7 @@ impl Presentation {
     fn uses_icon(&self) -> bool {
         matches!(
             self,
-            Self::Board
+            Self::Breadcrumb
                 | Self::Tile { .. }
                 | Self::PullHeaderIcon
                 | Self::ListOverlay { compact: true, .. }
@@ -275,10 +275,10 @@ impl Presentation {
 
     fn style(&self, d: Stateful<Div>, t: Theme) -> Stateful<Div> {
         match self {
-            Self::Board => d
+            Self::Breadcrumb => d
                 .focusable()
                 .opacity(0.)
-                .group_hover("board-number", |d| d.opacity(1.)),
+                .group_hover("card-number", |d| d.opacity(1.)),
             Self::Tile { selected } => d.focusable().when(!selected, |d| {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
@@ -365,7 +365,7 @@ impl RenderOnce for Number {
                 !header_icon
                     && !matches!(
                         self.presentation,
-                        Presentation::Board | Presentation::Tile { .. }
+                        Presentation::Breadcrumb | Presentation::Tile { .. }
                     ),
                 |row| {
                     let overlay = matches!(self.presentation, Presentation::ListOverlay { .. });

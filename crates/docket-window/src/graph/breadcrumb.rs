@@ -142,7 +142,7 @@ impl RenderOnce for Title {
         div()
             .id("graph-title")
             .map(crate::hit!("Graph title"))
-            .group("board-number")
+            .group("card-number")
             .flex()
             .items_center()
             .flex_1()
@@ -157,7 +157,7 @@ impl RenderOnce for Title {
                     div()
                         .absolute()
                         .right_0()
-                        .child(crate::number::board_copy(&id, t)),
+                        .child(crate::number::breadcrumb_copy(&id, t)),
                 )
             })
             .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into())

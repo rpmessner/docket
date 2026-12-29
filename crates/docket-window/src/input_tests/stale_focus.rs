@@ -66,14 +66,15 @@ fn stale_focus_keeps_text_selection_copy_and_escape_working() {
         (docket_platform::KeyMap::Command, "cmd-c"),
     ] {
         let mut s = Session::sized(1198., 720.);
+        s.hit("List");
         let (_, id) = s.ask(None);
         s.draw();
         s.app.update(|cx| {
             cx.set_global(keymap);
             docket_platform::copy_text(cx, "unchanged");
         });
-        let start = s.text_at("Read me", 0);
-        let end = s.text_at("Read me", 6);
+        let start = s.list_fixture_title_at(0);
+        let end = s.list_fixture_title_at(6);
         s.select_text(start, end);
 
         // Move focus to the waiting question's editor without clicking, then remove that

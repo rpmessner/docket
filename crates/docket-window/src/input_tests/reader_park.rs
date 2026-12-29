@@ -16,7 +16,7 @@ fn write(path: &Path, text: &str) {
 // The reader open on the long-title ticket, as the reader header tests see it.
 pub(super) fn fixture_for_reveal(width: f32) -> Session {
     let mut s = timetable(width, 900., TITLE);
-    s.hit(ID);
+    s.open_fixture_ticket(ID);
     s.draw();
     s
 }
@@ -102,8 +102,8 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
     });
     s.draw();
-    s.hit("Board");
-    s.hit("tile-docket-dnc.37");
+    s.hit("Home");
+    s.focus_fixture_epic("docket-dnc.37");
     s
 }
 
@@ -145,9 +145,6 @@ fn check_route(route: &str) {
             s.reveal(route, "›");
         }
         s.hit(route);
-        if route == "Board" {
-            s.hit("tile-test-1");
-        }
         if route == "Work approvals" && mark.is_some() {
             s.hit(&format!("expand {CHILD}"));
         }
@@ -180,10 +177,6 @@ fn check_route(route: &str) {
     }
 }
 
-#[test]
-fn from_board() {
-    check_route("Board");
-}
 #[test]
 fn from_list() {
     check_route("List");
@@ -245,9 +238,6 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
         }
         _ => {
             s.hit(route);
-            if route == "Board" {
-                s.hit("tile-test-1");
-            }
             CHILD
         }
     }
@@ -255,14 +245,7 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
 
 #[test]
 fn reader_returns_to_origin() {
-    for route in [
-        "Board",
-        "List",
-        "Graph",
-        "Backlog",
-        "Work approvals",
-        "Questions",
-    ] {
+    for route in ["List", "Graph", "Backlog", "Work approvals", "Questions"] {
         for width in [658., 1198.] {
             let mut s = Session::sized(width, 720.);
             let target = open_from(&mut s, route);
@@ -339,7 +322,7 @@ fn reader_list_search_keeps_keyboard_navigation() {
 #[test]
 fn reader_keyboard_at_scroll_extremes() {
     use super::kit::key;
-    for route in ["Board", "List"] {
+    for route in ["Home", "List"] {
         for width in [658., 1198.] {
             for at_end in [false, true] {
                 let mut s = timetable(width, 550., TITLE);
@@ -347,8 +330,7 @@ fn reader_keyboard_at_scroll_extremes() {
                     s.hit("List");
                     s.type_search(ID);
                 }
-                let card = s.bounds(ID);
-                s.click(card.center().x.into(), (card.top() + gpui::px(10.)).into());
+                s.open_fixture_ticket(ID);
                 s.bounds("reader panel");
                 if at_end {
                     s.shell.update(&mut s.app, |shell, _| {
@@ -388,7 +370,7 @@ fn reader_keyboard_at_scroll_extremes() {
 #[test]
 fn keyboard_parks_from_ticket_menu() {
     let mut s = timetable(658., 900., TITLE);
-    s.hit(ID);
+    s.open_fixture_ticket(ID);
     s.scroll_at(300., -300.);
     s.draw();
     assert!(s.state().scroll.drawer[1] < 0.);
@@ -404,7 +386,7 @@ fn keyboard_parks_from_ticket_menu() {
 #[test]
 fn unknown_build_state_locks_the_direct_button() {
     let mut s = Session::sized(658., 900.);
-    s.hit(CHILD);
+    s.open_fixture_ticket(CHILD);
     s.bounds("Build state unknown");
     s.hit("Approve");
     s.row_action(CHILD, "Move to Backlog");
@@ -447,7 +429,7 @@ fn approval_remains_reachable_in_a_short_split() {
     s.shell
         .update(&mut s.app, |shell, _| shell.divider.share = 9900);
     s.draw();
-    s.hit(ID);
+    s.open_fixture_ticket(ID);
     s.hit(&format!("More actions for {ID}"));
     let menu = s.bounds(&format!("row menu {ID}"));
     assert!(
@@ -501,7 +483,7 @@ fn reader_bookends() {
                 .update(&mut s.app, |shell, _| shell.divider.share = 9900);
             s.draw();
         }
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         s.draw();
         let close = s.bounds("Close");
         let body = s.bounds("reader viewport");
@@ -558,7 +540,7 @@ fn reader_header_wraps() {
                     .update(&mut s.app, |shell, _| shell.divider.share = 9900);
                 s.draw();
             }
-            s.hit(ID);
+            s.open_fixture_ticket(ID);
             s.draw();
             let body = s.bounds("reader body");
             let close = s.bounds("Close");
@@ -619,7 +601,7 @@ fn reader_park_captures() {
     ] {
         let mut s = timetable(width, height, title);
         if name.starts_with("reader") {
-            s.hit(ID);
+            s.open_fixture_ticket(ID);
             assert!(s.visible(&format!("More actions for {ID}")));
         }
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {

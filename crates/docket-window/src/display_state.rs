@@ -11,8 +11,8 @@ use docket_core::{
     question::{Kind, State as Q},
     slots::{collision::CollisionVerdict, history::LapseSummary},
     ticket_state::{
-        self, Answer, Build, Cause, Deck, Facts, Herdr, Slot, Stage, State, TicketRecord, Turn,
-        Unreadable, Wait,
+        self, Answer, Build, Cause, Deck, Facts, Herdr, Pull, Slot, Stage, State, TicketRecord,
+        Turn, Unreadable, Wait,
     },
 };
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
@@ -92,7 +92,12 @@ impl StatusLabel {
 pub(crate) struct Display {
     pub(crate) status: StatusLabel,
     pub(crate) reason: Option<String>,
+    #[cfg(test)]
+    pub(crate) raw_reason: Option<String>,
 }
+
+#[cfg(test)]
+pub(crate) type ParityStatus = (Option<State>, Option<String>);
 
 impl Display {
     fn new(answer: Answer<'_>, now: Timestamp) -> Self {
@@ -150,7 +155,17 @@ impl Display {
                     }
                 })
         };
-        Self { status, reason }
+        Self {
+            status,
+            reason,
+            #[cfg(test)]
+            raw_reason: answer.reason.map(str::to_owned),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity(self) -> ParityStatus {
+        (self.status.0, self.raw_reason)
     }
 }
 
@@ -187,8 +202,27 @@ impl BuildRecord {
 }
 
 impl Shell {
+    pub(super) fn unreadable_record(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+    ) -> Option<BadRecord> {
+        let question = self.model.as_ref().is_some_and(|model| {
+            model.unreadable_questions.contains(&repo.root)
+                || model
+                    .partial_questions(&repo.root)
+                    .iter()
+                    .any(|row| row.ticket.as_ref() == Some(&ticket.id))
+        });
+        BadRecord::for_ticket(repo, ticket, question)
+    }
+
+    pub(crate) fn ticket_clock(&self) -> Timestamp {
+        self.home.clock.unwrap_or_else(Timestamp::now)
+    }
+
     pub(crate) fn ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
-        let now = Timestamp::now();
+        let now = self.ticket_clock();
         Display::new(
             ticket_state::decide(&self.ticket_facts(repo, ticket), now),
             now,
@@ -210,7 +244,13 @@ impl Shell {
         let pull_hold = hold
             .filter(|hold| hold.kind() == Some(HoldKind::Pull))
             .map(|hold| hold.waits_on.as_str());
-        let (pull, pull_as_of) = self.pulls.ticket_status_pull(repo, &ticket.id, pull_hold);
+        let (mut pull, pull_as_of) = self.pulls.ticket_status_pull(repo, &ticket.id, pull_hold);
+        if matches!(pull, Pull::None)
+            && let Some(at) = self.home_merged_at(&repo.root, &ticket.id)
+            && self.pulls.branch_pull(&repo.root, &ticket.id).is_none()
+        {
+            pull = Pull::Merged { at };
+        }
         let mut facts = Facts {
             ticket: match ticket.status() {
                 Status::Closed => TicketRecord::Closed {
@@ -430,29 +470,22 @@ impl Shell {
     }
 
     pub(super) fn ticket_scope_stuck_count(&self) -> usize {
-        let now = Timestamp::now();
-        self.ticket_repos()
-            .into_iter()
+        if let Some(count) = self.home_frame_stuck() {
+            return count;
+        }
+        self.home_status_repos()
+            .filter(|repo| self.all_projects() || self.checkout_root() == Some(repo.root.as_path()))
             .map(|repo| {
                 repo.list(None, None)
                     .into_iter()
                     .filter(|ticket| {
-                        ticket_state::decide(&self.ticket_facts(repo, ticket), now).state
+                        ticket_state::decide(&self.ticket_facts(repo, ticket), self.ticket_clock())
+                            .state
                             == Some(State::Stuck)
                     })
                     .count()
             })
             .sum()
-    }
-
-    pub(crate) fn stalled_display_count(&self, repo: &Repository) -> usize {
-        repo.list(None, None)
-            .into_iter()
-            .filter(|ticket| {
-                repo.pause_for(&ticket.id).is_none()
-                    && self.ticket_display(repo, ticket).status.0 == Some(State::Stuck)
-            })
-            .count()
     }
 }
 

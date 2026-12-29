@@ -214,8 +214,7 @@ When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs witho
 A shaded chevron marks the side hiding the selected tab. Each chevron sums the hidden counts
 (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
 
-Board, List, Graph, Timeline, Backlog and Answered inset headers and rows 16 logical pixels
-from the pane edge. The selected tab shares the pane's background (docket-jei replaced the underline).
+Home, List, Graph, Triage, Backlog and Answered inset headers and rows from the pane edge. The selected tab shares the pane's background (docket-jei replaced the underline).
 
 Answered cards move to **Answered**. Its plain count in
 parentheses is hidden at zero and includes merge approvals, which the default **No merges** filter hides. Choose **Multiple choice** (one or several options),
@@ -412,9 +411,8 @@ Screen states and their words:
 | Any | Loading | "Reading tickets…" (only if reading takes over 200 ms) |
 | Any | No repos configured or pending | "No repos yet. Run docket repo request in a checkout or edit <path>." |
 | Tickets | Selected repo fails to read | `<repo> has been unreadable since <time>. <reason>. Run docket check in the repo for details.` |
-| Board | Empty lane | Show zero in the legend and omit the lane. |
-| Board | Blocked only, no matches | "Nothing is blocked." and **Clear filters** |
-| Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Board." |
+| Home | Empty lanes or sections | See [Home’s empty states](home.md#what-the-page-says). |
+| Graph | Repo has no epics | "This repo has no epics. Find tickets without a parent on Home." |
 | Questions | None waiting | "Nothing is waiting on you. See Answered for past decisions." |
 | Answered | No answers | "No answers yet. Questions you answer will appear here." |
 | Answered | No matches | "No matching answers. Clear the search or choose All." |
@@ -440,8 +438,7 @@ Screen states and their words:
     sorted by priority then natural ID. A marked epic approves all descendants, including future
     children, except while parked (decision 36). Clearing a direct mark leaves inherited approval in force.
     `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic.
-    Approval marks on Board, Graph, List and Timeline mean approval, not readiness.
-    The Board uses a check for either source. List distinguishes **Approved** for a direct mark
+    Approval marks mean approval, not readiness. List distinguishes **Approved** for a direct mark
     from `Approved via <epic>` for inherited approval. Unapproved work has no check.
     In List, a green circle-check beside the state carries those words in its tooltip and accessible name.
     The tooltip opens to the left of the check, clear of the state and dates. The legend sits beside
@@ -634,16 +631,14 @@ Screen states and their words:
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
     approvals by pickup (`held`, `in_review`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
     `turn_ended`, `build_blocked`, `build_error` when nonzero). The latter three need
-    coordinator attention, not a second dispatch. Show their labels on Board cards.
-    The Board's Building lane groups claimed work, including **turn ended · awaiting
-    coordinator**, while capacity counts only live turns, so the totals can differ.
+    coordinator attention, not a second dispatch. Home shows the shared ticket state and reason; capacity counts only live turns.
     `map` marks Go work labelled `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling` or
     `wayfinder:task`: the owner's map session takes it, so it is never `unclaimed`, never in `capacity.next`,
     never a slot wait, and never a ready wake.
     Rank before filtering by status or type. Only `waiting_for_slot` adds `why` to
     `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
     when the global or repo cap binds, including overflow behind higher-ranked IDs.
-    Slot waits do not trigger unclaimed notices. Board counts them in Blocked.
+    Slot waits do not trigger unclaimed notices. Home uses its shared start-order rules for slot waits.
     Without Herdr, `next` is empty and `excluded` is null. `ready --go` and `capacity`
     use the same open pull listing as `stalled`. A match on otherwise unclaimed work
     gives `in_review` before slot ranking, excluding it from `--unclaimed` and `next`.
@@ -691,7 +686,7 @@ Screen states and their words:
     (owner, question docket-q-b56ad8ff2b918ec6) Backlog uses the existing `deferred` value
     in ticket files and JSON. On Timeline or a legacy unmarked row in Work approvals, **Move to Backlog**
     asks for an optional single-line reason. Enter or **Park** saves the dated owner note. Escape cancels.
-    Moving approved work to Backlog skips the prompt. Parked tickets stay out of Ready and Board lanes.
+    Moving approved work to Backlog skips the prompt. Parked tickets stay out of Ready and Home lanes.
     Decision 36 (docket-s2p) added new Backlog tickets to Work approvals and split the fifth ticket tab into
     **New, not decided** then **Kept in Backlog** per project. Each group keeps the oldest dates first,
     with undated entries last.
@@ -759,8 +754,7 @@ Screen states and their words:
     In the main checkout, `check` warns for each finished epic awaiting closure:
     `epic X: all N tickets are closed; close it or add work`. Closing the last open
     descendant with `docket close` prints the same notice on stderr, leaving ticket JSON intact.
-    `check` also names both ends of a closed ticket's still-open blocker edge. Graph and
-    Board label the blocker **in review** without changing readiness or dispatch.
+    `check` also names both ends of a closed ticket's still-open blocker edge. Graph labels the blocker **in review** without changing readiness or dispatch.
 
     `check` warns about a stored direct mark on a parked ticket. The owner removes it with
     `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
@@ -927,7 +921,7 @@ Screen states and their words:
     Count direct children, as in Graph. An epic with children belongs to **Finished**
     only when every descendant is closed. Backlog and open sub-epics still count as work,
     even if the sub-epic itself is finished. A childless epic is not finished.
-    For an open epic in this group, Board, Graph and Work approvals show **Finished**, the closed count
+    For an open epic in this group, Home, Graph and Work approvals show **Finished**, the closed count
     and **Close epic**. Confirm in place and check the descendants again before writing.
     Undo reopens without restoring revoked Go; without inherited Go the epic returns to Backlog.
     This owner action has no agent command. Keep the existing ticket statuses and file format.
@@ -1049,10 +1043,7 @@ Screen states and their words:
     | All projects | Keep the current view | Restore the saved view, then switch |
 
     All projects (docket-dnc.37.26) groups tickets by project in picker order.
-    Head each section with its name and count. Omit empty sections. Board shows
-    lanes or, from three epic pages, tiles per project. List and Backlog each use
-    one scrolling list. Timeline shares one date scale. Unlike decision 41, Graph
-    opens on grouped epic tiles. A tile opens that epic’s graph. Ticket actions
+    Home combines status lanes and groups the epic overview by project. List and Backlog each use one scrolling list. Unlike decision 41, Graph opens on grouped epic tiles. A tile opens that epic’s graph. Ticket actions
     use the ticket’s checkout, not the last project selected in the picker.
 
     Inbox lists messages newest first. Questions sorts by creation time, oldest first,
@@ -1090,48 +1081,9 @@ Screen states and their words:
     `ui send graph follow EPIC BLOCKER` with the waiting epic and blocking ticket IDs,
     then `ui send graph back` to return.
 
-46. (docket-dnc.37.10, docket-dnc.37.24) Board and Graph share the focused epic,
-    map filter and map scroll, not the opening view. Count Graph pages, not the extra
-    Board tile: with three or more, Board opens on the map and Graph on a graph.
-    Returning to Board restores its map or focused rows for the shared epic. Clicking
-    Board again resets its map to All at the top. With fewer pages Board still opens
-    with all unfinished rows and a finished-project summary.
+46. (docket-boo.9) [Home](home.md) is the first ticket tab and replaces the Board, including its map and lane filters. Another machine's Home is read-only. A saved Board tab and the `ui send board` alias both open Home. The local stuck count opens Home at the top without changing project scope.
 
-    (docket-phy) The selected tab names the Board. Keep the map return and filters,
-    but no repeated heading. In the rows view, show zero counts in the legend without
-    reserving columns for lanes empty across the filtered board. At 658 × 689 the first
-    card starts in the top third in the normal single-project view.
-
-    (docket-4kb.4) The Board map shows one epic per row, with its number and aligned
-    state counts. Graph keeps its grid. In the ticket view, stack cards by state across
-    epics, keeping each epic's order within a lane. Show the ticket number, the List's
-    green circle-check for approval, the wrapping title and any dependency or wait detail.
-    Tab moves between cards; Enter or Space opens the focused ticket. **Show Done**
-    adds a lane with the existing recent closures and per-epic **View all** links.
-    Keep a single active epic's clickable progress header above the lanes. With multiple
-    rows, put the active epic links below the finished summary instead.
-
-    Board tiles use Graph groups and progress, but count only Board cards in Blocked,
-    Ready, Building and Done order. Parked children contribute to progress, not lanes.
-    Omit empty lane grids and omit the Done count when it differs from closed children.
-    Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
-    for closure (decision 41). Under **Outside epics**, group tickets without an active
-    epic in one **No epic** tile (`@none` in the control interface). Apply the same filters but never
-    count that tile as a finished epic. Below it, show up to three in-flight tickets as
-    separate tiles, **Needs you** first (owner questions, steps or holds), then **Building**,
-    then **In review** (open pull requests). Show the title and ID on the left and state
-    on the right. Each tile opens its ticket. If more than three qualify, **View all N in
-    flight** opens List. Never name Done or Backlog tickets here. No epic has no Graph page;
-    switching to Graph there uses decision 41 for three or more pages and the map
-    for fewer. Focus shows just the chosen project's
-    Board, including its lane totals, filters and **View all** links. **Epic map** or
-    Escape returns. Board accepts the same `ui send graph map` and `graph focus` commands
-    and reports `graph_mode`, `graph_filter`, `map_scroll` and `epic` as in decision 41.
-
-    **Needs** and **Back to …** stay on Graph. After following a link, Board shows
-    the highlighted tile or the focused destination's rows. Switching straight back
-    to Graph preserves the trip. Opening a tile, returning to the map or changing
-    the filter on either tab ends the trip.
+    Graph keeps its own epic map and filters. The **Epic status** menu shows the current value and marks it with a check. The five choices are **All**, **Active**, **Cross-blocked**, **Idle** and **Finished**. The filter and epic focus also work through `ui send graph map` and `ui send graph focus`. Open an epic on Home, then switch to Graph to see that epic's dependencies. **Needs** and **Back to …** stay on Graph.
 
 47. (docket-rrk, docket-u0k) The coordinator publishes window ticket edits in a records
     pull request into the integration branch. At every wake, run `docket check`. From any

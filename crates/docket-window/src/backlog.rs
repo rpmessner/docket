@@ -886,6 +886,20 @@ impl Shell {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn parity_backlog(repo: &Repository) -> BTreeSet<String> {
+        groups::plan(repo, repo.backlog())
+            .into_iter()
+            .flat_map(|group| {
+                group
+                    .parked
+                    .map(|epic| epic.id.clone())
+                    .into_iter()
+                    .chain(group.rows.into_iter().map(|(row, _)| row.ticket.id.clone()))
+            })
+            .collect()
+    }
+
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let focus = self.backlog.focus.get_or_init(|| cx.focus_handle()).clone();
         let desk = self.desk_focus.clone();

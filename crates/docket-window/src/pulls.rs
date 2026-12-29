@@ -194,6 +194,10 @@ pub(super) struct Feed {
     advisory: BTreeMap<(String, String, String), bool>,
     pub(super) path: Option<OsString>,
 }
+pub(super) struct PullOutage {
+    pub(super) age: Option<i64>,
+}
+
 impl Feed {
     pub(super) fn finished(&mut self, url: &str) {
         for cache in self
@@ -407,6 +411,14 @@ impl Feed {
             };
             (p.url.as_str(), p.number, p.title.as_str(), key)
         }))
+    }
+    pub(super) fn home_pull_outage(&self, root: &Path) -> Option<PullOutage> {
+        let cache = self.listings.get(root)?;
+        cache.error.as_ref()?;
+        let age = cache
+            .last_read()
+            .and_then(|last| i64::try_from(last.elapsed().as_secs()).into_iter().next());
+        Some(PullOutage { age })
     }
     pub(crate) fn ledger_pull_error(&self, root: &Path) -> Option<&str> {
         self.listings.get(root)?.error.as_deref()

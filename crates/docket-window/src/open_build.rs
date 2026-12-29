@@ -39,6 +39,7 @@ pub(super) type Shortcuts = BTreeMap<String, BuildShortcut>;
 pub(super) struct Observation {
     pub local: std::io::Result<Snapshot>,
     pub shortcuts: Shortcuts,
+    pub home: BTreeMap<String, LocalBuild>,
     pub stops: BTreeMap<String, docket_core::ticket_state::Build>,
 }
 
@@ -47,6 +48,9 @@ impl Observation {
         let shortcuts = local
             .as_ref()
             .map_or_else(|_| Shortcuts::new(), Snapshot::build_shortcuts);
+        let home = local
+            .as_ref()
+            .map_or_else(|_| BTreeMap::new(), Snapshot::live_build_shortcuts);
         let stops = local.as_ref().map_or_else(
             |_| BTreeMap::new(),
             |snapshot| {
@@ -64,6 +68,7 @@ impl Observation {
         Self {
             local,
             shortcuts,
+            home,
             stops,
         }
     }
@@ -72,6 +77,7 @@ impl Observation {
 #[derive(Default)]
 pub(super) struct Builds {
     shortcuts: Shortcuts,
+    home: BTreeMap<String, LocalBuild>,
     requests: BTreeMap<String, State>,
 }
 
@@ -80,6 +86,16 @@ impl Builds {
         let changed = self.shortcuts != next;
         self.shortcuts = next;
         changed
+    }
+
+    pub(super) fn observe_home(&mut self, next: BTreeMap<String, LocalBuild>) -> bool {
+        let changed = self.home != next;
+        self.home = next;
+        changed
+    }
+
+    pub(super) fn home_terminal(&self, id: &str) -> Option<&LocalBuild> {
+        self.home.get(id)
     }
 
     pub(super) fn remote(&self, id: &str) -> bool {
@@ -136,7 +152,6 @@ impl Action {
 
 #[derive(Clone, Copy)]
 pub(super) enum Placement {
-    Board,
     Home,
     Approvals,
     Graph,
@@ -145,7 +160,6 @@ pub(super) enum Placement {
 impl Placement {
     fn key(self) -> &'static str {
         match self {
-            Self::Board => "board-build",
             Self::Home => "home-build",
             Self::Approvals => "approval-build",
             Self::Graph => "graph-build",
@@ -174,7 +188,7 @@ impl RenderOnce for OpenButton {
             let tip = cx.new(|_| Tip(OPEN.into(), self.theme));
             let width = px(168.);
             let overlay = match self.placement {
-                Placement::Board | Placement::Home => div()
+                Placement::Home => div()
                     .absolute()
                     .right_0()
                     .bottom_full()
@@ -284,17 +298,14 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if let Some(Action::Open(button)) = self.build_action_for(
+        self.build_action_for(
             id,
             Placement::Home,
             Some(&BuildShortcut::Local(local.clone())),
             t,
             cx,
-        ) {
-            Some(button)
-        } else {
-            None
-        }
+        )
+        .map(Action::into_element)
     }
 
     fn build_action_for(
@@ -351,6 +362,7 @@ impl Shell {
                     .bg(rgb(t.surface))
                     .role(gpui::Role::Button)
                     .aria_label(OPEN)
+                    .key_context("OpenBuild")
                     .tab_stop(true)
                     .focus_visible(|d| kit::ring(d, t))
                     .tooltip(move |_, cx| cx.new(|_| Tip(OPEN.into(), t)).into())
@@ -361,11 +373,8 @@ impl Shell {
                         {
                             w.prevent_default();
                             cx.stop_propagation();
-                            // Board and Graph use GPUI's keyboard click; don't activate the enclosing card.
-                            if matches!(placement, Placement::Approvals | Placement::Home)
-                                && !e.is_held
-                                && !busy
-                            {
+                            // Home and Graph use GPUI's keyboard click.
+                            if matches!(placement, Placement::Approvals) && !e.is_held && !busy {
                                 s.focus_build(key_id.clone(), key_target.clone(), placement, cx);
                             }
                         }

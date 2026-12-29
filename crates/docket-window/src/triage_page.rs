@@ -74,6 +74,23 @@ impl Shell {
             .filter_map(crate::model::Checkout::readable)
     }
 
+    #[cfg(test)]
+    pub(crate) fn parity_triage(
+        &self,
+    ) -> std::collections::BTreeMap<(PathBuf, String), crate::display_state::ParityStatus> {
+        Page::read(self, self.ticket_clock())
+            .cards
+            .iter()
+            .map(|(key, card)| {
+                let source = (card.repo.root.clone(), key.id.to_owned());
+                (
+                    source,
+                    (card.answer.state, card.answer.reason.map(str::to_owned)),
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn triage_ticket(&self) -> Option<(&Repository, &Ticket)> {
         self.triage_lookup(self.triage_page.selected.as_ref()?)
     }

@@ -487,6 +487,24 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
+    fn reader_ticket_status(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+    ) -> Option<crate::display_state::Display> {
+        (ticket.ticket_type != TicketType::Epic).then(|| self.ticket_display(repo, ticket))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity_reader(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+    ) -> Option<crate::display_state::ParityStatus> {
+        self.reader_ticket_status(repo, ticket)
+            .map(crate::display_state::Display::parity)
+    }
+
     fn ticket_metadata(
         &self,
         repo: &Repository,
@@ -496,7 +514,7 @@ impl Shell {
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let metadata = format!("· {} · P{}", ticket.ticket_type.as_str(), ticket.priority);
-        if ticket.ticket_type == TicketType::Epic {
+        let Some(reading) = self.reader_ticket_status(repo, ticket) else {
             let mut progress = EpicProgress::default();
             for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
                 progress.add(self.ticket_display(repo, child).status.lane());
@@ -510,8 +528,7 @@ impl Shell {
                 .child(text("Children:".into()))
                 .child(progress.render(t, &ticket.id, text))
                 .child(text(metadata));
-        }
-        let reading = self.ticket_display(repo, ticket);
+        };
         let label = reading.status.label();
         div()
             .flex()
