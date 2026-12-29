@@ -1,63 +1,7 @@
-use super::{Session, board_fixture, fs, isolated_case, reload_override};
+use super::{Session, board_fixture, isolated_case};
 use crate::input_tests::{list_sign, messages};
 use crate::view::messages::Folder;
 use gpui::{MouseMoveEvent, PlatformInput, px};
-use std::io::Write;
-
-fn add_ticket(path: std::path::PathBuf, text: &str) {
-    fs::File::create_new(path)
-        .unwrap()
-        .write_all(text.as_bytes())
-        .unwrap();
-}
-
-fn active(width: f32) -> Session {
-    let mut s = board_fixture(width, 5);
-    s.hit("Active");
-    s
-}
-
-fn pair(width: f32, source: &str, tab: &str) -> Session {
-    let mut s = board_fixture(width, 4);
-    let tickets = s.dir.path().join("alpha/tickets");
-    for suffix in ["", ".1"] {
-        let text = fs::read_to_string(tickets.join(format!("{source}{suffix}.md"))).unwrap();
-        add_ticket(
-            tickets.join(format!("test-5{suffix}.md")),
-            &text.replace(source, "test-5"),
-        );
-    }
-    reload_override(&mut s);
-    s.hit(tab);
-    s
-}
-
-fn finished(width: f32) -> Session {
-    pair(width, "test-4", "Finished")
-}
-
-fn cards(width: f32) -> Session {
-    let mut s = board_fixture(width, 4);
-    let tickets = s.dir.path().join("alpha/tickets");
-    let task = fs::read_to_string(tickets.join("test-1.1.md")).unwrap();
-    for id in ["test-dnc.37.17.1", "test-dnc.37.17.2"] {
-        add_ticket(
-            tickets.join(format!("{id}.md")),
-            &task.replace("test-1.1", id),
-        );
-    }
-    // A closed dependent puts the measured card in review, with a copy control.
-    let closed = fs::read_to_string(tickets.join("test-4.1.md")).unwrap();
-    add_ticket(
-        tickets.join("test-4.2.md"),
-        &closed
-            .replace("test-4.1", "test-4.2")
-            .replace("blocked_by: []", "blocked_by: [test-dnc.37.17.1]"),
-    );
-    reload_override(&mut s);
-    s.hit("tile-test-1");
-    s
-}
 
 fn approvals(width: f32) -> Session {
     let mut s = board_fixture(width, 5);
@@ -184,13 +128,10 @@ fn row_reflow() {
     if !isolated_case("row_reflow", "input_tests::wake::reflow::row_reflow") {
         return;
     }
-    let active: fn(f32) -> Session = active;
+    let approvals: fn(f32) -> Session = approvals;
     #[rustfmt::skip]
     let cases = [
         // Fixture, measured row, next row, hover target, revealed ticket number.
-        (active, "tile-test-1", "tile-test-5", "Reveal number test-1", "test-1"),
-        (finished, "tile-test-4", "tile-test-5", "Reveal number test-4", "test-4"),
-        (cards, "test-dnc.37.17.1", "test-dnc.37.17.2", "test-dnc.37.17.1", "test-dnc.37.17.1"),
         (approvals, "approval row test-1.1", "approval row test-5.1", "rail test-1.1", "test-1"),
         (list_sign::fixture, "docket-dnc.37.17", "docket-dnc.37", "Epic name docket-dnc.37", "docket-dnc.37"),
     ];
@@ -208,7 +149,7 @@ fn row_reflow() {
         }
         // Message rows keep their number visible. Exercise both the short and
         // wrapping rows, skipping the locked button in between in Tab order.
-        for (id, next, tabs) in [(14, 15, 1), (16, 17, 2)] {
+        for (id, next) in [(14, 15), (16, 17)] {
             let mut s = crate::input_tests::requests::open(width, true);
             let row = format!("request row docket-dnc.37.{id}");
             let below = format!("request row docket-dnc.37.{next}");
@@ -218,23 +159,9 @@ fn row_reflow() {
             pointer(&mut s, position);
             assert_eq!(rest, measure(&mut s), "hover {row}");
             pointer(&mut s, gpui::point(px(1.), px(1.)));
-            for _ in 0..20 {
-                s.app
-                    .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
-                    .unwrap();
-                s.draw();
-                if s.app
-                    .update_window(s.handle.into(), |_, w, _| {
-                        w.context_stack().iter().any(|c| c.contains("RequestUndo"))
-                    })
-                    .unwrap()
-                {
-                    break;
-                }
-            }
-            if tabs == 2 {
-                s.list_key("tab");
-            }
+            s.press(position.x.into(), position.y.into());
+            s.release(1., 1.);
+            s.draw();
             assert_eq!(rest, measure(&mut s), "focus {row}");
             s.list_key("enter");
             s.bounds(&format!("Moved docket-dnc.37.{id} to Backlog."));

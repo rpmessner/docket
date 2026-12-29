@@ -81,8 +81,8 @@ impl TicketPlace {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum Finder {
+    #[serde(alias = "Board", alias = "board")]
     Home,
-    Board,
     List,
     Graph,
     #[serde(alias = "Timeline")]
@@ -149,8 +149,6 @@ struct Session {
     filtering: bool,
     document: Option<view::Document>,
     layout: crate::desk::State,
-    map: crate::overview::Overview,
-    map_project: Option<String>,
     filters: crate::list::Filters,
     decision_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
@@ -196,8 +194,6 @@ impl Session {
             filtering: false,
             document: None,
             layout: crate::desk::State::NarrowTickets,
-            map: crate::overview::Overview::at_map(),
-            map_project: None,
             filters: crate::list::Filters::default(),
             decision_scroll: ScrollHandle::default(),
             reader_scroll: ScrollHandle::default(),
@@ -520,7 +516,6 @@ impl Machines {
                 gallery.visible = crate::pulls::images::Visibility::default();
             }
             session.tools.detach();
-            session.map = session.map.snapshot();
         }
         copy.add.controls = None;
         copy
@@ -540,7 +535,7 @@ impl Machines {
         let session = self.session()?;
         match pane {
             Pane::Reader => Some(&session.reader_scroll),
-            Pane::Board | Pane::Backlog | Pane::List => Some(&session.scroll),
+            Pane::FarTickets | Pane::Backlog | Pane::List => Some(&session.scroll),
             Pane::Questions | Pane::Pulls | Pane::Go | Pane::Steps => {
                 Some(&session.decision_scroll)
             }

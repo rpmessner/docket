@@ -583,34 +583,6 @@ impl Machines {
         }
     }
 
-    pub(crate) fn studio_groups(&mut self) {
-        let session = self.session_mut().unwrap();
-        let project = session.data.as_mut().unwrap().projects.first_mut().unwrap();
-        let rows = project
-            .sections
-            .tickets
-            .as_mut()
-            .unwrap()
-            .rows
-            .as_mut()
-            .unwrap();
-        for row in rows {
-            match row.parent.as_deref() {
-                Some("docket-dnc.42") => {
-                    row.state = "closed".into();
-                    row.status = "closed".into();
-                }
-                Some("docket-dnc.40" | "docket-dnc.41") => {
-                    row.state = "blocked".into();
-                    row.approved_by = None;
-                    if row.parent.as_deref() == Some("docket-dnc.40") {
-                        row.blocked_by = vec!["docket-dnc.37.17".into()];
-                    }
-                }
-                _ => (),
-            }
-        }
-    }
     pub(crate) fn studio(&mut self, repo: &docket_core::Repository, builds: &[String], page: &str) {
         self.selected = Some("work_mac".into());
         self.fixture("ready", vec![]);
@@ -666,7 +638,7 @@ impl Machines {
             _ => super::Tab::Go,
         };
         s.prefs.page.tickets.view = match page {
-            "board" => Some(super::Finder::Board),
+            "board" => Some(super::Finder::Home),
             "list" | "reader" => Some(super::Finder::List),
             "graph" => Some(super::Finder::Graph),
             "backlog" => Some(super::Finder::Backlog),
@@ -675,6 +647,29 @@ impl Machines {
         data.projects.push(other);
     }
 }
+#[test]
+fn saved_board_visits_open_home_in_both_history_directions() {
+    let mut prefs: super::Preferences = serde_json::from_str(
+        r#"{
+        "pins": [],
+        "page": {"project": "north", "tab": "Questions", "tickets": {"view": "List"}},
+        "back": [{"project": "north", "tab": "Questions", "tickets": {"view": "Board"}}],
+        "forward": [{"project": null, "tab": "Questions", "tickets": {"view": "Board"}}]
+    }"#,
+    )
+    .unwrap();
+    assert!(prefs.go(true));
+    assert_eq!(prefs.page.tickets.active(), Some(super::Finder::Home));
+    assert_eq!(prefs.page.project.as_deref(), Some("north"));
+    assert!(prefs.go(false));
+    assert!(prefs.go(false));
+    assert_eq!(prefs.page.tickets.active(), Some(super::Finder::Home));
+    assert!(prefs.page.project.is_none());
+    let saved = serde_json::to_string(&prefs).unwrap();
+    assert!(saved.contains("Home"));
+    assert!(!saved.contains("Board"));
+}
+
 impl super::Shell {
     pub(crate) fn status_followup_far_fixture(
         &mut self,

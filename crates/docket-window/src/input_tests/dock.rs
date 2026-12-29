@@ -591,7 +591,7 @@ fn evidence_fixture(width: f32, appearance: docket_platform::Appearance) -> Sess
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     s.draw();
-    s.hit("Board");
+    s.hit("Home");
     s.hit("tile-docket-dnc.37");
     s.hit(ID);
     s

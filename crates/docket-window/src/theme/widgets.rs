@@ -94,6 +94,24 @@ icons! {
 }
 
 impl Theme {
+    pub(crate) fn filter(self, label: &'static str, active: bool) -> gpui::Stateful<Div> {
+        crate::kit::control(
+            self,
+            label,
+            label.into(),
+            crate::kit::Kind::Secondary,
+            self.accent,
+            active.into(),
+        )
+        .tab_stop(false)
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(6.))
+        .text_size(px(11.5))
+        .when(!active, |d| d.text_color(rgb(self.muted)))
+        .when(active, |d| d.border_color(rgb(self.accent)))
+    }
+
     pub(crate) fn pill(self, color: u32) -> Div {
         div()
             .flex()

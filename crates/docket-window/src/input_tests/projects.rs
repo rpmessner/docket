@@ -111,28 +111,6 @@ fn three_projects(width: f32) -> Session {
 #[test]
 fn ticket_filter_clicks() {
     for width in [658., 1198.] {
-        let mut s = Session::sized(width, 689.);
-        for label in ["Blocked only", "Show Done"] {
-            let check = format!("{label} check");
-            s.hit(label);
-            assert!(s.visible(&check));
-            s.hit(label);
-            assert!(!s.visible(&check));
-        }
-        let root = s.dir.path().join("alpha");
-        let mut repo = docket_core::Repository::load(&root).unwrap();
-        repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
-            .unwrap();
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.model.as_mut().unwrap().repos[0] = repo.into();
-            shell.graph.invalidate();
-            cx.notify();
-        });
-        s.draw();
-        s.hit("Blocked only");
-        s.hit("Clear filters");
-        assert!(s.visible("Blocked only"));
-        assert!(!s.visible("Blocked only check"));
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();
@@ -163,7 +141,7 @@ fn ticket_filter_clicks() {
         s.hit("Graph");
         s.draw();
         for label in ["Active", "Cross-blocked", "Idle", "Finished", "All"] {
-            s.hit(label);
+            s.filter_fixture_graph(label);
             s.draw();
             assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
         }
@@ -174,7 +152,10 @@ fn ticket_filter_clicks() {
 fn grouped_finders() {
     for (width, label) in [(658., "658"), (1198., "1198")] {
         let mut s = three_projects(width);
-        for tab in ["Board", "List", "Backlog tab", "Graph"] {
+        assert!(s.state().all_projects);
+        assert_eq!(s.state().tickets, "Home");
+        assert!(s.visible("Home Building 0"));
+        for tab in ["List", "Backlog tab", "Graph"] {
             s.hit(tab);
             s.draw();
             assert!(s.state().all_projects, "{label} {tab}");
@@ -208,58 +189,14 @@ fn grouped_finders() {
         s.hit("gamma");
         s.draw();
         assert!(!s.state().all_projects);
-        assert_eq!(s.state().tickets, "Dashboard");
+        assert_eq!(s.state().tickets, "Home");
     }
 }
 
 #[test]
-fn grouped_board_mixes_lanes_and_epic_tiles() {
+fn grouped_list_reader_keeps_its_checkout_through_history() {
     let mut s = three_projects(1198.);
-    docket_core::Repository::write(&s.dir.path().join("beta"), |repo| {
-        let mut done = proposed_task(repo, "Published".into(), Some("beta-1".into()))?;
-        done.blocked_by.push("beta-1.1".into());
-        done.transition(docket_core::status::Event::Close, "2026-12-14");
-        done.close_reason = Some("Done".into());
-        Ok(done)
-    })
-    .unwrap();
-    let root = s.dir.path().join("alpha");
-    for n in [3, 4] {
-        for suffix in ["", ".1"] {
-            let source = root.join(format!("tickets/alpha-1{suffix}.md"));
-            let text = fs::read_to_string(source)
-                .expect("template")
-                .replace("alpha-1", &format!("alpha-{n}"));
-            fs::File::create_new(root.join(format!("tickets/alpha-{n}{suffix}.md")))
-                .expect("new")
-                .write_all(text.as_bytes())
-                .expect("ticket");
-        }
-    }
-    s.shell.update(&mut s.app, |shell, cx| {
-        let mut model = Model::default();
-        for name in ["gamma", "alpha", "beta"] {
-            model.add_repo(docket_core::Repository::load(&s.dir.path().join(name)).expect("load"));
-        }
-        shell.model = Some(model);
-        shell.graph.invalidate();
-        cx.notify();
-    });
-    s.draw();
-    assert!(s.visible("beta-1.1"));
-    assert!(s.visible("board beta-1.1 · Needs your approval"));
-    assert!(!s.visible("alpha-1.1"));
-    s.hit("tile-alpha-1");
-    s.draw();
-    assert!(s.visible("alpha-1.1"));
-    s.hit("Epic map");
-    s.draw();
-    assert!(s.visible("Section beta"));
-}
-
-#[test]
-fn grouped_board_reader_keeps_its_checkout_through_history() {
-    let mut s = three_projects(1198.);
+    s.hit("List");
     s.hit("alpha-1.1");
     s.draw();
     assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
@@ -757,7 +694,7 @@ fn all_projects_restores_the_project_card_and_draft() {
     use gpui::EntityInputHandler;
     let mut s = projects(1198., 5);
     let (_, id) = s.ask(None);
-    s.hit("question badge");
+    s.open_fixture_question();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());

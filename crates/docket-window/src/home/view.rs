@@ -1,4 +1,4 @@
-use super::{Card, Fold, Group, Lane, Lanes, Link, Page, Ticket, TicketState};
+use super::{Card, Fold, Group, Lane, Lanes, Link, Ticket, TicketState};
 use crate::{Event, Shell, kit, model, theme::Theme};
 use docket_core::{
     Repository,
@@ -17,7 +17,7 @@ const THREE: u32 = 870;
 
 impl Shell {
     pub(crate) fn home_view(&self, t: Theme, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
-        let scope = self.home_scope();
+        let scope = &self.home.scope;
         let project = if self.all_projects() {
             None
         } else {
@@ -56,29 +56,27 @@ impl Shell {
         if epic.is_none() {
             content = content.pt(px(18.)).child(title);
         }
-        if let Some((_, page)) = self
-            .home
-            .reading
-            .as_ref()
-            .filter(|(read, _)| *read == scope)
-        {
-            for (i, problem) in page.problems.iter().enumerate() {
+        if let Some(lanes) = &self.home.frame_lanes {
+            let readable = scope.is_empty()
+                || self
+                    .home_status_repos()
+                    .any(|repo| scope.contains(&repo.root));
+            for (i, problem) in self.home_problems(scope).iter().enumerate() {
                 content = content.child(view.notice(i, problem, cx));
             }
-            let lanes = self.home_lanes(&scope, epic, page);
             if lanes.has_tickets {
                 content = content
-                    .children(view.stuck(&lanes, w, cx))
-                    .child(view.lanes(&lanes, page, w, cx));
+                    .children(view.stuck(lanes, w, cx))
+                    .child(view.lanes(lanes, w, cx));
             } else if epic.is_some() {
                 content = content.child(view.panel().child(view.empty("No tickets yet.")));
-            } else if page.has_readable_project {
+            } else if readable {
                 content = content.child(view.empty("No tickets yet."));
             }
             if let Some((repo, parent)) = epic {
-                content = content.children(view.epic_overview(repo, parent, &lanes, page, cx));
-            } else if page.has_readable_project || lanes.has_tickets {
-                content = content.child(view.overview(&scope, &lanes, page, cx));
+                content = content.children(view.epic_overview(repo, parent, lanes, cx));
+            } else if readable || lanes.has_tickets {
+                content = content.child(view.overview(scope, lanes, cx));
             }
         } else {
             content = content
@@ -94,10 +92,13 @@ impl Shell {
                 .child(view.epic_header(repo, epic, cx))
                 .child(
                     kit::scroll_pane(t, "home-epic-scroll", "Epic tickets", filter.scroll.clone())
+                        .on_key_down(kit::tab_key)
                         .child(content),
                 )
         } else {
-            kit::scroll_pane(t, "home-scroll", "Home", self.home.scroll.clone()).child(content)
+            kit::scroll_pane(t, "home-scroll", "Home", self.home.scroll.clone())
+                .on_key_down(kit::tab_key)
+                .child(content)
         }
     }
 }
@@ -420,7 +421,7 @@ impl View<'_> {
         )
     }
 
-    fn lanes(&self, lanes: &Lanes, page: &Page, w: &Window, cx: &Context<Shell>) -> Div {
+    fn lanes(&self, lanes: &Lanes, w: &Window, cx: &Context<Shell>) -> Div {
         let (columns, width) = if self.width >= WIDE {
             (4, self.width.saturating_sub(76) / 4)
         } else if self.width >= THREE {
@@ -428,7 +429,7 @@ impl View<'_> {
         } else {
             (1, self.width.saturating_sub(40))
         };
-        let free = match page.free_slots {
+        let free = match lanes.free_slots {
             Some(1) => " 1 slot is free.".to_owned(),
             Some(n) => format!(" {n} slots are free."),
             None => String::new(),
@@ -646,7 +647,16 @@ impl View<'_> {
             .terminal
             .as_ref()
             .filter(|_| card.state != TicketState::OnDeck)
-            .and_then(|local| self.shell.home_build_action(&ticket.id, local, t, cx));
+            .and_then(|local| self.shell.home_build_action(&ticket.id, local, t, cx))
+            .or_else(|| {
+                if self.shell.open_build.remote(&ticket.id) {
+                    self.shell
+                        .build_action(&ticket.id, crate::open_build::Placement::Home, t, cx)
+                        .map(crate::open_build::Action::into_element)
+                } else {
+                    None
+                }
+            });
         let title = row()
             .items_center()
             .gap_2()
@@ -661,7 +671,8 @@ impl View<'_> {
             .line_height(px(16.))
             .border_color(rgb(t.border))
             .id(key("card", ticket))
-            .group("board-number");
+            .map(crate::hit!(format!("Home card {}", ticket.id)))
+            .group("card-number");
         (if self.width < THREE {
             base.border_t_1().child(title).child(meta)
         } else {

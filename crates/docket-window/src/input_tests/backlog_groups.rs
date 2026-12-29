@@ -1,5 +1,5 @@
 //! Backlog by epic: headings, counts, folding, the restore and its Undo.
-use super::wake::{harbor_board, isolated_case, reload_override};
+use super::wake::{harbor_board, isolated_case, park_harbor, reload_override};
 use super::{Session, Targets};
 use docket_core::Repository;
 use std::{fs, io::Write};
@@ -31,11 +31,7 @@ fn parked_harbor(width: f32) -> Session {
             .replace("status: open", "status: deferred");
         format!("{t}\n## Notes\n- 2026-12-10 owner: Backlog: Waiting for the feed.\n")
     });
-    reload_override(&mut s);
-    s.hit("Board");
-    s.hit("park epic test-1");
-    s.hit("confirm park epic test-1");
-    reload_override(&mut s);
+    park_harbor(&mut s);
     s.hit("Backlog tab");
     s
 }

@@ -11,7 +11,6 @@ use docket_core::{
     },
 };
 use gpui::{Div, FontWeight, SharedString, Stateful, WeakEntity, div, prelude::*, px, rgb};
-use jiff::Timestamp;
 
 mod epic;
 
@@ -883,7 +882,7 @@ fn count_label(heading: &str, count: usize) -> String {
 impl Shell {
     pub(crate) fn triage_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let narrow = self.ticket_width() < 810;
-        let now = Timestamp::now();
+        let now = self.ticket_clock();
         let day = now.to_zoned(jiff::tz::TimeZone::system()).date();
         let page = Page::read(self, now);
         let scroll_columns = !narrow && page.in_turn.len() > INLINE_CARD_LIMIT;

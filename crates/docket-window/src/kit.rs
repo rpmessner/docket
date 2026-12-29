@@ -5,9 +5,10 @@ use gpui::{
 };
 
 mod navigation;
+#[cfg(test)]
+pub(crate) use navigation::list_disclosure;
 pub(crate) use navigation::{
-    LinkArrow, flat_button, heading_disclosure, inline_link, list_disclosure, navigation_link,
-    scroll_pane,
+    LinkArrow, flat_button, heading_disclosure, inline_link, navigation_link, scroll_pane,
 };
 
 type Button = Stateful<Div>;
@@ -545,6 +546,30 @@ pub(crate) fn menu_item(face: Div, id: impl Into<ElementId>, caption: String) ->
         .id(id)
         .role(Role::MenuItem)
         .aria_label(caption)
+}
+
+pub(crate) fn menu_choice(
+    t: Theme,
+    label: &'static str,
+    highlighted: bool,
+    checked: bool,
+) -> Button {
+    let face = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(32.))
+        .rounded_md()
+        .cursor_pointer()
+        .when(highlighted, |d| d.bg(rgb(t.wash(t.accent, 15))))
+        .child(
+            div()
+                .w(px(16.))
+                .when(checked, |d| d.child(Icon::Check.draw(16., t.accent))),
+        )
+        .child(label);
+    menu_item(face, label, label.into())
 }
 
 pub(crate) fn menu_panel(t: Theme) -> Div {

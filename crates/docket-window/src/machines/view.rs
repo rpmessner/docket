@@ -915,8 +915,8 @@ impl Shell {
             .children(self.machine_form(t, window, cx))
             .when(!home_only, |root| {
                 root.child(self.machine_strip(name, t, cx))
-                    .children(self.revision_line(name, t, cx))
-            });
+            })
+            .children(self.revision_line(name, t, cx));
         let body = self.machine_body(root, name, t, window, cx);
         if self.machines.menu || home_only || triage {
             return body;
@@ -1101,7 +1101,7 @@ impl Shell {
             s,
             name,
             t,
-            place.view.unwrap_or(super::Finder::Board),
+            place.view.unwrap_or(super::Finder::Home),
             cx,
         );
         if split || active {

@@ -69,7 +69,7 @@ impl RelaunchSession {
 
 fn nav_event(screen: &str) -> Option<NavEvent> {
     match screen {
-        "Dashboard" | "Reading" | "Document" => Some(NavEvent::Home),
+        "Board" | "Dashboard" | "Home" | "Reading" | "Document" => Some(NavEvent::Home),
         "Graph" | "GraphReading" | "GraphDocument" => Some(NavEvent::ShowGraph),
         "Questions" | "Evidence" | "Inbox" | "Answered" | "Results" => {
             Some(NavEvent::ShowQuestions)

@@ -37,7 +37,7 @@ docket_fsm::machine! {
 pub(super) enum Pane {
     Reader,
     Title,
-    Board,
+    FarTickets,
     List,
     Answers,
     Go,
@@ -160,11 +160,6 @@ impl Selection {
             }
             gpui::ClickEvent::Keyboard(_) | gpui::ClickEvent::Touch(_) => true,
         }
-    }
-    pub(super) fn active(&self, pane: Pane) -> bool {
-        self.span
-            .as_ref()
-            .is_some_and(|s| s.pane == pane && s.anchor != s.head)
     }
     // The question card normally engages on press, before its child controls.
     // On static text, postpone the visit until we know this was a click.
@@ -596,12 +591,11 @@ impl Shell {
             Pane::Questions => &self.scroll.questions,
             Pane::Steps => &self.steps.scroll,
             Pane::Preview => &self.scroll.preview,
-            Pane::Board => &self.scroll.board,
             Pane::Go => &self.go.scroll,
             Pane::Backlog => &self.scroll.backlog,
             Pane::List => &self.list_scroll.0.borrow().base_handle,
             Pane::Notices => &self.scroll.notices,
-            Pane::Answers | Pane::Title | Pane::Status => return,
+            Pane::Answers | Pane::Title | Pane::Status | Pane::FarTickets => return,
         };
         let bounds = scroll.bounds();
         let mut offset = scroll.offset();

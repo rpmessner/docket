@@ -168,7 +168,7 @@ fn reader_names_the_missing_answer_without_opening_more_actions() {
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
     });
     s.draw();
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.bounds("Can’t approve yet. Missing: How to check.");
     s.hit("Approve");
     s.bounds("reader Not decided");
@@ -327,6 +327,7 @@ fn approval_menu_keyboard_and_build_lock() {
 fn epic_number_does_not_navigate_when_copied() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 930.);
+        s.graph();
         s.hit("Epic map");
         let position = s.bounds("tile-test-1").center();
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
@@ -338,7 +339,7 @@ fn epic_number_does_not_navigate_when_copied() {
         s.draw();
         assert_eq!(s.clipboard().as_deref(), Some("test-1"));
         assert!(s.visible("Copied test-1"));
-        assert!(s.visible("tile-test-1"));
+        assert_eq!(s.state().screen, "Graph");
     }
 }
 
@@ -360,7 +361,7 @@ fn approved_heading_does_not_jump_or_collapse() {
 #[test]
 fn reader_unmarked_park_then_approve() {
     let mut s = Session::sized(658., 800.);
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert!(s.visible("reader Not decided"));
     s.shell.update(&mut s.app, |shell, _| {
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
@@ -391,55 +392,16 @@ fn reader_unmarked_park_then_approve() {
 }
 
 #[test]
-fn board_copy_by_keyboard() {
-    let mut s = Session::sized(658., 960.);
-    let area = "Number area test-1";
-    s.list_key("tab");
-    for _ in 0..20 {
-        s.app
-            .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
-            .unwrap();
-        s.draw();
-        if s.bounds(area).size.width > gpui::px(0.) {
-            break;
-        }
-    }
-    assert!(s.bounds(area).size.width >= gpui::px(32.));
-    assert!(s.bounds("Tooltip Copy number").size.height <= gpui::px(44.));
-    let before = s.state().ticket_selection;
-    super::kit::key(&mut s, "enter");
-    assert_eq!(s.clipboard().as_deref(), Some("test-1"));
-    assert_eq!(s.state().ticket_selection, before);
-    assert!(s.visible("Copied test-1"));
-}
-
-fn rail_copy(s: &mut Session) {
-    use gpui::px;
-    // The reveal keeps its width at rest; hover must not move it.
-    let region = "Number area test-1";
-    let rest = s.bounds(region);
-    assert!(rest.size.width >= px(32.));
-    let position = s.bounds("Reveal number test-1").center();
-    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position,
-        ..Default::default()
-    }));
-    s.draw();
-    let icon = s.bounds("Copy number test-1");
-    assert_eq!(icon.size, gpui::size(px(32.), px(32.)));
-    assert_eq!(rest, s.bounds(region));
-    s.copy_number("test-1");
-    assert_eq!(icon, s.bounds("Copied test-1"));
-}
-
-#[test]
 fn parent_numbers_use_the_epic_not_the_child() {
     let mut s = Session::sized(658., 960.);
-    rail_copy(&mut s);
     s.hit("List");
     s.copy_number("test-1");
-    s.hit("needs you alpha");
-    rail_copy(&mut s);
+    assert_eq!(s.clipboard().as_deref(), Some("test-1"));
+    s.open_fixture_ticket("test-1.1");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
     s.row_action("test-1.1", "Move to Backlog");
     s.list_key("enter");
     s.shell.update(&mut s.app, |shell, _| {

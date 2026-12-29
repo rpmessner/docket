@@ -255,11 +255,20 @@ pub fn closure_order(repo: &Repository, days: &[&str]) -> BTreeMap<String, (i64,
             days.contains(&day).then_some((ticket.id.as_str(), day))
         })
         .collect();
+    closure_order_for(&repo.root, &candidates)
+}
+
+/// Read only Git history, using the caller's snapshot of current closures.
+#[must_use]
+pub fn closure_order_for(
+    root: &Path,
+    candidates: &BTreeMap<&str, &str>,
+) -> BTreeMap<String, (i64, usize)> {
     if candidates.is_empty() {
         return BTreeMap::new();
     }
     let log = ticket_log(
-        &repo.root,
+        root,
         "%x00%ct",
         &[
             "--first-parent",

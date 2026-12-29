@@ -59,28 +59,21 @@ fn capture(s: &mut Session, width: f32, view: &str) {
 
 #[test]
 fn finished_epic_views() {
-    let expected = [(0, 0., 160.), (1, 80., 80.), (2, 160., 0.)];
     for width in [658., 1198.] {
-        for (done, fill, rest) in expected {
+        for done in 0..=2 {
             let mut s = open(width, done);
-            capture(&mut s, width, &format!("board-{done}"));
-            assert_eq!(
-                s.bounds("progress Release the atlas done").size.width,
-                px(fill)
-            );
-            assert_eq!(
-                s.bounds("progress Release the atlas remaining").size.width,
-                px(rest)
-            );
+            s.hit("Graph");
             assert_eq!(s.visible("test-1 Close epic"), done == 2);
             if done != 2 {
                 continue;
             }
-            for tab in ["Board", "Graph", "Work approvals"] {
+            for tab in ["Graph", "Work approvals"] {
                 if tab == "Work approvals" && width < 800. {
                     s.hit("Decisions");
                 }
-                s.hit(tab);
+                if tab != "Graph" {
+                    s.hit(tab);
+                }
                 s.draw();
                 capture(&mut s, width, tab);
                 assert!(
@@ -161,9 +154,6 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
             s.hit("Tickets");
         }
         s.draw();
-        capture(&mut s, width, "mixed-board");
-        assert!(s.visible("tile-@none"));
-        assert!(s.bounds("map group Outside epics").bottom() <= s.bounds("tile-@none").top());
         s.hit("needs you alpha");
         s.draw();
         capture(&mut s, width, "mixed-Go");
@@ -181,6 +171,7 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
 fn finished_epic_confirmation_rechecks_children_under_lock() {
     let mut s = open(658., 2);
     let root = s.dir.path().join("alpha");
+    s.hit("Graph");
     s.hit("test-1 Close epic");
     Repository::write(&root, |repo| {
         proposed_task(repo, "Fix the scale".into(), Some("test-1".into()))
@@ -204,6 +195,7 @@ fn finished_epic_close_and_undo() {
             .unwrap()
             .status()
     };
+    s.hit("Graph");
     s.hit("test-1 Close epic");
     assert_eq!(status(), Status::Open);
     s.hit("test-1 Cancel");

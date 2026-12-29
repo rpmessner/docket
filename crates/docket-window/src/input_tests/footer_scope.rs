@@ -168,13 +168,13 @@ fn one_row(s: &mut Session, labels: &[&str]) {
 }
 
 #[test]
-fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
+fn stuck_button_opens_home_without_changing_project_scope() {
     for all in [false, true] {
         let mut s = fixture(1198.);
         let other = repo(&s.dir.path().join("atlas"), "atlas");
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().add_repo(other);
-            shell.view_all(None, docket_core::graph::State::Ready, cx);
+            shell.view_all(docket_core::graph::State::Ready, cx);
             if all {
                 shell.show_all().unwrap();
             }
@@ -183,25 +183,13 @@ fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
         s.draw();
         assert_ne!(s.state().screen, "List");
         assert_eq!(s.state().all_projects, all);
-        hover(
-            &mut s,
-            "2 stuck",
-            if all {
-                "Show stuck tickets in docket"
-            } else {
-                "Show stuck tickets"
-            },
-        );
+        hover(&mut s, "2 stuck", "Open Home at the top");
         s.hit("2 stuck");
-        assert_eq!(s.state().screen, "List");
-        assert_eq!(s.state().repo.as_deref(), Some("docket"));
-        assert!(!s.state().all_projects);
-        s.bounds("Status");
-        s.bounds("List docket-map.1 Stuck");
-        s.bounds("List docket-map.2 Stuck");
-        assert!(!s.visible("docket-map.3"));
-        assert!(!s.visible("docket-map.5"));
-        assert!(!s.visible("atlas-map.1"));
+        assert_eq!(s.state().tickets, "Home");
+        assert_eq!(s.state().all_projects, all);
+        s.bounds("Home Stuck 2");
+        s.bounds("Home number docket-map.1");
+        s.bounds("Home number docket-map.2");
     }
 }
 

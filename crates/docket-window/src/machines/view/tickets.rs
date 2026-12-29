@@ -1,5 +1,4 @@
 //! The checkout key is opaque. All ticket rendering works on remote rows only.
-mod board;
 mod home;
 mod navigation;
 mod reader;
@@ -18,9 +17,8 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 pub(in crate::machines) use navigation::Document;
 
-const TABS: [(Finder, &str); 6] = [
+const TABS: [(Finder, &str); 5] = [
     (Finder::Home, "Home"),
-    (Finder::Board, "Board"),
     (Finder::List, "List"),
     (Finder::Graph, "Graph"),
     (Finder::Triage, "Triage"),
@@ -99,7 +97,7 @@ pub(super) fn panes(root: Div, s: &Session, t: Theme, cx: &Context<Shell>) -> Di
         let mut next = page.clone();
         next.tickets.decisions = !tickets;
         if tickets {
-            next.tickets.view.get_or_insert(Finder::Board);
+            next.tickets.view.get_or_insert(Finder::Home);
         }
         bar = bar
             .child(decision_tab(t, label, active == tickets, badge).on_click(
@@ -115,7 +113,6 @@ pub(super) struct View<'a> {
     machine: &'a str,
     t: Theme,
     finder: Finder,
-    slot_waits: std::collections::BTreeSet<(&'a str, &'a str)>,
     cx: &'a Context<'a, Shell>,
 }
 
@@ -128,42 +125,13 @@ impl<'a> View<'a> {
         finder: Finder,
         cx: &'a Context<'a, Shell>,
     ) -> Self {
-        let mut slot_waits = std::collections::BTreeSet::new();
-        if finder == Finder::Board {
-            for p in scoped(s) {
-                // Only a confirmed wait from the far ledger overrides the ticket state.
-                // Absence from the pickup queue can have several unrelated causes.
-                if p.sections.go.error.is_some() {
-                    continue;
-                }
-                for work in p.sections.go.rows.iter().flatten() {
-                    if matches!(&work.ledger,Some(docket_core::remote::Ledger::InHand(label,_)) if label=="Waiting for a slot")
-                    {
-                        slot_waits.insert((p.key.as_str(), work.id.as_str()));
-                    }
-                }
-            }
-        }
         Self {
             shell,
             s,
             machine,
             t,
             finder,
-            slot_waits,
             cx,
-        }
-    }
-
-    fn row_status(&self, project: &Project, item: &TicketRow) -> (&'static str, Work) {
-        if item.state == "ready"
-            && self
-                .slot_waits
-                .contains(&(project.key.as_str(), item.id.as_str()))
-        {
-            ("Blocked", Work::Blocked)
-        } else {
-            status(item)
         }
     }
 
@@ -255,12 +223,6 @@ impl<'a> View<'a> {
                     "Couldn't read tickets on {machine}: {reason}. Retry."
                 )));
             }
-        }
-        if self.finder == Finder::Board
-            && (split || selected.is_none())
-            && let Some(board) = self.epic_board(&projects)
-        {
-            return page.child(board);
         }
         let list = || {
             crate::scroll_cue::wrap(
@@ -378,18 +340,6 @@ impl<'a> View<'a> {
                     self.cx,
                 ));
             }
-            Finder::Board => {
-                let done = projects
-                    .iter()
-                    .filter_map(|p| p.sections.tickets.as_ref()?.rows.as_ref())
-                    .flatten()
-                    .filter(|r| r.state == "closed")
-                    .count();
-                let bar = self
-                    .t
-                    .board_heading(self.s.filters.board, done, false, self.cx);
-                list = list.child(bar);
-            }
             Finder::Graph => {
                 let mut bar = row().flex_wrap();
                 for label in ["Epic map", "Previous", "Next", "Zoom out", "Fit", "Zoom in"] {
@@ -428,9 +378,6 @@ impl<'a> View<'a> {
             if self.finder == Finder::List {
                 self.s.filters.select_remote(&mut items, |r| status(r).1);
             }
-            if self.finder == Finder::Board {
-                items.retain(|r| self.s.filters.board.visible(self.row_status(p, r).1));
-            }
             if projects.len() > 1 {
                 list = list.child(row().child(self.t.mark(&p.name)).child(p.name.clone()));
             }
@@ -441,7 +388,6 @@ impl<'a> View<'a> {
                 continue;
             }
             match self.finder {
-                Finder::Board => list = list.child(self.board(p, &items)),
                 Finder::Graph => list = list.child(self.graph(p, &items)),
                 Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
                 Finder::Home | Finder::Triage => {}
@@ -454,7 +400,7 @@ impl<'a> View<'a> {
         match self.finder {
             Finder::Home | Finder::Triage => false,
             Finder::Backlog => item.status == "deferred",
-            Finder::Board | Finder::List | Finder::Graph => item.status != "deferred",
+            Finder::List | Finder::Graph => item.status != "deferred",
         }
     }
 
@@ -464,38 +410,11 @@ impl<'a> View<'a> {
         }
         let m = self.machine;
         match self.finder {
-            Finder::Board => format!("No tickets on this board on {m}."),
             Finder::List => format!("No tickets on {m}."),
             Finder::Graph => format!("No tickets to graph on {m}."),
             Finder::Backlog => format!("Nothing in Backlog on {m}."),
             Finder::Home | Finder::Triage => String::new(),
         }
-    }
-
-    fn board(&self, p: &Project, items: &[&TicketRow]) -> Div {
-        let mut lanes = div().flex().gap_2().flex_none();
-        for state in crate::list::COLUMNS {
-            let lane: Vec<_> = items
-                .iter()
-                .copied()
-                .filter(|item| self.row_status(p, item).1 == state)
-                .collect();
-            if let Some(first) = lane.first() {
-                let ink = self.t.color(state);
-                let heading = self
-                    .t
-                    .lane_title(self.row_status(p, first).0, lane.len(), ink)
-                    .flex_none();
-                lanes = lanes.child(
-                    stack()
-                        .flex_1()
-                        .min_w(px(210.))
-                        .child(heading)
-                        .child(self.cards(p, &lane)),
-                );
-            }
-        }
-        lanes
     }
 
     fn graph(&self, p: &Project, items: &[&TicketRow]) -> Div {
@@ -591,10 +510,10 @@ impl<'a> View<'a> {
 
     fn card(&self, project: &Project, item: &TicketRow) -> Div {
         let t = self.t;
-        let (label, state) = self.row_status(project, item);
+        let (label, state) = status(item);
         let ink = t.color(state);
         // Unlike Local's virtual list, these cards are laid out in full each frame.
-        let pane = crate::selection::Pane::Board;
+        let pane = crate::selection::Pane::FarTickets;
         let line = |text| super::text_line(pane, self.cx, text);
         if self.finder == Finder::List {
             return row()
@@ -618,9 +537,6 @@ impl<'a> View<'a> {
             .rounded_md()
             .bg(rgb(t.surface))
             .flex_none()
-            .when(self.finder == Finder::Board, |el| {
-                el.gap_0().border_l_2().border_color(rgb(ink))
-            })
             .child(
                 row()
                     .child(t.state_mark(state))

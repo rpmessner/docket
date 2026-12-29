@@ -168,37 +168,6 @@ fn comments_label(lead: &str, n: usize) -> String {
     }
 }
 
-pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dashboard<'_>) {
-    if !questions
-        .iter()
-        .any(|q| q.header.kind == docket_core::question::Kind::Review)
-    {
-        return;
-    }
-    for row in &mut board.rows {
-        for (header, cell) in board.headers.iter().zip(&mut row.cells) {
-            if header.lane.state() == docket_core::graph::State::Stalled {
-                continue;
-            }
-            for card in &mut cell.cards {
-                if card.unreadable.is_some() || !review::research(card.ticket) {
-                    continue;
-                }
-                let label = match review::stage(questions, &card.ticket.id) {
-                    review::State::Waiting => {
-                        card.waiting = true;
-                        "results to review"
-                    }
-                    review::State::Revising => "revising after your comments",
-                    review::State::Building | review::State::Accepted => continue,
-                };
-                card.detail = format!("{} \u{b7} {label}", card.ticket.id);
-                card.compact = Some(label.into());
-            }
-        }
-    }
-}
-
 /// The review on screen: waiting, or the one just finished.
 pub(crate) struct Shown<'a> {
     pub(crate) root: &'a Path,

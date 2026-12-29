@@ -152,6 +152,7 @@ fn fold_control(t: Theme, id: impl Into<ElementId>, face: Div, open: bool) -> Bu
         })
 }
 
+#[cfg(test)]
 pub(crate) fn list_disclosure(t: Theme, id: &'static str, label: String, open: bool) -> Button {
     let face = div()
         .flex()
