@@ -444,6 +444,24 @@ impl Answer<'_> {
     }
 }
 
+/// The Building status line shared by Home and the ticket-state command.
+#[must_use]
+pub fn building_status(reason: &str, round: Option<u64>, age: Option<i64>) -> String {
+    let mut label = round.map_or_else(|| reason.to_owned(), |n| format!("Fix round {n}"));
+    if let Some(seconds) = age {
+        let time = if seconds < 60 {
+            format!("{seconds} s")
+        } else if seconds < 3600 {
+            format!("{} min", seconds / 60)
+        } else {
+            format!("{} h", seconds / 3600)
+        };
+        label.push_str(" · ");
+        label.push_str(&time);
+    }
+    label
+}
+
 fn closed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
     let TicketRecord::Closed { day } = r.facts.ticket else {
         return None;
@@ -474,7 +492,10 @@ fn working<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
         Some(_) => return None,
     };
     Some(Match {
-        round: r.facts.round,
+        round: r
+            .facts
+            .round
+            .filter(|round| reason == "Fixing" && *round > 1),
         ..Match::new(Event::Working, Some(reason), r.facts.stage_at)
     })
 }

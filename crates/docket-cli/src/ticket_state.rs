@@ -328,7 +328,11 @@ impl Records {
                 let stage = record
                     .and_then(LoopRecord::current_stage)
                     .map(|(name, _)| Stage::recorded(name));
-                let stage_at = record.and_then(LoopRecord::stage_at);
+                let stage_at = record.and_then(|record| {
+                    record
+                        .stage_in_round_at()
+                        .or_else(|| record.round_brief_at(&self.main))
+                });
                 let pull_hold = self
                     .holds
                     .get(&ticket.id)
@@ -790,6 +794,20 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
             writeln!(out, "  {warning}")?;
         }
         for row in &project.tickets {
+            if row.answer.state == Some(State::Building) {
+                let status = state::building_status(
+                    row.answer.reason.unwrap_or("Building"),
+                    row.answer.round,
+                    row.age_seconds,
+                );
+                let conflict = if row.answer.conflict {
+                    " · conflict"
+                } else {
+                    ""
+                };
+                writeln!(out, "  {} {} — {status}{conflict}", row.id, row.title)?;
+                continue;
+            }
             let label = row.answer.state.map_or("Backlog", State::label);
             write!(out, "  {} {} — {label}", row.id, row.title)?;
             if row.answer.reason.is_some_and(|reason| reason != label) {
@@ -808,9 +826,6 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
             {
                 write!(out, " — ")?;
                 write_age(&mut out, age)?;
-            }
-            if let Some(round) = row.answer.round {
-                write!(out, " — round {round}")?;
             }
             writeln!(out)?;
         }

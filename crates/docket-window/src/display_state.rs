@@ -174,7 +174,11 @@ pub(super) struct BuildRecord {
     pub primary: String,
     pub terminal: Option<String>,
     pub stage: Option<Stage>,
-    pub stage_at: Option<Timestamp>,
+    stage_at: Option<Timestamp>,
+    logged_stage_at: Option<Timestamp>,
+    round_brief_at: Option<Timestamp>,
+    saved_at: Option<Timestamp>,
+    observed_round_at: Option<Timestamp>,
     pub round: Option<u64>,
     pub claimed_at: Option<Timestamp>,
     pub last_activity_at: Option<Timestamp>,
@@ -192,12 +196,38 @@ impl BuildRecord {
             stage: record
                 .current_stage()
                 .map(|(name, _)| Stage::recorded(name)),
-            stage_at: record.stage_at(),
+            stage_at: record.stage_in_round_at(),
+            logged_stage_at: record.stage_at(),
+            round_brief_at: record.round_brief_at(main),
+            saved_at: record.saved_at(),
+            observed_round_at: None,
             round: record.round(),
             claimed_at: record.claimed_at(),
             last_activity_at: record.last_activity_at(),
             report_at: record.report_at(main),
         }
+    }
+
+    pub(super) fn observe_after(&mut self, previous: &Self) {
+        if self.primary != previous.primary
+            || self.round.is_none_or(|round| round <= 1)
+            || self.stage != previous.stage
+            || self.logged_stage_at != previous.logged_stage_at
+            || self.round_brief_at != previous.round_brief_at
+        {
+            return;
+        }
+        self.observed_round_at = if self.round == previous.round {
+            previous.observed_round_at
+        } else {
+            self.saved_at
+        };
+    }
+
+    fn started_at(&self) -> Option<Timestamp> {
+        self.observed_round_at
+            .or(self.stage_at)
+            .or(self.round_brief_at)
     }
 }
 
@@ -281,7 +311,7 @@ impl Shell {
         };
         if let Some(record) = record {
             facts.stage = record.stage;
-            facts.stage_at = record.stage_at;
+            facts.stage_at = record.started_at();
             facts.round = record.round;
             facts.last_activity_at = record.last_activity_at;
             facts.report_at = record.report_at;

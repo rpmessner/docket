@@ -228,6 +228,18 @@ pub(super) struct StageFeed {
 type StagesByRoot = BTreeMap<PathBuf, crate::graph::stages::Stages>;
 type StatusRecords = BTreeMap<PathBuf, BTreeMap<String, crate::display_state::BuildRecord>>;
 
+pub(super) fn observe_build_rounds(current: &mut StatusRecords, previous: &StatusRecords) {
+    for (root, records) in current {
+        if let Some(old_records) = previous.get(root) {
+            for (id, record) in records {
+                if let Some(old) = old_records.get(id) {
+                    record.observe_after(old);
+                }
+            }
+        }
+    }
+}
+
 impl StageFeed {
     fn new(notices: &mut Vec<String>) -> Self {
         match Watch::new() {

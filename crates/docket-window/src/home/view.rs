@@ -3,7 +3,7 @@ use crate::{Event, Shell, kit, model, theme::Theme};
 use docket_core::{
     Repository,
     graph::State,
-    ticket_state::{Deck, blocked::Category},
+    ticket_state::{Deck, blocked::Category, building_status},
 };
 use gpui::{
     Div, ElementId, FontWeight, KeyDownEvent, SharedString, Stateful, Window, div, prelude::*, px,
@@ -207,17 +207,12 @@ fn deck_rank(card: &Card) -> Option<String> {
 
 fn fact(card: &Card) -> String {
     let reason = card.reason.as_deref().unwrap_or_default();
-    let mut label = match (reason, card.age) {
-        ("Approved", Some(seconds)) => format!("Approved {} ago", age(seconds)),
-        (_, Some(seconds)) if card.state == TicketState::Building => {
-            format!("{reason} · {}", age(seconds))
-        }
-        ("Waiting for a slot", _) => String::new(),
+    let mut label = match (card.state, reason, card.age) {
+        (TicketState::Building, _, age) => building_status(reason, card.round, age),
+        (_, "Approved", Some(seconds)) => format!("Approved {} ago", age(seconds)),
+        (_, "Waiting for a slot", _) => String::new(),
         _ => reason.into(),
     };
-    if let Some(round) = card.round {
-        label = format!("{label} · Round {round}");
-    }
     if card.conflict {
         label.push_str(" · conflict");
     }
@@ -594,6 +589,9 @@ impl View<'_> {
         let reserve = 48u32
             .saturating_add(if self.all { 70 } else { 0 })
             .saturating_add(if rank.is_some() { 45 } else { 0 });
+        let compact_build = width < 300
+            && card.state == TicketState::Building
+            && (card.round.is_some() || card.age.is_some());
         row()
             .items_center()
             .gap(px(6.))
@@ -605,14 +603,17 @@ impl View<'_> {
                     .text_color(rgb(t.badge_hue(&name)))
                     .child(name)
             }))
-            .when(id_width <= width.saturating_sub(reserve), |r| {
-                r.child(
-                    muted(t, ticket.id.clone())
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .map(crate::hit!(format!("Home number {}", ticket.id))),
-                )
-            })
+            .when(
+                !compact_build && id_width <= width.saturating_sub(reserve),
+                |r| {
+                    r.child(
+                        muted(t, ticket.id.clone())
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .map(crate::hit!(format!("Home number {}", ticket.id))),
+                    )
+                },
+            )
             .children(rank.map(|label| {
                 t.pill(t.color(State::Ready))
                     .flex_none()
