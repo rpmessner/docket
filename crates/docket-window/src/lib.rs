@@ -1,7 +1,6 @@
-//! Native board and shell.
+//! Native Docket window and shell.
 mod alerts;
 mod answered;
-mod board;
 mod builds;
 mod checkins;
 mod connection;
@@ -125,7 +124,6 @@ struct Shell {
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
     graph: graph::Viewport,
-    board_finished: board::sections::Finished,
     epic_park: epic_park::Panel,
     last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
@@ -187,7 +185,6 @@ impl Shell {
     fn new(
         path: PathBuf,
         read_slots: Option<SlotReader>,
-        read_home: Option<home::Reader>,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -284,12 +281,8 @@ impl Shell {
         if let Err(e) = server::listen(window, cx) {
             drop(writeln!(io::stderr(), "docket window socket: {e}"));
         }
-        let mut shell = Self::desktop_shell(started, window.is_window_active());
-        if let Some(reader) = read_home {
-            shell.home.enable();
-            Self::poll_home(reader, cx);
-        }
-        shell
+        Self::poll_home(cx);
+        Self::desktop_shell(started, window.is_window_active())
     }
 
     fn desktop_shell(started: Instant, active: bool) -> Self {
@@ -350,7 +343,6 @@ impl Shell {
             views: std::collections::BTreeMap::default(),
             last_write: None,
             graph: graph::Viewport::default(),
-            board_finished: board::sections::Finished::default(),
             epic_park: epic_park::Panel::default(),
             last_batch: None,
             filters: std::collections::BTreeMap::default(),
@@ -449,7 +441,6 @@ impl Shell {
         }
         self.connections.observe(&model.routes);
         self.chats.configure(&model, cx);
-        self.epic_park.prepare(&model, cx);
         self.model = Some(model);
         self.triage_page.in_turn.remeasure();
         self.refresh_scope();
@@ -626,7 +617,8 @@ impl Shell {
         let shortcuts_changed = self.set_build_shortcuts(observed.shortcuts);
         let stops_changed = self.recorded_status_stops != observed.stops;
         self.recorded_status_stops = observed.stops;
-        self.set_builds(observed.local) || shortcuts_changed || stops_changed
+        let home_changed = self.open_build.observe_home(observed.home);
+        self.set_builds(observed.local) || shortcuts_changed || stops_changed || home_changed
     }
 
     fn set_build_shortcuts(&mut self, shortcuts: open_build::Shortcuts) -> bool {
@@ -791,7 +783,8 @@ impl Shell {
         self.set_build_observation(builds) || slots_changed || status_changed
     }
     fn needs_time_refresh(&self) -> bool {
-        (self.live.is_some() && self.repo().is_some())
+        (self.home_finder() && self.finder_visible())
+            || (self.live.is_some() && self.repo().is_some())
             || self.model.as_ref().is_some_and(|m| {
                 m.checkins
                     .registry
@@ -821,32 +814,17 @@ pub fn run() -> io::Result<()> {
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_on(initial: Option<String>) -> io::Result<()> {
-    launch(initial, None, None)
+    launch(initial, None)
 }
 
 /// Open the window with the shared capacity reader used by the CLI.
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_with_slots(initial: Option<String>, read_slots: SlotReader) -> io::Result<()> {
-    launch(initial, Some(read_slots), None)
+    launch(initial, Some(read_slots))
 }
 
-/// Open the window with the shared capacity and Home readers used by the CLI.
-/// # Errors
-/// Returns setup and window creation failures.
-pub fn run_with_readers(
-    initial: Option<String>,
-    read_slots: SlotReader,
-    read_home: home::Reader,
-) -> io::Result<()> {
-    launch(initial, Some(read_slots), Some(read_home))
-}
-
-fn launch(
-    initial: Option<String>,
-    read_slots: Option<SlotReader>,
-    read_home: Option<home::Reader>,
-) -> io::Result<()> {
+fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -864,7 +842,7 @@ fn launch(
                     Shell::observe_dock_badge(cx, set_badge);
                 }
                 let ranked = read_slots.is_some();
-                let mut shell = Shell::new(path, read_slots, read_home, window, cx);
+                let mut shell = Shell::new(path, read_slots, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
                     shell.pairing.peer = peer;
                 }

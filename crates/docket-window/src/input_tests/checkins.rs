@@ -455,6 +455,7 @@ fn checkins_captures() {
 fn checkins_outside_click_closes_without_acting_on_the_card_behind() {
     let mut s = Session::sized(1198., 810.);
     configure_checkins(&mut s, Ok(failed_registry()), false);
+    s.hit("List");
     s.hit("Check-ins: 1 failed");
     assert!(s.visible("checkins popover"));
     assert_eq!(s.state().selection, None);

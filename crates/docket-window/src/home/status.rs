@@ -1,5 +1,5 @@
 //! Project Home from the same observed facts as the ticket List and reader.
-use super::{Card, Group, Lanes, Link, Page, Ticket, TicketState};
+use super::{Card, Group, Lanes, Link, Ticket, TicketState};
 use crate::{Shell, model::Checkout};
 use docket_core::{
     Repository, TicketType, pickup,
@@ -8,11 +8,10 @@ use docket_core::{
         blocked::{self, Target, TicketRef},
     },
 };
-use jiff::Timestamp;
 use std::path::{Path, PathBuf};
 
 impl Shell {
-    pub(super) fn home_status_repos(&self) -> impl Iterator<Item = &Repository> {
+    pub(crate) fn home_status_repos(&self) -> impl Iterator<Item = &Repository> {
         self.model
             .iter()
             .flat_map(crate::model::Model::active_projects)
@@ -20,16 +19,84 @@ impl Shell {
             .filter_map(|(_, checkout)| Checkout::readable(checkout))
     }
 
+    pub(crate) fn home_frame_stuck(&self) -> Option<usize> {
+        self.home
+            .frame_lanes
+            .as_ref()
+            .map(|lanes| lanes.scope_stuck)
+    }
+
+    pub(crate) fn home_merged_at(&self, root: &Path, id: &str) -> Option<jiff::Timestamp> {
+        self.home.landed.get(root)?.merged.get(id).copied()
+    }
+
+    pub(super) fn home_problems(&self, scope: &[PathBuf]) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.live.is_none() {
+            let last = self
+                .last_status_builds
+                .as_ref()
+                .map(|(at, _)| self.ticket_clock().duration_since(*at).as_secs());
+            problems.push(with_last("Can't see which builds are running. Herdr isn't answering, so Building and On deck may be wrong.", last));
+        }
+        if let Some(crate::SlotReading::Paused(reason)) = self.ranked_slots() {
+            problems.push(format!("Can't read the start order: {reason}."));
+        }
+        let mut failures = scope
+            .iter()
+            .filter_map(|root| self.pulls.home_pull_outage(root));
+        if let Some(first) = failures.next() {
+            let last = first
+                .age
+                .and_then(|age| failures.try_fold(age, |last, next| Some(last.max(next.age?))));
+            problems.push(with_last(
+                "Can't read pull requests. Approvals and merges may be out of date.",
+                last,
+            ));
+        }
+        if let Some(model) = &self.model {
+            problems.extend(
+                model
+                    .repos
+                    .iter()
+                    .filter(|r| scope.contains(&r.root))
+                    .filter_map(|repo| {
+                        let crate::model::Health::Unreadable { reason, .. } = &repo.health else {
+                            return None;
+                        };
+                        Some(format!(
+                            "Can't read {}: {reason}.",
+                            crate::model::name(&repo.root)
+                        ))
+                    }),
+            );
+        }
+        for root in scope {
+            if let Some(reason) = self.home.landed.get(root).and_then(|reading| reading.error) {
+                problems.push(format!(
+                    "Can't read recent merges for {}: {reason}.",
+                    crate::model::name(root)
+                ));
+            }
+        }
+        problems
+    }
+
     pub(super) fn home_lanes(
         &self,
         scope: &[PathBuf],
         epic: Option<(&Repository, &docket_core::Ticket)>,
-        page: &Page,
     ) -> Lanes {
-        let now = Timestamp::now();
+        let now = self.ticket_clock();
         let repos: Vec<_> = self.home_status_repos().collect();
+        let slots = self.ranked_slots();
         let mut lanes = Lanes {
-            order_pending: page.order_pending,
+            order_pending: slots
+                .is_some_and(|slots| !matches!(slots, crate::SlotReading::Ranked(_))),
+            free_slots: slots.and_then(|slots| match slots {
+                crate::SlotReading::Ranked(reading) => Some(reading.free),
+                crate::SlotReading::Loading | crate::SlotReading::Paused(_) => None,
+            }),
             ..Lanes::default()
         };
         let mut nodes = Vec::new();
@@ -48,17 +115,11 @@ impl Shell {
                 if in_scope && epic.is_some() {
                     included.insert(key);
                 }
-                let mut facts = self.ticket_facts(repo, ticket);
-                if matches!(facts.pull, Pull::None)
-                    && let Some(&at) = page
-                        .merged
-                        .get(&repo.root)
-                        .and_then(|rows| rows.get(&ticket.id))
-                    && self.pulls.branch_pull(&repo.root, &ticket.id).is_none()
-                {
-                    facts.pull = Pull::Merged { at };
-                }
+                let facts = self.ticket_facts(repo, ticket);
                 let answer = ticket_state::decide(&facts, now);
+                if project && answer.state == Some(TicketState::Stuck) {
+                    lanes.scope_stuck = lanes.scope_stuck.saturating_add(1);
+                }
                 if in_scope && let Some(state) = answer.state.filter(|s| *s != TicketState::Done) {
                     lanes.cards.push(Card {
                         ticket: owned(key),
@@ -70,7 +131,7 @@ impl Shell {
                         conflict: answer.conflict,
                         deck: answer.deck,
                         finishing_order: finishing_order(facts.pull, facts.stage),
-                        terminal: page.terminals.get(&ticket.id).cloned(),
+                        terminal: self.open_build.home_terminal(&ticket.id).cloned(),
                     });
                 }
                 let blockers =
@@ -215,6 +276,15 @@ impl Shell {
             state: group.state,
             tickets: group.tickets.into_iter().map(owned).collect(),
         }
+    }
+}
+
+fn with_last(message: &str, age_seconds: Option<i64>) -> String {
+    match age_seconds {
+        Some(age) if age < 60 => format!("{message} Last read just now."),
+        Some(age) if age < 3600 => format!("{message} Last read {} min ago.", age / 60),
+        Some(age) => format!("{message} Last read {} h ago.", age / 3600),
+        None => message.to_owned(),
     }
 }
 

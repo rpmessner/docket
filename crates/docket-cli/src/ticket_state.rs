@@ -1,6 +1,4 @@
 mod blocked;
-#[cfg(feature = "window")]
-pub(super) mod home;
 mod pulls;
 pub(super) mod remote_home;
 mod triage;
@@ -73,9 +71,6 @@ struct Report<'a> {
     blocked: blocked::Lane<'a>,
     #[serde(skip)]
     triage: Option<docket_core::remote::TriagePage>,
-    #[cfg(feature = "window")]
-    #[serde(skip)]
-    free_slots: Option<usize>,
 }
 
 struct Records {
@@ -767,8 +762,6 @@ impl Readers {
             }),
             projects,
             blocked,
-            #[cfg(feature = "window")]
-            free_slots: ranked.as_ref().map(|line| line.free),
         };
         let result = render(&report, snapshot.as_ref());
         readers.extend(paths.into_iter().zip(readers_for_paths));

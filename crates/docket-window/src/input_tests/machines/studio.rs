@@ -245,9 +245,12 @@ fn connected_timer_bounds() {
     let folder = std::env::var_os("DOCKET_CONNECTED_SHOTS").map(PathBuf::from);
     let mut running_width = None;
     for width in [1728_u16, 658, 820, 880, 1198, 1440] {
-        for page in ["board", "go"] {
+        for page in ["list", "go"] {
             let mut s = Session::sized(f32::from(width), 900.);
             fixture(&mut s, page);
+            if page == "list" {
+                s.hit("List");
+            }
             s.shell.update(&mut s.app, |shell, _| {
                 shell.machines.studio_footer(page == "go");
             });
@@ -290,7 +293,7 @@ fn connected_timer_bounds() {
                         "{page} {width}: pill should hug the text"
                     );
                 }
-                labels.extend(if page == "board" {
+                labels.extend(if page == "list" {
                     ["Resume coordinator", "Start a new one"]
                 } else {
                     ["candidate label", "Use this one"]
@@ -306,7 +309,7 @@ fn connected_timer_bounds() {
                 );
                 if let Some(folder) = &folder
                     && matches!(seconds, 9 | 3600)
-                    && matches!((width, page), (658 | 880, "go") | (820 | 1198, "board"))
+                    && matches!((width, page), (658 | 880, "go") | (820 | 1198, "list"))
                 {
                     capture(
                         &mut s,
@@ -323,7 +326,7 @@ fn machine_strip_stays_put_as_timers_tick() {
     for width in [658_u16, 1198] {
         for offline in [false, true] {
             let mut s = Session::sized(f32::from(width), 1100.);
-            fixture(&mut s, "board");
+            fixture(&mut s, "list");
             let mut baseline = None;
             for seconds in [0, 9, 10, 59, 60, 600, 3600, 604_800] {
                 s.shell.update(&mut s.app, |shell, _| {
@@ -409,13 +412,13 @@ fn offline_triage_names_the_paused_blocker_without_repeating_the_footer_heading(
 }
 
 #[test]
-fn studio_board_uses_the_local_map_and_footer() {
+fn studio_list_keeps_the_remote_footer() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 1100.);
         fixture(&mut s, "board");
         s.draw();
-        assert!(s.visible("map group Active"));
-        assert!(!s.visible("Search tickets"));
+        s.hit("List");
+        assert!(s.visible("Search tickets"));
         assert!(
             s.bounds("Actions apply to studio_mac only.").center().y >= s.bounds("Refresh").top()
         );
@@ -428,56 +431,6 @@ fn studio_board_uses_the_local_map_and_footer() {
                 .contains(&s.bounds("Focus").center())
         );
         assert!(!s.visible("Coordinator: studio_mac/t42"));
-        s.hit("Finished");
-        assert!(!s.visible("tile-docket-dnc.37"));
-        s.hit("All");
-        s.hit("tile-docket-dnc.37");
-        assert!(s.visible("Open project-a docket-dnc.37.17"));
-        assert!(!s.visible("Open project-a docket-dnc.38.17"));
-        s.hit("Epic map");
-        assert!(s.visible("tile-docket-dnc.38"));
-        s.shell
-            .update(&mut s.app, |shell, _| shell.machines.studio_groups());
-        s.draw();
-        let mut bottom = s.bounds("map group Active").bottom();
-        for (group, id) in [("Cross-blocked", 40), ("Idle", 41), ("Finished", 42)] {
-            let heading = s.bounds(&format!("map group {group}"));
-            assert!(heading.top() >= bottom);
-            let tile = s.bounds(&format!("tile-docket-dnc.{id}"));
-            assert!(tile.top() >= heading.bottom());
-            bottom = tile.bottom();
-        }
-        s.hit("Cross-blocked");
-        assert!(s.visible("tile-docket-dnc.40") && !s.visible("tile-docket-dnc.41"));
-    }
-}
-
-#[test]
-fn small_boards_use_local_layout() {
-    for width in [658., 1198.] {
-        for page in ["empty", "0", "1", "2"] {
-            let mut s = Session::sized(width, 1200.);
-            fixture(&mut s, page);
-            s.draw();
-            assert!(!s.visible("Search tickets"), "{page} at {width}");
-            if page == "empty" {
-                assert!(s.visible("No open work."));
-                s.hit("Blocked only");
-                s.hit("Clear filters");
-                assert!(s.visible("No open work."));
-                continue;
-            }
-            let tile = if page == "0" {
-                "tile-@none"
-            } else {
-                "tile-docket-dnc.37"
-            };
-            assert_eq!(s.visible("tile-docket-dnc.38"), page == "2");
-            s.hit(tile);
-            assert!(s.visible("Open project-a docket-dnc.37.17"));
-            s.hit("Epic map");
-            assert!(s.visible(tile));
-        }
     }
 }
 

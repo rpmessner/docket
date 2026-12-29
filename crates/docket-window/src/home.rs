@@ -1,4 +1,5 @@
-//! The opt-in Home finder. Reads are passive and run only while Home is open.
+//! Home. Supplemental reads are passive and run only while Home is open.
+mod landed;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -10,36 +11,23 @@ pub(crate) use view::{lane_heading, panel};
 use crate::{Event, Shell, State};
 use docket_core::{
     Repository, TicketType,
-    coordinator::Config,
     ticket_state::{Deck, State as TicketState, blocked::Category},
 };
 use gpui::{AppContext as _, Context, KeyDownEvent, ScrollHandle, Window};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
     path::PathBuf,
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-pub type Reader = Box<dyn FnMut(&Config, &[PathBuf]) -> io::Result<Page> + Send>;
-
-#[derive(Debug, Default)]
-pub struct Page {
-    pub problems: Vec<String>,
-    pub terminals: BTreeMap<String, docket_core::herdr::LocalBuild>,
-    pub free_slots: Option<usize>,
-    pub order_pending: bool,
-    pub has_readable_project: bool,
-    pub closures: BTreeMap<PathBuf, BTreeMap<String, (i64, usize)>>,
-    pub merged: BTreeMap<PathBuf, BTreeMap<String, jiff::Timestamp>>,
-}
 
 #[derive(Default)]
 struct Lanes {
     cards: Vec<Card>,
     blocked: Vec<Group>,
     order_pending: bool,
+    free_slots: Option<usize>,
     has_tickets: bool,
+    scope_stuck: usize,
 }
 
 #[derive(Debug)]
@@ -111,11 +99,10 @@ enum Fold {
 
 #[derive(Default)]
 pub(super) struct Home {
-    pub(super) selected: bool,
-    enabled: bool,
-    reading: Option<(Vec<PathBuf>, Page)>,
+    landed: BTreeMap<PathBuf, landed::Reading>,
     scope: Vec<PathBuf>,
-    refreshed: Option<Instant>,
+    pub(super) clock: Option<jiff::Timestamp>,
+    frame_lanes: Option<Lanes>,
     retry: bool,
     folds: BTreeSet<Fold>,
     scroll: ScrollHandle,
@@ -128,18 +115,6 @@ pub(super) struct EpicFilter {
     // The shorter filtered page must not clamp Home's scroll offset.
     scroll: ScrollHandle,
     folds: BTreeSet<Fold>,
-}
-
-impl Home {
-    pub(super) fn enable(&mut self) {
-        self.enabled = true;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fixture(&mut self, roots: Vec<PathBuf>, page: Page) {
-        self.enable();
-        self.reading = Some((roots, page));
-    }
 }
 
 impl Lanes {
@@ -163,11 +138,11 @@ impl Lanes {
 
 impl Shell {
     pub(crate) fn home_finder(&self) -> bool {
-        self.home.selected && self.finder() == State::Dashboard
+        self.finder() == State::Dashboard
     }
 
     pub(super) fn select_home(&mut self) -> Result<(), String> {
-        if !self.home.enabled || self.machines.selected.is_some() {
+        if self.machines.selected.is_some() {
             return Err("Home is available on this machine only.".into());
         }
         let epic = self.home.epic.take();
@@ -175,9 +150,16 @@ impl Shell {
         self.home.epic = epic;
         result?;
         self.pane(crate::desk::Event::Tickets)?;
-        self.home.selected = true;
-        self.home.retry = true;
         Ok(())
+    }
+
+    pub(super) fn home_from_footer(&mut self, cx: &mut Context<Self>) {
+        self.begin_visit();
+        self.home.epic = None;
+        self.home.scroll.set_offset(gpui::Point::default());
+        if self.select_home().is_ok() {
+            cx.notify();
+        }
     }
 
     fn open_home_epic(&mut self, root: PathBuf, id: String, cx: &mut Context<Self>) {
@@ -185,13 +167,18 @@ impl Shell {
         if self.uncover().is_err() {
             return;
         }
-        self.home.epic = Some(EpicFilter {
-            root,
-            id,
+        self.begin_visit();
+        self.restore_home_epic(Some(&(root, id)));
+        cx.notify();
+    }
+
+    pub(super) fn restore_home_epic(&mut self, epic: Option<&(PathBuf, String)>) {
+        self.home.epic = epic.map(|(root, id)| EpicFilter {
+            root: root.clone(),
+            id: id.clone(),
             scroll: ScrollHandle::new(),
             folds: BTreeSet::new(),
         });
-        cx.notify();
     }
 
     pub(super) fn home_epic(&self) -> Option<(&Repository, &docket_core::Ticket)> {
@@ -212,6 +199,7 @@ impl Shell {
         if self.uncover().is_err() {
             return;
         }
+        self.begin_visit();
         self.home.epic = None;
         cx.notify();
     }
@@ -261,57 +249,57 @@ impl Shell {
         }
     }
 
-    pub(super) fn poll_home(mut reader: Reader, cx: &Context<Self>) {
+    pub(super) fn begin_home_frame(&mut self) {
+        self.home.clock = Some(jiff::Timestamp::now());
+        self.home.frame_lanes = None;
+        if self.home_finder() && self.finder_visible() {
+            let scope = self.home_scope();
+            if self.home.scope != scope {
+                self.home.scope = scope;
+                self.home.folds.clear();
+                self.home.scroll = ScrollHandle::new();
+            }
+            if self.model.is_some() && !self.desk.step_preview.is_open() {
+                self.home.frame_lanes = Some(self.home_lanes(&self.home.scope, self.home_epic()));
+            }
+        }
+    }
+
+    pub(super) fn poll_home(cx: &Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(200))
                     .await;
-                let Ok(request) = this.update(cx, |shell, cx| {
+                let Ok(request) = this.update(cx, |shell, _| {
                     if !shell.home_finder()
                         || shell.machines.selected.is_some()
                         || !shell.finder_visible()
                     {
                         return None;
                     }
-                    let config = shell.model.as_ref()?.routing.clone();
-                    let roots = shell.home_scope();
-                    if shell.home.scope != roots {
-                        shell.home.scope.clone_from(&roots);
-                        shell.home.folds.clear();
-                        shell.home.scroll = ScrollHandle::new();
-                        shell.home.retry = true;
-                        cx.notify();
-                    }
-                    let due = shell
-                        .home
-                        .refreshed
-                        .is_none_or(|last| last.elapsed() >= Duration::from_secs(15));
-                    (std::mem::take(&mut shell.home.retry) || due).then_some((config, roots))
+                    let retry = std::mem::take(&mut shell.home.retry);
+                    Some(shell.landed_requests(&shell.home.scope, retry))
                 }) else {
                     break;
                 };
-                let Some((config, roots)) = request else {
+                let Some(requests) = request.filter(|requests| !requests.is_empty()) else {
                     continue;
                 };
-                let (roots, result, next_reader) = cx
-                    .background_spawn(async move {
-                        let page = reader(&config, &roots);
-                        (roots, page, reader)
-                    })
+                let readings = cx
+                    .background_spawn(async move { landed::read(requests) })
                     .await;
-                reader = next_reader;
                 if this
                     .update(cx, |shell, cx| {
-                        if roots != shell.home_scope() {
-                            return;
+                        use std::collections::btree_map::Entry;
+                        for (root, reading) in readings {
+                            match shell.home.landed.entry(root) {
+                                Entry::Occupied(mut entry) => entry.get_mut().merge(reading),
+                                Entry::Vacant(entry) => {
+                                    entry.insert(reading);
+                                }
+                            }
                         }
-                        shell.home.refreshed = Some(Instant::now());
-                        let page = result.unwrap_or_else(|error| Page {
-                            problems: vec![format!("Can't read tickets and builds: {error}.")],
-                            ..Page::default()
-                        });
-                        shell.home.reading = Some((roots, page));
                         cx.notify();
                     })
                     .is_err()

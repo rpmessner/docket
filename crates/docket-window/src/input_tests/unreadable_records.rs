@@ -68,9 +68,9 @@ fn session(width: f32, broken_question: bool) -> Session {
 fn unreadable_hold_has_one_blocked_card_and_the_same_reader_reason() {
     for width in [1198., 658.] {
         let mut s = session(width, false);
-        assert!(s.visible("board test-1.1 · Its hold can't be read"));
-        assert!(s.visible("test-1.2"));
-        s.hit("test-1.1");
+        s.graph();
+        assert!(s.visible("Graph node test-1.1 Blocked"));
+        s.open_fixture_ticket("test-1.1");
         s.draw();
         assert!(s.visible("Reader status Blocked"));
         assert!(s.visible("reader status reason"));

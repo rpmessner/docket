@@ -1,4 +1,4 @@
-use super::{Filters, ORDER, Row, Sort, State, StatusLabel, TicketState, mode};
+use super::{Filters, ORDER, Row, Sort, State, StatusLabel};
 use crate::{
     Event, Shell,
     editor::Editor,
@@ -278,59 +278,12 @@ impl Shell {
         }
         results
     }
-    pub(crate) fn board_filter(&mut self, event: mode::Event, cx: &mut Context<Self>) {
-        let edit = |f: &mut Filters| {
-            let Ok(next) = mode::step(f.board, event);
-            f.board = next.to;
-        };
-        if self.machines.selected.is_some() {
-            self.machines.edit_ticket_filters(edit);
-        } else {
-            self.edit_filters(edit);
-            self.scroll.board = gpui::ScrollHandle::default();
-        }
-        self.handled_release = true;
-        self.click(Some(match event {
-            mode::Event::Blocked => "Toggle blocked",
-            mode::Event::Done => "Toggle Done",
-            mode::Event::Clear => "Clear filters",
-        }));
-        cx.notify();
-    }
-    pub(crate) fn view_standalone(&mut self, cx: &mut Context<Self>) {
-        self.open_filtered_list(
-            |f| {
-                f.preset(None, State::Ready);
-                f.status = Filters::default().status;
-            },
-            cx,
-        );
-    }
-    pub(crate) fn view_all(&mut self, epic: Option<&str>, state: State, cx: &mut Context<Self>) {
-        self.open_filtered_list(|f| f.preset(epic, state), cx);
-    }
-    pub(crate) fn open_stalled_list(
-        &mut self,
-        root: Option<&std::path::Path>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(root) = root {
-            if self.repo().is_none_or(|repo| repo.root != root) {
-                return;
-            }
-            if self.all_projects() {
-                self.choose_project(root.to_owned(), cx);
-            }
-        }
-        self.open_filtered_list(
-            |filters| {
-                filters.clear();
-                filters.status = [TicketState::Stuck].into();
-            },
-            cx,
-        );
+    #[cfg(test)]
+    pub(crate) fn view_all(&mut self, state: State, cx: &mut Context<Self>) {
+        self.open_filtered_list(|f| f.preset(state), cx);
     }
 
+    #[cfg(test)]
     fn open_filtered_list(&mut self, preset: impl FnOnce(&mut Filters), cx: &mut Context<Self>) {
         self.begin_visit();
         self.edit_filters(preset);
@@ -577,14 +530,6 @@ impl Shell {
                     .child("·"),
             )
             .child(approved_legend(t));
-        if let Some(epic) = &filters.epic {
-            heading = heading.child(
-                t.filter("Epic", true)
-                    .flex()
-                    .child(format!(" · {} ×", epic.id().unwrap_or("No epic")))
-                    .on_click(cx.listener(|s, _, _, cx| s.change(|f| f.epic = None, cx))),
-            );
-        }
         if filters.status.len() == 1
             && let Some(state) = filters.status.first()
         {

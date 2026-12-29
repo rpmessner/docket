@@ -207,7 +207,6 @@ pub(super) struct Viewport {
     batch: batch::Batch,
     jump: breadcrumb::Jump,
     pub(crate) map: crate::overview::Overview,
-    projects: Option<Vec<crate::board::Project>>,
     #[cfg(test)]
     pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
@@ -217,7 +216,6 @@ pub(super) struct Viewport {
     anchor: Option<Pos>,
     current: usize,
     parked_epic: Option<String>,
-    board_only: bool,
     factory: factory::View,
     origin: Pos,
     frame: Pos,
@@ -233,7 +231,6 @@ impl Default for Viewport {
             batch: batch::Batch::default(),
             jump: breadcrumb::Jump::default(),
             map: crate::overview::Overview::default(),
-            projects: None,
             #[cfg(test)]
             graph_targets: std::collections::BTreeMap::new(),
             diagrams: None,
@@ -243,7 +240,6 @@ impl Default for Viewport {
             anchor: None,
             current: 0,
             parked_epic: None,
-            board_only: false,
             factory: factory::View::default(),
             origin: Pos::default(),
             frame: Pos::default(),
@@ -264,7 +260,6 @@ impl Viewport {
         } else {
             epic
         };
-        self.map.leave_graph();
         self.selected = None;
         self.invalidate();
     }
@@ -272,37 +267,10 @@ impl Viewport {
         self.diagrams().len() >= 3
     }
     pub(super) fn resume(&mut self) -> Option<String> {
-        if std::mem::take(&mut self.board_only) && !self.on_map() {
-            drop(self.map.navigate(crate::overview::Event::Return, None));
-        }
         self.parked_epic.take()
     }
     pub(super) fn invalidate(&mut self) {
         self.diagrams = None;
-        self.projects = None;
-    }
-    pub(crate) fn projects(&self) -> &[crate::board::Project] {
-        self.projects.as_deref().unwrap_or_default()
-    }
-    pub(crate) fn prepare_board(&mut self, repo: &Repository, live: Option<&BTreeSet<String>>) {
-        if self.projects.is_some() {
-            return;
-        }
-        let projects = crate::board::projects(repo, live);
-        if let Some(id) = self.board_epic()
-            && !projects
-                .iter()
-                .any(|p| p.id.as_deref().unwrap_or(crate::board::UNASSIGNED) == id)
-        {
-            self.parked_epic = None;
-            self.board_only = false;
-            self.framing = Framing::Opening;
-            drop(self.map.navigate(crate::overview::Event::Return, None));
-        }
-        self.projects = Some(projects);
-        if self.board_has_map() {
-            self.map.load(self.projects().len());
-        }
     }
     // Never re-read documents or run layout on mouse movement. The shell
     // invalidates the projection on repo, file and live-status changes.
@@ -331,9 +299,6 @@ impl Viewport {
                     cancelled = self.pointer(Event::Cancel, Point::default());
                 }
                 self.framing = Framing::Opening;
-            }
-            if graph.epics.len() < 3 && requested.as_deref() == Some(crate::board::UNASSIGNED) {
-                drop(self.map.navigate(crate::overview::Event::Return, None));
             }
             self.map.load_graph(graph.epics.len());
             let ready = repo.unmarked_ready(live);
@@ -552,7 +517,7 @@ impl Viewport {
         let Some(diagram) = self.diagram() else {
             return div()
                 .p_4()
-                .child("This repo has no epics. Tickets without a parent are on the Board.");
+                .child("This repo has no epics. Find tickets without a parent on Home.");
         };
         let bar = if self.on_map() {
             self.map.map_bar(t, cx)
@@ -592,20 +557,16 @@ impl Viewport {
             .child(self.batch_bar(t, diagram, cx))
             .map(|el| {
                 if self.on_map() {
-                    el.child(self.map.tiles(
-                        self.diagrams(),
-                        crate::overview::TileSource::Local(None),
-                        shell.ticket_width(),
-                        t,
-                        cx,
-                        |d| {
-                            let links = shell
-                                .repo()
-                                .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
-                                .or_else(|| self.needs(d, t, cx));
-                            (None, links, None)
-                        },
-                    ))
+                    el.child(
+                        self.map
+                            .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
+                                let links = shell
+                                    .repo()
+                                    .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
+                                    .or_else(|| self.needs(d, t, cx));
+                                (None, links, None)
+                            }),
+                    )
                 } else {
                     el.children(
                         shell
@@ -794,43 +755,28 @@ impl Shell {
                 .jump
                 .prepare(visible && !self.graph.on_map(), window, cx);
         }
+        self.graph
+            .map
+            .prepare_picker(visible && self.graph.on_map(), window, cx);
         // Combined tiles use summaries, not the hidden project’s animated diagrams.
         let animate = visible && !(self.all_projects() && self.graph.on_map());
         self.graph.animate(animate, self.started, start, cx);
-        let board = self.finder_visible()
-            && self.finder() == crate::State::Dashboard
-            && (self.graph.on_map() || self.graph.board_epic().is_some());
         let has_graph = visible
             && ((self.all_projects() && self.graph.on_map()) || self.graph.diagram().is_some());
-        let has_board = board && (self.repo().is_some() || !self.ticket_repos().is_empty());
-        if has_graph || has_board {
-            // After a tab switch the desk may own the fallback focus. In narrow
-            // mode there is no divider to forward Tab into the Graph.
+        if has_graph {
+            // In narrow mode there is no divider to forward Tab into Graph.
             let desk_focused = self
                 .desk_focus
                 .as_ref()
                 .is_some_and(|h| h.is_focused(window))
-                && matches!(
-                    self.current(),
-                    crate::State::Graph | crate::State::Dashboard
-                );
-            if board && !self.all_projects() && self.graph.on_map() {
-                self.board_finished.prepare(cx);
-            }
+                && self.current() == crate::State::Graph;
             let g = &mut self.graph;
             g.prepare_batch(window, desk_focused, cx);
-            if g.capture_motion.is_none() {
-                if board {
-                    g.map.prepare_tiles(
-                        g.projects.as_deref().unwrap_or_default(),
-                        g.batch.root.as_ref(),
-                        window,
-                        cx,
-                    );
-                } else if let Some(Ok(diagrams)) = &g.diagrams {
-                    g.map
-                        .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
-                }
+            if g.capture_motion.is_none()
+                && let Some(Ok(diagrams)) = &g.diagrams
+            {
+                g.map
+                    .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
             }
         }
     }
@@ -894,7 +840,11 @@ fn status_order() -> impl Iterator<Item = StatusLabel> {
 
 impl Shell {
     fn graph_status(&self, card: &diagram::Card) -> Display {
-        if let Some(repo) = self.repo()
+        self.graph_status_in(self.repo(), card)
+    }
+
+    fn graph_status_in(&self, repo: Option<&Repository>, card: &diagram::Card) -> Display {
+        if let Some(repo) = repo
             && let Some(ticket) = repo.get(&card.id)
         {
             return self.ticket_display(repo, ticket);
@@ -910,7 +860,33 @@ impl Shell {
         Display {
             status: StatusLabel(state),
             reason: None,
+            #[cfg(test)]
+            raw_reason: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity_graph(
+        &self,
+        repo: &Repository,
+    ) -> std::collections::BTreeMap<String, crate::display_state::ParityStatus> {
+        let live = self.open_build.card_live(self.live.as_ref());
+        let built = graph::build(repo, None, live.as_deref())
+            .expect("Graph builds from the frozen repository");
+        let review = repo.review_edges().map(|(_, id)| id).collect();
+        built
+            .epics
+            .iter()
+            .flat_map(|epic| {
+                Diagram::new(epic, repo, &review, live.as_deref(), None)
+                    .cards
+                    .into_iter()
+                    .map(|card| {
+                        let status = self.graph_status_in(Some(repo), &card).parity();
+                        (card.id, status)
+                    })
+            })
+            .collect()
     }
 }
 

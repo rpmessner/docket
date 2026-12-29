@@ -22,7 +22,7 @@ fn split_commands_preserve_the_preference_when_clamped() {
 fn dragging_keeps_question_scroll_and_both_selections() {
     let mut s = Session::sized(1000., 480.);
     let (_, id) = s.ask(None);
-    s.hit("question badge");
+    s.open_fixture_question();
     s.hit("List");
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
@@ -30,7 +30,7 @@ fn dragging_keeps_question_scroll_and_both_selections() {
     s.draw();
     let before = s.state();
     assert!(before.scroll.questions[1] < 0.);
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.press(650., 350.);
     s.drag_to(680.);
     s.dispatch(PlatformInput::Scroll(ScrollEvent {
@@ -51,13 +51,10 @@ fn dragging_keeps_question_scroll_and_both_selections() {
 
 #[test]
 fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
-    for tab in ["List", "Board"] {
+    for tab in ["List", "Home"] {
         let mut s = Session::open();
         s.hit(tab);
-        if tab == "Board" {
-            s.hit("tile-test-1");
-        }
-        s.hit("test-1.1");
+        s.open_fixture_ticket("test-1.1");
         s.press(650., 350.);
         s.drag_to(600.);
         assert_eq!(s.divider_x(), px(600.));
@@ -78,7 +75,7 @@ fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
 fn reading_from_focus_uses_and_restores_the_split() {
     let mut s = Session::open();
     s.hit("Hide decisions");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().layout, "ReadingFromFocus");
     s.press(650., 350.);
     s.drag_to(600.);

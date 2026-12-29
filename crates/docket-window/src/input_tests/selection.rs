@@ -1,6 +1,12 @@
 use super::*;
 use gpui::{Pixels, Point};
 impl Session {
+    pub(super) fn list_fixture_title_at(&mut self, index: usize) -> Point<Pixels> {
+        self.text_at(
+            "test-1.1 · Read me",
+            "test-1.1 · ".len().saturating_add(index),
+        )
+    }
     pub(super) fn text_at(&mut self, text: &str, index: usize) -> Point<Pixels> {
         self.app.update(|cx| {
             let targets = &cx.global::<TextTargets>().0;
@@ -58,12 +64,13 @@ impl Session {
 #[test]
 fn command_copy_is_explicit_and_has_no_primary_selection() {
     let mut s = Session::open();
+    s.hit("List");
     s.app.update(|cx| {
         cx.set_global(docket_platform::KeyMap::Command);
         docket_platform::copy_text(cx, "before");
     });
-    let start = s.text_at("Read me", 0);
-    let end = s.text_at("Read me", 6);
+    let start = s.list_fixture_title_at(0);
+    let end = s.list_fixture_title_at(6);
     s.select_text(start, end);
     assert_eq!(s.clipboard().as_deref(), Some("before"));
     assert_eq!(s.app.update(|cx| docket_platform::primary_text(cx)), None);
@@ -74,65 +81,34 @@ fn command_copy_is_explicit_and_has_no_primary_selection() {
 }
 
 #[test]
-fn board_drag_does_not_open_but_small_motion_does() {
+fn row_drag_selects_and_a_document_link_drag_does_not_follow_it() {
     let mut s = Session::sized(1198., 720.);
-    let start = s.text_at("Read me", 0);
-    let last = s.text_at("Read me", 6);
-    s.select_text(start, last);
-    assert_eq!(s.state().screen, "Dashboard");
-    assert_eq!(s.copied().as_deref(), Some("Read m"));
-    let mut end = start;
-    end.x = Pixels::from(f64::from(u32::from(start.x).saturating_add(2)));
+    s.hit("List");
+    let start = s.list_fixture_title_at(0);
+    let end = s.list_fixture_title_at(4);
     s.select_text(start, end);
-    assert_eq!(s.state().screen, "Reading");
-    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-}
-#[test]
-fn card_padding_drag_selects_and_a_document_link_drag_does_not_follow_it() {
-    let mut s = Session::sized(1198., 720.);
-    let mut start = s.text_at("Read me", 0);
-    start.x = Pixels::from(f64::from(
-        u32::from(s.bounds("test-1.1").left()).saturating_add(5),
-    ));
-    let end = s.text_at("Read me", 4);
-    s.select_text(start, end);
-    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.state().screen, "List");
     assert_eq!(s.copied().as_deref(), Some("Read"));
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     let a = s.text_at("brief.md", 0);
     let b = s.text_at("brief.md", 5);
     s.select_text(a, b);
-    assert_eq!(s.state().screen, "Reading");
+    assert_eq!(s.state().screen, "ListReading");
     assert_eq!(s.copied().as_deref(), Some("brief"));
     s.hit("brief.md");
-    assert_eq!(s.state().screen, "Document");
-}
-#[test]
-fn board_id_and_go_selection_yield_to_the_divider() {
-    let mut s = Session::open();
-    let id = s.text_at("test-1.1", 3);
-    s.multi(id, 2, false);
-    assert_eq!(s.copied().as_deref(), Some("test-1.1"));
-    s.hit("needs you alpha");
-    let title = s.bounds("read go test-1.1");
-    let mut start = title.center();
-    start.x = Pixels::from(f64::from(u32::from(title.left()).saturating_add(1)));
-    s.multi(start, 3, false);
-    assert_eq!(s.copied().as_deref(), Some("Read me"));
-    assert_eq!(s.state().decisions, "Go");
-    s.select_text(point(px(650.), px(350.)), point(px(600.), px(350.)));
-    assert_eq!(s.bounds("Divider").center().x, px(600.));
-    assert_eq!(s.copied().as_deref(), Some("unchanged"));
+    assert_eq!(s.state().screen, "ListDocument");
 }
 #[test]
 fn releasing_over_the_divider_finishes_the_drag() {
     let mut s = Session::open();
-    let start = s.text_at("Read me", 0);
+    s.hit("List");
+    let start = s.list_fixture_title_at(0);
     let end = point(px(650.), start.y);
     s.select_text(start, end);
-    s.assert_primary("Read me");
-    assert_eq!(s.copied().as_deref(), Some("Read me"));
-    assert_eq!(s.state().screen, "Dashboard");
+    let copied = s.copied().unwrap();
+    assert!(copied.starts_with("Read me"));
+    s.assert_primary(&copied);
+    assert_eq!(s.state().screen, "List");
 }
 #[test]
 fn list_id_selects_without_opening() {
@@ -199,7 +175,7 @@ fn copy_across_document_paragraphs() {
         .expect("file")
         .write_all(b"First **word** here\n\nSecond line")
         .expect("brief");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("brief.md");
     let start = s.text_at("First word here", 6);
     let end = s.text_at("Second line", 6);
@@ -223,7 +199,7 @@ fn dragging_outside_scrolls_only_the_originating_document() {
         .expect("brief")
         .write_all(body.as_bytes())
         .expect("body");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     // Scroll the link clear of the footer in this short viewport.
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.drawer.set_offset(point(px(0.), px(-86.)));
@@ -258,7 +234,7 @@ fn select_word_extend_paragraph_and_escape() {
         .expect("file")
         .write_all(line.as_bytes())
         .expect("brief");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("brief.md");
     let start = s.text_at(line, 6);
     let mid = s.text_at(line, 8);

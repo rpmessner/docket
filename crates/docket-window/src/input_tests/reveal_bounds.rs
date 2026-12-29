@@ -1,6 +1,5 @@
 //! Hover- and focus-revealed controls must not change any element's bounds.
 use super::*;
-use crate::input_tests::pane_pulls::screenshots;
 use docket_core::{Repository, Role, status::Event};
 use docket_platform::Appearance::{Dark, Light};
 use std::collections::BTreeMap;
@@ -53,7 +52,7 @@ fn finished_board(width: f32, appearance: Option<docket_platform::Appearance>) -
     if width < 800. {
         s.hit("Tickets");
     }
-    s.hit("Board");
+    s.hit("Home");
     s.draw();
     s
 }
@@ -103,15 +102,6 @@ fn pointer_away(s: &mut Session) {
 }
 
 #[test]
-fn finished_board_card_keeps_title_on_hover() {
-    for width in [1198., 658.] {
-        let mut s = finished_board(width, None);
-        assert_still_under_hover(&mut s, "tile-test-1", &format!("board finished {width}"));
-        pointer_away(&mut s);
-    }
-}
-
-#[test]
 fn list_rows_keep_bounds_on_hover() {
     for width in [1198., 658.] {
         let mut s = list_sign::fixture(width);
@@ -132,29 +122,11 @@ fn reader_header_keeps_bounds_on_hover() {
 // Rest captures of the Finished card for the report. The offscreen shot opens a fresh window,
 // so it cannot show the hovered state; hover is asserted by the bounds tests above.
 #[test]
-fn finished_board_captures() {
-    let Some(dir) = std::env::var_os("DOCKET_REVEAL_SHOTS") else {
-        return;
-    };
-    fs::create_dir_all(&dir).unwrap();
-    for (appearance, tone) in [(Dark, "dark"), (Light, "light")] {
-        for width in [1198., 658.] {
-            let mut s = finished_board(width, Some(appearance));
-            s.save_offscreen_fixture(&dir, &format!("{tone}-{width}"));
-        }
-    }
-}
-
-#[test]
 fn pull_cards_keep_bounds_on_hover() {
     for width in [1198, 658] {
-        let mut s = screenshots::list(width, "Fixes test-1");
-        // The 658 px pane shows the linked card without its reveal; 1198 px does.
-        assert_eq!(
-            s.visible("Reveal number test-1"),
-            width == 1198,
-            "reveal at {width}"
-        );
+        let mut s = pull_buttons::fixture(width, 980.);
+        pull_buttons::show(&mut s, &["ready"], false);
+        s.bounds("Number area docket-dnc.37.17");
         assert_still_under_hover(&mut s, "pull row", &format!("pull cards {width}"));
         pointer_away(&mut s);
     }

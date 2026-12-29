@@ -244,10 +244,10 @@ impl Shell {
         if self.all_projects() || self.checkout_root()? != repo.root {
             return None;
         }
-        let ticket = if self.finder() == crate::State::Dashboard {
-            self.graph
-                .board_epic()
-                .or(self.graph.map.highlight.as_deref())
+        let ticket = if self.home_finder() {
+            self.home_epic()
+                .map(|(_, epic)| epic.id.as_str())
+                .or(self.selected.as_deref())
         } else if self.screen.graph() && self.graph.on_map() {
             self.graph.map.highlight.as_deref()
         } else {

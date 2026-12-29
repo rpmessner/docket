@@ -91,10 +91,9 @@ fn menu_pairs_at_both_widths() {
             cx.notify();
         });
         s.draw();
-        s.pair(width, "board", "test-1.1", "Open question");
         s.hit("List");
         s.pair(width, "list", "test-1.1", "Open ticket");
-        s.hit("Board");
+        s.hit("Home");
         s.menu_evidence(width, "chip", "before");
         let chip = s.bounds("repo frame beta");
         s.right_at(point(chip.center().x, chip.bottom() - px(2.)));
@@ -296,34 +295,15 @@ fn list_menu_dismisses_on_immediate_scroll_outside() {
 #[test]
 fn outside_press_and_scroll_dismiss_without_opening() {
     let mut s = Session::open();
-    s.right("test-1.1");
     s.hit("List");
+    s.right("test-1.1");
+    s.hit("Home");
     assert!(!s.visible("menu Open ticket"));
-    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.state().screen, "List");
     s.right("test-1.1");
     s.scroll_at(5., 12.);
     s.draw();
     assert!(!s.visible("menu Open ticket"));
-}
-
-#[test]
-fn selection_overrides_its_board_card() {
-    let mut s = Session::sized(1198., 720.);
-    let start = s.text_at("Read me", 0);
-    let end = s.text_at("Read me", 4);
-    s.select_text(start, end);
-    let inside = s.text_at("Read me", 2);
-    s.right_at(inside);
-    s.assert_menu_stays_open("menu Copy");
-    assert!(!s.visible("menu Open ticket"));
-    assert!(s.visible("menu hint Ctrl+C"));
-    s.hit("menu Copy");
-    assert_eq!(
-        s.app
-            .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text()))
-            .as_deref(),
-        Some("Read")
-    );
 }
 
 #[test]
@@ -376,22 +356,4 @@ fn pull_menu_opens_without_approving() {
     s.hit("menu Open pull request");
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
-}
-
-#[test]
-fn board_menu_uses_the_badge_without_opening_the_ticket() {
-    let mut s = Session::open();
-    let (_, id) = s.ask(None);
-    s.right("test-1.1");
-    assert!(s.visible("menu Open ticket"));
-    assert!(s.visible("menu Open question"));
-    assert_eq!(s.state().ticket_selection, None);
-    s.list_key("escape");
-    assert!(!s.visible("menu Open ticket"));
-    s.list_key("shift-f10");
-    assert!(s.visible("menu Open ticket"));
-    s.list_key("down");
-    s.list_key("enter");
-    assert_eq!(s.state().selection, Some(id));
-    assert!(!s.visible("menu Open ticket"));
 }

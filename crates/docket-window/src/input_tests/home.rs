@@ -1,5 +1,4 @@
 use super::{COMPLETE, Session};
-use crate::home::Page;
 use docket_core::{
     Repository, Role,
     herdr::{Build, Turn},
@@ -43,7 +42,7 @@ fn paints_selection(s: &mut Session, tab: &str) -> bool {
 }
 
 #[test]
-fn home_opens_separately_and_keyboard_expands_the_full_lane() {
+fn home_opens_first_and_keyboard_expands_the_full_lane() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     for place in 1..=6 {
@@ -58,14 +57,11 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
     let mut model = crate::model::Model::default();
     model.add_repo(repo);
     shell.model = Some(model);
-    shell.home.fixture(vec![root], Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 900.);
-    assert_eq!(s.state().tickets, "Dashboard");
-    assert!(paints_selection(&mut s, "Board"));
-    send(&mut s, Action::Home);
-    s.draw();
     assert_eq!(s.state().tickets, "Home");
-    for tab in ["Board", "List", "Graph", "Triage", "Backlog"] {
+    assert!(paints_selection(&mut s, "Home"));
+    assert!(!s.visible("Board"));
+    for tab in ["List", "Graph", "Triage", "Backlog"] {
         assert!(!paints_selection(&mut s, tab), "Home highlights {tab}");
     }
     assert!(s.visible("Home On deck 6"));
@@ -85,11 +81,39 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
     }));
     s.draw();
     assert!(!s.visible("Home number test-6"));
+    send(&mut s, Action::List);
     send(&mut s, Action::Board);
-    s.draw();
-    assert_eq!(s.state().tickets, "Dashboard");
-    assert!(paints_selection(&mut s, "Board"));
-    assert!(!s.visible("Queue card 5"));
+    assert_eq!(s.state().tickets, "Home");
+    assert!(paints_selection(&mut s, "Home"));
+    assert!(s.visible("Queue card 5"));
+}
+
+#[test]
+fn graph_menu_keeps_focus_and_the_home_epic_survives_the_handoff() {
+    let mut s = Session::sized(1198., 900.);
+    s.hit("Read me");
+    assert!(s.visible("Home filtered to test-1"));
+    s.hit("Graph");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    send(&mut s, Action::EpicMap(None));
+    s.hit("Epic status: All");
+    assert!(s.visible("Cross-blocked"));
+    s.list_key("escape");
+    assert!(!s.visible("Cross-blocked"));
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.list_key("enter");
+    assert!(s.visible("Cross-blocked"));
+    for value in ["active", "cross-blocked", "idle", "finished"] {
+        s.list_key("down");
+        s.list_key("enter");
+        assert_eq!(s.state().graph_filter.as_deref(), Some(value));
+        assert!(!s.visible("All"));
+        s.list_key("enter");
+        assert!(s.visible("All"));
+    }
+    s.hit("All");
+    assert_eq!(s.state().graph_filter.as_deref(), Some("all"));
+    assert!(!s.visible("Cross-blocked"));
 }
 
 #[test]
@@ -100,7 +124,6 @@ fn home_names_standalone_work_that_is_not_in_a_lane() {
     let mut model = crate::model::Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     shell.model = Some(model);
-    shell.home.fixture(vec![root], Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 1000.);
     send(&mut s, Action::Home);
     assert!(s.visible("Home work test-2 Needs your approval"));
@@ -140,7 +163,6 @@ fn home_agrees_on_the_epic_ticket_and_counts_distinct_blocked_work() {
     model.add_repo(repo);
     shell.model = Some(model);
     shell.live = Some(BTreeSet::new());
-    shell.home.fixture(vec![root], Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 1220.);
     send(&mut s, Action::Home);
     assert!(s.visible("Home On deck 2"));
@@ -203,7 +225,6 @@ fn all_projects_epic_round_trip_keeps_its_project_and_unfiltered_scroll() {
         model.add_repo(Repository::load(&repo.root).unwrap());
     }
     shell.model = Some(model);
-    shell.home.fixture(vec![alpha, beta], Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 900.);
     send(&mut s, Action::AllProjects);
     send(&mut s, Action::Home);
@@ -260,7 +281,6 @@ fn home_nests_finished_epics_and_opens_the_existing_close_confirmation() {
     let mut model = crate::model::Model::default();
     model.add_repo(repo);
     shell.model = Some(model);
-    shell.home.fixture(vec![root.clone()], Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 1000.);
     send(&mut s, Action::Home);
     assert!(
@@ -308,16 +328,11 @@ fn home_shows_merge_until_close_then_the_latest_five_landed() {
     let mut model = crate::model::Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     shell.model = Some(model);
-    let mut page = Page::default();
-    page.merged
-        .entry(root.clone())
-        .or_default()
-        .insert("test-8".into(), jiff::Timestamp::now());
-    page.closures.insert(
+    shell.home.fixture_landed(
         root.clone(),
         (2..=7).map(|n| (format!("test-{n}"), (0, n))).collect(),
+        [("test-8".into(), jiff::Timestamp::now())].into(),
     );
-    shell.home.fixture(vec![root.clone()], page);
     let mut s = Session::with_shell(shell, dir, 1600., 1000.);
     send(&mut s, Action::Home);
     assert!(s.visible("Home Finishing up 1"));
@@ -334,12 +349,11 @@ fn home_shows_merge_until_close_then_the_latest_five_landed() {
         let mut model = crate::model::Model::default();
         model.add_repo(Repository::load(&root).unwrap());
         assert!(shell.install(model, std::time::Instant::now(), cx));
-        let mut page = Page::default();
-        page.closures.insert(
+        shell.home.fixture_landed(
             root.clone(),
             (2..=8).map(|n| (format!("test-{n}"), (0, n))).collect(),
+            std::collections::BTreeMap::new(),
         );
-        shell.home.fixture(vec![root.clone()], page);
     });
     s.draw();
     assert!(s.visible("Home Finishing up 0"));
@@ -349,7 +363,7 @@ fn home_shows_merge_until_close_then_the_latest_five_landed() {
 }
 
 #[test]
-fn all_projects_home_stuck_chip_opens_the_same_tickets_in_list() {
+fn all_projects_stuck_chip_returns_to_home_without_narrowing_scope() {
     let (mut shell, dir) = Session::fixture_shell();
     let mut model = crate::model::Model::default();
     let roots: Vec<_> = ["alpha", "beta"]
@@ -372,7 +386,6 @@ fn all_projects_home_stuck_chip_opens_the_same_tickets_in_list() {
     }
     shell.live = Some(BTreeSet::new());
     shell.model = Some(model);
-    shell.home.fixture(roots, Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 900.);
     assert!(s.visible("1 stuck"));
     send(&mut s, Action::AllProjects);
@@ -380,10 +393,11 @@ fn all_projects_home_stuck_chip_opens_the_same_tickets_in_list() {
     assert!(s.visible("Home Stuck 2"));
     assert!(s.visible("Home number alpha-2"));
     assert!(s.visible("Home number beta-2"));
+    send(&mut s, Action::List);
     s.hit("2 stuck");
     assert!(s.state().all_projects);
-    assert_eq!(s.state().screen, "List");
+    assert_eq!(s.state().screen, "Home");
     assert!(s.visible("2 stuck"));
-    assert!(s.visible("List alpha-2 Stuck"));
-    assert!(s.visible("List beta-2 Stuck"));
+    assert!(s.visible("Home number alpha-2"));
+    assert!(s.visible("Home number beta-2"));
 }
