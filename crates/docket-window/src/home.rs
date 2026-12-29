@@ -1,4 +1,5 @@
 //! The opt-in Home finder. Reads are passive and run only while Home is open.
+mod status;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -10,7 +11,7 @@ use docket_core::{
 };
 use gpui::{AppContext as _, Context, ScrollHandle};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::PathBuf,
     time::{Duration, Instant},
@@ -20,17 +21,23 @@ pub type Reader = Box<dyn FnMut(&Config, &[PathBuf]) -> io::Result<Page> + Send>
 
 #[derive(Debug, Default)]
 pub struct Page {
-    pub cards: Vec<Card>,
     pub problems: Vec<String>,
-    pub blocked: Vec<Group>,
+    pub terminals: BTreeMap<String, docket_core::herdr::LocalBuild>,
     pub free_slots: Option<usize>,
     pub order_pending: bool,
-    pub has_tickets: bool,
     pub has_readable_project: bool,
 }
 
+#[derive(Default)]
+struct Lanes {
+    cards: Vec<Card>,
+    blocked: Vec<Group>,
+    order_pending: bool,
+    has_tickets: bool,
+}
+
 #[derive(Debug)]
-pub struct Card {
+struct Card {
     pub ticket: Ticket,
     pub title: String,
     pub state: TicketState,
@@ -50,7 +57,7 @@ pub struct Ticket {
 }
 
 #[derive(Debug)]
-pub struct Group {
+struct Group {
     pub category: Category,
     pub label: String,
     pub link: Option<Link>,
@@ -107,13 +114,13 @@ impl Home {
     }
 
     #[cfg(test)]
-    pub(crate) fn fixture(&mut self, root: PathBuf, page: Page) {
+    pub(crate) fn fixture(&mut self, roots: Vec<PathBuf>, page: Page) {
         self.enable();
-        self.reading = Some((vec![root], page));
+        self.reading = Some((roots, page));
     }
 }
 
-impl Page {
+impl Lanes {
     fn cards(&self, state: TicketState) -> Vec<&Card> {
         let mut cards: Vec<_> = self
             .cards

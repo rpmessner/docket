@@ -20,14 +20,14 @@ fn deck(id: &str, rank: Deck) -> Card {
 
 #[test]
 fn project_keeps_machine_order_after_starting_cards() {
-    let page = Page {
+    let page = Lanes {
         cards: vec![
             deck("last", Deck::Unranked),
             deck("fourth", Deck::Queued { place: 4 }),
             deck("first", Deck::Queued { place: 1 }),
             deck("starting", Deck::Starting),
         ],
-        ..Page::default()
+        ..Lanes::default()
     };
     let visible: Vec<_> = page
         .cards(TicketState::OnDeck)

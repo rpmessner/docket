@@ -1,8 +1,20 @@
-use super::Session;
-use crate::home::{Card, Page, Ticket};
-use docket_core::ticket_state::{Deck, State};
+use super::{COMPLETE, Session};
+use crate::home::Page;
+use docket_core::{
+    Repository, Role,
+    herdr::{Build, Turn},
+};
 use docket_wire::{Action, Reply, Request};
 use gpui::{KeyDownEvent, Keystroke, Modifiers, PlatformInput};
+use std::{collections::BTreeSet, fs::File, io::Write as _, path::Path};
+
+fn write_ticket(root: &Path, id: &str, title: &str) {
+    let ticket = COMPLETE.replace("test-1", id).replace("Read me", title);
+    File::create(root.join(format!("tickets/{id}.md")))
+        .unwrap()
+        .write_all(ticket.as_bytes())
+        .unwrap();
+}
 
 fn send(s: &mut Session, action: Action) {
     let reply = s.shell.update(&mut s.app, |shell, _| {
@@ -30,32 +42,19 @@ fn paints_selection(s: &mut Session, tab: &str) -> bool {
 fn home_opens_separately_and_keyboard_expands_the_full_lane() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
-    let cards = (1..=6)
-        .map(|place| Card {
-            ticket: Ticket {
-                root: Some(root.clone()),
-                id: format!("test-{place}"),
-            },
-            title: format!("Queue card {place}"),
-            state: State::OnDeck,
-            reason: Some("Waiting for a slot".into()),
-            age: None,
-            round: None,
-            conflict: false,
-            deck: Some(Deck::Queued { place }),
-            finishing_order: 0,
-            terminal: None,
-        })
-        .collect();
-    shell.home.fixture(
-        root,
-        Page {
-            cards,
-            has_tickets: true,
-            has_readable_project: true,
-            ..Page::default()
-        },
-    );
+    for place in 1..=6 {
+        let id = format!("test-{place}");
+        write_ticket(&root, &id, &format!("Queue card {place}"));
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for place in 1..=6 {
+        repo.edit_go(&format!("test-{place}"), true, Some(Role::Owner))
+            .unwrap();
+    }
+    let mut model = crate::model::Model::default();
+    model.add_repo(repo);
+    shell.model = Some(model);
+    shell.home.fixture(vec![root], Page::default());
     let mut s = Session::with_shell(shell, dir, 1600., 900.);
     assert_eq!(s.state().tickets, "Dashboard");
     assert!(paints_selection(&mut s, "Board"));
@@ -65,6 +64,7 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
     for tab in ["Board", "List", "Graph", "Timeline", "Backlog"] {
         assert!(!paints_selection(&mut s, tab), "Home highlights {tab}");
     }
+    assert!(s.visible("Home On deck 6"));
     assert!(s.visible("Queue card 5"));
     assert!(!s.visible("Queue card 6"));
     s.hit("Show 1 more");
@@ -86,4 +86,44 @@ fn home_opens_separately_and_keyboard_expands_the_full_lane() {
     assert_eq!(s.state().tickets, "Dashboard");
     assert!(paints_selection(&mut s, "Board"));
     assert!(!s.visible("Queue card 5"));
+}
+
+#[test]
+fn all_projects_home_stuck_chip_opens_the_same_tickets_in_list() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let mut model = crate::model::Model::default();
+    let roots: Vec<_> = ["alpha", "beta"]
+        .into_iter()
+        .map(|name| dir.path().join(name))
+        .collect();
+    for (root, name) in roots.iter().zip(["alpha", "beta"]) {
+        let id = format!("{name}-2");
+        write_ticket(root, &id, &format!("{name} failed build"));
+        model.add_repo(Repository::load(root).unwrap());
+        shell.terminals.insert(
+            id,
+            Build {
+                terminal: format!("t{name}"),
+                turn: Turn::Error,
+                gate: None,
+                usage_limit: None,
+            },
+        );
+    }
+    shell.live = Some(BTreeSet::new());
+    shell.model = Some(model);
+    shell.home.fixture(roots, Page::default());
+    let mut s = Session::with_shell(shell, dir, 1600., 900.);
+    assert!(s.visible("1 stuck"));
+    send(&mut s, Action::AllProjects);
+    send(&mut s, Action::Home);
+    assert!(s.visible("Home Stuck 2"));
+    assert!(s.visible("Home number alpha-2"));
+    assert!(s.visible("Home number beta-2"));
+    s.hit("2 stuck");
+    assert!(s.state().all_projects);
+    assert_eq!(s.state().screen, "List");
+    assert!(s.visible("2 stuck"));
+    assert!(s.visible("List alpha-2 Stuck"));
+    assert!(s.visible("List beta-2 Stuck"));
 }

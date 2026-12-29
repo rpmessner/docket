@@ -563,12 +563,7 @@ impl Shell {
         let row = self.footer_row(
             self.local_footer_panel(t)
                 .children(self.global_control(t, cx)),
-            || {
-                FooterLedger::Local(
-                    self.repo()
-                        .map_or(0, |repo| self.stalled_display_count(repo)),
-                )
-            },
+            || FooterLedger::Local(self.footer_stuck_count()),
             fit,
             t,
             cx,
@@ -582,9 +577,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let stalled = self
-            .repo()
-            .map_or(0, |repo| self.stalled_display_count(repo));
+        let stalled = self.footer_stuck_count();
         let scoped = self.has_scoped_footer(root);
         let offline = self.fit_offline_footer(root);
         let offline_without_scope = offline && !scoped;
@@ -853,6 +846,19 @@ impl Shell {
         )
     }
 
+    fn stuck_follows_ticket_scope(&self) -> bool {
+        self.home_finder() || self.finder() == State::List
+    }
+
+    fn footer_stuck_count(&self) -> usize {
+        if self.stuck_follows_ticket_scope() {
+            self.ticket_scope_stuck_count()
+        } else {
+            self.repo()
+                .map_or(0, |repo| self.stalled_display_count(repo))
+        }
+    }
+
     fn stalled_button(
         &self,
         count: usize,
@@ -862,11 +868,14 @@ impl Shell {
         if count == 0 {
             return None;
         }
-        let root = self.repo()?.root.clone();
-        let tip = if self.all_projects() {
-            format!("{STALLED_TIP} in {}", model::name(&root))
+        let root = if self.all_projects() && self.stuck_follows_ticket_scope() {
+            None
         } else {
-            STALLED_TIP.into()
+            Some(self.repo()?.root.clone())
+        };
+        let tip = match (self.all_projects(), &root) {
+            (true, Some(root)) => format!("{STALLED_TIP} in {}", model::name(root)),
+            _ => STALLED_TIP.into(),
         };
         let state = docket_core::graph::State::Stalled;
         let ink = t.color(state);
@@ -913,7 +922,9 @@ impl Shell {
         Some(
             chip.child(label)
                 .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-                .on_click(cx.listener(move |shell, _, _, cx| shell.open_stalled_list(&root, cx))),
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.open_stalled_list(root.as_deref(), cx);
+                })),
         )
     }
 

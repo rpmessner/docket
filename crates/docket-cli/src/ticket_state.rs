@@ -40,9 +40,6 @@ struct Row<'a> {
     #[serde(flatten)]
     answer: Answer<'a>,
     age_seconds: Option<i64>,
-    #[cfg(feature = "window")]
-    #[serde(skip)]
-    finishing_order: u8,
 }
 
 #[derive(Serialize)]
@@ -72,9 +69,6 @@ struct Report<'a> {
     #[cfg(feature = "window")]
     #[serde(skip)]
     free_slots: Option<usize>,
-    #[cfg(feature = "window")]
-    #[serde(skip)]
-    has_tickets: bool,
 }
 
 struct Records {
@@ -388,8 +382,6 @@ impl Records {
                     title: &ticket.title,
                     backlog: ticket.is_backlogged(),
                     age_seconds: answer.age_seconds(now),
-                    #[cfg(feature = "window")]
-                    finishing_order: home::finishing_order(pull, stage),
                     answer,
                 }
             })
@@ -759,12 +751,6 @@ impl Readers {
             blocked,
             #[cfg(feature = "window")]
             free_slots: ranked.as_ref().map(|line| line.free),
-            #[cfg(feature = "window")]
-            has_tickets: records
-                .iter()
-                .take(selected.len())
-                .flatten()
-                .any(|r| !r.repo.list(None, None).is_empty()),
         };
         let result = render(&report, snapshot.as_ref());
         readers.extend(paths.into_iter().zip(readers_for_paths));

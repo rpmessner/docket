@@ -1,4 +1,4 @@
-use super::{Card, Fold, Group, Lane, Link, Page, Ticket, TicketState};
+use super::{Card, Fold, Group, Lane, Lanes, Link, Page, Ticket, TicketState};
 use crate::{Event, Shell, kit, model, theme::Theme};
 use docket_core::{
     graph::State,
@@ -56,10 +56,11 @@ impl Shell {
             for (i, problem) in page.problems.iter().enumerate() {
                 content = content.child(view.notice(i, problem, cx));
             }
-            if page.has_tickets {
+            let lanes = self.home_lanes(&scope, page);
+            if lanes.has_tickets {
                 content = content
-                    .children(view.stuck(page, w, cx))
-                    .child(view.lanes(page, w, cx));
+                    .children(view.stuck(&lanes, w, cx))
+                    .child(view.lanes(&lanes, page, w, cx));
             } else if page.has_readable_project {
                 content = content.child(view.empty("No tickets yet."));
             }
@@ -199,6 +200,11 @@ impl View<'_> {
     fn heading(&self, state: TicketState, count: Option<usize>) -> Div {
         let ink = tone(self.t, state);
         row()
+            .map(crate::hit!(format!(
+                "Home {} {}",
+                state.label(),
+                count.unwrap_or_default()
+            )))
             .items_center()
             .gap_2()
             .pb_1()
@@ -276,7 +282,7 @@ impl View<'_> {
         )
     }
 
-    fn lanes(&self, page: &Page, w: &Window, cx: &Context<Shell>) -> Div {
+    fn lanes(&self, lanes: &Lanes, page: &Page, w: &Window, cx: &Context<Shell>) -> Div {
         let (columns, width) = if self.width >= WIDE {
             (4, self.width.saturating_sub(76) / 4)
         } else if self.width >= THREE {
@@ -289,18 +295,14 @@ impl View<'_> {
             Some(n) => format!(" {n} slots are free."),
             None => String::new(),
         };
-        let blocked_count = page
-            .blocked
-            .iter()
-            .map(|g| g.tickets.len())
-            .fold(0, usize::saturating_add);
+        let blocked_count = lanes.cards(TicketState::Blocked).len();
         let why = match blocked_count {
             0 => "Nothing approved can start.".into(),
             1 => "Nothing approved can start. 1 ticket is blocked.".into(),
             n => format!("Nothing approved can start. {n} tickets are blocked."),
         };
         let building = self.lane(
-            page,
+            lanes,
             Lane::Building,
             &format!("Nothing is building.{free}"),
             width,
@@ -308,15 +310,15 @@ impl View<'_> {
             cx,
         );
         let finishing = self.lane(
-            page,
+            lanes,
             Lane::Finishing,
             "Nothing is being reviewed, tested or merged.",
             width,
             w,
             cx,
         );
-        let mut deck = self.lane(page, Lane::Deck, &why, width, w, cx);
-        let approvals = page
+        let mut deck = self.lane(lanes, Lane::Deck, &why, width, w, cx);
+        let approvals = lanes
             .cards
             .iter()
             .filter(|c| c.state == TicketState::NeedsApproval)
@@ -331,7 +333,7 @@ impl View<'_> {
                 |shell, cx| shell.navigate(Event::ShowGo, cx),
             )));
         }
-        let blocked = self.blocked(page, blocked_count, cx);
+        let blocked = self.blocked(lanes, blocked_count, cx);
         match columns {
             4 => row()
                 .items_start()
@@ -352,7 +354,7 @@ impl View<'_> {
         }
     }
 
-    fn stuck(&self, page: &Page, w: &Window, cx: &Context<Shell>) -> Option<Div> {
+    fn stuck(&self, page: &Lanes, w: &Window, cx: &Context<Shell>) -> Option<Div> {
         let cards = page.cards(TicketState::Stuck);
         if cards.is_empty() {
             return None;
@@ -388,7 +390,7 @@ impl View<'_> {
 
     fn lane(
         &self,
-        page: &Page,
+        page: &Lanes,
         lane: Lane,
         empty: &str,
         width: u32,
@@ -539,7 +541,7 @@ impl View<'_> {
         })
     }
 
-    fn blocked(&self, page: &Page, count: usize, cx: &Context<Shell>) -> Div {
+    fn blocked(&self, page: &Lanes, count: usize, cx: &Context<Shell>) -> Div {
         let mut column = self
             .panel()
             .child(self.heading(TicketState::Blocked, Some(count)));
@@ -578,7 +580,7 @@ impl View<'_> {
         column
     }
 
-    fn cause(&self, group: &Group, page: &Page, cx: &Context<Shell>) -> Div {
+    fn cause(&self, group: &Group, page: &Lanes, cx: &Context<Shell>) -> Div {
         let t = self.t;
         let fold = Fold::Group(group.tickets.clone());
         let expanded = self.shell.home.folds.contains(&fold);
