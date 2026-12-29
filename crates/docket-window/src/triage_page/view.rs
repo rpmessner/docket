@@ -557,16 +557,29 @@ impl<'a> Page<'a> {
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> Div {
-        let upstream = self.upstream(key);
+        let mut upstream = self.upstream(key);
         let downstream = self.downstream(key);
         let reasons = self.reasons(key);
+        let waits_for = count_label("Waits for", upstream.len());
+        for reason in &reasons {
+            if let Target::Ticket { ticket } = reason.target {
+                upstream.remove(&ticket);
+            }
+            for member in &reason.cycle_members {
+                upstream.remove(member);
+            }
+        }
         let own_approval = self.own_approval(key, t, cx);
         let no_waits = upstream.is_empty() && reasons.is_empty() && own_approval.is_none();
         let waits =
             stack()
                 .flex_1()
                 .gap_1()
-                .child(title(count_label("Waits for", upstream.len())).text_size(px(13.)))
+                .child(
+                    title(waits_for.clone())
+                        .text_size(px(13.))
+                        .map(crate::hit!(waits_for)),
+                )
                 .children(own_approval)
                 .children(reasons.iter().enumerate().map(|(i, group)| {
                     self.reason(group, format!("strip-{i}"), false, t, shell, cx)
@@ -582,6 +595,14 @@ impl<'a> Page<'a> {
                                 cx,
                             )
                         }))
+                })
+                .when(!reasons.is_empty() && !upstream.is_empty(), |d| {
+                    let count = upstream.len();
+                    let more = format!(
+                        "and {count} other {}",
+                        if count == 1 { "ticket" } else { "tickets" }
+                    );
+                    d.child(small(t, more.clone()).map(crate::hit!(more)))
                 });
         let mut listed: Vec<_> = self
             .first

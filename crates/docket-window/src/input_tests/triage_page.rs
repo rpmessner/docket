@@ -26,6 +26,50 @@ fn triage_stacks_at_narrow_width_and_keeps_its_selection_strip() {
 }
 
 #[test]
+fn triage_accounts_for_dependencies_that_are_not_named_causes() {
+    use docket_core::{Repository, Role};
+    let mut s = Session::sized(1600., 1000.);
+    let root = s.dir.path().join("alpha");
+    for (id, name, blockers) in [
+        ("test-5", "Open the pier", "[test-6, test-8]"),
+        ("test-6", "Test the mooring lines", "[test-7]"),
+        ("test-7", "Approve the mooring plan", "[]"),
+        ("test-8", "Inspect the ramp anchors", "[]"),
+    ] {
+        let text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", name)
+            .replace("blocked_by: []", &format!("blocked_by: {blockers}"));
+        std::fs::File::create_new(root.join("tickets").join(format!("{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for id in ["test-5", "test-6"] {
+        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
+    }
+    s.shell.update(&mut s.app, |shell, _| {
+        let project = shell
+            .model
+            .as_mut()
+            .unwrap()
+            .repos
+            .iter_mut()
+            .find(|project| project.root == root)
+            .unwrap();
+        *project = repo.into();
+    });
+    s.hit("Triage");
+    s.hit("Triage card test-5");
+    assert!(s.visible("and 1 other ticket"));
+    assert!(s.visible("Waits for · 3 tickets"));
+    s.hit("Triage card test-6");
+    assert!(s.visible("Waits for · 1 ticket"));
+    assert!(!s.visible("and 1 other ticket"));
+}
+
+#[test]
 fn triage_wide_in_turn_scrolls_to_work_below_the_fold() {
     let mut s = Session::sized(1600., 1000.);
     let root = s.dir.path().join("alpha");
