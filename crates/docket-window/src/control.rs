@@ -51,6 +51,7 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
         Event::ShowTimeline => "Timeline",
+        Event::ShowTriage => "Triage",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
@@ -389,6 +390,7 @@ impl Shell {
                 | Event::ShowGraph
                 | Event::ShowList
                 | Event::ShowTimeline
+                | Event::ShowTriage
                 | Event::Pick
                 | Event::Toggle
                 | Event::Next
@@ -626,6 +628,13 @@ impl Shell {
                 }
                 return Err("not a Backlog target".into());
             }
+            if self.screen.triage() && event == Event::Pick {
+                return if self.repo().is_some_and(|repo| repo.get(id).is_some()) {
+                    Ok(())
+                } else {
+                    Err("not a Triage target".into())
+                };
+            }
             if self.screen.timeline() && event == Event::Pick {
                 if self.finder_visible() && self.timeline().is_some_and(|chart| chart.contains(id))
                 {
@@ -692,6 +701,7 @@ impl Shell {
             | Action::Graph(_)
             | Action::List
             | Action::Timeline
+            | Action::Triage
             | Action::Backlog => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
@@ -754,6 +764,7 @@ impl Shell {
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
             Action::Timeline => (Event::ShowTimeline, None),
+            Action::Triage => (Event::ShowTriage, None),
             Action::Backlog => (Event::ShowBacklog, None),
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {

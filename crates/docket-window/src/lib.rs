@@ -75,6 +75,7 @@ mod shot;
 mod steps;
 mod theme;
 mod timeline;
+mod triage_page;
 mod update;
 mod view;
 mod viewer;
@@ -145,6 +146,7 @@ struct Shell {
     go: go::Panel,
     backlog: backlog::Panel,
     first: first::Panel,
+    triage_page: triage_page::Panel,
     pause: pause::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
@@ -371,6 +373,7 @@ impl Shell {
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
             first: first::Panel::default(),
+            triage_page: triage_page::Panel::default(),
             pause: pause::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
@@ -454,6 +457,7 @@ impl Shell {
         self.chats.configure(&model, cx);
         self.epic_park.prepare(&model, cx);
         self.model = Some(model);
+        self.triage_page.in_turn.remeasure();
         self.refresh_scope();
         self.start_pulls(cx);
         self.refresh_ready(startup, cx);

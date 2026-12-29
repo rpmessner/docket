@@ -136,8 +136,12 @@ impl Shell {
         if self.machines.selected.is_some() || self.screen.document() {
             return None;
         }
-        let repo = self.repo()?;
-        let ticket = repo.get(self.ticket_id()?)?;
+        let (repo, ticket) = if self.screen == crate::State::Triage {
+            self.triage_ticket()?
+        } else {
+            let repo = self.repo()?;
+            (repo, repo.get(self.ticket_id()?)?)
+        };
         Some(Target::new(repo, ticket))
     }
 
@@ -221,8 +225,12 @@ impl Shell {
         if self.first_target().as_ref() != Some(&target) {
             return;
         }
-        let needs_approval = self
-            .repo()
+        let repo = if self.screen == crate::State::Triage {
+            self.triage_ticket().map(|(repo, _)| repo)
+        } else {
+            self.repo()
+        };
+        let needs_approval = repo
             .and_then(|repo| repo.get(&target.id))
             .is_some_and(|ticket| matches!(ticket.decision(), Decision::Undecided));
         let event = if retry { Event::Retry } else { Event::Submit };
@@ -336,7 +344,8 @@ impl Shell {
         }
         let target = Target::new(repo, ticket);
         let listed = repo.first_list().index(&ticket.id).is_some();
-        let pending = listed
+        let in_triage = self.screen == crate::State::Triage;
+        let pending = (listed && !in_triage)
             .then(|| self.first_pending_approval(repo, ticket))
             .flatten();
         if self.first.target.as_ref() == Some(&target) {
@@ -402,7 +411,7 @@ impl Shell {
                 cx,
             )));
         }
-        directly_paused(repo, ticket).then(|| {
+        (!in_triage && directly_paused(repo, ticket)).then(|| {
             div()
                 .text_right()
                 .text_color(rgb(t.muted))
@@ -464,6 +473,69 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }))
+    }
+
+    pub(super) fn triage_first_controls(
+        &self,
+        (repo, ticket): (&Repository, &Ticket),
+        position: Option<(usize, usize)>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let target = Target::new(repo, ticket);
+        let write = |movement| self.first_write(target.clone(), movement);
+        if let Some((index, total)) = position {
+            vec![
+                Self::first_button(
+                    t,
+                    "triage-not-first",
+                    "Not first",
+                    write(Move::Remove),
+                    false,
+                    cx,
+                )
+                .map(crate::hit!("Not first")),
+                Self::first_button(
+                    t,
+                    "triage-earlier",
+                    "↑",
+                    (index > 0).then(|| write(Move::Earlier)).flatten(),
+                    false,
+                    cx,
+                )
+                .aria_label("Move earlier")
+                .map(crate::hit!("Move earlier")),
+                Self::first_button(
+                    t,
+                    "triage-later",
+                    "↓",
+                    (index.saturating_add(1) < total)
+                        .then(|| write(Move::Later))
+                        .flatten(),
+                    false,
+                    cx,
+                )
+                .aria_label("Move later")
+                .map(crate::hit!("Move later")),
+            ]
+        } else {
+            let write = write(Move::Add);
+            let state = if write.is_some() {
+                kit::State::Rest
+            } else {
+                kit::State::Disabled
+            };
+            let button = if directly_paused(repo, ticket) {
+                kit::secondary(t, "triage-first", "Do first".into(), state)
+            } else {
+                kit::primary(t, "triage-first", "Do first".into(), state)
+            };
+            vec![
+                button
+                    .map(crate::hit!("Do first"))
+                    .when_some(write, |b, write| Self::bind_first(b, write, false, cx)),
+            ]
+        }
     }
 
     pub(crate) fn first_control(
