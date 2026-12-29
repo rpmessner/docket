@@ -112,7 +112,12 @@ fn unsupported_launcher_hides_chat_on_the_review_cards() {
 
     for page in ["pull-1198", "question-1198", "step-1198"] {
         let mut s = fixture(page, 1198, 900.);
-        s.bounds("Chat about this");
+        let chat = if page == "question-1198" {
+            "Open chat"
+        } else {
+            "Chat about this"
+        };
+        s.bounds(chat);
         s.shell.update(&mut s.app, |shell, cx| {
             let model = shell.model.as_mut().unwrap();
             model.routing.coordinator_start = Some(launcher.clone());
@@ -121,7 +126,7 @@ fn unsupported_launcher_hides_chat_on_the_review_cards() {
         });
         s.app.run_until_parked();
         s.draw();
-        assert!(!s.visible("Chat about this"), "{page}");
+        assert!(!s.visible(chat), "{page}");
         s.bounds("Issue chat unavailable.");
         s.bounds("Install coordinator-start with --issue support, then reopen Docket.");
         s.shell.update(&mut s.app, |shell, _| {
