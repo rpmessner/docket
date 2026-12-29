@@ -39,7 +39,7 @@ mod ticket_rules;
 
 pub use ticket_rules::{RuleChange, RulePreview, TicketRules};
 
-pub(super) const SETTINGS: &str = "settings";
+pub(crate) const SETTINGS: &str = "settings";
 const RULE_COPIES: &str = "rule-copies";
 const RELEASES: &str = "releases";
 const LOCAL: &str = "settings-local";

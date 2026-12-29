@@ -87,6 +87,7 @@ pub struct Catalog {
     listed: BTreeSet<String>,
     limited: BTreeSet<String>,
     build_fallback: Vec<String>,
+    agy_chats: BTreeSet<String>,
 }
 
 fn segment(value: &str, extras: &[u8]) -> bool {
@@ -107,7 +108,8 @@ pub(super) fn valid_choice(kind: Kind, id: &str) -> bool {
         segment(model, b"_.-")
             && match kind {
                 Kind::Builds => matches!(harness, "agy" | "claude" | "codex"),
-                Kind::Coordinators | Kind::Chats => harness == "claude",
+                Kind::Coordinators => harness == "claude",
+                Kind::Chats => matches!(harness, "claude" | "agy"),
             }
     })
 }
@@ -119,10 +121,16 @@ impl Catalog {
         limited: BTreeSet<String>,
         build_fallback: Vec<String>,
     ) -> Self {
+        let agy_chats = listed
+            .iter()
+            .filter(|id| id.starts_with("agy:"))
+            .cloned()
+            .collect();
         Self {
             listed,
             limited,
             build_fallback,
+            agy_chats,
         }
     }
 
@@ -150,19 +158,28 @@ impl Catalog {
         } else {
             None
         };
-        if guard
+        let build_agy = guard
             .as_ref()
-            .is_some_and(|dir| dir.join("agy-hook.py").is_file())
-            && let Some(rows) = probe(&home, "agy", &["models"])
-        {
-            listed.extend(rows.lines().filter_map(|line| {
-                line.rsplit('\r')
-                    .next()?
-                    .split_whitespace()
-                    .next()
-                    .map(|id| format!("agy:{id}"))
+            .is_some_and(|dir| dir.join("agy-hook.py").is_file());
+        let chat_agy = crate::herdr::owner_chat::guard_available(&home);
+        let agy_rows = (build_agy || chat_agy)
+            .then(|| probe(&home, "agy", &["models"]))
+            .flatten()
+            .unwrap_or_default();
+        if build_agy {
+            listed.extend(agy_rows.lines().filter_map(|line| {
+                let id = line.rsplit('\r').next()?.split_whitespace().next()?;
+                Some(format!("agy:{id}"))
             }));
         }
+        let agy_models = agy_rows
+            .lines()
+            .filter_map(|line| {
+                let (id, _) = line.rsplit('\r').next()?.split_once('\t')?;
+                let id = format!("agy:{}", id.trim());
+                valid_choice(Kind::Chats, &id).then_some(id)
+            })
+            .collect();
         if guard
             .as_ref()
             .is_some_and(|dir| dir.join("codex-hook.py").is_file())
@@ -190,14 +207,24 @@ impl Catalog {
             .unwrap_or_else(|| BUILD_FALLBACK.map(str::to_owned).to_vec());
         let limited = dispatch_limits();
         listed.retain(|id| valid_choice(Kind::Builds, id));
-        Self::new(listed, limited, order)
+        let mut catalog = Self::new(listed, limited, order);
+        catalog.agy_chats = if chat_agy {
+            agy_models
+        } else {
+            BTreeSet::new()
+        };
+        catalog
     }
 
     #[must_use]
     pub fn options(&self, kind: Kind) -> Vec<Model> {
-        let mut models: Vec<_> = self
-            .listed
-            .iter()
+        let candidates = if kind == Kind::Chats {
+            self.listed.union(&self.agy_chats).collect::<Vec<_>>()
+        } else {
+            self.listed.iter().collect()
+        };
+        let mut models: Vec<_> = candidates
+            .into_iter()
             .filter(|id| self.allows(kind, id))
             .map(|id| Model::named(id))
             .collect();
@@ -210,7 +237,12 @@ impl Catalog {
 
     #[must_use]
     pub fn allows(&self, kind: Kind, id: &str) -> bool {
-        valid_choice(kind, id) && (id == AUTOMATIC || self.listed.contains(id))
+        valid_choice(kind, id)
+            && if kind == Kind::Chats && id.starts_with("agy:") {
+                self.agy_chats.contains(id)
+            } else {
+                id == AUTOMATIC || self.listed.contains(id)
+            }
     }
 
     /// Resolve a saved choice for a new session, not for a running session or a one-off pin.
@@ -222,7 +254,9 @@ impl Catalog {
         } else {
             saved
         };
-        let status = if !self.allows(kind, preferred) {
+        let status = if (issue_chat && kind == Kind::Chats && preferred.starts_with("agy:"))
+            || !self.allows(kind, preferred)
+        {
             Status::Missing
         } else if self.limited.contains(preferred) {
             Status::Limited
