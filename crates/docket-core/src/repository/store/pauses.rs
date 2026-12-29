@@ -91,11 +91,10 @@ impl FirstReceipt {
     /// Refuses stale receipts, non-owner writes and failed I/O.
     pub fn undo(&self, role: Role) -> Result<(), RepositoryError> {
         owner(&self.root, Some(role))?;
-        Repository::change_first(&self.root, &self.id, FirstWrite::Undo(self), &[]).map(|_| ())
+        Repository::change_first(&self.root, &self.id, &FirstWrite::Undo(self), &[]).map(|_| ())
     }
 }
 
-#[derive(Clone, Copy)]
 enum FirstWrite<'a> {
     Move(Move),
     Undo(&'a FirstReceipt),
@@ -170,6 +169,11 @@ impl Repository {
     #[must_use]
     pub fn first_list(&self) -> &List {
         &self.first
+    }
+
+    /// Apply a fresh machine-wide order to this checkout's in-memory view.
+    pub fn sync_first_list(&mut self, observed: &List) {
+        self.first.clone_from(observed);
     }
 
     /// The closest pause affecting this open ticket, whether approved or not.
@@ -347,13 +351,13 @@ impl Repository {
         role: Option<Role>,
     ) -> Result<FirstReceipt, RepositoryError> {
         owner(root, role)?;
-        Self::change_first(root, id, FirstWrite::Move(movement), roots)
+        Self::change_first(root, id, &FirstWrite::Move(movement), roots)
     }
 
     fn change_first(
         root: &Path,
         id: &str,
-        write: FirstWrite<'_>,
+        write: &FirstWrite<'_>,
         roots: &[PathBuf],
     ) -> Result<FirstReceipt, RepositoryError> {
         if !valid_id(id) {
@@ -392,7 +396,7 @@ impl Repository {
                     after
                         .change(id, movement)
                         .ok_or_else(|| invalid(&path, "That First move is not available."))?;
-                    direct.filter(|_| matches!(movement, Move::Add))
+                    direct.filter(|_| movement.puts_first())
                 }
                 FirstWrite::Undo(receipt) => {
                     if before != receipt.order.after || direct.is_some() {
@@ -758,8 +762,8 @@ mod tests {
     fn failed_pause_write_keeps_the_original_order() {
         let data = tempfile::tempdir().unwrap();
         let mut before = List::default();
-        before.change("app-1", Move::Add).unwrap();
-        before.change("app-2", Move::Add).unwrap();
+        before.change("app-1", &Move::Add).unwrap();
+        before.change("app-2", &Move::Add).unwrap();
         before.save(data.path()).unwrap();
         let mut after = before.clone();
         after.remove("app-1");

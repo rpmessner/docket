@@ -1,4 +1,5 @@
 //! The local machine's First list, read from the same ticket evidence as the other views.
+mod drag;
 mod view;
 pub(super) use view::age;
 
@@ -13,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Selection {
-    root: PathBuf,
-    id: String,
+    pub(super) root: PathBuf,
+    pub(super) id: String,
 }
 
 impl Selection {
@@ -36,6 +37,9 @@ impl Selection {
 #[derive(Clone)]
 pub(super) struct Panel {
     selected: Option<Selection>,
+    opened: Option<Selection>,
+    members: ScrollHandle,
+    drag: drag::Gesture,
     scroll: ScrollHandle,
     dependencies: ScrollHandle,
     pub(super) in_turn: ListState,
@@ -45,6 +49,9 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             selected: None,
+            opened: None,
+            members: ScrollHandle::default(),
+            drag: drag::Gesture::default(),
             scroll: ScrollHandle::default(),
             dependencies: ScrollHandle::default(),
             in_turn: ListState::new(0, ListAlignment::Top, px(120.)),
@@ -68,7 +75,10 @@ impl Shell {
     }
 
     pub(super) fn triage_ticket(&self) -> Option<(&Repository, &Ticket)> {
-        let target = self.triage_page.selected.as_ref()?;
+        self.triage_lookup(self.triage_page.selected.as_ref()?)
+    }
+
+    pub(super) fn triage_lookup(&self, target: &Selection) -> Option<(&Repository, &Ticket)> {
         let repo = self
             .triage_sources()
             .find(|repo| repo.root == target.root)?;
@@ -94,6 +104,27 @@ impl Shell {
             },
             cx,
         );
+    }
+
+    pub(super) fn triage_child_is_open(&self, repo: &Repository, ticket: &Ticket) -> bool {
+        self.triage_page.opened.as_ref().is_some_and(|epic| {
+            epic.root == repo.root && ticket.parent.as_deref() == Some(epic.id.as_str())
+        })
+    }
+
+    pub(super) fn install_triage_snapshot(&mut self, repo: Repository) {
+        if let Some(model) = &mut self.model {
+            for checkout in &mut model.repos {
+                if checkout.root != repo.root
+                    && let crate::model::Health::Readable(peer) = &mut checkout.health
+                {
+                    peer.sync_first_list(repo.first_list());
+                }
+            }
+            if let Some(checkout) = model.repos.iter_mut().find(|row| row.root == repo.root) {
+                checkout.health = crate::model::Health::Readable(Box::new(repo));
+            }
+        }
     }
 
     fn select_triage(&mut self, selection: Selection, cx: &mut Context<Self>) {
@@ -193,7 +224,7 @@ enum Link {
     Pull(Selection),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lane {
     First,
     InTurn,

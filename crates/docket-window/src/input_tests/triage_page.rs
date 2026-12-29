@@ -1,6 +1,82 @@
 use super::{COMPLETE, Session};
-use gpui::px;
+use gpui::{MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, px};
 use std::io::Write;
+
+fn carry(s: &mut Session, id: &str, to: Point<Pixels>) {
+    let from = s.bounds(&format!("Drag {id}")).center();
+    s.press(from.x.into(), from.y.into());
+    for _ in 0..2 {
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+        s.draw();
+    }
+}
+
+#[test]
+fn dropping_in_paused_reviews_the_same_pause_as_the_button() {
+    let mut s = Session::sized(1600., 1000.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(std::collections::BTreeSet::new());
+    });
+    s.hit("Triage");
+    let source = s.bounds("Triage card test-1");
+    let to = s.bounds("Triage lane Paused").center();
+    carry(&mut s, "test-1", to);
+    assert!(s.visible("Drop to review pause"));
+    s.release(to.x.into(), to.y.into());
+    s.draw();
+    assert!(s.visible("Pause Read me?"));
+    assert_eq!(s.bounds("Triage card test-1"), source);
+}
+
+fn activate_key(s: &mut Session, key: &'static str) {
+    s.list_key(key);
+    s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+    }));
+    s.draw();
+}
+
+#[test]
+fn keyboard_opens_an_epic_and_reviews_a_pause_for_just_its_ticket() {
+    let mut s = Session::sized(1600., 1000.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(std::collections::BTreeSet::new());
+    });
+    s.hit("Triage");
+    s.hit("Triage card test-1");
+    s.list_key("tab");
+    activate_key(&mut s, "enter");
+    assert!(s.visible("Pause test-1.1"));
+    s.list_key("tab");
+    s.list_key("tab");
+    activate_key(&mut s, "space");
+    assert!(s.visible("Triage selected test-1.1"));
+    assert!(s.visible("1 ticket won’t start. 0 running builds will finish."));
+    s.list_key("escape");
+    assert!(s.visible("Pause test-1.1"));
+}
+
+#[test]
+fn escape_during_a_drag_leaves_the_card_where_it_was() {
+    let mut s = Session::sized(1600., 1000.);
+    s.hit("Triage");
+    let source = s.bounds("Triage card test-1");
+    let to = s.bounds("Triage lane First").center();
+    carry(&mut s, "test-1", to);
+    // The First insertion point is in the lane's empty space beneath the hint.
+    assert!(
+        s.visible("Drop at end of First"),
+        "pick a First insertion point before cancelling"
+    );
+    s.list_key("escape");
+    assert!(!s.visible("Drop at end of First"));
+    s.release(to.x.into(), to.y.into());
+    assert_eq!(s.bounds("Triage card test-1"), source);
+}
 
 #[test]
 fn triage_stacks_at_narrow_width_and_keeps_its_selection_strip() {
