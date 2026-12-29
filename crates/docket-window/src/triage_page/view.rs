@@ -57,7 +57,7 @@ fn link(t: Theme, id: String, label: String, target: Option<Link>, cx: &Context<
     )
 }
 
-fn age(day: &str, now: jiff::civil::Date) -> String {
+pub(crate) fn age(day: &str, now: jiff::civil::Date) -> String {
     let Ok(then) = day.parse::<jiff::civil::Date>() else {
         return String::new();
     };
