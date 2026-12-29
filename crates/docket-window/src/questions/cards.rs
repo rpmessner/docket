@@ -1232,7 +1232,7 @@ impl Shell {
             Kind::Choice | Kind::Multi => ("Send answer", true),
             Kind::Design | Kind::Confirm | Kind::Text | Kind::Review => ("Send answer", false),
         };
-        let filled = !inline && inputs.remote_repeated != Some(true);
+        let filled = !inline && kind != Kind::Design && inputs.remote_repeated != Some(true);
         let button = Self::write_answer_button(filled, caption, input.clone(), t, cx, reply);
         if inline {
             (body.child(row().child(button)), None)
