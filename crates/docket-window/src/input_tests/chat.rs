@@ -78,7 +78,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
         s.shell
             .update(&mut s.app, |shell, _| shell.set_split(Some(47)).unwrap());
         s.draw();
-        s.hit("Board");
+        s.hit("Home");
         if page == "step-1198" {
             s.hit("Your steps");
         }
@@ -97,8 +97,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
             .update(&mut s.app, |shell, _| shell.set_split(Some(72)).unwrap());
         s.draw();
     }
-    s.hit("Board");
-    s.hit("tile-docket-dnc.37");
+    s.hit("List");
     s.hit(ID);
     s.bounds("reader panel");
     s

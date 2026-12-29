@@ -146,9 +146,7 @@ fn break_record(root: &Path, question: bool) {
 fn home_stuck_and_footer_use_the_same_four_tickets() {
     let mut s = fixture(1600., false);
     assert!(s.visible("4 stuck"));
-    let root = s.dir.path().join("alpha");
     s.shell.update(&mut s.app, |shell, _| {
-        shell.home.fixture(vec![root], crate::home::Page::default());
         let (reply, _) = shell.request(docket_wire::Request::Send(docket_wire::Action::Home));
         assert!(matches!(reply, docket_wire::Reply::State(_)));
     });
@@ -175,10 +173,12 @@ fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
         (3, "Usage limit reached"),
         (4, "Check running for over 45 minutes"),
     ] {
-        assert!(s.visible(&format!("board {} · {reason}", id(n))));
+        assert!(s.visible(&format!("Home fact {} {reason}", id(n))));
     }
-    s.bounds("Stalled (4)");
-    s.hit("4 stuck");
+    s.bounds("Home Stuck 4");
+    s.shell
+        .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
+    s.draw();
     assert_eq!(s.state().screen, "List");
     for n in 1..=13 {
         let found = s
@@ -207,31 +207,15 @@ fn a_herdr_outage_keeps_the_last_successful_stuck_count() {
 }
 
 #[test]
-fn handoff_shelf_names_each_ticket_next_action() {
-    let mut s = fixture(658., false);
-    s.bounds("Coordinator handoff (6)");
-    s.bounds("Building (2)");
-    for n in 5..=10 {
-        let label = match n {
-            5 | 6 => "Finished, waiting for review",
-            7 | 8 => "In review",
-            _ => "Publishing",
-        };
-        s.bounds(&format!("board {} · {label}", id(n)));
-    }
-}
-
-#[test]
-fn unreadable_hold_and_question_are_blocked_on_board_and_list() {
+fn unreadable_hold_and_question_are_blocked_on_home_and_list() {
     for (question, warning) in [
         (false, "Its hold can't be read"),
         (true, "Its question can't be read"),
     ] {
         let mut s = fixture(658., question);
-        s.bounds("Blocked (1)");
-        s.bounds(&format!("board harbor-13 · {warning}"));
+        s.bounds("Home Blocked 1");
         s.shell.update(&mut s.app, |shell, cx| {
-            shell.view_all(None, State::Blocked, cx);
+            shell.view_all(State::Blocked, cx);
         });
         s.draw();
         s.bounds("List harbor-13 Blocked");
@@ -245,7 +229,7 @@ fn unreadable_hold_and_question_are_blocked_on_board_and_list() {
 #[test]
 fn unreadable_question_does_not_increase_stalled_count() {
     let mut s = fixture(658., true);
-    s.bounds("board harbor-13 · Its question can't be read");
+    s.bounds("Home Blocked 1");
     s.bounds("4 stuck");
 }
 
@@ -325,13 +309,13 @@ fn rank_claim(s: &mut Session, stopped: bool) {
 fn prepared_claim_in_the_slot_line_is_not_stalled() {
     let mut s = fixture(1198., false);
     rank_claim(&mut s, false);
-    s.bounds("Stalled (3)");
-    s.hit("3 stuck");
-    assert!(!s.visible("List harbor-02 Stuck"));
+    s.bounds("Home Stuck 3");
+    s.bounds("3 stuck");
+    assert!(!s.visible("Home fact harbor-02 Claimed, nothing running"));
 }
 
 #[test]
-fn grant_lapses_share_the_board_list_and_footer_stall() {
+fn grant_lapses_share_the_home_list_and_footer_stall() {
     use docket_core::slots::{
         JobKind,
         history::{Event, GrantLapses, WaitLine},
@@ -366,11 +350,14 @@ fn grant_lapses_share_the_board_list_and_footer_stall() {
         cx.notify();
     });
     s.draw();
-    s.bounds("board harbor-02 · Got a slot but didn't start");
+    s.bounds("Home fact harbor-02 Got a slot but didn't start");
     s.bounds("alpha · 3 grants ran out unused");
     s.bounds("Launcher refused: expected an unclaimed ticket.");
     s.bounds("project stalled alpha");
-    s.hit("4 stuck");
+    s.bounds("4 stuck");
+    s.shell
+        .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
+    s.draw();
     s.bounds("List harbor-02 · Got a slot but didn't start");
 }
 
@@ -402,14 +389,13 @@ fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
     s.draw();
     assert!(!s.visible("project stalled alpha"));
     assert!(!s.visible("alpha · 1 grant ran out unused"));
-    s.bounds("Building (2)");
+    s.bounds("Home Building 2");
 }
 
 #[test]
 fn vanished_claim_after_started_then_freed_is_stalled() {
     let mut s = fixture(1198., false);
     rank_claim(&mut s, true);
-    s.bounds("board harbor-02 · Claimed, nothing running");
-    s.hit("4 stuck");
-    s.bounds("List harbor-02 Stuck");
+    s.bounds("Home fact harbor-02 Claimed, nothing running");
+    s.bounds("4 stuck");
 }

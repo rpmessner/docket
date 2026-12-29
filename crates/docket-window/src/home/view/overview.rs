@@ -1,5 +1,5 @@
 use super::{
-    Card, Fold, Lanes, Page, Shell, Theme, Ticket, View, control, deck_rank, fact, key, muted, row,
+    Card, Fold, Lanes, Shell, Theme, Ticket, View, control, deck_rank, fact, key, muted, row,
     stack, tone,
 };
 use crate::{backlog::Place, menu::row as menu, model, theme::Icon};
@@ -48,7 +48,6 @@ impl View<'_> {
         &self,
         scope: &[std::path::PathBuf],
         lanes: &Lanes,
-        page: &Page,
         cx: &Context<Shell>,
     ) -> Div {
         let mut repos: Vec<_> = self
@@ -63,7 +62,7 @@ impl View<'_> {
             repos.sort_by_key(|repo| order.iter().position(|root| *root == repo.root));
         }
         let work = self.open_work(&repos, lanes, cx);
-        let landed = self.landed(&repos, None, page, cx);
+        let landed = self.landed(&repos, None, cx);
         if self.width >= TWO_PANELS {
             row()
                 .w_full()
@@ -80,7 +79,6 @@ impl View<'_> {
         repo: &Repository,
         parent: &docket_core::Ticket,
         lanes: &Lanes,
-        page: &Page,
         cx: &Context<Shell>,
     ) -> Option<Div> {
         let work = Project::read(repo, lanes);
@@ -96,7 +94,7 @@ impl View<'_> {
             .peekable();
         let landed = lanes
             .has_tickets
-            .then(|| self.landed(&[repo], Some(&parent.id), page, cx));
+            .then(|| self.landed(&[repo], Some(&parent.id), cx));
         let feedback = self.shell.epic_message(repo, self.t, cx);
         if children.peek().is_none() {
             return match (landed, feedback) {
@@ -430,20 +428,14 @@ impl View<'_> {
         .min_w_0()
     }
 
-    fn landed(
-        &self,
-        repos: &[&Repository],
-        epic: Option<&str>,
-        page: &Page,
-        cx: &Context<Shell>,
-    ) -> Div {
+    fn landed(&self, repos: &[&Repository], epic: Option<&str>, cx: &Context<Shell>) -> Div {
         let today = jiff::Zoned::now().date();
         let [a, b] = [Some(today), today.yesterday().into_iter().next()].map(|date| {
             let date = date.map(|d| d.to_string());
             let mut records: Vec<_> = repos
                 .iter()
                 .flat_map(|repo| {
-                    let order = page.closures.get(&repo.root);
+                    let order = self.shell.home_closures(&repo.root);
                     let date = date.as_deref();
                     repo.list(Some("closed"), None)
                         .into_iter()

@@ -13,6 +13,7 @@ fn open_build_limit(s: &mut Session) {
 #[test]
 fn build_limit_outside_click_closes_without_acting_on_the_card_behind() {
     let mut s = Session::open();
+    s.hit("List");
     open_build_limit(&mut s);
     assert_eq!(s.state().selection, None);
     s.hit("test-1.1");

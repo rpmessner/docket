@@ -44,7 +44,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
             ),
         );
         stub(s.dir.path(), &format!("printf '%s' '{sample}'"));
-        s.hit("question badge");
+        s.open_fixture_question();
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
         });

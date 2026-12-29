@@ -27,7 +27,7 @@ fn remote_build_joins_the_building_lane_without_changing_slot_or_capacity_counts
         });
     });
     s.draw();
-    assert!(s.visible("Building (0)"));
+    assert!(s.visible("Home Building 0"));
     let counts = "0 running in all projects · 1 granted · 2 waiting";
     assert!(s.visible(counts));
 
@@ -37,8 +37,8 @@ fn remote_build_joins_the_building_lane_without_changing_slot_or_capacity_counts
         );
     });
     s.draw();
-    assert!(s.visible("Building (1)"));
-    let card = s.bounds("test-1.1");
+    assert!(s.visible("Home Building 1"));
+    let card = s.bounds("Home card test-1.1");
     assert!(card.contains(&s.bounds("Runs on studio").center()));
     assert!(!s.visible(ACTION));
     assert!(s.visible(counts));
@@ -111,7 +111,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     refresh(&mut s);
     assert!(s.visible(ACTION));
     s.hit(ACTION);
-    assert_eq!(fs::read_to_string(&focused).unwrap(), command, "Board");
+    assert_eq!(fs::read_to_string(&focused).unwrap(), command, "Home");
     assert_eq!(s.state().selection, None);
     s.graph();
     assert!(s.visible(ACTION));
@@ -159,7 +159,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
         s.bounds(ACTION)
     );
 
-    s.hit("Board");
+    s.hit("Home");
     s.shell.update(&mut s.app, |shell, _| {
         shell.pane(crate::desk::Event::Focus).unwrap();
     });
@@ -168,7 +168,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     fs::File::create(bin.join("ended")).unwrap();
     s.hit(ACTION);
     assert!(!s.visible(ACTION));
-    let card = s.bounds("test-1.1");
+    let card = s.bounds("Home card test-1.1");
     assert!(card.contains(&s.bounds("This build ended.").center()));
     assert_eq!(fs::read_to_string(&focused).unwrap(), command.repeat(3));
     refresh(&mut s);
@@ -198,7 +198,7 @@ fn build_shortcut_enter_focuses_herdr_once() {
     }
 
     let focused = env::temp_dir().join("focused");
-    for pane in ["Board", "Graph"] {
+    for pane in ["Home", "Graph"] {
         let mut s = approved_work(1198.);
         refresh(&mut s);
         if pane == "Graph" {
@@ -217,44 +217,6 @@ fn build_shortcut_enter_focuses_herdr_once() {
         );
         assert_eq!(s.state().selection, None, "{pane}: no card activation");
         fs::remove_file(&focused).unwrap();
-    }
-}
-
-#[test]
-fn board_tabs_between_cards_via_the_local_build_shortcut() {
-    if env::var_os("DOCKET_WAKE_TEST").is_none() {
-        wake::run_isolated(
-            "open_build_board_order",
-            "input_tests::open_build::board_tabs_between_cards_via_the_local_build_shortcut",
-            &recording_build(),
-        );
-        return;
-    }
-
-    for width in [1198., 658.] {
-        let mut s = approved_work(width);
-        let mut observation =
-            crate::open_build::Observation::read(docket_core::herdr::snapshot(), &[]);
-        observation
-            .shortcuts
-            .insert("test-1.2".into(), BuildShortcut::Remote("studio".into()));
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.set_build_observation(observation);
-        });
-        s.draw();
-        assert!(s.visible("Runs on studio"));
-        let next = focus_target(&mut s, "test-1.2");
-        let card = focus_target(&mut s, "test-1.1");
-        assert_ne!(card, next);
-        s.list_key("tab");
-        assert!(s.visible(TIP), "{width}: card to shortcut");
-        let shortcut = focused(&mut s);
-        s.list_key("tab");
-        assert_eq!(focused(&mut s), next, "{width}: shortcut to next card");
-        s.list_key("shift-tab");
-        assert_eq!(focused(&mut s), shortcut, "{width}: back to shortcut");
-        s.list_key("shift-tab");
-        assert_eq!(focused(&mut s), card, "{width}: back to first card");
     }
 }
 
@@ -317,7 +279,7 @@ fn build_shortcut_focus_tooltip_is_one_line() {
     }
 
     for width in [1198., 658.] {
-        for pane in ["Board", "Graph"] {
+        for pane in ["Home", "Graph"] {
             let mut s = approved_work(width);
             refresh(&mut s);
             if pane == "Graph" {
@@ -331,9 +293,26 @@ fn build_shortcut_focus_tooltip_is_one_line() {
 }
 
 fn tab_to_shortcut(s: &mut Session, pane: &str) {
-    if pane == "Board" {
-        focus_target(s, "test-1.1");
-        s.list_key("tab");
+    if pane == "Home" {
+        focus_target(s, "Read me");
+        for _ in 0..24 {
+            s.list_key("tab");
+            let focused = s
+                .app
+                .update_window(s.handle.into(), |_, w, _| {
+                    w.context_stack()
+                        .iter()
+                        .any(|context| context.contains("OpenBuild"))
+                })
+                .unwrap();
+            if focused {
+                assert!(
+                    s.visible(TIP),
+                    "focused Home shortcut must show its tooltip"
+                );
+                return;
+            }
+        }
     } else {
         focus_target(s, "Fit");
         for _ in 0..32 {

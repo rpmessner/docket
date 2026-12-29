@@ -1,4 +1,3 @@
-pub(super) mod mode;
 mod view;
 pub(super) use view::Search;
 #[cfg(test)]
@@ -24,24 +23,9 @@ enum Sort {
 }
 
 #[derive(Clone)]
-enum Group {
-    NoProject,
-    Epic(String),
-}
-impl Group {
-    fn id(&self) -> Option<&str> {
-        match self {
-            Self::NoProject => None,
-            Self::Epic(id) => Some(id),
-        }
-    }
-}
-#[derive(Clone)]
 pub(super) struct Filters {
-    pub board: mode::State,
     query: String,
     status: BTreeSet<TicketState>,
-    epic: Option<Group>,
     sort: Sort,
 }
 pub(super) const COLUMNS: [State; 4] =
@@ -49,13 +33,11 @@ pub(super) const COLUMNS: [State; 4] =
 impl Default for Filters {
     fn default() -> Self {
         Self {
-            board: mode::State::Open,
             query: String::new(),
             status: ORDER
                 .into_iter()
                 .filter(|s| *s != TicketState::Done)
                 .collect(),
-            epic: None,
             sort: Sort::Priority,
         }
     }
@@ -105,12 +87,11 @@ impl Filters {
     }
     fn clear(&mut self) {
         self.status = ORDER.into();
-        self.epic = None;
         self.query.clear();
     }
-    fn preset(&mut self, epic: Option<&str>, column: State) {
+    #[cfg(test)]
+    fn preset(&mut self, column: State) {
         self.query.clear();
-        self.epic = Some(epic.map_or(Group::NoProject, |id| Group::Epic(id.into())));
         self.status = ORDER
             .into_iter()
             .filter(|&state| StatusLabel(Some(state)).lane() == column)
@@ -121,15 +102,11 @@ impl Filters {
         if count == 0 {
             "This repo has no tickets yet."
         } else if self.query.is_empty()
-            && self.epic.is_none()
             && self.status.len() == 1
             && self.status.contains(&TicketState::Stuck)
         {
             "No stuck tickets."
-        } else if self.query.is_empty()
-            && self.epic.is_none()
-            && self.status == Self::default().status
-        {
+        } else if self.query.is_empty() && self.status == Self::default().status {
             "No open tickets. Include Done to see closed tickets."
         } else {
             "No tickets match these filters."
@@ -143,9 +120,6 @@ impl Filters {
             .filter(|(_, row)| {
                 self.status
                     .contains(&row.display.status.0.unwrap_or(TicketState::OnDeck))
-                    && self.epic.as_ref().is_none_or(|epic| {
-                        row.progress.is_none() && epic.id() == row.epic.as_deref()
-                    })
                     && matches_query(&query, &row.id, &row.title)
             })
             .collect();
@@ -184,6 +158,17 @@ impl Shell {
             .into_iter()
             .any(|i| rows.get(i).is_some_and(|r| r.id == id))
     }
+    #[cfg(test)]
+    pub(crate) fn parity_list(
+        &self,
+        repo: &docket_core::Repository,
+    ) -> BTreeMap<String, crate::display_state::ParityStatus> {
+        self.ticket_rows(repo)
+            .into_iter()
+            .map(|row| (row.id, row.display.parity()))
+            .collect()
+    }
+
     fn ticket_rows(&self, repo: &docket_core::Repository) -> Vec<Row> {
         let dates = self
             .model

@@ -167,7 +167,7 @@ fn split_far_desk_keeps_machine_controls_isolated() {
         shell.machines.limit_fixture(&repo);
     });
     s.draw();
-    assert!(s.bounds("Board").right() < s.bounds("Divider").left());
+    assert!(s.bounds("Home").right() < s.bounds("Divider").left());
     assert!(s.bounds("Divider").right() <= s.bounds("Decision strip").left());
     let before = s.state().screen;
     s.hit("Inbox");
@@ -306,7 +306,7 @@ fn far_build_limits() {
 #[test]
 fn far_ticket_views() {
     for width in [658_u16, 1198] {
-        for state in ["reader", "board", "stale"] {
+        for state in ["reader", "home", "stale"] {
             let failed = state == "stale";
             let mut s = Session::sized(f32::from(width), 820.);
             let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
@@ -319,9 +319,9 @@ fn far_ticket_views() {
             if width == 658 {
                 s.hit("Tickets");
             } else {
-                s.hit("Board");
+                s.hit("Home");
             }
-            if state != "board" {
+            if state != "home" {
                 s.hit("List");
                 s.hit("Open project-a test-1");
             }
@@ -330,32 +330,20 @@ fn far_ticket_views() {
                 assert_eq!(s.visible("Tickets"), width == 658);
                 assert_eq!(s.visible("Decisions"), width == 658);
                 assert_eq!(s.visible("Divider"), width == 1198);
-                for tab in ["Board", "List", "Graph", "Triage", "Backlog", "Read only"] {
+                for tab in ["Home", "List", "Graph", "Triage", "Backlog"] {
                     assert!(s.visible(tab), "{tab}");
                 }
                 assert!(!s.visible("Timeline"));
-                assert!(s.visible(if state == "board" {
-                    "Ticket scope All projects"
-                } else {
-                    "Ticket scope alpha"
-                }));
-                if state == "board" && width == 1198 {
-                    assert!(!s.visible("test-4"));
-                    s.hit("Show Done");
-                    for label in [
-                        "test-2",
-                        "test-3",
-                        "test-4",
-                        "docs-1",
-                        "docs-2",
-                        "docs-3",
-                        "docs-4",
-                        "Blocked by test-2",
-                    ] {
-                        assert!(s.visible(label), "{label}");
-                    }
+                if state != "home" || width == 1198 {
+                    assert!(s.visible(if state == "home" {
+                        "Ticket scope All projects"
+                    } else {
+                        "Ticket scope alpha"
+                    }));
                 }
-                assert!(s.visible("test-1"));
+                if state != "home" {
+                    assert!(s.visible("test-1"));
+                }
                 assert!(!s.visible("Park") && !s.visible("Close ticket") && !s.visible("Approve"));
                 assert_eq!(
                     s.visible("Couldn't read tickets on work_mac: Read timed out. Retry."),
@@ -368,6 +356,9 @@ fn far_ticket_views() {
             assert_eq!(s.state().machine, "Local");
             s.hit("work_mac");
             s.draw();
+            if state == "home" {
+                s.hit("List");
+            }
             assert!(s.visible("test-1"));
             s.hit("Project picker");
             s.assert_menu_stays_open("Choose beta");
@@ -375,13 +366,7 @@ fn far_ticket_views() {
             s.draw();
             assert!(!s.visible("Ticket scope alpha"));
             assert!(s.visible("Ticket scope beta"));
-            if state == "board" {
-                // This fixture clones an epic with no children for every row.
-                assert!(s.visible("No open work."));
-                assert!(!s.visible("Search tickets"));
-            } else {
-                assert!(s.visible("docs-1"));
-            }
+            assert!(s.visible("docs-1"));
             assert!(!s.visible("test-1"));
             s.hit("Project picker");
             s.hit("Choose All projects");

@@ -275,7 +275,7 @@ fn selected_in_place() {
         let mut edge = s.bounds("All projects tab").right();
         let picker = s.bounds("Project picker");
         assert_eq!(picker.top() > local.bottom(), width == 658);
-        let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
+        let board = s.bounds(if width == 658 { "Tickets" } else { "Home" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
         let visible_repos: &[&str] = &["skills", "herdr", "docket"];
         for &name in visible_repos {
@@ -766,6 +766,7 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
             s.draw();
         }
 
+        s.hit("List");
         // Switch from All projects to single remote project alpha.
         s.hit("Project shortcut alpha");
         s.draw();
@@ -832,7 +833,9 @@ fn remote_chip_click_switches_in_one_frame_with_revision_line() {
         s.hit("Project shortcut alpha");
         s.draw();
         assert!(!s.state().all_projects, "one-frame switch at {width}");
-        assert!(s.visible("Ticket scope alpha"), "scope at {width}");
+        if width == 1198 {
+            assert!(s.visible("Ticket scope alpha"), "scope at {width}");
+        }
         assert!(s.visible("revision line"), "line stays at {width}");
     }
 }

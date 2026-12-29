@@ -7,7 +7,7 @@ mod recorded;
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::{buttons, stub};
 
-fn fixture(width: u16, height: f32) -> Session {
+pub(super) fn fixture(width: u16, height: f32) -> Session {
     project(width, height, "docket-dnc", |_| {})
 }
 
@@ -113,7 +113,7 @@ fn check_fill_continues_through_view_run() {
     }
 }
 
-fn show(s: &mut Session, states: &[&str], long: bool) {
+pub(super) fn show(s: &mut Session, states: &[&str], long: bool) {
     s.shell.update(&mut s.app, |shell, cx| {
         buttons::seed(
             &mut shell.pulls,

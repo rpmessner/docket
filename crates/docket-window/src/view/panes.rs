@@ -149,17 +149,8 @@ impl Shell {
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
-        let epic = self.home_epic().is_some();
         for (label, event, active) in [
-            (
-                if epic { "Home" } else { "Board" },
-                Event::Home,
-                (epic == self.home_finder())
-                    && matches!(
-                        self.screen,
-                        State::Dashboard | State::Reading | State::Document
-                    ),
-            ),
+            ("Home", Event::Home, self.home_finder()),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
             ("Triage", Event::ShowTriage, self.screen.triage()),
@@ -629,7 +620,7 @@ impl Shell {
                     {
                         self.step_document(t, cx)
                     } else if self.finder_visible() {
-                        self.body(t, repo, cx)
+                        self.body(t, cx)
                     } else {
                         self.ticket_reading(t, repo, cx)
                     },

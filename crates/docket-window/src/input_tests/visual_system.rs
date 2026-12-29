@@ -485,14 +485,6 @@ fn status_vocabulary_graph_paints_two_pause_bars() {
     }
 }
 
-const ATLAS_STATES: [(&str, &str); 5] = [
-    ("atlas-1.1", "Blocked"),
-    ("atlas-1.2", "Ready"),
-    ("atlas-1.3", "Building"),
-    (CLAIM, "Stalled"),
-    ("atlas-1.5", "Done"),
-];
-
 const SHARED_STATES: [(&str, &str); 5] = [
     ("atlas-1.3", "Building"),
     ("atlas-1.2", "On deck"),
@@ -509,25 +501,6 @@ fn atlas_board(s: &mut Session) {
     }
     s.hit("Show Done");
     s.draw();
-}
-
-#[test]
-fn status_vocabulary_board_lanes() {
-    let mut s = atlas_status_fixture(1198.);
-    atlas_board(&mut s);
-    let mut prev = gpui::px(0.);
-    for (id, word) in ATLAS_STATES {
-        let count = if word == "Done" { 3 } else { 1 };
-        let heading = s.bounds(&format!("{word} ({count})"));
-        let card = s.bounds(id);
-        assert!(
-            heading.left() > prev
-                && card.left() >= heading.left()
-                && card.right() <= heading.right() + gpui::px(1.),
-            "{id}: {word} heading {heading:?}, card {card:?}",
-        );
-        prev = heading.left();
-    }
 }
 
 #[test]
@@ -613,20 +586,14 @@ fn status_vocabulary_captures() {
 }
 
 #[test]
-fn board_and_list_use_shared_borders_selected_wash_and_accent_ids() {
+fn home_and_list_use_shared_borders_and_list_uses_accent_ids() {
     let mut s = Session::sized(1198., 920.);
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().theme =
             Theme::default().resolve(Some(Appearance::Dark)).pinned();
     });
     s.draw();
-    assert_border_ink(&mut s, "Board", Theme::control_border);
-    assert_border_ink(&mut s, "Blocked only", Theme::control_border);
-    assert_border_ink(&mut s, "Show Done", Theme::control_border);
-    // Selecting a Board card paints the accent wash rather than the low-contrast border fill.
-    s.hit("test-1.1");
-    s.draw();
-    s.assert_ink("test-1.1", |t| t.wash(t.accent, 15));
+    assert_border_ink(&mut s, "Home", Theme::control_border);
     // List rows paint accent ticket IDs.
     s.hit("List");
     s.draw();
@@ -739,7 +706,7 @@ fn reader_footer_distinguishes_the_key_picker_and_result() {
         shell.model.as_mut().unwrap().theme =
             Theme::default().resolve(Some(Appearance::Dark)).pinned();
     });
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.draw();
     assert_border_ink(&mut s, "Chat about this", Theme::control_border);
     s.assert_no_ink("More actions for test-1.1", Theme::control_border);
@@ -949,10 +916,9 @@ fn window_strings_use_pictures_and_approved_count_formats() {
         bad_screenshots.join("\n")
     );
 
-    // Confirm no legacy count formats remain in the six shared-style screens.
+    // Confirm no legacy count formats remain in the shared-style screens.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for (rel, forbidden) in [
-        ("board.rs", "format!(\"Done {done}\")"),
         ("list/view.rs", "format!(\"{matches} tickets\")"),
         ("list/view.rs", "\"1 ticket\""),
         ("overview.rs", "format!(\"{name} · {}\""),

@@ -3,7 +3,7 @@ use gpui::NavigationDirection::{self, Back, Forward};
 
 impl Session {
     pub(super) fn side(&mut self, direction: NavigationDirection) {
-        self.side_over(direction, "Board");
+        self.side_over(direction, "Home");
     }
     pub(super) fn side_over(&mut self, direction: NavigationDirection, region: &str) {
         let position = self.bounds(region).center();
@@ -26,7 +26,7 @@ impl Session {
 
 // GPUI macOS 0.3.0 events.rs:224–248 emits only a down for an ended Swipe.
 fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
-    let position = s.bounds("Board").center();
+    let position = s.bounds("Home").center();
     s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
         position,
         button: MouseButton::Navigate(direction),
@@ -69,8 +69,8 @@ fn ended_swipe_moves_one_visit_without_a_mouse_up() {
     s.hit("List");
     for (direction, index, tab) in [
         (Back, 1, "Triage"),
-        (Back, 0, "Dashboard"),
-        (Back, 0, "Dashboard"),
+        (Back, 0, "Home"),
+        (Back, 0, "Home"),
         (Forward, 1, "Triage"),
         (Forward, 2, "List"),
         (Forward, 2, "List"),
@@ -91,7 +91,7 @@ fn scroll_without_navigate_never_travels() {
     s.hit("Triage");
     s.hit("List");
     ended_swipe(&mut s, Back);
-    let position = s.bounds("Board").center();
+    let position = s.bounds("Home").center();
     for (phase, dx) in [
         (Started, 0.),
         (Moved, 450.),
@@ -119,7 +119,7 @@ fn map_graph_and_reader_are_distinct_visits() {
     let mut s = Session::open();
     s.graph();
     s.hit("Epic map");
-    s.hit("Active");
+    s.filter_fixture_graph("Active");
     let map = s.state();
     s.hit("tile-test-1");
     s.side_over(Back, "test-1.1");
@@ -128,7 +128,7 @@ fn map_graph_and_reader_are_distinct_visits() {
     assert_eq!(s.state().history_position, map.history_position);
     s.side_over(Forward, "tile-test-1");
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.side_over(Back, "brief.md");
     assert_eq!(s.state().screen, "Graph");
     assert_eq!(s.state().ticket_selection, None);
@@ -194,14 +194,14 @@ fn search_is_frozen_per_visit_and_picker_does_not_block_back() {
     let mut s = Session::open();
     s.hit("List");
     s.type_search("no-match");
-    s.hit("Board");
+    s.hit("Home");
     s.hit("List");
     s.list_key("escape");
     assert!(s.visible("test-1.1"));
     assert_eq!(s.state().history_length, 4);
     s.hit("Project picker");
     s.side_over(Back, "All projects");
-    assert_eq!(s.state().tickets, "Dashboard");
+    assert_eq!(s.state().tickets, "Home");
     assert!(!s.visible("All projects"));
     s.side(Back);
     assert_eq!(s.state().tickets, "List");
@@ -219,7 +219,7 @@ fn back_and_forward_across_backlog() {
     s.side(Back);
     assert_eq!(s.state().tickets, "Backlog");
     s.side(Back);
-    assert_eq!(s.state().tickets, "Dashboard");
+    assert_eq!(s.state().tickets, "Home");
     s.side(Forward);
     assert_eq!(s.state().tickets, "Backlog");
     s.side(Forward);
@@ -268,7 +268,7 @@ fn alt_arrows_do_not_resize_the_focused_divider() {
     let split = s.state().split_basis_points;
     s.list_key("f6");
     s.list_key("alt-left");
-    assert_eq!(s.state().tickets, "Dashboard");
+    assert_eq!(s.state().tickets, "Home");
     assert_eq!(s.state().split_basis_points, split);
 }
 
@@ -279,7 +279,7 @@ fn command_history_keeps_the_draft_and_leaves_option_arrows_to_text() {
     s.app
         .update(|cx| cx.set_global(docket_platform::KeyMap::Command));
     let (store, id) = s.ask(None);
-    s.hit("question badge");
+    s.open_fixture_question();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -311,7 +311,7 @@ fn answer_editor_keeps_arrows_and_draft_across_history() {
     use gpui::EntityInputHandler;
     let mut s = Session::open();
     let (_, id) = s.ask(None);
-    s.hit("question badge");
+    s.open_fixture_question();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -338,7 +338,7 @@ fn answer_editor_keeps_arrows_and_draft_across_history() {
 fn selected_question_scroll_and_removed_target() {
     let mut s = Session::sized(860., 480.);
     let (_, id) = s.ask(None);
-    s.hit("question badge");
+    s.open_fixture_question();
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
     });
@@ -381,7 +381,7 @@ fn pull_ticket_document_and_close_keep_their_return_destinations() {
     s.draw();
     s.hit("pull row");
     let pull = s.state().selection.expect("selected pull");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("brief.md");
     s.hit("Close");
     s.side(Back);
@@ -392,7 +392,7 @@ fn pull_ticket_document_and_close_keep_their_return_destinations() {
     assert_eq!(s.state().selection, Some(pull));
     s.side(Forward);
     s.hit("Close");
-    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.state().screen, "Home");
     assert_eq!(s.state().decisions, "PullReading");
 }
 
@@ -408,7 +408,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
             .expect("git")
             .success()
     );
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.reader_action("Approve");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
@@ -480,7 +480,7 @@ fn graph_reader_and_go_return_across_repos() {
 fn side_buttons_retrace_reader_close_and_repo_switch() {
     let mut s = Session::open();
     s.hit("Hide decisions");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("Close");
     s.hit("beta");
     s.side(Back);

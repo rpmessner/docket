@@ -178,7 +178,10 @@ fn fixture_with(
                     },
                 );
             }
-            shell.graph.map.highlight = Some(format!("docket-{}", DATA[selection].0));
+            shell.restore_home_epic(Some(&(
+                root.clone(),
+                format!("docket-{}", DATA[selection].0),
+            )));
         }
         if view == "line" {
             shell.transition(crate::Event::ShowGo, None).unwrap();
@@ -216,8 +219,7 @@ fn selection_and_progress() {
         return;
     }
     fakes();
-    let mut s = fixture("coverage", 658., 1, false);
-    s.hit("tile-docket-v2z");
+    let mut s = fixture("coverage", 658., 3, false);
     s.draw();
     assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
     s.bounds(&format!("Start {} coordinator", DATA[3].1));
@@ -228,10 +230,14 @@ fn selection_and_progress() {
     s.bounds("Focus repo coordinator + chat");
     assert!(!s.visible("scope action"));
     shot(&mut s, "starting-658", 658.);
-    s.hit("Epic map");
+    s.shell
+        .update(&mut s.app, |shell, _| shell.restore_home_epic(None));
     s.draw();
     assert!(!s.visible("scope action"));
-    s.hit("tile-docket-dnc.37");
+    let root = s.dir.path().join("docket");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.restore_home_epic(Some(&(root, "docket-dnc.37".into())));
+    });
     s.draw();
     s.bounds("Focus Search archived projects coordinator");
     fs::File::create_new(env::temp_dir().join("lost")).unwrap();
@@ -259,8 +265,6 @@ fn captures() {
         ("line", 1198., 1),
         ("coverage", 658., 4),
         ("coverage", 1198., 3),
-        ("compact", 480., 4),
-        ("lanes", 658., 0),
         ("absent", 658., 3),
     ] {
         let name = match (view, width, i) {
@@ -312,19 +316,6 @@ fn captures() {
                         && row.top() <= badge.top()
                         && badge.bottom() <= row.bottom()
                 );
-            } else {
-                for (key, ..) in DATA {
-                    let tile = s.bounds(&format!("tile-docket-{key}"));
-                    let badge = s.bounds(&format!("cover docket-{key}"));
-                    assert!(
-                        tile.left() <= badge.left()
-                            && badge.right() <= tile.right()
-                            && tile.top() <= badge.top()
-                            && badge.bottom() <= tile.bottom()
-                            && (view == "compact" || tile.bottom() <= footer.top()),
-                        "{view} {width} {key}: tile {tile:?}, badge {badge:?}, footer {footer:?}"
-                    );
-                }
             }
         }
         if view == "absent" {
@@ -377,8 +368,15 @@ fn epic_button_says_epic_when_the_title_does_not_fit() {
     let mut seen = std::collections::BTreeSet::new();
     for (verb, i) in [("Focus", 1usize), ("Start", 3)] {
         let title = LONG[i].1;
-        for width in [600., 620., 640., 658., 660., 1198.] {
+        for width in [480., 600., 620., 640., 658., 660., 1198.] {
             let mut s = fixture_with(LONG, "coverage", width, i, false);
+            s.shell.update(&mut s.app, |shell, _| {
+                let epic = format!("docket-{}", LONG[i].0);
+                shell.transition(crate::Event::ShowGraph, None).unwrap();
+                shell.selected = Some(epic.clone());
+                shell.graph.map.highlight = Some(epic);
+            });
+            s.draw();
             let footer = s.bounds("footer panel");
             let word = s.visible(&format!("{verb} epic coordinator"));
             let how = if word {

@@ -12,7 +12,6 @@ pub(super) use picker::{
 pub(crate) mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
-use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
@@ -24,7 +23,6 @@ pub(crate) fn custom_step_limit(seconds: u32) -> String {
     }
 }
 
-const STALLED_TIP: &str = "Show stuck tickets";
 const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 fn footer_width(row: Div, window: &mut Window, cx: &mut Context<Shell>) -> gpui::Pixels {
@@ -254,7 +252,7 @@ impl Shell {
                     .child(Theme::count_bracket(count)),
             )
     }
-    fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
+    fn body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         if self.screen.list() {
             body = body.child(self.list_view(t, cx));
@@ -270,17 +268,6 @@ impl Shell {
                     .h_full()
                     .overflow_hidden()
                     .child(self.graph.render(t, self, cx)),
-            );
-        } else {
-            let content = self.board_view(repo, t, cx);
-            body = body.child(
-                div()
-                    .id(("body", self.repo))
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(content),
             );
         }
         body
@@ -846,17 +833,8 @@ impl Shell {
         )
     }
 
-    fn stuck_follows_ticket_scope(&self) -> bool {
-        self.home_finder() || self.finder() == State::List
-    }
-
     fn footer_stuck_count(&self) -> usize {
-        if self.stuck_follows_ticket_scope() {
-            self.ticket_scope_stuck_count()
-        } else {
-            self.repo()
-                .map_or(0, |repo| self.stalled_display_count(repo))
-        }
+        self.ticket_scope_stuck_count()
     }
 
     fn stalled_button(
@@ -868,15 +846,6 @@ impl Shell {
         if count == 0 {
             return None;
         }
-        let root = if self.all_projects() && self.stuck_follows_ticket_scope() {
-            None
-        } else {
-            Some(self.repo()?.root.clone())
-        };
-        let tip = match (self.all_projects(), &root) {
-            (true, Some(root)) => format!("{STALLED_TIP} in {}", model::name(root)),
-            _ => STALLED_TIP.into(),
-        };
         let state = docket_core::graph::State::Stalled;
         let ink = t.color(state);
         let label = format!("{count} stuck");
@@ -921,10 +890,11 @@ impl Shell {
         };
         Some(
             chip.child(label)
-                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.open_stalled_list(root.as_deref(), cx);
-                })),
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip("Open Home at the top".into(), t))
+                        .into()
+                })
+                .on_click(cx.listener(|shell, _, _, cx| shell.home_from_footer(cx))),
         )
     }
 
@@ -1046,6 +1016,7 @@ impl Shell {
     ) -> Div {
         self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
+        self.begin_home_frame();
         let mut header = self.top_bar(t, cx);
         let mut body = self.screen_body(t, window, cx);
         #[cfg(test)]
@@ -1133,9 +1104,7 @@ impl Shell {
             self.check_start(cx);
             return;
         }
-        if !self.home_finder() {
-            self.prepare_graph(start, window, cx);
-        }
+        self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
         self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
