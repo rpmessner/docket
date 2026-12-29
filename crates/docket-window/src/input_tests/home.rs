@@ -89,6 +89,39 @@ fn home_opens_first_and_keyboard_expands_the_full_lane() {
 }
 
 #[test]
+fn narrow_home_lists_only_approved_available_work_while_herdr_is_down() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let mut model = crate::model::Model::default();
+    model.limits.global = Some(4);
+    for (project, title) in [("beta", "Check the pier"), ("alpha", "Check the harbor")] {
+        let root = dir.path().join(project);
+        write_ticket(&root, "test-2", title);
+        write_ticket(&root, "test-3", "Not approved");
+        let blocked = COMPLETE
+            .replace("test-1", "test-4")
+            .replace("Read me", "Blocked work")
+            .replace("blocked_by: []", "blocked_by: [test-3]");
+        write_fixture(&root, "test-4", &blocked);
+        let mut repo = Repository::load(&root).unwrap();
+        for id in ["test-2", "test-4"] {
+            repo.edit_go(id, true, Some(Role::Owner)).unwrap();
+        }
+        model.add_repo(repo);
+    }
+    shell.model = Some(model);
+    shell.live = None;
+    shell.slots = Some(crate::SlotReading::Loading);
+    let mut s = Session::with_shell(shell, dir, 790., 692.);
+    send(&mut s, Action::AllProjects);
+    send(&mut s, Action::Home);
+    assert!(s.state().all_projects);
+    assert!(s.visible("Home On deck 2"));
+    assert!(s.bounds("Check the pier").top() < s.bounds("Check the harbor").top());
+    assert!(!s.visible("Home card test-3"));
+    assert!(!s.visible("Home card test-4"));
+}
+
+#[test]
 fn graph_menu_keeps_focus_and_the_home_epic_survives_the_handoff() {
     let mut s = Session::sized(1198., 900.);
     s.hit("Read me");

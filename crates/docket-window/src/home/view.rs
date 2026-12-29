@@ -440,22 +440,23 @@ impl View<'_> {
             1 => "Nothing approved can start. 1 ticket is blocked.".into(),
             n => format!("Nothing approved can start. {n} tickets are blocked."),
         };
+        let (building_empty, finishing_empty) = if columns == 1 {
+            ("Nothing building.", "No reviews, tests or merges.")
+        } else {
+            (
+                "Nothing is building.",
+                "Nothing is being reviewed, tested or merged.",
+            )
+        };
         let building = self.lane(
             lanes,
             Lane::Building,
-            &format!("Nothing is building.{free}"),
+            &format!("{building_empty}{free}"),
             width,
             w,
             cx,
         );
-        let finishing = self.lane(
-            lanes,
-            Lane::Finishing,
-            "Nothing is being reviewed, tested or merged.",
-            width,
-            w,
-            cx,
-        );
+        let finishing = self.lane(lanes, Lane::Finishing, finishing_empty, width, w, cx);
         let mut deck = self.lane(lanes, Lane::Deck, &why, width, w, cx);
         let approvals = lanes
             .cards
@@ -537,17 +538,46 @@ impl View<'_> {
         cx: &Context<Shell>,
     ) -> Div {
         let state = lane.state();
-        if lane == Lane::Deck && page.order_pending {
+        let project_order = self.deck_uses_project_order(state);
+        if lane == Lane::Deck && page.order_pending && !project_order {
             return self
                 .panel()
                 .child(self.heading(state, None))
                 .child(self.empty("Working out the order…"));
         }
-        let cards = page.cards(state);
+        let cards = if project_order {
+            page.deck_by_project(&self.shell.home.scope)
+        } else {
+            page.cards(state)
+        };
         let count = cards.len();
-        let panel = self.panel().child(self.heading(state, Some(count)));
-        if cards.is_empty() {
-            return panel.child(self.empty(empty));
+        let heading = self.heading(state, Some(count));
+        if count == 0 && lane != Lane::Deck && self.width < THREE {
+            return self
+                .panel()
+                .py_1()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .child(heading.pb_0())
+                .child(muted(self.t, empty.to_owned()).text_size(px(13.)));
+        }
+        let panel = self.panel().child(heading).when(project_order, |panel| {
+            panel.child(
+                muted(
+                    self.t,
+                    "Approved tickets by project. Start order waits for Herdr.",
+                )
+                .text_size(px(12.)),
+            )
+        });
+        if count == 0 {
+            return panel.child(self.empty(if project_order {
+                "No approved tickets to show."
+            } else {
+                empty
+            }));
         }
         let fold = Fold::Lane(lane);
         let expanded = self.folded(&fold);
@@ -573,11 +603,19 @@ impl View<'_> {
             })
     }
 
+    fn deck_uses_project_order(&self, state: TicketState) -> bool {
+        state == TicketState::OnDeck && self.width < THREE && self.shell.live.is_none()
+    }
+
     fn metadata(&self, card: &Card, width: u32, w: &Window, cx: &Context<Shell>) -> Div {
         let t = self.t;
         let ticket = &card.ticket;
         let project = ticket.root.as_deref().filter(|_| self.all).map(model::name);
-        let rank = deck_rank(card);
+        let rank = if self.deck_uses_project_order(card.state) {
+            None
+        } else {
+            deck_rank(card)
+        };
         let mut style = w.text_style();
         style.font_family = crate::theme::ui_font(cx).into();
         let id_width = u32::from(
@@ -626,7 +664,11 @@ impl View<'_> {
         let t = self.t;
         let ticket = &card.ticket;
         let meta = self.metadata(card, width, w, cx);
-        let fact = fact(card);
+        let fact = if self.deck_uses_project_order(card.state) {
+            String::new()
+        } else {
+            fact(card)
+        };
         let target = ticket.clone();
         let tip = format!("{} · {}", ticket.id, card.title);
         let title = control(
