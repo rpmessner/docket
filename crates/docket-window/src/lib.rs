@@ -448,6 +448,7 @@ impl Shell {
         self.chats.configure(&model, cx);
         self.epic_park.prepare(&model, cx);
         self.model = Some(model);
+        self.triage_page.in_turn.remeasure();
         self.refresh_scope();
         self.start_pulls(cx);
         self.refresh_ready(startup, cx);

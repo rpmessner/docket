@@ -10,7 +10,7 @@ use docket_core::{
         blocked::{self, Group, Target, TicketRef},
     },
 };
-use gpui::{Context, ScrollHandle};
+use gpui::{Context, ListAlignment, ListState, ScrollHandle, px};
 use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -39,11 +39,23 @@ impl Selection {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Panel {
     selected: Option<Selection>,
     scroll: ScrollHandle,
     dependencies: ScrollHandle,
+    pub(super) in_turn: ListState,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            scroll: ScrollHandle::default(),
+            dependencies: ScrollHandle::default(),
+            in_turn: ListState::new(0, ListAlignment::Top, px(120.)),
+        }
+    }
 }
 
 impl Shell {

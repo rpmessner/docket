@@ -1,5 +1,6 @@
-use super::Session;
+use super::{COMPLETE, Session};
 use gpui::px;
+use std::io::Write;
 
 #[test]
 fn triage_stacks_at_narrow_width_and_keeps_its_selection_strip() {
@@ -22,6 +23,47 @@ fn triage_stacks_at_narrow_width_and_keeps_its_selection_strip() {
         s.hit("Timeline");
         assert_eq!(s.state().tickets, "Timeline");
     }
+}
+
+#[test]
+fn triage_wide_in_turn_scrolls_to_work_below_the_fold() {
+    let mut s = Session::sized(1600., 1000.);
+    let root = s.dir.path().join("alpha");
+    for number in 30..90 {
+        let id = format!("test-{number}");
+        let ticket = COMPLETE
+            .replace("test-1", &id)
+            .replace("Read me", &format!("Verify marker {number}"));
+        std::fs::File::create_new(root.join("tickets").join(format!("{id}.md")))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+    }
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().unwrap();
+        let project = model
+            .repos
+            .iter_mut()
+            .find(|project| project.root == root)
+            .unwrap();
+        *project = docket_core::Repository::load(&root).unwrap().into();
+    });
+    s.hit("Triage");
+    let target = "Triage card test-55";
+    let strip = s.bounds("Triage selection strip");
+    assert!(!s.visible(target));
+    let x = s.bounds("Triage lane In turn").center().x.into();
+    for _ in 0..12 {
+        if s.visible(target) && s.bounds(target).center().y < strip.top() {
+            s.hit(target);
+            assert!(s.visible("Triage selected test-55"));
+            assert_eq!(s.bounds("Triage selection strip"), strip);
+            return;
+        }
+        s.scroll_at(x, -240.);
+        s.draw();
+    }
+    panic!("In turn never scrolled to {target}");
 }
 
 #[test]

@@ -7,8 +7,10 @@ use docket_core::{
         blocked::{Group, Target, TicketRef},
     },
 };
-use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, SharedString, Stateful, WeakEntity, div, prelude::*, px, rgb};
 use jiff::Timestamp;
+
+const INLINE_CARD_LIMIT: usize = 32;
 
 fn line() -> Div {
     div().flex().items_center().gap_2().min_w_0()
@@ -70,6 +72,69 @@ fn age(day: &str, now: jiff::civil::Date) -> String {
 struct Paint {
     t: Theme,
     day: jiff::civil::Date,
+    scroll_columns: bool,
+}
+
+#[derive(Clone)]
+struct Face {
+    target: Selection,
+    title: String,
+    meta: String,
+    order: Option<usize>,
+    selected: bool,
+}
+
+impl Face {
+    fn render(self, t: Theme, shell: WeakEntity<Shell>) -> Stateful<Div> {
+        let Self {
+            target,
+            title: name,
+            meta,
+            order,
+            selected,
+        } = self;
+        let key = target.key();
+        let id = SharedString::from(format!("{}:{}", target.root.display(), key.id));
+        #[cfg(test)]
+        let hit = format!("Triage card {}", key.id);
+        let header = line()
+            .items_start()
+            .when_some(order, |d, n| {
+                d.child(
+                    t.pill(t.accent)
+                        .min_w(px(20.))
+                        .justify_center()
+                        .child(n.saturating_add(1).to_string()),
+                )
+            })
+            .child(
+                stack()
+                    .flex_1()
+                    .gap_1()
+                    .child(title(name.clone()).text_size(px(14.)).line_height(px(19.)))
+                    .child(small(t, meta)),
+            );
+        box_face(t)
+            .gap_2()
+            .p_3()
+            .when(selected, |d| {
+                d.border_color(rgb(t.accent)).bg(rgb(t.wash(t.accent, 6)))
+            })
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(format!("Select {name}"))
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .focus_visible(move |d| kit::ring(d, t))
+            .hover(move |d| d.border_color(rgb(t.accent)))
+            .on_click(move |_, _, cx| {
+                drop(shell.update(cx, |s, cx| s.select_triage(target.clone(), cx)));
+                cx.stop_propagation();
+            })
+            .map(crate::hit!(hit))
+            .child(header)
+    }
 }
 
 impl<'a> Page<'a> {
@@ -247,70 +312,12 @@ impl<'a> Page<'a> {
         key: TicketRef<'a>,
         lane: Lane,
         selected: Option<TicketRef<'_>>,
-        Paint { day, t }: Paint,
+        Paint { day, t, .. }: Paint,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> Option<Stateful<Div>> {
         let card = self.cards.get(&key)?;
-        let select = Selection::new(key)?;
-        let choose = cx.listener(move |s, _, _, cx| {
-            s.select_triage(select.clone(), cx);
-            cx.stop_propagation();
-        });
-        let header = line()
-            .items_start()
-            .when_some(self.order(key), |d, n| {
-                d.child(
-                    t.pill(t.accent)
-                        .min_w(px(20.))
-                        .justify_center()
-                        .child(n.saturating_add(1).to_string()),
-                )
-            })
-            .child(
-                stack()
-                    .flex_1()
-                    .gap_1()
-                    .child(
-                        title(card.ticket.title.clone())
-                            .text_size(px(14.))
-                            .line_height(px(19.)),
-                    )
-                    .child(small(
-                        t,
-                        format!(
-                            "{}  ·  {}  ·  {}",
-                            card.project,
-                            if card.ticket.ticket_type == TicketType::Epic {
-                                "Epic"
-                            } else {
-                                "Ticket"
-                            },
-                            age(&card.ticket.created, day)
-                        ),
-                    )),
-            );
-        let body = box_face(t)
-            .gap_2()
-            .p_3()
-            .when(selected == Some(key), |d| {
-                d.border_color(rgb(t.accent)).bg(rgb(t.wash(t.accent, 6)))
-            })
-            .id(SharedString::from(format!(
-                "{}:{}",
-                card.repo.root.display(),
-                key.id
-            )))
-            .role(gpui::Role::Button)
-            .aria_label(format!("Select {}", card.ticket.title))
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .focus_visible(move |d| kit::ring(d, t))
-            .hover(move |d| d.border_color(rgb(t.accent)))
-            .on_click(choose)
-            .map(crate::hit!(format!("Triage card {}", key.id)))
-            .child(header);
+        let body = self.face(key, selected, day)?.render(t, cx.weak_entity());
         Some(match lane {
             Lane::First => body.child(self.first_card_details(key, t, shell, cx)),
             Lane::Paused => body.children(
@@ -319,6 +326,31 @@ impl<'a> Page<'a> {
                     .map(|pause| self.paused_card_details(key, pause.until.as_deref(), t)),
             ),
             Lane::InTurn => body,
+        })
+    }
+
+    fn face(
+        &self,
+        key: TicketRef<'a>,
+        selected: Option<TicketRef<'_>>,
+        day: jiff::civil::Date,
+    ) -> Option<Face> {
+        let card = self.cards.get(&key)?;
+        let kind = if card.ticket.ticket_type == TicketType::Epic {
+            "Epic"
+        } else {
+            "Ticket"
+        };
+        Some(Face {
+            target: Selection::new(key)?,
+            title: card.ticket.title.clone(),
+            meta: format!(
+                "{}  ·  {kind}  ·  {}",
+                card.project,
+                age(&card.ticket.created, day)
+            ),
+            order: self.order(key),
+            selected: selected == Some(key),
         })
     }
 
@@ -426,16 +458,43 @@ impl<'a> Page<'a> {
                 &self.paused,
             ),
         };
+        let body = if paint.scroll_columns && lane == Lane::InTurn {
+            self.in_turn_list(selected, paint, shell, cx)
+        } else {
+            let cards = stack()
+                .gap_2()
+                .when(cards.is_empty(), |d| {
+                    d.child(small(t, empty).p_2().map(crate::hit!(empty)))
+                })
+                .children(
+                    cards
+                        .iter()
+                        .filter_map(|&key| self.card(key, lane, selected, paint, shell, cx)),
+                );
+            if paint.scroll_columns {
+                div()
+                    .id(name)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(cards)
+                    .into_any_element()
+            } else {
+                cards.into_any_element()
+            }
+        };
         stack()
             .when(!narrow, |d| {
                 d.flex_1()
                     .flex_basis(px(0.))
+                    .when(paint.scroll_columns, Styled::h_full)
                     .when(lane == Lane::First, |d| d.flex_grow(1.65))
             })
             .gap_3()
             .map(crate::hit!(format!("Triage lane {name}")))
             .child(
                 stack()
+                    .flex_none()
                     .gap_1()
                     .pb_2()
                     .border_b_1()
@@ -447,18 +506,58 @@ impl<'a> Page<'a> {
                     )
                     .child(small(t, hint)),
             )
+            .child(body)
+    }
+
+    fn in_turn_list(
+        &self,
+        selected: Option<TicketRef<'_>>,
+        paint: Paint,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> gpui::AnyElement {
+        let rows: Vec<_> = self
+            .in_turn
+            .iter()
+            .filter_map(|&key| self.face(key, selected, paint.day))
+            .collect();
+        let state = &shell.triage_page.in_turn;
+        if state.item_count() != rows.len() {
+            let position = state.logical_scroll_top();
+            state.reset(rows.len());
+            state.scroll_to(position);
+        }
+        let t = paint.t;
+        let weak = cx.weak_entity();
+        let scroll = state.clone();
+        div()
+            .id("triage-in-turn-scroll")
+            .flex_1()
+            .min_h_0()
+            .on_key_down(move |event, window, cx| {
+                let delta = match event.keystroke.key.as_str() {
+                    "pageup" => px(-350.),
+                    "pagedown" => px(350.),
+                    _ => return,
+                };
+                scroll.scroll_by(delta);
+                window.refresh();
+                cx.stop_propagation();
+            })
             .child(
-                stack()
-                    .gap_2()
-                    .when(cards.is_empty(), |d| {
-                        d.child(small(t, empty).p_2().map(crate::hit!(empty)))
-                    })
-                    .children(
-                        cards
-                            .iter()
-                            .filter_map(|&key| self.card(key, lane, selected, paint, shell, cx)),
-                    ),
+                gpui::list(state.clone(), move |index, _, _| {
+                    div()
+                        .pb_2()
+                        .children(
+                            rows.get(index)
+                                .cloned()
+                                .map(|row| row.render(t, weak.clone())),
+                        )
+                        .into_any_element()
+                })
+                .size_full(),
             )
+            .into_any_element()
     }
 
     fn dependencies(
@@ -665,6 +764,7 @@ impl Shell {
         let now = Timestamp::now();
         let day = now.to_zoned(jiff::tz::TimeZone::system()).date();
         let page = Page::read(self, now);
+        let scroll_columns = !narrow && page.in_turn.len() > INLINE_CARD_LIMIT;
         let unreadable: Vec<_> = self
             .triage_projects()
             .filter(|project| project.readable().is_none())
@@ -678,6 +778,7 @@ impl Shell {
             .filter(|k| page.cards.contains_key(k))
             .or_else(|| page.default_selection());
         let header = stack()
+            .flex_none()
             .gap_1()
             .child(title("Triage").text_size(px(22.)).line_height(px(26.)))
             .child(small(
@@ -705,12 +806,26 @@ impl Shell {
                 .items_start()
                 .gap_3()
                 .when(narrow, |d| d.flex_col().items_stretch())
+                .when(scroll_columns, |d| d.flex_1().min_h_0())
                 .children(
                     [Lane::First, Lane::InTurn, Lane::Paused]
                         .into_iter()
-                        .map(|lane| page.lane(lane, narrow, selected, Paint { t, day }, self, cx)),
+                        .map(|lane| {
+                            page.lane(
+                                lane,
+                                narrow,
+                                selected,
+                                Paint {
+                                    t,
+                                    day,
+                                    scroll_columns,
+                                },
+                                self,
+                                cx,
+                            )
+                        }),
                 );
-            stack().gap_3().when(!unreadable.is_empty(), |d| {
+            stack().gap_3().when(scroll_columns, |d| d.flex_1().min_h_0()).when(!unreadable.is_empty(), |d| {
                 let projects = unreadable.join(", ");
                 d.child(line().justify_between().px_3().py_2().rounded(px(5.)).bg(rgb(t.wash(t.needs_you, 10)))
                     .child(div().child(format!("Can’t read {projects}’s tickets, so work that waits for them may be missing here. Do first and Pause still work for other projects.")))
@@ -728,9 +843,18 @@ impl Shell {
                     .id("triage-lanes")
                     .min_h_0()
                     .flex_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.triage_page.scroll)
-                    .child(stack().gap_4().p_4().child(header).child(body)),
+                    .when(!scroll_columns, |d| {
+                        d.overflow_y_scroll().track_scroll(&self.triage_page.scroll)
+                    })
+                    .when(scroll_columns, Styled::overflow_hidden)
+                    .child(
+                        stack()
+                            .gap_4()
+                            .p_4()
+                            .when(scroll_columns, Styled::h_full)
+                            .child(header)
+                            .child(body),
+                    ),
             )
             .children(selected.and_then(|id| page.strip(id, narrow, t, self, cx)))
             .on_key_down(kit::tab_key)
