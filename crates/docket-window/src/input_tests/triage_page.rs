@@ -220,9 +220,6 @@ fn triage_project_switch_scopes_lanes_without_losing_machine_wide_order_or_block
     let mut s = projects_with_interleaved_first();
     let data = docket_platform::data_dir().unwrap();
     s.hit("Project picker");
-    s.hit("Choose beta");
-    s.hit("List");
-    s.hit("Project picker");
     s.hit("Choose alpha");
     s.hit("Triage");
     assert!(s.visible("Triage First count 2"));

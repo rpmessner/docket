@@ -138,10 +138,16 @@ impl Shell {
     }
 
     fn select_triage(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        if self.triage_in_scope(&selection.root) || self.use_triage_project(&selection.root) {
-            self.set_triage_selection(Some(selection));
-            cx.notify();
+        if !self.triage_in_scope(&selection.root) {
+            if !self.use_triage_project(&selection.root) {
+                return;
+            }
+            if self.screen != State::Triage && self.transition(Event::ShowTriage, None).is_err() {
+                return;
+            }
         }
+        self.set_triage_selection(Some(selection));
+        cx.notify();
     }
 
     fn set_triage_selection(&mut self, selection: Option<Selection>) -> bool {

@@ -314,11 +314,8 @@ impl Shell {
         if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
             view.desk.layout = self.desk.layout;
             view.scroll.notices = std::mem::take(&mut self.scroll.notices);
-            // A project switch in Triage changes the scope of the current columns.
-            if self.screen != navigation::State::Triage || self.watched() {
-                self.screen = view.finder;
-                self.selected = view.epic;
-            }
+            self.screen = view.finder;
+            self.selected = view.epic;
             self.graph = view.graph;
             self.list_scroll = view.list;
             self.scroll = view.scroll;
