@@ -3,16 +3,19 @@ use super::{
     row, stack,
 };
 use crate::{
-    menu::row::{Item, desk_footer},
+    kit::{self, State as Face},
+    menu::row::{Item, trailing_desk_footer},
     steps::{Field, history_row},
+    theme::Icon,
 };
 use docket_core::steps::{OwnerStep, State};
-use gpui::{Div, SharedString, div, prelude::*};
+use gpui::{Div, SharedString, prelude::*};
 
 struct Controls {
     key: Target,
     reviewed: Reviewed,
     online: bool,
+    single: bool,
 }
 impl Controls {
     fn send(
@@ -24,34 +27,42 @@ impl Controls {
     ) -> gpui::Stateful<Div> {
         let key = self.key.clone();
         let reviewed = self.reviewed.clone();
-        t.button(
+        let button = if self.single {
+            kit::primary
+        } else {
+            kit::secondary
+        };
+        button(
+            t,
             SharedString::from(format!("{label}-{}", key.id)),
             label.into(),
-            true,
+            if self.online {
+                Face::Rest
+            } else {
+                Face::Disabled
+            },
         )
         .map(crate::hit!(label))
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            shell.far_click(&key, &reviewed, click.clone(), cx);
-        }))
+        .when(self.online, |d| {
+            d.on_click(cx.listener(move |shell, _, _, cx| {
+                shell.far_click(&key, &reviewed, click.clone(), cx);
+            }))
+        })
     }
-    fn edit(
-        &self,
-        label: &'static str,
-        field: Option<Field>,
-        t: Theme,
-        cx: &Context<Shell>,
-    ) -> gpui::Stateful<Div> {
+    fn cancel(&self, t: Theme, cx: &Context<Shell>) -> impl IntoElement {
         let key = self.key.clone();
         let reviewed = self.reviewed.clone();
-        t.button(
-            SharedString::from(format!("{label}-{}", key.id)),
-            label.into(),
-            false,
+        kit::icon_button(
+            t,
+            SharedString::from(format!("cancel-{}", key.id)),
+            "Cancel",
+            Icon::Error,
+            32.,
+            Face::Rest,
+            cx.listener(move |shell, _, w, cx| {
+                shell.edit_far_step(&key, &reviewed, None, t, w, cx);
+            }),
         )
-        .map(crate::hit!(label))
-        .on_click(cx.listener(move |shell, _, w, cx| {
-            shell.edit_far_step(&key, &reviewed, field, t, w, cx);
-        }))
     }
     fn render(
         &self,
@@ -66,7 +77,7 @@ impl Controls {
             return body;
         };
         let open = step.state == State::Open;
-        let mut actions = row().flex_wrap().child(div().flex_1());
+        let mut actions = row().flex_wrap().justify_end();
         if let Some(d) = answers.find(&self.key) {
             let same = s.data.as_ref().is_some_and(|data| data.store == d.store);
             body = feedback(body, d, t, cx, same && open && d.phase == Phase::Draft);
@@ -99,7 +110,6 @@ impl Controls {
                     if let Some(field) = d.field {
                         let editor = answers.editors.get(&self.key).map(|(_, e)| e.clone());
                         body = body.child(field.input(t, editor, &d.text));
-                        actions = actions.child(self.edit("Cancel", None, t, cx));
                         if self.online && !d.text.trim().is_empty() {
                             actions = actions.child(self.send(
                                 field.send_label(),
@@ -108,7 +118,7 @@ impl Controls {
                                 cx,
                             ));
                         }
-                        return body.child(actions);
+                        return body.child(actions.child(self.cancel(t, cx)));
                     }
                 }
                 Phase::Sent
@@ -124,8 +134,8 @@ impl Controls {
             return body;
         }
         let items = [
-            (Field::Result, "Done with a result", super::Icon::Pen),
-            (Field::Reason, "Cannot do", super::Icon::Error),
+            (Field::Result, "Done with a result", Icon::Pen),
+            (Field::Reason, "Cannot do", Icon::Error),
         ]
         .into_iter()
         .map(|(field, label, icon)| {
@@ -139,10 +149,8 @@ impl Controls {
         let chat = shell
             .machines
             .desk_chat(&self.key.project, step.ticket.as_deref(), t, cx);
-        let primary = div().when(self.online, |d| {
-            d.child(self.send("Done", Click::Complete, t, cx))
-        });
-        body.child(desk_footer(
+        let primary = self.send("Done", Click::Complete, t, cx);
+        body.child(trailing_desk_footer(
             "far-step",
             &step.id,
             primary,
@@ -194,6 +202,11 @@ impl Shell {
         if data.error.is_none() && rows.first().is_none_or(|r| r.state != State::Open) {
             list = list.child(line("Nothing needs you here.".into()));
         }
+        let single = rows
+            .iter()
+            .filter(|step| step.state == State::Open && versions.contains_key(&step.id))
+            .count()
+            == 1;
         let mut history = false;
         for step in rows {
             let Some(version) = versions.get(&step.id) else {
@@ -245,6 +258,7 @@ impl Shell {
             };
             let controls = Controls {
                 online: s.fresh(&key, version),
+                single,
                 key,
                 reviewed: Reviewed::Step {
                     version: version.clone(),

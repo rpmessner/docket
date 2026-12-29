@@ -84,6 +84,7 @@ enum Placement {
     Below,
     Above,
     AboveLeft,
+    AboveRight,
 }
 
 pub(crate) fn desk_footer(
@@ -95,13 +96,59 @@ pub(crate) fn desk_footer(
     t: Theme,
     shell: WeakEntity<Shell>,
 ) -> Div {
+    desk_footer_at(
+        (scope, id),
+        primary,
+        items,
+        chat,
+        t,
+        shell,
+        Placement::AboveLeft,
+    )
+}
+
+pub(crate) fn trailing_desk_footer(
+    scope: &str,
+    id: &str,
+    primary: impl IntoElement,
+    items: Vec<Item>,
+    chat: Option<(Div, Option<Div>)>,
+    t: Theme,
+    shell: WeakEntity<Shell>,
+) -> Div {
+    desk_footer_at(
+        (scope, id),
+        primary,
+        items,
+        chat,
+        t,
+        shell,
+        Placement::AboveRight,
+    )
+}
+
+fn desk_footer_at(
+    (scope, id): (&str, &str),
+    primary: impl IntoElement,
+    items: Vec<Item>,
+    chat: Option<(Div, Option<Div>)>,
+    t: Theme,
+    shell: WeakEntity<Shell>,
+    placement: Placement,
+) -> Div {
     let (chat, error) = chat.map_or((None, None), |(button, error)| (Some(button), error));
     let tools = div()
         .flex()
         .items_center()
         .gap_1()
         .children(chat)
-        .children(trigger(scope, id, items, t, Placement::AboveLeft, shell));
+        .children(trigger(scope, id, items, t, placement, shell));
+    let actions = div().flex().items_center().gap_2();
+    let actions = if matches!(placement, Placement::AboveRight) {
+        actions.justify_end().child(primary).child(tools)
+    } else {
+        actions.justify_between().child(tools).child(primary)
+    };
     // Paired lists can show several cards at once. Scope each tool's keyed focus here.
     div().child(
         div()
@@ -110,15 +157,7 @@ pub(crate) fn desk_footer(
             .flex_col()
             .gap_1()
             .on_key_down(kit::tab_key)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(tools)
-                    .child(primary),
-            )
+            .child(actions)
             .children(error),
     )
 }
@@ -313,6 +352,7 @@ fn overlay(
         Placement::Below => (Anchor::TopRight, Anchor::BottomRight, px(2.), px(202.)),
         Placement::Above => (Anchor::BottomRight, Anchor::TopRight, px(-2.), px(202.)),
         Placement::AboveLeft => (Anchor::BottomLeft, Anchor::TopLeft, px(-2.), px(246.)),
+        Placement::AboveRight => (Anchor::BottomRight, Anchor::TopRight, px(-2.), px(246.)),
     };
     let measure = actions.state.clone();
     let panel = panel(actions, ticket, t, cx).w(width);
