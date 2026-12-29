@@ -269,24 +269,33 @@ impl Shell {
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        let anchor = if grouped { div() } else { kit::group(t).p_0() };
-        let local_tab = anchor.child(
-            kit::rail_tab(
-                t,
-                "machine-local",
-                "Local".into(),
-                grouped && selected.is_none(),
-                grouped || open_decisions,
-                self.compact_bar(),
+        let compact = self.compact_bar();
+        let (anchor, tab) = if grouped {
+            (
+                div(),
+                kit::rail_tab(
+                    t,
+                    "machine-local",
+                    "Local".into(),
+                    selected.is_none(),
+                    true,
+                    compact,
+                ),
             )
-            .when(!grouped, |b| {
-                if open_decisions {
-                    b.role(gpui::Role::Button).tab_stop(true)
-                } else {
-                    b.role(gpui::Role::Label)
-                }
-            })
-            .when_some(
+        } else {
+            (
+                kit::group(t).p_0(),
+                kit::standalone_rail_button(
+                    t,
+                    "machine-local",
+                    "Local".into(),
+                    open_decisions,
+                    compact,
+                ),
+            )
+        };
+        let local_tab = anchor.child(
+            tab.when_some(
                 self.picker
                     .machine_focus
                     .as_ref()
