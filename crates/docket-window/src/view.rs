@@ -1318,6 +1318,7 @@ impl Shell {
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
+            .on_key_down(cx.listener(Self::home_epic_escape))
             // Split view already forwards the desk's first Tab via divider_key.
             .when(
                 !self.split_visible() && self.current() == State::Dashboard,

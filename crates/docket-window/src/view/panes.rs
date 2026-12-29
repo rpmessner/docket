@@ -149,11 +149,12 @@ impl Shell {
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
+        let epic = self.home_epic().is_some();
         for (label, event, active) in [
             (
-                "Board",
+                if epic { "Home" } else { "Board" },
                 Event::Home,
-                !self.home_finder()
+                (epic == self.home_finder())
                     && matches!(
                         self.screen,
                         State::Dashboard | State::Reading | State::Document
@@ -191,7 +192,13 @@ impl Shell {
                             )
                         })
                     })
-                    .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if event == Event::Home && s.home_epic().is_some() {
+                            s.home_epic_tab(cx);
+                        } else {
+                            s.navigate(event, cx);
+                        }
+                    })),
             );
         }
         if !self.desk.layout.narrow() {
