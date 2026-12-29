@@ -14,7 +14,9 @@ use std::{
 pub struct ApprovalNotice {
     pub(super) url: String,
     pub(super) head: String,
+    pub(super) branch: String,
     pub(super) watched: bool,
+    pub(super) foreman: bool,
 }
 
 #[derive(Debug)]
@@ -72,6 +74,9 @@ impl ApprovalNotice {
         root: &Path,
         ticket: Option<&str>,
     ) -> Option<ApprovalTarget> {
+        if self.foreman {
+            return None;
+        }
         let snapshot = crate::herdr::snapshot();
         let routes = config.notices(root, &snapshot);
         let owner = routes.ticket(ticket);
@@ -108,6 +113,22 @@ impl ApprovalNotice {
             copy_failure: None,
             failure: None,
         };
+        let held = if self.foreman {
+            Ok(true)
+        } else {
+            crate::foreman::owns_pull(root, &self.url, Some(&self.branch))
+        };
+        match held {
+            Ok(true) => {
+                outcome.failure = record(&Ok(())).err();
+                return outcome;
+            }
+            Err(error) => {
+                outcome.failure = Some(format!("Cannot check foreman's runs: {error}"));
+                return outcome;
+            }
+            Ok(false) => {}
+        }
         if let Some(ApprovalTarget { route, copy, .. }) = target {
             let result = delivery::watched_pull(&route, &self.url);
             let saved = record(&result);

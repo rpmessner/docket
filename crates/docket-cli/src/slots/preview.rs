@@ -67,7 +67,7 @@ pub(crate) fn read(
         &rank.collision,
         reading::ManagedRuns {
             consumed: Some(&rank.managed),
-            coordinator: false,
+            ..reading::ManagedRuns::default()
         },
     )
     .map_err(|reason| io::Error::other(reason.message("")))

@@ -14,6 +14,7 @@ pub mod doc;
 pub mod evidence;
 pub mod factory;
 pub mod first;
+pub mod foreman;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
