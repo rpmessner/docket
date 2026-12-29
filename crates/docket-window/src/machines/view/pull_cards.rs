@@ -243,17 +243,15 @@ impl Shell {
         let card = Shell::read_only_pull(t, &source, name, &display_pull, cx).child(details);
 
         if let Some(fix) = fix {
-            return card
-                .child(trailing_desk_footer(
-                    "far-pull",
-                    &id,
-                    fix,
-                    fix_menu(p, &card_face, name),
-                    chat,
-                    t,
-                    cx.weak_entity(),
-                ))
-                .child(note);
+            return card.child(note).child(trailing_desk_footer(
+                "far-pull",
+                &id,
+                fix,
+                fix_menu(p, &card_face, name),
+                chat,
+                t,
+                cx.weak_entity(),
+            ));
         }
         if matches!(card_face, CardFace::Receipt { .. }) {
             return card

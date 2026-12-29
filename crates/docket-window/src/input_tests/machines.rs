@@ -1089,6 +1089,59 @@ fn local_pull_reference() {
 }
 
 #[test]
+fn far_card_alignment_keeps_the_pairing_note_above_actions() {
+    let mut s = Session::sized(1198., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    for (blocked, action) in [(false, "Pair windows"), (true, "Send back")] {
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(blocked));
+        s.draw();
+        s.hit("Pull requests");
+        let note =
+            s.bounds("Pair both windows to approve here. You can still approve on work_mac.");
+        assert!(
+            note.bottom() <= s.bounds(action).top(),
+            "note must be above {action}"
+        );
+    }
+}
+
+#[test]
+fn far_card_alignment_keeps_backlog_priorities_in_one_column() {
+    use std::{fs::File, io::Write as _};
+
+    let mut s = Session::sized(1198., 920.);
+    let root = s.dir.path().join("alpha");
+    for (id, kind) in [("test-70", "epic"), ("test-71", "task")] {
+        let ticket = super::COMPLETE
+            .replace("test-1", id)
+            .replace("type: task", &format!("type: {kind}"))
+            .replace("status: open", "status: deferred");
+        File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+    }
+    let repo = docket_core::Repository::load(&root).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.studio(&repo, &[], "backlog");
+    });
+    s.draw();
+    assert_eq!(
+        s.bounds("Bring back epic work:test-70").right(),
+        s.bounds("Bring back work:test-71").right()
+    );
+    assert_eq!(
+        s.bounds("priority test-70").right(),
+        s.bounds("priority test-71").right()
+    );
+}
+
+#[test]
 fn far_pull_card() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 1040.);

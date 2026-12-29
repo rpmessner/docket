@@ -604,6 +604,7 @@ impl<'a> View<'a> {
             self.t,
             self.cx.weak_entity(),
         )
+        .w(px(160.))
         .flex_none()
     }
 
@@ -645,7 +646,11 @@ impl<'a> View<'a> {
                     .child(t.pill(ink).child(pane.plain(self.cx, label)))
                     .child(line(item.id.clone()))
                     .child(div().flex_1())
-                    .child(pane.plain(self.cx, format!("P{}", item.priority)))
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("priority {}", item.id)))
+                            .child(pane.plain(self.cx, format!("P{}", item.priority))),
+                    )
                     .when(self.finder == Finder::Backlog, |d| {
                         d.child(self.backlog_actions(project, item))
                     }),
