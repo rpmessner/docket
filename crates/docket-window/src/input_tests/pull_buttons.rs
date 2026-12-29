@@ -207,9 +207,7 @@ fn first_read_and_remote_have_no_local_actions() {
     s.draw();
     s.hit("Pull requests");
     s.draw();
-    assert!(
-        s.visible("Send back for a fix") && !s.visible("Approve") && !s.visible("approval slot")
-    );
+    assert!(s.visible("Send back") && !s.visible("Approve") && !s.visible("approval slot"));
 }
 
 fn check_labels(s: &mut Session, state: &str) {

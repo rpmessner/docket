@@ -76,6 +76,55 @@ struct Trigger {
     items: Vec<Item>,
     theme: Theme,
     shell: WeakEntity<Shell>,
+    placement: Placement,
+}
+
+#[derive(Clone, Copy)]
+enum Placement {
+    Rail,
+    Desk,
+}
+
+pub(crate) fn desk_footer(
+    scope: &str,
+    id: &str,
+    primary: impl IntoElement,
+    items: Vec<Item>,
+    chat: Option<(Div, Option<Div>)>,
+    t: Theme,
+    shell: WeakEntity<Shell>,
+) -> Div {
+    let (chat, error) = chat.map_or((None, None), |(button, error)| (Some(button), error));
+    let tools = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(chat)
+        .when(!items.is_empty(), |d| {
+            d.child(Trigger {
+                key: format!("desk-menu-{scope}-{id}").into(),
+                ticket: id.into(),
+                items,
+                theme: t,
+                shell,
+                placement: Placement::Desk,
+            })
+        });
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .on_key_down(kit::tab_key)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(tools)
+                .child(primary),
+        )
+        .children(error)
 }
 
 pub(crate) fn rail(
@@ -101,6 +150,7 @@ pub(crate) fn rail(
         items,
         theme: t,
         shell: cx.weak_entity(),
+        placement: Placement::Rail,
     })
 }
 
@@ -210,7 +260,7 @@ impl RenderOnce for Trigger {
             cx.stop_propagation();
         })
         .when_some(actions, |d, actions| {
-            overlay(d, &actions, &self.ticket, self.theme, cx)
+            overlay(d, &actions, &self.ticket, self.theme, self.placement, cx)
         })
     }
 }
@@ -220,10 +270,15 @@ fn overlay(
     actions: &Actions,
     ticket: &str,
     t: Theme,
+    placement: Placement,
     cx: &App,
 ) -> Stateful<Div> {
+    let (menu_edge, trigger_edge, offset, width) = match placement {
+        Placement::Rail => (Anchor::TopRight, Anchor::BottomRight, 2., 202.),
+        Placement::Desk => (Anchor::BottomLeft, Anchor::TopLeft, -2., 246.),
+    };
     let measure = actions.state.clone();
-    let panel = panel(actions, ticket, t, cx);
+    let panel = panel(actions, ticket, t, cx).w(px(width));
     anchor
         .child(
             canvas(
@@ -247,13 +302,13 @@ fn overlay(
             div().absolute().top_0().left_0().w_0().h_0().child(
                 deferred(
                     anchored()
-                        .anchor(Anchor::TopRight)
+                        .anchor(menu_edge)
                         .position_mode(AnchoredPositionMode::Local)
                         .attach(
                             Bounds::new(point(px(0.), px(0.)), size(px(32.), px(32.))),
-                            Anchor::BottomRight,
+                            trigger_edge,
                         )
-                        .offset(point(px(0.), px(2.)))
+                        .offset(point(px(0.), px(offset)))
                         .child(panel),
                 )
                 .with_priority(2),
@@ -265,7 +320,6 @@ fn panel(actions: &Actions, ticket: &str, t: Theme, cx: &App) -> Stateful<Div> {
     let outside = actions.state.clone();
     let selected = outside.read(cx).menu.highlight();
     let surface = kit::menu_panel(t)
-        .w(px(202.))
         .map(crate::hit!(format!("row menu {ticket}")))
         .id("row-menu-panel")
         .role(Role::Menu)

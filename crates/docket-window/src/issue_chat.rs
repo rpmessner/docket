@@ -399,7 +399,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        self.chat_for(repo, id, t, cx).map(inline)
+        self.chat_for(repo, id, false, t, cx).map(inline)
     }
     pub(crate) fn reader_chat(
         &self,
@@ -407,12 +407,30 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<(Div, Option<Div>)> {
-        self.chat_for(self.repo()?, id, t, cx)
+        self.chat_for(self.repo()?, id, false, t, cx)
+    }
+    pub(crate) fn desk_chat(
+        &self,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<(Div, Option<Div>)> {
+        self.desk_chat_for(self.repo()?, id, t, cx)
+    }
+    pub(crate) fn desk_chat_for(
+        &self,
+        repo: &docket_core::Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<(Div, Option<Div>)> {
+        self.chat_for(repo, id, true, t, cx)
     }
     fn chat_for(
         &self,
         repo: &docket_core::Repository,
         id: &str,
+        desk: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<(Div, Option<Div>)> {
@@ -427,14 +445,13 @@ impl Shell {
         if !can_start && live.is_none() {
             return None;
         }
-        Some(control(
-            self.chats.requests.get(&key),
-            live,
-            can_start,
-            t,
-            cx,
-            move |s, cx| s.open_chat(key.clone(), cx),
-        ))
+        let request = self.chats.requests.get(&key);
+        let open = move |s: &mut Self, cx: &mut Context<Self>| s.open_chat(key.clone(), cx);
+        Some(if desk {
+            desk_control(request, t, cx, open)
+        } else {
+            control(request, live, can_start, t, cx, open)
+        })
     }
 
     pub(super) fn issue_chat_notice(&self, t: Theme) -> Option<Div> {
@@ -579,6 +596,58 @@ pub(crate) fn control(
         error.map(|Reason { line, why }| div().child(Failure { line, why, t })),
     )
 }
+pub(crate) fn desk_control(
+    request: Option<&Request>,
+    t: Theme,
+    cx: &Context<Shell>,
+    open: impl Fn(&mut Shell, &mut Context<Shell>) + Clone + 'static,
+) -> (Div, Option<Div>) {
+    let busy = request.is_some_and(|r| r.phase == State::Starting);
+    let error = request.and_then(|r| r.error.clone());
+    let retry = open.clone();
+    let button = kit::icon_button(
+        t,
+        "desk-chat",
+        if busy {
+            "Starting chat…"
+        } else {
+            "Open chat"
+        },
+        Icon::Question,
+        32.,
+        if busy {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        },
+        cx.listener(move |s, _, _, cx| {
+            cx.stop_propagation();
+            open(s, cx);
+        }),
+    );
+    let failure = error.map(|Reason { line, why }| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .child(Failure {
+                line,
+                why: why.map(|why| why.replace("Retry chat", "Try again")),
+                t,
+            })
+            .child(
+                kit::secondary(t, "desk-chat-retry", "Try again".into(), kit::State::Rest)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        cx.stop_propagation();
+                        retry(s, cx);
+                    })),
+            )
+    });
+    (div().child(button), failure)
+}
+
 impl Shell {
     #[cfg(test)]
     pub(crate) fn chat_fixture(&mut self, id: &str, page: &str) {

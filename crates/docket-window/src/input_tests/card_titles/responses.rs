@@ -152,20 +152,20 @@ fn secondary_actions_at_rest() {
 }
 
 #[test]
-fn remote_secondary_actions_at_rest() {
+fn remote_secondary_actions_open_from_the_footer() {
     let (mut s, store, id) = harbour_question(1198);
     let question = store.show(&id).unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         shell.machines.selected = Some("work_mac".into());
         shell.machines.fixture("connected", vec![question]);
     });
-    let mut failures = check_secondary_actions(&mut s, Appearance::Dark, "remote-dark-1198");
-    failures.extend(check_secondary_actions(
-        &mut s,
-        Appearance::Light,
-        "remote-light-1198",
-    ));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    s.draw();
+    assert!(!s.visible("Ask for more evidence") && !s.visible("Not now"));
+    let menu = format!("More actions for {id}");
+    s.hit(&menu);
+    let ask = s.bounds("menu Ask for more evidence");
+    let later = s.bounds("menu Not now");
+    assert!(ask.bottom() <= later.top() && later.bottom() <= s.bounds(&menu).top());
 }
 
 #[test]

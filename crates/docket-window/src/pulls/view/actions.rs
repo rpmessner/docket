@@ -1,8 +1,11 @@
 use super::{Checkout, Event, Icon, Pull, Receipt, Shell, State, Theme, decision};
-use crate::kit::{self, State as Face};
 use crate::pulls::{
     design::{Evidence, picture},
     images, notice,
+};
+use crate::{
+    kit::{self, State as Face},
+    menu::row::{Item, desk_footer},
 };
 use docket_core::pull::sent_back::{self, Delivery, Record};
 use gpui::{Div, Entity, SharedString, Stateful, div, prelude::*, px, rgb};
@@ -288,12 +291,19 @@ impl Shell {
         repo: &Checkout,
         p: &Pull,
         state: State,
+        desk: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> (Button, Note) {
         let key = p.key();
-        let button =
-            |label: &str, face| kit::secondary(t, ("send-back", p.number), label.into(), face);
+        let button = |label: &str, face| {
+            let key = ("send-back", p.number);
+            if desk {
+                kit::primary(t, key, label.into(), face)
+            } else {
+                kit::secondary(t, key, label.into(), face)
+            }
+        };
         let action = self.card_action(repo, p, state);
         if let Action::Sending(active) = action {
             let text = if let Receipt::Telling(target) = active {
@@ -346,9 +356,11 @@ impl Shell {
         let pull = p.clone();
         let send = button(label, Face::Rest)
             .when(event == Event::SendBack, |b| {
-                b.flex_row_reverse()
-                    .child(Icon::Left.draw(14., t.foreground))
-                    .map(crate::hit!("Send back for a fix"))
+                b.when(!desk, |b| {
+                    b.flex_row_reverse()
+                        .child(Icon::Left.draw(14., t.foreground))
+                })
+                .map(crate::hit!("Send back for a fix"))
             })
             .when(event == Event::Retry, |b| {
                 b.on_click(cx.listener(move |shell, _, _, cx| {
@@ -625,6 +637,74 @@ impl Shell {
             )
     }
 
+    pub(super) fn desk_pull_actions(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = format!("PR #{}", p.number);
+        let chat = repo.readable().and_then(|r| {
+            p.ticket_hint(r)
+                .and_then(|id| self.desk_chat_for(r, id, t, cx))
+        });
+        let mut column = div().flex().flex_col().gap_1();
+        if state == State::Mergeable {
+            let (approve, (reason, color)) = self.approval_button(repo, p, state, t, cx);
+            let items = vec![Item::refused(
+                "Send back",
+                Icon::Left,
+                "Send back is available when there are blockers.",
+            )];
+            return column
+                .child(desk_footer(
+                    "pull",
+                    &id,
+                    approve.map(crate::hit!("approval slot")),
+                    items,
+                    chat,
+                    t,
+                    cx.weak_entity(),
+                ))
+                .child(pull_note(reason, color, false, cx));
+        }
+        let (send, (reason, color)) = self.fix_button(repo, p, state, true, t, cx);
+        let why = if state == State::Conflicts {
+            "Resolve conflicts with the base branch first."
+        } else if state == State::Failing {
+            "Checks must pass before approval."
+        } else {
+            "Required design evidence is missing."
+        };
+        let items = vec![Item::refused("Approve", Icon::Approved, why)];
+        column = column.child(pull_note(reason, color, false, cx));
+        if matches!(
+            self.card_action(repo, p, state),
+            Action::Fix(Event::SendBack)
+        ) {
+            column.child(ReasonEntry {
+                theme: t,
+                root: repo.root.clone(),
+                pull: p.clone(),
+                shell: cx.entity(),
+                send,
+                desk: Some(DeskReason { id, items, chat }),
+            })
+        } else {
+            column.child(desk_footer(
+                "pull",
+                &id,
+                send,
+                items,
+                chat,
+                t,
+                cx.weak_entity(),
+            ))
+        }
+    }
+
     pub(super) fn pull_actions(
         &self,
         repo: &Checkout,
@@ -660,7 +740,7 @@ impl Shell {
             State::Stacked => return muted("Waiting for the one below it."),
             State::Unrecorded => return muted("Not from Docket. Managed on GitHub."),
             State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
-                let (send, note) = self.fix_button(repo, p, state, t, cx);
+                let (send, note) = self.fix_button(repo, p, state, false, t, cx);
                 (
                     send,
                     kit::primary(
@@ -701,6 +781,7 @@ impl Shell {
                     root: repo.root.clone(),
                     pull: p.clone(),
                     shell: cx.entity(),
+                    desk: None,
                     send: action_slot(send, 112.)
                         .flex_none()
                         .border_color(rgb(t.muted)),
@@ -759,6 +840,13 @@ struct ReasonEntry {
     pull: Pull,
     shell: Entity<Shell>,
     send: Button,
+    desk: Option<DeskReason>,
+}
+
+struct DeskReason {
+    id: String,
+    items: Vec<Item>,
+    chat: Option<(Div, Option<Div>)>,
 }
 
 impl RenderOnce for ReasonEntry {
@@ -774,14 +862,32 @@ impl RenderOnce for ReasonEntry {
         let shell = self.shell;
         let pull = self.pull;
         let root = self.root;
+        let weak = shell.downgrade();
+        let send = self
+            .send
+            .map(crate::hit!("send slot"))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let reason = input.read(cx).text.clone();
+                shell.update(cx, |shell, cx| {
+                    shell.pull_click(&format!("Send back #{}", pull.number));
+                    shell.send_back(&root, &pull, Event::SendBack, &reason, cx);
+                });
+            });
+        let is_desk = self.desk.is_some();
+        let actions = if let Some(DeskReason { id, items, chat }) = self.desk {
+            desk_footer("pull", &id, send, items, chat, self.theme, weak)
+        } else {
+            div().child(send)
+        };
         div()
             .id(id)
             .flex()
-            .items_end()
             .gap_2()
-            .ml_auto()
-            .max_w_full()
-            .w(px(382.))
+            .when(is_desk, |d| d.flex_col().w_full())
+            .when(!is_desk, |d| {
+                d.items_end().ml_auto().max_w_full().w(px(382.))
+            })
             .child(
                 div()
                     .flex()
@@ -798,18 +904,7 @@ impl RenderOnce for ReasonEntry {
                     )
                     .child(editor),
             )
-            .child(
-                self.send
-                    .map(crate::hit!("send slot"))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let reason = input.read(cx).text.clone();
-                        shell.update(cx, |shell, cx| {
-                            shell.pull_click(&format!("Send back #{}", pull.number));
-                            shell.send_back(&root, &pull, Event::SendBack, &reason, cx);
-                        });
-                    }),
-            )
+            .child(actions)
             .on_click(|_, _, cx| cx.stop_propagation())
     }
 }
