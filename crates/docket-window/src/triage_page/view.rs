@@ -858,7 +858,7 @@ fn lane_heading(t: Theme, name: &'static str, hint: &'static str, count: usize) 
 
 fn selection_pause_notices(
     shell: &Shell,
-    card: &super::Card<'_>,
+    card: &docket_core::triage::Card<'_>,
     asking: bool,
     t: Theme,
     cx: &Context<Shell>,

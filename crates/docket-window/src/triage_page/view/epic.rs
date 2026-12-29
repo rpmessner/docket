@@ -28,7 +28,7 @@ impl<'a> Page<'a> {
         if card.ticket.ticket_type != TicketType::Epic {
             return None;
         }
-        let members = self.children.get(&key)?;
+        let members = self.children(key)?;
         let open =
             (shell.triage_page.opened.as_ref().map(Selection::key) == Some(key)).then(|| {
                 let parent_paused = self.paused_by(key).is_some();

@@ -277,6 +277,11 @@ impl<'a> Page<'a> {
             .copied()
     }
 
+    #[must_use]
+    pub fn children(&self, target: TicketRef<'a>) -> Option<&[TicketRef<'a>]> {
+        self.children.get(&target).map(Vec::as_slice)
+    }
+
     fn descendants(&self, target: TicketRef<'a>) -> BTreeSet<TicketRef<'a>> {
         walk(target, |k| {
             self.children.get(&k).into_iter().flatten().copied()
