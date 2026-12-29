@@ -787,6 +787,56 @@ esac
     }
 
     #[test]
+    fn review_shows_a_gate_pass_until_a_result_for_its_head() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        let dir = root.join("builds/alpha-1");
+        fs::create_dir_all(&dir).unwrap();
+        let now = jiff::Timestamp::now().round(jiff::Unit::Second).unwrap();
+        let started = now
+            .checked_sub(jiff::SignedDuration::from_mins(12))
+            .unwrap();
+        let entered = now
+            .checked_sub(jiff::SignedDuration::from_hours(3))
+            .unwrap();
+        let head = "a".repeat(40);
+        let other = "b".repeat(40);
+        let log = dir.join("loop.md");
+        let legacy = format!(
+            "# Loop: alpha-1\n\n- Build name: alpha-1\n- Tickets: alpha-1\n- Worktree: {worktree}\n- Branch: feat/alpha-1\n- Base SHA: {other}\n- Coordinator: t2\n- Model: fixture\n- Terminal: t1\n- Brief: {worktree}/builds/alpha-1/brief.md\n- Report: {worktree}/builds/alpha-1/report.md\n- Fix rounds: 0\n- Stage log: {{\"at\":\"{entered}\",\"kind\":\"stage\",\"from\":\"build\",\"to\":\"review\",\"graph\":\"allowed\"}}\n",
+            worktree = root.display(),
+        );
+        let row = || ticket(state(&home, &root, false), "alpha-1");
+        write(&log, &legacy);
+        assert_eq!(row().reason.as_deref(), Some("In review"));
+
+        let result = |check, head, result| {
+            format!(
+                "- Stage log: {{\"at\":\"{now}\",\"kind\":\"check\",\"check\":\"{check}\",\"head\":\"{head}\",\"result\":\"{result}\",\"stage\":\"review\",\"foreman\":\"t2\",\"evidence\":\"gates.json\"}}\n"
+            )
+        };
+        let running = format!(
+            "{legacy}{}- Stage log: {{\"at\":\"{started}\",\"kind\":\"event\",\"event\":\"check-start\",\"check\":\"gate\",\"head\":\"{head}\",\"stage\":\"review\",\"foreman\":\"t2\",\"evidence\":\"gate started\"}}\n{}{}{}",
+            result("gate", head.as_str(), "pass"),
+            result("gate", other.as_str(), "pass"),
+            result("review", head.as_str(), "pass"),
+            result("gate", head.as_str(), "skip"),
+        );
+        write(&log, &running);
+        let answer = row();
+        assert_eq!(answer.state.as_deref(), Some("finishing_up"));
+        assert_eq!(answer.reason.as_deref(), Some("Tests running"));
+        assert_eq!(answer.started_at, Some(started.to_string()));
+
+        for verdict in ["pass", "fail"] {
+            write(&log, format!("{running}{}", result("gate", &head, verdict)));
+            assert_eq!(row().reason.as_deref(), Some("In review"));
+        }
+    }
+
+    #[test]
     fn repeated_reads_leave_slot_files_and_coordinator_untouched() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
