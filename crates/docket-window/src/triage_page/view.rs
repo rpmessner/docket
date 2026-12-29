@@ -62,7 +62,7 @@ fn link(t: Theme, id: String, label: String, target: Option<Link>, cx: &Context<
     )
 }
 
-fn age(day: &str, now: jiff::civil::Date) -> String {
+pub(crate) fn age(day: &str, now: jiff::civil::Date) -> String {
     let Ok(then) = day.parse::<jiff::civil::Date>() else {
         return String::new();
     };
@@ -858,7 +858,7 @@ fn lane_heading(t: Theme, name: &'static str, hint: &'static str, count: usize) 
 
 fn selection_pause_notices(
     shell: &Shell,
-    card: &super::Card<'_>,
+    card: &docket_core::triage::Card<'_>,
     asking: bool,
     t: Theme,
     cx: &Context<Shell>,

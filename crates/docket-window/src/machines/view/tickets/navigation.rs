@@ -122,7 +122,11 @@ impl Shell {
         e: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        let Some(s) = self.machines.session_mut().filter(|s| s.showing_tickets()) else {
+        let Some(s) = self
+            .machines
+            .session_mut()
+            .filter(|s| s.showing_tickets() && !s.reading_triage())
+        else {
             return;
         };
         let key = &e.keystroke;

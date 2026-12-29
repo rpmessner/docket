@@ -42,6 +42,7 @@ pub mod store_paths;
 mod ticket;
 pub mod ticket_pictures;
 pub mod ticket_state;
+pub mod triage;
 pub mod updater;
 pub mod updater_schedule;
 pub mod work_approval;
