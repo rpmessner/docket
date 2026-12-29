@@ -205,6 +205,7 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     batch: batch::Batch,
+    pub(super) saved_columns: bool,
     jump: breadcrumb::Jump,
     pub(crate) map: crate::overview::Overview,
     #[cfg(test)]
@@ -229,6 +230,7 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             batch: batch::Batch::default(),
+            saved_columns: false,
             jump: breadcrumb::Jump::default(),
             map: crate::overview::Overview::default(),
             #[cfg(test)]
@@ -313,7 +315,13 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review, card_live, stages))
+                .map(|epic| {
+                    let mut diagram = Diagram::new(epic, repo, &review, card_live, stages);
+                    if self.saved_columns {
+                        diagram.use_saved_columns(repo);
+                    }
+                    diagram
+                })
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -554,7 +562,9 @@ impl Viewport {
                     .repo()
                     .and_then(|repo| shell.epic_message(repo, t, cx)),
             )
-            .child(self.batch_bar(t, diagram, cx))
+            .when(!shell.saved_columns_view(), |el| {
+                el.child(self.batch_bar(t, diagram, cx))
+            })
             .map(|el| {
                 if self.on_map() {
                     el.child(
@@ -562,6 +572,7 @@ impl Viewport {
                             .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
                                 let links = shell
                                     .repo()
+                                    .filter(|_| !shell.saved_columns_view())
                                     .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
                                     .or_else(|| self.needs(d, t, cx));
                                 (None, links, None)
@@ -571,6 +582,7 @@ impl Viewport {
                     el.children(
                         shell
                             .repo()
+                            .filter(|_| !shell.saved_columns_view())
                             .and_then(|repo| shell.finished_action(repo, &diagram.id, t, cx))
                             .map(Styled::px_4),
                     )
@@ -585,7 +597,11 @@ impl Viewport {
                         )
                     })
                     .child(self.surface(t, diagram, shell, cx))
-                    .child(legend(t, shell.ticket_width()))
+                    .child(legend(
+                        t,
+                        shell.ticket_width(),
+                        shell.saved_columns_view(),
+                    ))
                 }
             })
     }
@@ -834,8 +850,22 @@ impl Shell {
         }
     }
 }
-fn status_order() -> impl Iterator<Item = StatusLabel> {
-    ORDER.into_iter().map(Some).chain([None]).map(StatusLabel)
+fn status_order(saved: bool) -> impl Iterator<Item = (StatusLabel, &'static str)> {
+    crate::home::BOARD_COLUMNS
+        .into_iter()
+        .filter(move |_| saved)
+        .map(|col| (StatusLabel::from_column(col), col.label()))
+        .chain(
+            ORDER
+                .into_iter()
+                .map(Some)
+                .chain([None])
+                .filter(move |_| !saved)
+                .map(|state| {
+                    let label = StatusLabel(state);
+                    (label, label.label())
+                }),
+        )
 }
 
 impl Shell {
@@ -847,7 +877,11 @@ impl Shell {
         if let Some(repo) = repo
             && let Some(ticket) = repo.get(&card.id)
         {
-            return self.ticket_display(repo, ticket);
+            return if self.saved_columns_view() {
+                self.saved_ticket_display(repo, ticket)
+            } else {
+                self.ticket_display(repo, ticket)
+            };
         }
         let state = match card.state {
             Work(Status::Building) => Some(TicketState::Building),
@@ -859,6 +893,7 @@ impl Shell {
         };
         Display {
             status: StatusLabel(state),
+            column: None,
             reason: None,
             #[cfg(test)]
             raw_reason: None,
@@ -890,7 +925,7 @@ impl Shell {
     }
 }
 
-fn legend(t: Theme, width: u32) -> Div {
+fn legend(t: Theme, width: u32, saved: bool) -> Div {
     let [_, _, blocked] = t.colors;
     let mut row = div()
         .flex()
@@ -901,8 +936,7 @@ fn legend(t: Theme, width: u32) -> Div {
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for state in status_order() {
-        let label = state.label();
+    for (state, label) in status_order(saved) {
         row = row.child(
             div()
                 .flex()
@@ -1010,7 +1044,7 @@ impl Camera {
             return None;
         }
         let status = reading.status;
-        let label = status.label();
+        let label = reading.label();
         let content = div()
             .ml_auto()
             .flex_none()

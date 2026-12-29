@@ -1,0 +1,182 @@
+//! Board regressions through the rendered app, not through a second move implementation.
+use super::*;
+use docket_core::{Repository, column::Column};
+use std::path::Path;
+
+fn board() -> Session {
+    let (mut shell, dir) = Session::fixture_shell();
+    shell.saved_board = true;
+    Session::with_shell(shell, dir, 972., 595.)
+}
+
+fn saved(root: &Path, id: &str) -> Column {
+    Repository::load(root)
+        .expect("read the saved repository")
+        .get(id)
+        .expect("ticket")
+        .column()
+}
+
+fn reload(s: &mut Session, root: &Path) {
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().expect("model");
+        let repo = model
+            .repos
+            .iter_mut()
+            .find(|repo| repo.root == root)
+            .expect("project");
+        *repo = Repository::load(root).expect("repo").into();
+    });
+    s.draw();
+}
+
+fn key(s: &mut Session, name: &'static str) {
+    s.list_key(name);
+    s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(name).expect("key"),
+    }));
+    s.draw();
+}
+
+fn moved(s: &mut Session, root: &Path, id: &str, col: Column) {
+    for _ in 0..100 {
+        if saved(root, id) == col {
+            return;
+        }
+        s.wait(10);
+        std::thread::yield_now();
+    }
+    assert_eq!(saved(root, id), col);
+}
+
+#[test]
+fn review_desk_overlays_the_same_four_columns_at_972() {
+    let mut s = board();
+    let active = [
+        "Column Ready",
+        "Column In progress",
+        "Column Review",
+        "Column Blocked",
+    ];
+    let before = active.map(|label| s.bounds(label));
+    for pair in before.windows(2) {
+        let [a, b] = pair else {
+            continue;
+        };
+        assert!(a.right() < b.left());
+        assert_eq!(a.top(), b.top());
+        assert_eq!(a.bottom(), b.bottom());
+    }
+    assert!(s.bounds("Column Backlog").size.width < px(40.));
+    assert!(s.bounds("Column Done").size.width < px(40.));
+    assert!(!s.visible("Board card test-1.1"));
+    assert!(!s.visible("Review desk overlay"));
+    s.hit("Open Review desk");
+    assert!(s.visible("Review desk overlay"));
+    assert_eq!(active.map(|label| s.bounds(label)), before);
+    s.list_key("escape");
+    assert!(!s.visible("Review desk overlay"));
+}
+
+#[test]
+fn combining_projects_keeps_the_review_desk_closed() {
+    let mut s = board();
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(matches!(
+            shell
+                .request(Request::Send(docket_wire::Action::AllProjects))
+                .0,
+            docket_wire::Reply::State(_)
+        ));
+    });
+    s.draw();
+    assert!(s.state().all_projects);
+    assert!(!s.visible("Review desk overlay"));
+}
+
+#[test]
+fn scrolling_one_long_column_does_not_move_the_board() {
+    let mut s = board();
+    let root = s.dir.path().join("alpha");
+    for index in 2..30 {
+        let text = COMPLETE.replace("test-1", &format!("test-{index}"));
+        fs::File::create_new(root.join(format!("tickets/test-{index}.md")))
+            .expect("ticket")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+    reload(&mut s, &root);
+    assert!(s.visible("Column Backlog (30)"));
+    s.hit("Column Backlog");
+    let viewport = s.bounds("Column Backlog");
+    let other = s.bounds("Column Ready");
+    let card = s.bounds("Board card test-29");
+    s.scroll_at(60., -230.);
+    s.draw();
+    assert!(s.bounds("Board card test-29").top() < card.top());
+    assert_eq!(s.bounds("Column Backlog"), viewport);
+    assert_eq!(s.bounds("Column Ready"), other);
+}
+
+#[test]
+fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
+    let mut s = board();
+    let root = s.dir.path().join("alpha");
+    s.hit("Column Backlog");
+    let at = s.bounds("Board card test-1.1").center();
+    let target = s.bounds("Column Ready").center();
+    s.press(at.x.into(), at.y.into());
+    for pos in [point(at.x, at.y + px(13.)), target] {
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: pos,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+        s.draw();
+    }
+    s.release(target.x.into(), target.y.into());
+    moved(&mut s, &root, "test-1.1", Column::Ready);
+    reload(&mut s, &root);
+    s.hit("List");
+    assert!(s.visible("List test-1.1 Ready"));
+    let observed = s.shell.update(&mut s.app, |shell, _| {
+        let repo = shell.repo().expect("project");
+        let list = shell.parity_list(repo).remove("test-1.1");
+        let ticket = repo.get("test-1.1").expect("ticket");
+        assert_eq!(list, shell.parity_reader(repo, ticket));
+        list
+    });
+    s.hit("Graph");
+    assert!(s.visible("Graph legend Ready") || s.visible("Epic status: All"));
+    let graph_state = s.shell.update(&mut s.app, |shell, _| {
+        let repo = shell.repo().expect("project");
+        shell
+            .parity_graph(repo)
+            .remove("test-1.1")
+            .expect("graph card")
+    });
+    assert_eq!(
+        graph_state.0,
+        Some(docket_core::ticket_state::State::OnDeck)
+    );
+    assert_eq!(observed, Some(graph_state));
+}
+
+#[test]
+fn keyboard_can_choose_and_save_a_destination_from_backlog() {
+    let mut s = board();
+    let root = s.dir.path().join("alpha");
+    s.hit("Column Backlog");
+    let lane = s.bounds("Column Ready");
+    key(&mut s, "tab");
+    key(&mut s, "space");
+    assert!(s.visible("Move test-1 to Ready?  ← / → choose · Enter move · Esc cancel"));
+    assert_eq!(s.bounds("Column Ready"), lane);
+    key(&mut s, "right");
+    assert!(s.visible("Move test-1 to Done?  ← / → choose · Enter move · Esc cancel"));
+    key(&mut s, "left");
+    key(&mut s, "enter");
+    assert_eq!(s.state().screen, "Home");
+    assert_eq!(s.bounds("Column Ready"), lane);
+    moved(&mut s, &root, "test-1", Column::Ready);
+}

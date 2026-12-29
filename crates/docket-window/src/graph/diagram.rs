@@ -1,4 +1,5 @@
 use super::{Backlog, DiagramState, Pos, Status, Work, graph, point, sum};
+use docket_core::column::Column;
 use std::collections::BTreeMap;
 
 pub(super) const WIDTH: i64 = 210;
@@ -66,6 +67,7 @@ impl Line {
 }
 pub(super) struct Diagram {
     pub summary: graph::Summary,
+    pub saved_column: Option<Column>,
     pub light: u64,
     pub id: String,
     pub title: String,
@@ -120,6 +122,35 @@ fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
 impl Diagram {
+    pub(super) fn use_saved_columns(&mut self, repo: &super::Repository) {
+        self.saved_column = repo.get(&self.id).map(docket_core::Ticket::column);
+        for card in &mut self.cards {
+            let Some(ticket) = repo.get(&card.id) else {
+                continue;
+            };
+            card.state = match ticket.column() {
+                Column::Backlog => Backlog,
+                Column::Ready | Column::Review => Work(Status::Ready),
+                Column::InProgress => Work(Status::Building),
+                Column::Blocked => Work(Status::Blocked),
+                Column::Done => Work(Status::Closed),
+            };
+            card.finished = ticket.column() == Column::Done;
+            card.go = (ticket.column() == Column::Ready).then(String::new);
+        }
+        for line in &mut self.lines {
+            line.closed = repo
+                .get(&line.from)
+                .is_some_and(|ticket| ticket.column() == Column::Done);
+        }
+        self.attention = attention_bounds(&self.cards, 24);
+        let columns = self
+            .cards
+            .iter()
+            .filter_map(|card| Some(repo.get(&card.id)?.column()));
+        self.summary = super::map::saved_summary(self.summary.clone(), repo, &self.id, columns);
+    }
+
     pub(super) fn new(
         epic: &graph::Epic<'_>,
         repo: &super::Repository,
@@ -211,6 +242,7 @@ impl Diagram {
             .unwrap_or_default();
         Self {
             summary: epic.summary(repo),
+            saved_column: None,
             light: 0,
             id: epic.id.to_owned(),
             title: epic.title.to_owned(),

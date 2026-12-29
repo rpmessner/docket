@@ -44,6 +44,7 @@ mod pane_pulls;
 mod projects;
 mod reveal_bounds;
 mod revision_mark;
+mod saved_board;
 mod scroll_cue;
 mod selection;
 mod topbar;

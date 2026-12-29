@@ -275,6 +275,11 @@ impl Shell {
     fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let [questions, steps, pulls, approvals] = self.project_counts(index);
+        let approvals = if self.saved_columns_view() {
+            0
+        } else {
+            approvals
+        };
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
@@ -298,7 +303,7 @@ impl Shell {
         }
         if event == Event::ShowGo && approvals == 0 && self.project_review_count(index) > 0 {
             self.show_results(cx);
-        } else {
+        } else if event != Event::ShowGo || !self.saved_columns_view() {
             self.navigate(event, cx);
         }
     }
@@ -446,7 +451,7 @@ impl Shell {
             {
                 return;
             }
-            if s.first_open_key(e, window, cx) {
+            if !s.saved_columns_view() && s.first_open_key(e, window, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
                 return;
@@ -1017,7 +1022,12 @@ impl Shell {
         self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
         self.begin_home_frame();
-        let mut header = self.top_bar(t, cx);
+        let board = self.board_page();
+        let mut header = if board {
+            self.board_header(t, cx)
+        } else {
+            self.top_bar(t, cx)
+        };
         let mut body = self.screen_body(t, window, cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
@@ -1038,8 +1048,11 @@ impl Shell {
                         .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
                 },
             ));
-            header = self.project_header(header, model, window, cx);
-            if !self.all_projects()
+            if !board {
+                header = self.project_header(header, model, window, cx);
+            }
+            if !board
+                && !self.all_projects()
                 && let Some(repo) = model.repos.get(self.repo)
                 && let Some(link) = model.links.get(&repo.root)
             {
@@ -1070,7 +1083,7 @@ impl Shell {
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
-            .children(self.footer(t, window, cx))
+            .children((!board).then(|| self.footer(t, window, cx)).flatten())
             .children(self.bottom_panels(t, cx))
             .children(self.pairing_sheet(t, cx))
             .child(Self::monitor(cx.entity(), start))
@@ -1284,7 +1297,23 @@ impl Shell {
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
-            .on_key_down(cx.listener(Self::home_epic_escape))
+            .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                if s.board_page() && e.keystroke.key == "escape" && !e.is_held {
+                    if s.cancel_board_move(cx) || s.dismiss_board_epics(cx) {
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        return;
+                    }
+                    if s.desk.layout.decisions() && !s.decision_image() {
+                        drop(s.pane(crate::desk::Event::Tickets));
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        cx.notify();
+                        return;
+                    }
+                }
+                s.home_epic_escape(e, w, cx);
+            }))
             // Split view already forwards the desk's first Tab via divider_key.
             .when(
                 !self.split_visible() && self.current() == State::Dashboard,

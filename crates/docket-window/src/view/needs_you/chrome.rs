@@ -153,7 +153,9 @@ impl Shell {
     pub(in crate::view) fn review_desk_header(&self, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.needs_you;
         let history = panel.filter != Filter::Open && !self.desk.results;
-        let [questions, steps, pulls, go] = if self.all_projects() {
+        let [questions, steps, pulls, go] = if self.saved_columns_view() {
+            self.board_decision_counts()
+        } else if self.all_projects() {
             self.all_counts()
         } else {
             self.project_counts(self.repo)
@@ -313,25 +315,30 @@ impl Shell {
                     .text_color(rgb(t.muted))
                     .child("Switch queue"),
             )
-            .children(choices.map(|(kind, n)| {
-                let name = kind.map_or("All decisions", Kind::label);
-                activate(
-                    kit::navigation_link(
-                        t,
-                        name,
-                        caption(kind, n),
-                        kit::LinkArrow::Forward,
-                        (active == kind).into(),
-                    )
-                    .w_full()
-                    .px_2()
-                    .justify_start()
-                    .aria_selected(active == kind)
-                    .map(crate::hit!(format!("desk queue {name}"))),
-                    cx,
-                    move |s, w, cx| s.open_decision_list(kind, w, cx),
-                )
-            }));
+            .children(
+                choices
+                    .into_iter()
+                    .filter(|(kind, _)| !self.saved_columns_view() || *kind != Some(Kind::Go))
+                    .map(|(kind, n)| {
+                        let name = kind.map_or("All decisions", Kind::label);
+                        activate(
+                            kit::navigation_link(
+                                t,
+                                name,
+                                caption(kind, n),
+                                kit::LinkArrow::Forward,
+                                (active == kind).into(),
+                            )
+                            .w_full()
+                            .px_2()
+                            .justify_start()
+                            .aria_selected(active == kind)
+                            .map(crate::hit!(format!("desk queue {name}"))),
+                            cx,
+                            move |s, w, cx| s.open_decision_list(kind, w, cx),
+                        )
+                    }),
+            );
         self.review_desk_menu(Menu::Queue, trigger, items, t, cx)
     }
 
