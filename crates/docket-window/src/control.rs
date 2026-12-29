@@ -94,6 +94,8 @@ impl Shell {
         } else if state == State::Questions && self.desk.answers != crate::answered::State::Waiting
         {
             "Answered".into()
+        } else if state == State::Dashboard && self.home_finder() {
+            "Home".into()
         } else {
             format!("{state:?}")
         }
@@ -152,8 +154,10 @@ impl Shell {
             return state;
         }
         let graph = self.screen.graph();
-        let overview =
-            graph || (self.finder() == State::Dashboard && !self.graph.projects().is_empty());
+        let overview = graph
+            || (self.finder() == State::Dashboard
+                && !self.home_finder()
+                && !self.graph.projects().is_empty());
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
@@ -174,7 +178,7 @@ impl Shell {
             layout: format!("{:?}", self.desk.layout),
             all_projects: self.all_projects(),
             split_basis_points: self.divider.share,
-            tickets: format!("{:?}", self.finder()),
+            tickets: self.screen_name(self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
             decisions: self.decision_screen_name(),
             close_to: self.reader_return(),
@@ -334,7 +338,7 @@ impl Shell {
             return;
         };
         let card_live = self.open_build.card_live(self.live.as_ref());
-        if self.finder() == State::Dashboard {
+        if self.finder() == State::Dashboard && !self.home_finder() {
             self.graph.prepare_board(repo, card_live.as_deref());
         } else if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
@@ -397,6 +401,18 @@ impl Shell {
             self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
+        if result.is_ok()
+            && matches!(
+                event,
+                Event::Home
+                    | Event::ShowGraph
+                    | Event::ShowList
+                    | Event::ShowTimeline
+                    | Event::ShowBacklog
+            )
+        {
+            self.home.selected = false;
+        }
         self.log_transition(
             from,
             event,
@@ -672,6 +688,7 @@ impl Shell {
                 self.desk.layout.decisions()
             }
             Action::Board
+            | Action::Home
             | Action::Graph(_)
             | Action::List
             | Action::Timeline
@@ -733,6 +750,7 @@ impl Shell {
                 return self.decision_transition(Event::Close, None);
             }
             Action::Board => (Event::Home, None),
+            Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
             Action::Timeline => (Event::ShowTimeline, None),

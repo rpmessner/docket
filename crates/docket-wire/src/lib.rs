@@ -18,6 +18,7 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Board,
+    Home,
     List,
     Focus,
     Split(Option<u8>),

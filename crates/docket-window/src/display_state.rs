@@ -188,6 +188,18 @@ impl BuildRecord {
 
 impl Shell {
     pub(crate) fn ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
+        let now = Timestamp::now();
+        Display::new(
+            ticket_state::decide(&self.ticket_facts(repo, ticket), now),
+            now,
+        )
+    }
+
+    pub(super) fn ticket_facts<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ticket: &'a Ticket,
+    ) -> Facts<'a> {
         let model = self.model.as_ref();
         let record = model.and_then(|m| m.status_records.get(&repo.root)?.get(&ticket.id));
         let unreadable = self.unreadable_record(repo, ticket).map(|bad| match bad {
@@ -214,7 +226,7 @@ impl Shell {
             herdr: self.status_herdr(&ticket.id),
             wait: hold
                 .and_then(hold_wait)
-                .or_else(|| self.status_ask(repo, ticket)),
+                .or_else(|| self.status_asks(repo, ticket).next()),
             pull,
             pull_as_of,
             approved: matches!(ticket.decision(), Decision::Go(_)),
@@ -223,7 +235,7 @@ impl Shell {
                     .labels
                     .iter()
                     .any(|label| label == "wayfinder:research"),
-            blocker: self.status_blocker(repo, ticket),
+            blocker: self.status_blockers(repo, ticket).next(),
             slot: self.status_slot(repo, &ticket.id),
             ..Facts::default()
         };
@@ -241,8 +253,7 @@ impl Shell {
                 self.status_slots.releases.get(prefix)?.get(id).copied()
             })
             .filter(|at| facts.stage_at.is_none_or(|stage| *at >= stage));
-        let now = Timestamp::now();
-        Display::new(ticket_state::decide(&facts, now), now)
+        facts
     }
 
     fn status_herdr(&self, id: &str) -> Herdr {
@@ -289,26 +300,23 @@ impl Shell {
         }
     }
 
-    fn status_ask<'a>(&'a self, repo: &Repository, ticket: &Ticket) -> Option<Wait<'a>> {
-        let model = self.model.as_ref()?;
-        if let Some(step) = model
-            .steps
-            .get(&repo.root)
+    pub(super) fn status_asks<'a>(
+        &'a self,
+        repo: &Repository,
+        ticket: &'a Ticket,
+    ) -> impl Iterator<Item = Wait<'a>> {
+        let steps = self
+            .model
+            .as_ref()
+            .and_then(|m| m.steps.get(&repo.root))
             .into_iter()
             .flatten()
-            .find(|step| {
+            .filter(move |step| {
                 step.state == docket_core::steps::State::Open
                     && step.ticket.as_ref() == Some(&ticket.id)
-            })
-        {
-            return Some(Wait {
-                explanation: &step.instruction,
-                cause: Cause::Step { id: &step.id },
-                since: step.created.parse().into_iter().next(),
             });
-        }
         let questions = self.checkout_questions(&repo.root);
-        let work = |q: &&docket_core::question::Question| {
+        let work = move |q: &&docket_core::question::Question| {
             q.header.ticket.as_ref() == Some(&ticket.id)
                 && q.header.pull.is_none()
                 && (q.header.kind != Kind::Confirm
@@ -317,62 +325,82 @@ impl Shell {
                         .iter()
                         .any(|item| docket_core::forge::contains_pull_url(item)))
         };
-        let ask = questions
+        let mut open = questions
             .iter()
             .filter(work)
-            .find(|q| q.header.status == Q::Open)
-            .or_else(|| {
-                questions.iter().filter(work).find(|q| {
-                    q.header.kind == Kind::Design
-                        && q.header.status == Q::SetAside
-                        && !questions
-                            .iter()
-                            .any(|other| other.header.supersedes.as_ref() == Some(&q.header.id))
-                })
-            })?;
-        Some(Wait {
-            explanation: &ask.header.title,
-            cause: Cause::Question { id: &ask.header.id },
-            since: ask.header.created.parse().into_iter().next(),
-        })
+            .filter(|q| q.header.status == Q::Open)
+            .peekable();
+        let set_aside = if open.peek().is_none() {
+            questions.iter().filter(work).find(|q| {
+                q.header.kind == Kind::Design
+                    && q.header.status == Q::SetAside
+                    && !questions
+                        .iter()
+                        .any(|other| other.header.supersedes.as_ref() == Some(&q.header.id))
+            })
+        } else {
+            None
+        };
+        steps
+            .map(|step| Wait {
+                explanation: &step.instruction,
+                cause: Cause::Step { id: &step.id },
+                since: step.created.parse().into_iter().next(),
+            })
+            .chain(open.chain(set_aside).map(|ask| Wait {
+                explanation: &ask.header.title,
+                cause: Cause::Question { id: &ask.header.id },
+                since: ask.header.created.parse().into_iter().next(),
+            }))
     }
 
-    fn status_blocker<'a>(&'a self, repo: &Repository, ticket: &'a Ticket) -> Option<Wait<'a>> {
-        if let Some(id) = ticket
+    pub(super) fn status_blockers<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ticket: &'a Ticket,
+    ) -> impl Iterator<Item = Wait<'a>> {
+        let dependencies = ticket
             .blocked_by
             .iter()
-            .find(|id| !repo.blocker_closed(ticket, id))
-        {
-            return Some(Wait {
+            .filter(move |id| !repo.blocker_closed(ticket, id));
+        let collisions = self.ranked_slots().and_then(|reading| {
+            let crate::SlotReading::Ranked(reading) = reading else {
+                return None;
+            };
+            let wait = reading
+                .admission
+                .as_ref()?
+                .waits
+                .iter()
+                .find(|wait| wait.ticket == ticket.id)?;
+            let CollisionVerdict::ExactOverlap { blockers, .. } = &wait.held_by else {
+                return None;
+            };
+            Some(blockers)
+        });
+        dependencies
+            .map(|id| Wait {
                 explanation: "Waiting for another ticket",
                 cause: Cause::Ticket { id },
                 since: None,
-            });
-        }
-        let crate::SlotReading::Ranked(reading) = self.ranked_slots()? else {
-            return None;
-        };
-        let wait = reading
-            .admission
-            .as_ref()?
-            .waits
-            .iter()
-            .find(|wait| wait.ticket == ticket.id)?;
-        let CollisionVerdict::ExactOverlap { blockers, .. } = &wait.held_by else {
-            return None;
-        };
-        let blocker = blockers.iter().find(|b| {
-            self.live
-                .as_ref()
-                .is_some_and(|live| live.contains(&b.source))
-        })?;
-        Some(Wait {
-            explanation: "Same files as a running build",
-            cause: Cause::Ticket {
-                id: &blocker.source,
-            },
-            since: None,
-        })
+            })
+            .chain(
+                collisions
+                    .into_iter()
+                    .flatten()
+                    .filter(|blocker| {
+                        self.live
+                            .as_ref()
+                            .is_some_and(|live| live.contains(&blocker.source))
+                    })
+                    .map(|blocker| Wait {
+                        explanation: "Same files as a running build",
+                        cause: Cause::Ticket {
+                            id: &blocker.source,
+                        },
+                        since: None,
+                    }),
+            )
     }
 
     fn status_slot(&self, repo: &Repository, id: &str) -> Slot {
@@ -399,6 +427,22 @@ impl Shell {
             return None;
         }
         reading.grant_lapses.as_deref()?.project(repo.prefix()?)
+    }
+
+    pub(super) fn ticket_scope_stuck_count(&self) -> usize {
+        let now = Timestamp::now();
+        self.ticket_repos()
+            .into_iter()
+            .map(|repo| {
+                repo.list(None, None)
+                    .into_iter()
+                    .filter(|ticket| {
+                        ticket_state::decide(&self.ticket_facts(repo, ticket), now).state
+                            == Some(State::Stuck)
+                    })
+                    .count()
+            })
+            .sum()
     }
 
     pub(crate) fn stalled_display_count(&self, repo: &Repository) -> usize {

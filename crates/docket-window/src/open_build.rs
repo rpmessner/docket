@@ -137,6 +137,7 @@ impl Action {
 #[derive(Clone, Copy)]
 pub(super) enum Placement {
     Board,
+    Home,
     Approvals,
     Graph,
 }
@@ -145,6 +146,7 @@ impl Placement {
     fn key(self) -> &'static str {
         match self {
             Self::Board => "board-build",
+            Self::Home => "home-build",
             Self::Approvals => "approval-build",
             Self::Graph => "graph-build",
         }
@@ -172,7 +174,7 @@ impl RenderOnce for OpenButton {
             let tip = cx.new(|_| Tip(OPEN.into(), self.theme));
             let width = px(168.);
             let overlay = match self.placement {
-                Placement::Board => div()
+                Placement::Board | Placement::Home => div()
                     .absolute()
                     .right_0()
                     .bottom_full()
@@ -193,8 +195,15 @@ impl RenderOnce for OpenButton {
     }
 }
 
-fn focus(ticket: &str, target: &LocalBuild) -> Event {
-    match target.still_building(ticket) {
+fn focus(ticket: &str, target: &LocalBuild, placement: Placement) -> Event {
+    let read = || {
+        if matches!(placement, Placement::Home) {
+            target.still_live(ticket)
+        } else {
+            target.still_building(ticket)
+        }
+    };
+    match read() {
         Ok(true) => {}
         Ok(false) => return Event::Gone,
         Err(_) => return Event::Failed,
@@ -211,7 +220,7 @@ fn focus(ticket: &str, target: &LocalBuild) -> Event {
     });
     if focused {
         Event::Opened
-    } else if matches!(target.still_building(ticket), Ok(false)) {
+    } else if matches!(read(), Ok(false)) {
         Event::Gone
     } else {
         Event::Failed
@@ -219,7 +228,13 @@ fn focus(ticket: &str, target: &LocalBuild) -> Event {
 }
 
 impl Shell {
-    fn focus_build(&mut self, id: String, target: LocalBuild, cx: &mut Context<Self>) {
+    fn focus_build(
+        &mut self,
+        id: String,
+        target: LocalBuild,
+        placement: Placement,
+        cx: &mut Context<Self>,
+    ) {
         if !self.open_build.advance(&id, Event::Press) {
             return;
         }
@@ -227,7 +242,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (id, outcome) = cx
                 .background_spawn(async move {
-                    let outcome = focus(&id, &target);
+                    let outcome = focus(&id, &target, placement);
                     (id, outcome)
                 })
                 .await;
@@ -259,7 +274,39 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Action> {
+        self.build_action_for(id, placement, self.open_build.shortcuts.get(id), t, cx)
+    }
+
+    pub(super) fn home_build_action(
+        &self,
+        id: &str,
+        local: &LocalBuild,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if let Some(Action::Open(button)) = self.build_action_for(
+            id,
+            Placement::Home,
+            Some(&BuildShortcut::Local(local.clone())),
+            t,
+            cx,
+        ) {
+            Some(button)
+        } else {
+            None
+        }
+    }
+
+    fn build_action_for(
+        &self,
+        id: &str,
+        placement: Placement,
+        shortcut: Option<&BuildShortcut>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Action> {
         let graph = matches!(placement, Placement::Graph);
+        let compact = matches!(placement, Placement::Home);
         if self.open_build.ended(id) {
             return Some(Action::Ended(notice(
                 id,
@@ -268,7 +315,7 @@ impl Shell {
                 t,
             )));
         }
-        match self.open_build.shortcuts.get(id)? {
+        match shortcut? {
             BuildShortcut::Remote(machine) => Some(Action::Remote(notice(
                 id,
                 format!("Runs on {machine}"),
@@ -290,8 +337,14 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(32.))
-                    .h(px(if graph { 24. } else { 32. }))
+                    .w(px(if compact { 21. } else { 32. }))
+                    .h(px(if compact {
+                        21.
+                    } else if graph {
+                        24.
+                    } else {
+                        32.
+                    }))
                     .rounded(px(4.))
                     .border_1()
                     .border_color(rgb(t.control_border()))
@@ -309,15 +362,18 @@ impl Shell {
                             w.prevent_default();
                             cx.stop_propagation();
                             // Board and Graph use GPUI's keyboard click; don't activate the enclosing card.
-                            if matches!(placement, Placement::Approvals) && !e.is_held && !busy {
-                                s.focus_build(key_id.clone(), key_target.clone(), cx);
+                            if matches!(placement, Placement::Approvals | Placement::Home)
+                                && !e.is_held
+                                && !busy
+                            {
+                                s.focus_build(key_id.clone(), key_target.clone(), placement, cx);
                             }
                         }
                     }))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
                         if !busy {
-                            s.focus_build(id.clone(), target.clone(), cx);
+                            s.focus_build(id.clone(), target.clone(), placement, cx);
                         }
                     }))
                     .when(!busy, |d| {

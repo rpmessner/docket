@@ -143,6 +143,30 @@ fn break_record(root: &Path, question: bool) {
 }
 
 #[test]
+fn home_stuck_and_footer_use_the_same_four_tickets() {
+    let mut s = fixture(1600., false);
+    assert!(s.visible("4 stuck"));
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.home.fixture(vec![root], crate::home::Page::default());
+        let (reply, _) = shell.request(docket_wire::Request::Send(docket_wire::Action::Home));
+        assert!(matches!(reply, docket_wire::Reply::State(_)));
+    });
+    s.draw();
+    assert!(s.visible("4 stuck"));
+    assert!(
+        s.visible("Home Stuck 4"),
+        "Home must show the footer's four stuck tickets"
+    );
+    for n in 1..=4 {
+        assert!(s.visible(&format!("Home number {}", id(n))));
+    }
+    assert!(s.visible("Home Building 2"));
+    assert!(s.visible("Home Finishing up 6"));
+    assert!(s.visible("Home Blocked 1"));
+}
+
+#[test]
 fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
     let mut s = fixture(1198., false);
     for (n, reason) in [
