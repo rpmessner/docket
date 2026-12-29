@@ -11,12 +11,26 @@ pub fn path(data: &Path) -> PathBuf {
     data.join(crate::store_paths::FIRST)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Move {
     Add,
     Earlier,
     Later,
     Remove,
+    Place(Placement),
+}
+
+#[derive(Clone, Debug)]
+pub enum Placement {
+    Before(String),
+    After(String),
+    End,
+}
+
+impl Move {
+    pub(crate) fn puts_first(&self) -> bool {
+        matches!(self, Self::Add | Self::Place(_))
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -89,7 +103,7 @@ impl List {
         Ok(list)
     }
 
-    pub(crate) fn change(&mut self, id: &str, movement: Move) -> Option<()> {
+    pub(crate) fn change(&mut self, id: &str, movement: &Move) -> Option<()> {
         let at = self.index(id);
         match movement {
             Move::Add if at.is_none() => self.0.push(id.to_owned()),
@@ -107,6 +121,27 @@ impl List {
                     return None;
                 }
                 self.0.swap(at, next);
+            }
+            Move::Place(placement) => {
+                let edge = match placement {
+                    Placement::Before(anchor) if anchor != id => self.index(anchor)?,
+                    Placement::After(anchor) if anchor != id => {
+                        self.index(anchor)?.saturating_add(1)
+                    }
+                    Placement::End => self.0.len(),
+                    Placement::Before(_) | Placement::After(_) => return None,
+                };
+                let index = if let Some(at) = at {
+                    let index = edge.saturating_sub(usize::from(at < edge));
+                    if at == index {
+                        return None;
+                    }
+                    self.0.remove(at);
+                    index
+                } else {
+                    edge
+                };
+                self.0.insert(index, id.to_owned());
             }
             Move::Add => return None,
         }
@@ -180,4 +215,28 @@ impl List {
 
 pub(crate) fn active(ticket: &Ticket) -> bool {
     ticket.status() != Status::Closed && !ticket.is_backlogged()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{List, Move, Placement};
+
+    #[test]
+    fn placement_resolves_edges_against_the_whole_machine_order() {
+        let mut list = List(vec!["app-1".into(), "other-1".into(), "app-2".into()]);
+        list.change("app-3", &Move::Place(Placement::Before("app-2".into())))
+            .unwrap();
+        assert_eq!(list.ids(), ["app-1", "other-1", "app-3", "app-2"]);
+        list.change("app-1", &Move::Place(Placement::After("app-2".into())))
+            .unwrap();
+        assert_eq!(list.ids(), ["other-1", "app-3", "app-2", "app-1"]);
+        list.change("app-1", &Move::Place(Placement::Before("app-3".into())))
+            .unwrap();
+        assert_eq!(list.ids(), ["other-1", "app-1", "app-3", "app-2"]);
+        assert_eq!(
+            list.change("app-1", &Move::Place(Placement::Before("missing-1".into()))),
+            None
+        );
+        assert_eq!(list.ids(), ["other-1", "app-1", "app-3", "app-2"]);
+    }
 }

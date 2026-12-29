@@ -1,4 +1,7 @@
-use super::{Lane, Link, Page, Selection};
+use super::{
+    Lane, Link, Page, Selection,
+    drag::{self, Landing},
+};
 use crate::{Shell, kit, theme::Theme};
 use docket_core::{
     Status, TicketType,
@@ -9,6 +12,8 @@ use docket_core::{
 };
 use gpui::{Div, FontWeight, SharedString, Stateful, WeakEntity, div, prelude::*, px, rgb};
 use jiff::Timestamp;
+
+mod epic;
 
 const INLINE_CARD_LIMIT: usize = 32;
 
@@ -75,31 +80,26 @@ struct Paint {
     scroll_columns: bool,
 }
 
-#[derive(Clone)]
 struct Face {
     target: Selection,
     title: String,
     meta: String,
     order: Option<usize>,
     selected: bool,
+    epic: Option<epic::Epic>,
+    carrying: bool,
 }
 
 impl Face {
-    fn render(self, t: Theme, shell: WeakEntity<Shell>) -> Stateful<Div> {
-        let Self {
-            target,
-            title: name,
-            meta,
-            order,
-            selected,
-        } = self;
-        let key = target.key();
-        let id = SharedString::from(format!("{}:{}", target.root.display(), key.id));
+    fn render(&self, t: Theme, shell: WeakEntity<Shell>) -> Stateful<Div> {
+        let target = self.target.clone();
+        let name = &self.title;
+        let id = SharedString::from(format!("{}:{}", target.root.display(), target.id));
         #[cfg(test)]
-        let hit = format!("Triage card {}", key.id);
+        let hit = format!("Triage card {}", target.id);
         let header = line()
             .items_start()
-            .when_some(order, |d, n| {
+            .when_some(self.order, |d, n| {
                 d.child(
                     t.pill(t.accent)
                         .min_w(px(20.))
@@ -107,17 +107,24 @@ impl Face {
                         .child(n.saturating_add(1).to_string()),
                 )
             })
+            .child(drag::grip(target.clone(), name.clone(), t, shell.clone()))
             .child(
                 stack()
                     .flex_1()
                     .gap_1()
                     .child(title(name.clone()).text_size(px(14.)).line_height(px(19.)))
-                    .child(small(t, meta)),
+                    .child(small(t, self.meta.clone())),
+            )
+            .children(
+                self.epic
+                    .as_ref()
+                    .map(|epic| epic.disclosure(target.clone(), t, shell.clone())),
             );
-        let face = box_face(t).gap_2().p_3().when(selected, |d| {
+        let face = box_face(t).gap_2().p_3().when(self.selected, |d| {
             d.border_color(rgb(t.accent)).bg(rgb(t.wash(t.accent, 6)))
         });
         kit::select_card(t, id, format!("Select {name}"), face)
+            .when(self.carrying, |d| d.opacity(0.5))
             .on_click(move |_, _, cx| {
                 drop(shell.update(cx, |s, cx| s.select_triage(target.clone(), cx)));
                 cx.stop_propagation();
@@ -307,8 +314,16 @@ impl<'a> Page<'a> {
         cx: &Context<Shell>,
     ) -> Option<Stateful<Div>> {
         let card = self.cards.get(&key)?;
-        let body = self.face(key, selected, day)?.render(t, cx.weak_entity());
-        Some(match lane {
+        let face = self.face(key, selected, day, shell, cx.has_active_drag())?;
+        let target = face.target.clone();
+        let tickets = face
+            .epic
+            .as_ref()
+            .and_then(|epic| epic.tickets(t, &cx.weak_entity()));
+        let gesture = &shell.triage_page.drag;
+        let active = cx.has_active_drag();
+        let body = face.render(t, cx.weak_entity()).relative();
+        let body = match lane {
             Lane::First => body.child(self.first_card_details(key, t, shell, cx)),
             Lane::Paused => body.children(
                 card.repo
@@ -316,7 +331,30 @@ impl<'a> Page<'a> {
                     .map(|pause| self.paused_card_details(key, pause.until.as_deref(), t)),
             ),
             Lane::InTurn => body,
-        })
+        }
+        .children(tickets);
+        if lane != Lane::First {
+            return Some(body);
+        }
+        let edge = |after| Landing::FirstEdge {
+            anchor: target.clone(),
+            after,
+        };
+        let mut body = body;
+        for after in [false, true] {
+            if active && gesture.at(&edge(after)) {
+                body = body.child(
+                    div()
+                        .absolute()
+                        .left_2()
+                        .right_2()
+                        .when(after, |d| d.bottom(px(-4.)))
+                        .when(!after, |d| d.top(px(-4.)))
+                        .child(drag::marker(t, "")),
+                );
+            }
+        }
+        Some(drag::zone(body, edge(false), cx))
     }
 
     fn face(
@@ -324,6 +362,8 @@ impl<'a> Page<'a> {
         key: TicketRef<'a>,
         selected: Option<TicketRef<'_>>,
         day: jiff::civil::Date,
+        shell: &Shell,
+        dragging: bool,
     ) -> Option<Face> {
         let card = self.cards.get(&key)?;
         let kind = if card.ticket.ticket_type == TicketType::Epic {
@@ -331,8 +371,10 @@ impl<'a> Page<'a> {
         } else {
             "Ticket"
         };
+        let target = Selection::new(key)?;
         Some(Face {
-            target: Selection::new(key)?,
+            carrying: dragging && shell.triage_page.drag.carrying(&target),
+            target,
             title: card.ticket.title.clone(),
             meta: format!(
                 "{}  ·  {kind}  ·  {}",
@@ -341,6 +383,7 @@ impl<'a> Page<'a> {
             ),
             order: self.order(key),
             selected: selected == Some(key),
+            epic: self.epic(key, shell),
         })
     }
 
@@ -426,7 +469,7 @@ impl<'a> Page<'a> {
         paint: Paint,
         shell: &Shell,
         cx: &Context<Shell>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let t = paint.t;
         let (name, hint, empty, cards) = match lane {
             Lane::First => (
@@ -448,9 +491,27 @@ impl<'a> Page<'a> {
                 &self.paused,
             ),
         };
+        let tail = Landing::Lane(lane);
+        let targeted = cx.has_active_drag() && shell.triage_page.drag.at(&tail);
+        let marker = || {
+            drag::marker(
+                t,
+                match lane {
+                    Lane::First => "Drop at end of First",
+                    Lane::InTurn => "Drop in project order",
+                    Lane::Paused => "Drop to review pause",
+                },
+            )
+        };
         let body = if paint.scroll_columns && lane == Lane::InTurn {
             self.in_turn_list(selected, paint, shell, cx)
         } else {
+            let end = div()
+                .id("triage-drop-end")
+                .min_h(px(48.))
+                .p_2()
+                .rounded_md()
+                .when(targeted, |d| d.bg(rgb(t.wash(t.accent, 9))).child(marker()));
             let cards = stack()
                 .gap_2()
                 .when(cards.is_empty(), |d| {
@@ -460,7 +521,12 @@ impl<'a> Page<'a> {
                     cards
                         .iter()
                         .filter_map(|&key| self.card(key, lane, selected, paint, shell, cx)),
-                );
+                )
+                .child(if lane == Lane::First && !cards.is_empty() {
+                    drag::zone(end, tail.clone(), cx)
+                } else {
+                    end
+                });
             if paint.scroll_columns {
                 div()
                     .id(name)
@@ -473,7 +539,8 @@ impl<'a> Page<'a> {
                 cards.into_any_element()
             }
         };
-        stack()
+        let column = stack()
+            .id(name)
             .when(!narrow, |d| {
                 d.flex_1()
                     .flex_basis(px(0.))
@@ -482,21 +549,21 @@ impl<'a> Page<'a> {
             })
             .gap_3()
             .map(crate::hit!(format!("Triage lane {name}")))
-            .child(
-                stack()
-                    .flex_none()
-                    .gap_1()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(rgb(t.border))
-                    .child(
-                        line()
-                            .child(title(name).text_size(px(16.)))
-                            .child(t.pill(t.muted).child(cards.len().to_string())),
-                    )
-                    .child(small(t, hint)),
+            .child(lane_heading(t, name, hint, cards.len()))
+            .child(body);
+        if lane == Lane::First && !cards.is_empty() {
+            column
+        } else {
+            // Keep the drop target around the virtual list as well as inline rows.
+            drag::zone(
+                column.when(
+                    paint.scroll_columns && lane == Lane::InTurn && targeted,
+                    |d| d.child(marker()),
+                ),
+                tail,
+                cx,
             )
-            .child(body)
+        }
     }
 
     fn in_turn_list(
@@ -509,7 +576,7 @@ impl<'a> Page<'a> {
         let rows: Vec<_> = self
             .in_turn
             .iter()
-            .filter_map(|&key| self.face(key, selected, paint.day))
+            .filter_map(|&key| self.face(key, selected, paint.day, shell, cx.has_active_drag()))
             .collect();
         let state = &shell.triage_page.in_turn;
         if state.item_count() != rows.len() {
@@ -538,11 +605,10 @@ impl<'a> Page<'a> {
                 gpui::list(state.clone(), move |index, _, _| {
                     div()
                         .pb_2()
-                        .children(
-                            rows.get(index)
-                                .cloned()
-                                .map(|row| row.render(t, weak.clone())),
-                        )
+                        .children(rows.get(index).map(|row| {
+                            let tickets = row.epic.as_ref().and_then(|epic| epic.tickets(t, &weak));
+                            row.render(t, weak.clone()).children(tickets)
+                        }))
                         .into_any_element()
                 })
                 .size_full(),
@@ -716,11 +782,7 @@ impl<'a> Page<'a> {
                 .children(pause)
                 .children(first);
         }
-        controls = controls.when(!asking, |d| {
-            d.children(shell.triage_backlog_actions(repo, ticket, t, cx))
-        });
-        let mut pause = shell.pause_notice(repo, ticket, t, cx);
-        let warning = if asking { pause.take() } else { None };
+        let (warning, child_notice, pause) = selection_pause_notices(shell, card, asking, t, cx);
         Some(
             stack()
                 .flex_none()
@@ -730,6 +792,8 @@ impl<'a> Page<'a> {
                 .border_t_1()
                 .border_color(rgb(t.border))
                 .map(crate::hit!("Triage selection strip"))
+                .children(shell.triage_board_move_notice(t, cx))
+                .children(child_notice)
                 .child(
                     line()
                         .justify_between()
@@ -748,7 +812,12 @@ impl<'a> Page<'a> {
                                         .map(crate::hit!(format!("Triage selected {}", key.id))),
                                 ),
                         )
-                        .when(!asking, |d| d.child(controls)),
+                        .when(!asking, |d| {
+                            d.child(
+                                controls
+                                    .children(shell.triage_backlog_actions(repo, ticket, t, cx)),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -764,9 +833,43 @@ impl<'a> Page<'a> {
                         ),
                 )
                 .children(pause)
-                .children(shell.first_notice(repo, ticket, t, cx))
+                .when(!shell.triage_board_move_active(), |d| {
+                    d.children(shell.first_notice(repo, ticket, t, cx))
+                })
                 .children(shell.triage_backlog_notice(repo, ticket, t, cx)),
         )
+    }
+}
+
+fn lane_heading(t: Theme, name: &'static str, hint: &'static str, count: usize) -> Div {
+    stack()
+        .flex_none()
+        .gap_1()
+        .pb_2()
+        .border_b_1()
+        .border_color(rgb(t.border))
+        .child(
+            line()
+                .child(title(name).text_size(px(16.)))
+                .child(t.pill(t.muted).child(count.to_string())),
+        )
+        .child(small(t, hint))
+}
+
+fn selection_pause_notices(
+    shell: &Shell,
+    card: &super::Card<'_>,
+    asking: bool,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> (Option<Div>, Option<Div>, Option<Div>) {
+    let notice = shell.pause_notice(card.repo, card.ticket, t, cx);
+    if asking {
+        (notice, None, None)
+    } else if shell.triage_child_is_open(card.repo, card.ticket) {
+        (None, notice, None)
+    } else {
+        (None, None, notice)
     }
 }
 
@@ -851,7 +954,7 @@ impl Shell {
                     .child(kit::secondary(t, "triage-retry-read", "Try again".into(), kit::State::Rest).on_click(cx.listener(|_, _, _, cx| Self::retry_triage_read(cx)))))
             }).child(lanes)
         };
-        stack()
+        drag::track(stack(), &self.triage_page.drag, cx)
             .w_full()
             .min_h_0()
             .flex_1()
