@@ -216,20 +216,7 @@ impl Shell {
                     .flex_wrap()
                     .justify_between()
                     .child(heading)
-                    .child(
-                        row().gap_1().child(queue).child(activate(
-                            kit::navigation_link(
-                                t,
-                                "desk-history",
-                                "History".into(),
-                                kit::LinkArrow::Forward,
-                                history.into(),
-                            )
-                            .px_2(),
-                            cx,
-                            |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
-                        )),
-                    ),
+                    .child(self.desk_header_actions(queue, history, t, cx)),
             )
             .when(history, |bar| {
                 bar.child(
@@ -250,6 +237,34 @@ impl Shell {
             .children(self.desk_item_navigation(counts, (total, unread), t, cx))
             .border_b_1()
             .border_color(rgb(t.border))
+    }
+
+    fn desk_header_actions(&self, queue: Div, history: bool, t: Theme, cx: &Context<Self>) -> Div {
+        row()
+            .gap_1()
+            .child(queue)
+            .child(activate(
+                kit::navigation_link(
+                    t,
+                    "desk-history",
+                    "History".into(),
+                    kit::LinkArrow::Forward,
+                    history.into(),
+                )
+                .px_2(),
+                cx,
+                |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
+            ))
+            .when(self.board_page(), |actions| {
+                actions.child(
+                    t.button("close-board-desk", "Close".into(), false)
+                        .tab_stop(true)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            drop(s.pane(crate::desk::Event::Tickets));
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
     pub(super) fn desk_pulls_incomplete(&self) -> bool {

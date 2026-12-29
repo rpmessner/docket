@@ -79,6 +79,18 @@ fn review_desk_overlays_the_same_four_columns_at_972() {
 }
 
 #[test]
+fn the_review_desk_closes_from_the_header_row() {
+    let mut s = board();
+    s.hit("Open Review desk");
+    let close = s.bounds("Close");
+    let history = s.bounds("History");
+    assert!((close.center().y - history.center().y).abs() <= px(2.));
+    assert!(close.left() > history.right());
+    s.hit("Close");
+    assert!(!s.visible("Review desk overlay"));
+}
+
+#[test]
 fn combining_projects_keeps_the_review_desk_closed() {
     let mut s = board();
     s.shell.update(&mut s.app, |shell, _| {

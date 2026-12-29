@@ -718,19 +718,8 @@ impl Shell {
             if reading {
                 desk = desk.children(self.repo().map(|repo| self.ticket_reading(t, repo, cx)));
             } else {
-                let close = cx.listener(|s: &mut Self, _, _, cx| {
-                    drop(s.pane(Pane::Tickets));
-                    cx.notify();
-                });
                 desk = desk
                     .map(crate::hit!("Review desk overlay"))
-                    .child(
-                        row().p_1().justify_end().bg(rgb(t.chrome)).child(
-                            t.button("close-board-desk", "Close".into(), false)
-                                .tab_stop(true)
-                                .on_click(close),
-                        ),
-                    )
                     .child(self.decision_tabs(t, w, cx))
                     .child(if self.desk.step_preview.is_open() {
                         self.step_document(t, cx)
