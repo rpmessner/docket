@@ -841,6 +841,7 @@ fn link(button: Button, t: Theme, state: State) -> Button {
 enum TipAnchor {
     Below,
     Offset(f32, f32),
+    AboveEnd,
 }
 
 #[derive(IntoElement)]
@@ -858,6 +859,10 @@ impl Tool {
     /// Pin both pointer and keyboard tips relative to the button, clear of adjacent content.
     pub(crate) fn tip_at(mut self, left: f32, top: f32) -> Self {
         self.tip_anchor = Some(TipAnchor::Offset(left, top));
+        self
+    }
+    pub(crate) fn tip_above_end(mut self) -> Self {
+        self.tip_anchor = Some(TipAnchor::AboveEnd);
         self
     }
     pub(crate) fn tip_below(mut self) -> Self {
@@ -945,6 +950,7 @@ impl RenderOnce for Tool {
                             Some(TipAnchor::Offset(left, top)) => {
                                 tip.left(px(left)).top(px(top)).w(px(144.))
                             }
+                            Some(TipAnchor::AboveEnd) => tip.right_0().top(px(-42.)).w(px(108.)),
                             Some(TipAnchor::Below) | None => tip.right_0().top(px(34.)),
                         })
                         .child(cx.new(|_| crate::connection::Tip(name.into(), t))),
