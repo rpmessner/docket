@@ -721,14 +721,9 @@ fn arrows_traverse_pinned_all_projects_tab() {
     assert!(!s.state().all_projects);
     assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
 
-    // Focus the active project tab via keyboard from Local machine.
-    s.hit("Local machine");
+    // Click the selected tab so it has the project strip's focus handle.
+    s.hit("dockyard");
     s.draw();
-    for key in ["tab", "tab"] {
-        s.list_key(key);
-        s.draw();
-    }
-
     s.list_key("left");
     s.draw();
     assert!(
