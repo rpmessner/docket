@@ -744,7 +744,7 @@ impl View<'_> {
         for (category, heading) in [
             (Category::WaitingForYou, "Waiting for you"),
             (Category::OtherWork, "Other work"),
-            (Category::DatesAndMachines, "Dates"),
+            (Category::DatesAndMachines, "Dates and machines"),
             (Category::OtherReasons, "Other reasons"),
         ] {
             let mut groups = page

@@ -49,6 +49,62 @@ impl Hold {
     }
 }
 
+// The original hold stays readable and releasable by older Docket versions.
+// New readers only attach the private target to the exact fallback it was written for.
+const MACHINE_WAITS: &str = "hold-machine";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct MachineWait {
+    at: String,
+    name: String,
+}
+
+fn machine_waits(store: &Path) -> Result<PathBuf, RepositoryError> {
+    let path = store.join(MACHINE_WAITS);
+    directory(&path)?;
+    Ok(path)
+}
+
+fn remove_machine_wait(store: &Path, id: &str) -> Result<(), RepositoryError> {
+    if let Ok(dir) = machine_waits(store) {
+        remove(&dir.join(id))?;
+    }
+    Ok(())
+}
+
+fn remove_hold(store: &Path, id: &str) -> Result<(), RepositoryError> {
+    remove(&store.join(crate::store_paths::HOLD).join(id))?;
+    remove_machine_wait(store, id)
+}
+
+fn save_hold(store: &Path, id: &str, hold: &Hold) -> Result<(), RepositoryError> {
+    let dir = store.join(crate::store_paths::HOLD);
+    let path = dir.join(id);
+    let encode =
+        |record: &Hold| serde_json::to_string(record).map_err(|e| invalid(&path, e.to_string()));
+    let Some(HoldKind::Machine(name)) = hold.kind() else {
+        save(&path, &encode(hold)?)?;
+        return remove_machine_wait(store, id);
+    };
+    let machine = machine_waits(store)?.join(id);
+    let wait = MachineWait {
+        at: hold.at.clone(),
+        name: name.into(),
+    };
+    let metadata = serde_json::to_string(&wait).map_err(|e| invalid(&machine, e.to_string()))?;
+    let mut fallback = hold.clone();
+    fallback.waits_on = "rescope".into();
+    fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+    // Stage the legacy record first; a failed metadata write must not replace it.
+    Repository::publish(
+        &path,
+        &encode(&fallback)?,
+        path.try_exists().map_err(|e| io(&path, e))?,
+        "read-only steering file",
+        || save(&machine, &metadata),
+    )
+}
+
 fn read_hold(path: &Path, id: &str) -> Result<Hold, RepositoryError> {
     let hold: Hold =
         serde_json::from_str(&read(path)?).map_err(|e| invalid(path, e.to_string()))?;
@@ -63,6 +119,10 @@ impl Repository {
         if !directory(dir)? {
             return Ok(());
         }
+        let machines = dir
+            .parent()
+            .map(|store| store.join(MACHINE_WAITS))
+            .filter(|path| matches!(directory(path), Ok(true)));
         for entry in fs::read_dir(dir).map_err(|e| io(dir, e))? {
             let path = entry.map_err(|e| io(dir, e))?.path();
             let id = path
@@ -76,7 +136,16 @@ impl Repository {
                 return Err(invalid(&path, "invalid hold ticket id"));
             }
             match read_hold(&path, id) {
-                Ok(hold) => {
+                Ok(mut hold) => {
+                    if hold.waits_on == "rescope"
+                        && let Some(machines) = &machines
+                        && let Ok(text) = read(&machines.join(id))
+                        && let Ok(wait) = serde_json::from_str::<MachineWait>(&text)
+                        && wait.at == hold.at
+                        && crate::herdr::valid_machine_name(&wait.name)
+                    {
+                        hold.waits_on = format!("machine:{}", wait.name);
+                    }
                     self.holds.records.insert(id.to_owned(), hold);
                 }
                 Err(_) => {
@@ -187,6 +256,7 @@ impl Repository {
             | HoldKind::Pull
             | HoldKind::Condition(_)
             | HoldKind::Until(_)
+            | HoldKind::Machine(_)
             | HoldKind::ParkedRepo(_) => return None,
             HoldKind::Ask => {}
         }
@@ -279,6 +349,8 @@ impl Repository {
                 parked_repo_key
             } else if waits_on.starts_with("until:") {
                 "use a UTC RFC 3339 timestamp for until:, such as 2099-01-01T00:00:00Z"
+            } else if waits_on.starts_with("machine:") {
+                "use machine:<name> with a name from hc machine ls"
             } else {
                 "expected a valid wait target"
             };
@@ -295,6 +367,13 @@ impl Repository {
                     ));
                 }
                 None => return Err(invalid(path, parked_repo_key)),
+            }
+        }
+        if let HoldKind::Machine(name) = target {
+            match crate::herdr::knows_machine(name) {
+                Ok(true) => {}
+                Ok(false) => return Err(invalid(&self.root, "unknown machine; see hc machine ls")),
+                Err(_) => return Err(invalid(&self.root, "cannot read machines from Herdr")),
             }
         }
         Ok(target)
@@ -358,6 +437,7 @@ impl Repository {
             | HoldKind::Pull
             | HoldKind::Condition(_)
             | HoldKind::Until(_)
+            | HoldKind::Machine(_)
             | HoldKind::ParkedRepo(_) => None,
             HoldKind::Ask => {
                 let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
@@ -415,11 +495,7 @@ impl Repository {
                     "give a one-line reason, session address and valid wait target",
                 ));
             }
-            let path = dir.join(crate::store_paths::HOLD).join(id);
-            save(
-                &path,
-                &serde_json::to_string(&hold).map_err(|e| invalid(&path, e.to_string()))?,
-            )?;
+            save_hold(dir, id, &hold)?;
             hold.ask_text = ask_text;
             hold.populate_derived(now);
             Ok(hold)
@@ -458,10 +534,10 @@ impl Repository {
                 Ok(_) => {
                     read_hold(&path, id)?;
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(io(&path, e)),
             }
-            remove(&path)?;
+            remove_hold(dir, id)?;
         }
         Ok(())
     }
@@ -614,7 +690,7 @@ impl Repository {
                     let target = local.or(external);
                     let second = observe(first, current.evidence(id, hold, target));
                     if second.effects.contains(&Effect::Remove) {
-                        remove(&dir.join(crate::store_paths::HOLD).join(id))?;
+                        remove_hold(dir, id)?;
                         active.remove(id);
                     }
                 }

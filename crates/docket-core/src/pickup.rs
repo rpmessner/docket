@@ -53,6 +53,7 @@ pub enum HoldKind<'a> {
     Pull,
     Condition(ConditionKind),
     Until(jiff::Timestamp),
+    Machine(&'a str),
     ParkedRepo(&'a Path),
 }
 
@@ -91,6 +92,9 @@ impl<'a> HoldKind<'a> {
         if let Some(date) = text.strip_prefix("until:") {
             return utc_deadline(date).map(Self::Until);
         }
+        if let Some(name) = text.strip_prefix("machine:") {
+            return crate::herdr::valid_machine_name(name).then_some(Self::Machine(name));
+        }
         match text {
             "owner" => Some(Self::Owner),
             "rescope" => Some(Self::Rescope),
@@ -106,7 +110,7 @@ impl<'a> HoldKind<'a> {
         match self {
             Self::Owner => kind::Event::Owner,
             Self::Ask => kind::Event::Ask,
-            Self::Rescope => kind::Event::Rescope,
+            Self::Rescope | Self::Machine(_) => kind::Event::Rescope,
             Self::Instruction => kind::Event::Instruction,
             Self::Ticket => kind::Event::Ticket,
             Self::Pull => kind::Event::Pull,
@@ -153,6 +157,7 @@ impl<'a> HoldKind<'a> {
             | Self::Ask
             | Self::Pull
             | Self::Until(_)
+            | Self::Machine(_)
             | Self::ParkedRepo(_) => None,
         }
     }
