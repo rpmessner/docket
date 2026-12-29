@@ -37,11 +37,11 @@ fn report(
         attempt_id: attempt_id.into(),
         generation,
         target_sha: NEW_SHA.into(),
-        running_sha: if stage == Stage::Current {
+        running_sha: Some(if stage == Stage::Current {
             NEW_SHA.into()
         } else {
             OLD_SHA.into()
-        },
+        }),
         observed_at: observed_at.into(),
         window_open,
         stage,

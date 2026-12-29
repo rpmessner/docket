@@ -1,0 +1,43 @@
+# Loop: docket-xg4.46
+
+- Build name: docket-xg4.46-new-screen-before
+- Tickets: docket-xg4.46
+- Worktree: ~/dev/utils/docket-xg4.46-new-screen-before
+- Branch: fix/docket-xg4.46-new-screen-before
+- Base SHA: 4b438090dfa7922a3cd327c71baa33ab37d7cbaa
+- Coordinator: t5cg
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-xg4.46/brief.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.46/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T16:40:45Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.46-new-screen-before --branch fix/docket-xg4.46-new-screen-before", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T16:40:45Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.46-new-screen-before --branch fix/docket-xg4.46-new-screen-before", "foreman": "t5cg"}
+- Launch: attempted
+- Terminal: t5jr
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:59:57Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t5jr anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:59:57Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5jr", "foreman": "t5cg"}
+- Design: docket-xg4.46 docket-q-c32a04d47c0ea57e b6ed6b5b56b9d09562e1487061236302518864576d843a680ffc85eb77807c3c New label
+- Design replaced: None: nothing a user sees changes at 2026-12-21T17:21:07Z
+- Stage log: {"at": "2026-12-21T17:55:03Z", "kind": "check", "check": "gate", "head": "d2a34e727c355bc5bb4287d7c9bbbaba153493d9", "result": "fail", "stage": "build", "foreman": "t5nh", "evidence": "builds/docket-xg4.46/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T18:14:11Z", "kind": "check", "check": "gate", "head": "3e04cd4d04f1147eb314db5e81b75d3fb4e5ca71", "result": "fail", "stage": "build", "foreman": "t5q5", "evidence": "builds/docket-xg4.46/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-21T19:10:16Z", "kind": "check", "check": "gate", "head": "ed784bf8fcef2fc30dd04c2ce10f23ac00b3f32a", "result": "fail", "stage": "build", "foreman": "t5r4", "evidence": "builds/docket-xg4.46/gate-fail-3.log"}
+- Stage log: {"at": "2026-12-21T19:48:45Z", "kind": "check", "check": "gate", "head": "ed784bf8fcef2fc30dd04c2ce10f23ac00b3f32a", "result": "fail", "stage": "build", "foreman": "t5sy", "evidence": "builds/docket-xg4.46/gate-fail-4.log"}
+- Stage log: {"at": "2026-12-21T20:27:06Z", "kind": "check", "check": "gate", "head": "ba5aa498bc2e528d104ac5c6ff1a562095c5b788", "result": "fail", "stage": "build", "foreman": "t5vr", "evidence": "builds/docket-xg4.46/gate-fail-5.log"}
+- Stage log: {"at": "2026-12-21T20:52:53Z", "kind": "check", "check": "gate", "head": "1ba2dc9c87c6024d89dd7a63b7df842d349c10de", "result": "fail", "stage": "build", "foreman": "t5x3", "evidence": "builds/docket-xg4.46/gate-fail-6.log"}
+- Stage log: {"at": "2026-12-21T21:30:40Z", "kind": "check", "check": "gate", "head": "1ba2dc9c87c6024d89dd7a63b7df842d349c10de", "result": "pass", "stage": "build", "foreman": "t5z1", "evidence": "builds/docket-xg4.46/gates.json"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.46/report.md at 2026-12-21T21:31:46Z
+- Stage log: {"at": "2026-12-21T21:31:48Z", "kind": "check", "check": "gate", "head": "aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "result": "pass", "stage": "build", "foreman": "t5cg", "evidence": "builds/docket-xg4.46/gates.json", "tested": "1ba2dc9c87c6024d89dd7a63b7df842d349c10de"}
+- Stage log: {"at": "2026-12-21T21:31:48Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "foreman": "t5cg", "head": "aa7b2ba256fe603c8842d5025d3d7afde0fdeb24"}
+- Stage log: {"at": "2026-12-21T21:31:49Z", "kind": "check", "check": "review", "head": "aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.46/pr.md"}
+- Stage log: {"at": "2026-12-21T21:31:49Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T21:31:49Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T21:32:03Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/504 at aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T21:48:58Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/504 at aa7b2ba256fe603c8842d5025d3d7afde0fdeb24", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T21:49:18Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/504", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-21T21:49:30Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Pull requests accept a new screen: a Before cell may say new, and the Pictures list shows it with a New label. Merged as pull request 504 at the approved head.", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 271.8666666666667, "model_switches": 0}

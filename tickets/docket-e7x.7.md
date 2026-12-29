@@ -2,7 +2,7 @@
 id: docket-e7x.7
 title: "Mac updater can replace a newer hand install with an older release"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-e7x
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
+closed: 2026-12-23
+close_reason: "Verified, no new diff: the fix merged in #537 (452424a7, 8b093680) with docket-e7x.4; all four How to check tests pass at 7a422b75 (builds/docket-e7x.7/report.md). Known gap, fails closed: with a legacy CLI and no Docket.app, managed.legacy() reports unmanaged before reading the CLI probe, so it never downgrades but also never adopts that install."
+stage: "end"
 ---
 
 ## For you

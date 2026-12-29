@@ -104,6 +104,34 @@ fn capped_approval_resends_only_its_notice() {
 }
 
 #[test]
+fn review_desk_resends_a_capped_approval() {
+    if !isolated("approval_retry::review_desk_resends_a_capped_approval") {
+        return;
+    }
+    let mut s = open();
+    let root = s.dir.path().join("alpha");
+    exhaust_approval(&mut s);
+    let store = docket_core::pull::receipt::Store::local(URL, &root, false).unwrap();
+    let head = crate::pulls::tests::HEAD;
+    let approval = store.approved_at(head).unwrap();
+    s.choose_desk_queue("All decisions");
+    s.bounds(WARNING);
+    s.bounds("Resend");
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.window_warning(&root))
+            .as_deref(),
+        Some("An approval notice was not confirmed.\nChoose Resend on the Review desk.")
+    );
+    fs::remove_file(env::temp_dir().join("fail")).unwrap();
+    s.click_target("Resend");
+    s.draw();
+    assert!(!s.visible(WARNING));
+    assert_eq!(approval_notices(&mut s), 1);
+    assert_eq!(store.approved_at(head).unwrap(), approval);
+}
+
+#[test]
 fn resend_rechecks_the_head_even_before_the_card_refreshes() {
     if !isolated("approval_retry::resend_rechecks_the_head_even_before_the_card_refreshes") {
         return;

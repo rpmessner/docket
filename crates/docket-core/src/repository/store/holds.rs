@@ -117,6 +117,20 @@ impl Repository {
             .then_some(hold)
     }
 
+    /// What the ticket's hold record waits on, as written.
+    #[must_use]
+    pub(crate) fn hold_waits_on(&self, id: &str) -> Option<&str> {
+        self.holds.records.get(id).map(|h| h.waits_on.as_str())
+    }
+
+    /// Release a hold while the caller already holds the checkout write lock.
+    pub(crate) fn release_locked(root: &Path, id: &str) -> Result<(), RepositoryError> {
+        if !valid_id(id) {
+            return Err(invalid(root, "invalid ticket id"));
+        }
+        Self::with_common_store_lock(root, |dir| Self::retire_hold(dir, id, Event::Release))
+    }
+
     /// Holds an open ticket keeps on another ticket, as (holder, target), for
     /// slot ranking. A hold made against a Go that is no longer present is not kept.
     pub(crate) fn ticket_holds(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -410,6 +424,15 @@ impl Repository {
             hold.populate_derived(now);
             Ok(hold)
         })
+    }
+
+    /// Whether the ticket holds on exactly this wait target.
+    #[must_use]
+    pub fn waits_on(&self, id: &str, target: &str) -> bool {
+        self.holds
+            .records
+            .get(id)
+            .is_some_and(|hold| hold.waits_on == target)
     }
 
     /// # Errors

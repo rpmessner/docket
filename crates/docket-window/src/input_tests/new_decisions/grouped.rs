@@ -277,8 +277,10 @@ fn grouped_counts() {
         let root = s.dir.path().join("docket");
         assert_eq!(s.state().backlog_by_repo[&root], 11);
         assert!(s.visible("Backlog count 11"));
-        assert!(s.visible("New, not decided 9"));
-        assert!(s.visible("Kept in Backlog 2"));
+        assert!(s.visible(&format!("backlog group {EPIC} count 9")));
+        assert!(s.visible("backlog group none count 2"));
+        // An epic in Backlog that was never parked has no group action.
+        assert!(!s.visible("Bring back epic"));
         for id in &s.state().backlog[&root] {
             assert!(s.visible(&format!("read backlog {id}")));
         }
@@ -297,8 +299,8 @@ fn grouped_actions() {
         assert_eq!(load().new_tickets().len(), 8);
         s.hit("Undo");
         assert_eq!(load().new_tickets().len(), 9);
-        s.hit(&format!("Keep in Backlog {CHILD}"));
-        assert!(s.visible("Kept in Backlog 3"));
+        s.row_action(CHILD, "Keep in Backlog");
+        assert!(s.visible(&format!("backlog status {CHILD} Kept")));
         assert!(s.visible(&format!("Approve epic + 7 {EPIC}")));
         assert_eq!(load().new_tickets().len(), 8);
         s.hit("Undo");
@@ -378,23 +380,18 @@ fn grouped_measures() {
             } else {
                 "Approve"
             };
-            let second = if id.starts_with("docket-z") {
-                "Close as stale"
-            } else {
-                "Keep in Backlog"
-            };
             let title = s.bounds(&format!("read backlog {id}"));
             let row = s.bounds(&format!("backlog row {id}"));
             let meta = s.bounds(&format!("backlog meta {id}"));
             let a = s.bounds(&format!("{first} {id}"));
-            let b = s.bounds(&format!("{second} {id}"));
+            let b = s.bounds(&format!("More actions for {id}"));
             assert!(bottom <= row.top() && row.top() <= meta.top() && meta.bottom() <= title.top());
             assert!(title.bottom() <= row.bottom() && title.size.height > px(40.));
             assert!(title.right() + px(16.) <= a.left() && meta.right() + px(16.) <= a.left());
             assert!(
-                a.left() == b.left()
-                    && a.right() == b.right()
-                    && a.bottom() < b.top()
+                a.right() < b.left()
+                    && a.top() >= b.top()
+                    && a.bottom() <= b.bottom()
                     && b.right() < px(width)
                     && b.bottom() <= row.bottom()
             );

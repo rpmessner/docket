@@ -2,7 +2,7 @@
 id: docket-gi0
 title: "Factory view in Graph: builds sitting in their stages"
 type: feature
-status: open
+status: closed
 priority: 3
 parent: docket-c9s
 blocked_by: ["docket-elz"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "design"
+closed: 2026-12-23
+close_reason: "merged #543 as 8d2a079b12d1a8b55f42e09d665472a0e90ea934"
+stage: "end"
 ---
 
 ## For you

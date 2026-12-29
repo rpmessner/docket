@@ -2,7 +2,7 @@
 id: docket-e7x.4
 title: "Mac updater cannot build under launchd (cargo not on PATH), logs no reason, and enroll accepts the desktop's name as alias"
 type: bug
-status: in_progress
+status: closed
 priority: 0
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #537 as 6c7c311cc36e6c1a43278c9a8ed276b53b00b643"
+stage: "end"
 ---
 
 ## For you

@@ -158,6 +158,21 @@ pub(super) fn allocation(
     (data.store == store).then_some(data.allocation).flatten()
 }
 
+pub(super) fn triage(machine: &Machine, store: &str) -> Option<docket_core::remote::TriagePage> {
+    let Ok(reply) = snapshot_reply(machine, herdr::Far::Triage) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(snapshot) =
+        serde_json::from_slice::<docket_core::remote::TriageSnapshot>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    (snapshot.store == store).then_some(snapshot.page).flatten()
+}
+
 fn read(machine: &Machine, op: herdr::Far<'_>) -> Result<Overview, Problem> {
     unpack(&snapshot_reply(machine, op)?)
 }

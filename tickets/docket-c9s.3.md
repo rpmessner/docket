@@ -2,7 +2,7 @@
 id: docket-c9s.3
 title: "Work approvals shows how each ticket fits the larger picture"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-c9s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #546 as e2fc2a5b15f7ce78a08871cfe2bcb025098fe69d"
+stage: "end"
 ---
 
 ## For you

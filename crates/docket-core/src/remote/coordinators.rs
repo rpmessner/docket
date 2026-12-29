@@ -330,19 +330,23 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
     }
     launch_reply(&output.stdout, r.project.is_empty())
 }
-pub(crate) fn run_launcher(cmd: Command) -> Result<std::process::Output, &'static str> {
+pub(crate) fn launcher_search_path() -> Result<std::ffi::OsString, &'static str> {
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
     let path = docket_platform::herdr::client_path()
         .map_err(|_error| "Invalid launcher path")?
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
-    let paths = std::env::join_paths(
+    std::env::join_paths(
         exe.parent()
             .into_iter()
             .map(Path::to_owned)
             .chain(std::env::split_paths(&path)),
     )
-    .map_err(|_error| "Invalid launcher path")?;
+    .map_err(|_error| "Invalid launcher path")
+}
+
+pub(crate) fn run_launcher(cmd: Command) -> Result<std::process::Output, &'static str> {
+    let paths = launcher_search_path()?;
     checkout::run(
         Path::new("."),
         Some(&paths),

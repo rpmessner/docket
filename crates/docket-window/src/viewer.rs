@@ -27,7 +27,7 @@ docket_fsm::machine! {
 }
 mod compare;
 mod dock;
-use crate::{Shell, paired, theme::Theme};
+use crate::{Shell, go::pictures::Target as DefectTarget, paired, theme::Theme};
 pub(crate) use dock::segment;
 use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*, px, rgb};
 use std::{path::PathBuf, sync::Arc};
@@ -40,6 +40,7 @@ enum Gallery {
         local_root: Option<PathBuf>,
     },
     Stream(Option<PathBuf>),
+    Defect(DefectTarget),
 }
 #[derive(Clone)]
 pub(super) struct Viewer {
@@ -108,6 +109,15 @@ impl Viewer {
         viewer.comparison = comparison;
         Ok(viewer)
     }
+    pub(crate) fn defect(target: DefectTarget, paths: Vec<String>) -> Result<Self, String> {
+        Self::start(Gallery::Defect(target), paths, 0)
+    }
+    pub(crate) fn current_defect(&self) -> Option<(&DefectTarget, &str)> {
+        let Gallery::Defect(target) = &self.gallery else {
+            return None;
+        };
+        Some((target, self.path()?))
+    }
     pub(crate) fn is_stream(&self) -> bool {
         matches!(self.gallery, Gallery::Stream(_))
     }
@@ -160,10 +170,9 @@ impl Shell {
     pub(super) fn decision_image(&self) -> bool {
         self.desk.image_question.is_some()
             || self.pull_picture_browser_open()
-            || self
-                .viewer
-                .as_ref()
-                .is_some_and(|v| matches!(v.gallery, Gallery::Screenshots { .. }))
+            || self.viewer.as_ref().is_some_and(|v| {
+                matches!(v.gallery, Gallery::Screenshots { .. } | Gallery::Defect(_))
+            })
     }
     pub(super) fn viewer_event(
         &mut self,
@@ -237,7 +246,6 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let bounds = gpui::ScrollHandle::default();
         let (picture, dimensions) = match &v.gallery {
             Gallery::Files(_, image) => (
                 img(Arc::clone(image)),
@@ -248,6 +256,27 @@ impl Shell {
             Gallery::Screenshots { images, .. } => {
                 let Some(image) = images.get(index) else {
                     return div().id("missing").child("Missing picture.");
+                };
+                (img(Arc::clone(image)), Some(image.size(0)))
+            }
+            Gallery::Defect(target) => {
+                let Some(url) = v.paths.get(index) else {
+                    return div().id("missing");
+                };
+                let Some(Ok(image)) = self.defect_image(target, url) else {
+                    return div()
+                        .id(("defect-status", index))
+                        .flex_1()
+                        .min_h_0()
+                        .bg(rgb(t.well))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.defect_image_status(
+                            target,
+                            url,
+                            "retry-viewer-defect",
+                            t,
+                            cx,
+                        ));
                 };
                 (img(Arc::clone(image)), Some(image.size(0)))
             }
@@ -266,6 +295,17 @@ impl Shell {
                 (img(Arc::clone(image)), Some(image.size(0)))
             }
         };
+        Self::image_frame(v, index, picture, dimensions, cx)
+    }
+
+    fn image_frame(
+        v: &Viewer,
+        index: usize,
+        picture: gpui::Img,
+        dimensions: Option<gpui::Size<gpui::DevicePixels>>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let bounds = gpui::ScrollHandle::default();
         let scale = gpui::relative(f32::from(v.zoom));
         let picture = picture
             .flex_none()

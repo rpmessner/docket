@@ -1,6 +1,6 @@
 use super::{Effect, Event, Shell, State, Theme, Wake, step};
 use docket_core::{question::delivery::DeliveryError, work_approval::Incomplete};
-use gpui::{Div, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, div, prelude::*, rgb};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -92,7 +92,6 @@ impl Shell {
         &self,
         root: &Path,
         problem: &Incomplete,
-        inherit: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -103,12 +102,7 @@ impl Shell {
             ("Not approved · Proposal incomplete", t.colors[2])
         };
         let status = match state {
-            State::Locked if inherit => {
-                "Coordinator not notified yet · Click either locked button to ask for a proposal."
-            }
-            State::Locked => {
-                "Coordinator not notified yet · Click the locked button to ask for a proposal."
-            }
+            State::Locked => "Coordinator not notified yet · Ask for a proposal from More actions.",
             State::Asking => "Notifying coordinator…",
             State::Asked => "Coordinator notified",
             State::Uncertain => "Coordinator notification unconfirmed",
@@ -157,52 +151,25 @@ impl Shell {
             .child(crate::selection::Pane::Backlog.plain(cx, problem.owner_reason()))
     }
 
-    pub(super) fn locked_button(
-        root: &Path,
-        id: &str,
-        label: &'static str,
-        event: Event,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(crate) fn ask_for_proposal(root: &Path, id: &str) -> crate::menu::row::Item {
         let target = id.to_owned();
         let root = root.to_owned();
-        let lock: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 16" fill="none" stroke="black" stroke-width="1.5"><rect x="1" y="7" width="12" height="8" rx="2"/><path d="M4 7V4a3 3 0 0 1 6 0v3"/></svg>"#;
-        crate::kit::control(
-            t,
-            SharedString::from(format!("{id}-{label}")),
-            label.into(),
-            crate::kit::Kind::Secondary,
-            t.needs_you,
-            crate::kit::State::Rest,
+        crate::menu::row::Item::action(
+            "Ask for a proposal",
+            crate::theme::Icon::Pen,
+            move |s, _, cx| {
+                // This request must never turn into approval after a refresh.
+                let problem = s
+                    .ticket_repos()
+                    .into_iter()
+                    .find(|repo| repo.root == root)
+                    .and_then(|repo| repo.get(&target))
+                    .filter(|ticket| ticket.is_backlogged())
+                    .and_then(docket_core::work_approval::incomplete);
+                if let Some(problem) = problem {
+                    s.request_proposal(&root, problem, Event::MarkGo, cx);
+                }
+            },
         )
-        .w_full()
-        .px(px(10.))
-        .flex_row_reverse()
-        .bg(rgb(t.background))
-        .border_color(rgb(t.needs_you))
-        .text_color(rgb(t.needs_you))
-        .child(
-            gpui::svg()
-                .data(lock)
-                .size(px(14.))
-                .flex_none()
-                .text_color(rgb(t.needs_you)),
-        )
-        .map(crate::hit!(format!("backlog {label} {id}")))
-        .on_click(cx.listener(move |s, _, _, cx| {
-            cx.stop_propagation();
-            // A locked click must never turn into approval after a refresh.
-            let problem = s
-                .ticket_repos()
-                .into_iter()
-                .find(|repo| repo.root == root)
-                .and_then(|repo| repo.get(&target))
-                .filter(|ticket| ticket.is_backlogged())
-                .and_then(docket_core::work_approval::incomplete);
-            if let Some(problem) = problem {
-                s.request_proposal(&root, problem, event, cx);
-            }
-        }))
     }
 }

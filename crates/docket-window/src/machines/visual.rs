@@ -53,7 +53,7 @@ fn pull_urls(p: &Pull) -> Vec<String> {
 
 impl Gallery {
     // Only cards intersecting the decision pane should start network work.
-    pub(super) fn visibility(&self, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    pub(crate) fn visibility(&self, cx: &Context<Shell>) -> impl IntoElement + use<> {
         let visible = Arc::clone(&self.visible);
         let entity = cx.weak_entity();
         gpui::canvas(
@@ -122,16 +122,15 @@ impl Gallery {
             State::Idle
         }
     }
-    fn next(&mut self) -> Option<Source> {
+    fn next(&mut self, requested: Option<&str>) -> Option<Source> {
         if !step(self.state(), Event::Demand)
             .is_ok_and(|change| change.effects.contains(&Effect::Fetch))
         {
             return None;
         }
-        let url = self
-            .urls
-            .iter()
-            .find(|url| !self.loaded.contains_key(*url))?;
+        let url = self.urls.iter().find(|url| {
+            requested.is_none_or(|path| path == *url) && !self.loaded.contains_key(*url)
+        })?;
         let mut request = self.source.as_ref().clone();
         request.image.clone_from(url);
         let job = Arc::new(request);
@@ -239,14 +238,60 @@ impl Session {
                         }
                     }
                 }
+                Tab::Go if page.project.is_some() => {
+                    for (id, version, urls) in work_images(&sections.go) {
+                        add(id, version, urls, None, None);
+                    }
+                }
                 Tab::Steps | Tab::Go => (),
             }
         }
         out
     }
+
+    fn sync_galleries(&mut self) {
+        let mut wanted = self.wanted();
+        for g in &mut wanted {
+            if let Some(index) = self
+                .galleries
+                .iter()
+                .position(|old| old.source == g.source && old.urls == g.urls)
+            {
+                *g = self.galleries.swap_remove(index);
+            }
+        }
+        self.galleries = wanted;
+    }
+}
+
+fn work_images(
+    go: &docket_core::remote::Section<docket_core::remote::Work>,
+) -> impl Iterator<Item = (&str, &str, Vec<String>)> {
+    go.rows
+        .iter()
+        .flatten()
+        .filter(|row| row.approved_by.is_none())
+        .filter_map(|row| {
+            let version = row.image_version.as_deref()?;
+            let urls = docket_core::ticket_pictures::references(row.ticket()?)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            Some((row.id.as_str(), version, urls))
+        })
 }
 
 impl Machines {
+    pub(crate) fn work_gallery(&self, id: &str) -> Option<&Gallery> {
+        let session = self.session()?;
+        session.gallery(session.prefs.page.project.as_deref()?, id)
+    }
+    pub(crate) fn defect_gallery(&self, source: &Source) -> Option<&Gallery> {
+        self.session()?
+            .galleries
+            .iter()
+            .find(|gallery| Arc::ptr_eq(&gallery.source, source))
+    }
     pub(crate) fn gallery_mut(&mut self, source: &Source) -> Option<&mut Gallery> {
         self.session_mut()?
             .galleries
@@ -283,17 +328,23 @@ impl Shell {
             .find(|r| Some(&r.key) == m.current() && r.state == "connected")
             .cloned();
         let Some(s) = m.session_mut() else { return };
-        let mut wanted = s.wanted();
-        for g in &mut wanted {
-            if let Some(index) = s
-                .galleries
-                .iter()
-                .position(|old| old.source == g.source && old.urls == g.urls)
-            {
-                *g = s.galleries.swap_remove(index);
+        s.sync_galleries();
+        let viewing = self
+            .viewer
+            .as_ref()
+            .and_then(crate::viewer::Viewer::current_defect)
+            .and_then(|(target, path)| match target {
+                crate::go::pictures::Target::Paired(source) => Some((source, path)),
+                crate::go::pictures::Target::Local(_) => None,
+            });
+        let viewing = match viewing {
+            Some((source, _)) if !s.galleries.iter().any(|g| Arc::ptr_eq(&g.source, source)) => {
+                self.viewer = None;
+                None
             }
-        }
-        s.galleries = wanted;
+            other => other,
+        };
+        let ticket_pictures = s.prefs.page.tab == Tab::Go;
         let mut retained = 0_usize;
         for g in &mut s.galleries {
             if !g.visible.load(std::sync::atomic::Ordering::Relaxed)
@@ -314,18 +365,31 @@ impl Shell {
             return;
         }
         for g in &mut s.galleries {
-            if !g.visible.load(std::sync::atomic::Ordering::Relaxed) {
+            let viewing_path = viewing
+                .filter(|(source, _)| Arc::ptr_eq(source, &g.source))
+                .map(|(_, path)| path);
+            if viewing_path.is_none() && !g.visible.load(std::sync::atomic::Ordering::Relaxed) {
                 continue;
             }
+            let lead = g.urls.first().cloned();
+            let requested = if ticket_pictures {
+                viewing_path.or(lead.as_deref())
+            } else {
+                None
+            };
+            if ticket_pictures {
+                g.loaded
+                    .retain(|url, _| lead.as_ref() == Some(url) || requested == Some(url));
+            }
             #[cfg(test)]
-            while let Some(job) = g.next() {
+            while let Some(job) = g.next(requested) {
                 let result = fixtures
                     .get(&job.image)
                     .ok_or("GitHub unavailable or offline")
                     .and_then(|bytes| images::decode(bytes));
                 g.finish(&job, result);
             }
-            if let Some(job) = g.next() {
+            if let Some(job) = g.next(requested) {
                 cx.spawn(async move |this, cx| {
                     let key = route.key.clone();
                     let query = Arc::clone(&job);

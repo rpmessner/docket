@@ -1,5 +1,6 @@
 use crate::slots::Slots;
-use crate::{Args, CliError, output, usage};
+use crate::{Args, CliError, output, refusal, usage};
+use docket_core::consumer_contract::RefusalCode;
 use docket_core::{
     Repository,
     capacity::{BuildSettings, Capacity, Limits},
@@ -10,10 +11,12 @@ use docket_core::{
         JobKind,
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict},
-        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, UNGRANTED},
+        history::NoticeResult,
+        lifecycle::State,
+        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, Refusal, UNGRANTED},
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -58,6 +61,9 @@ struct Report<'a> {
     ungranted: Vec<Ungranted<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     slots_paused: Option<String>,
+    /// Machine-wide ticket IDs whose owner stop has freed their build slot.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    paused: &'a [String],
     excluded: Option<Excluded>,
     /// Stored Jev records for open tickets, with the size and model they rank
     /// and launch with. A ticket without one ranks medium on the default builder.
@@ -115,6 +121,8 @@ fn scores(repo: &Repository) -> BTreeMap<String, Scored> {
 struct Excluded {
     held: usize,
     needs_design: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paused: Option<usize>,
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
@@ -156,7 +164,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         "running count unknown"
     };
     let reading = match &slots {
-        Slots::Ranked(reading) => Some(reading),
+        Slots::Ranked(reading) => Some(reading.as_ref()),
         Slots::Unranked | Slots::Paused(_) | Slots::Refused(_) => None,
     };
     let builds = snapshot.as_ref().map(|s| counted(&s.builds, reading));
@@ -206,6 +214,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             free,
             ungranted,
             slots_paused,
+            paused: reading.map_or(&[], |read| read.paused.as_ref()),
             excluded,
             scores: scores(repo),
         })
@@ -291,22 +300,66 @@ struct Notes<'a> {
     launching: &'a [Launch],
 }
 
-/// A slot action, applied in one ranked read under the machine lock.
+/// A notice is journal evidence, not an action on the ranked queue.
+fn slot_notice(args: &Args<'_>) -> Result<(), CliError> {
+    if args.words.len() != 1 {
+        return Err(usage("give one grant ID").into());
+    }
+    let grant_id = launch_id(args, 0)?;
+    let word = args
+        .options
+        .get("--result")
+        .ok_or_else(|| usage("give --result"))?;
+    let result = NoticeResult::deserialize(StrDeserializer::<serde::de::value::Error>::new(word))
+        .map_err(|error| usage(&format!("unknown notice result: {error}")))?;
+    let at = crate::slots::record_grant_notice(grant_id, result)?
+        .ok_or_else(|| usage(&format!("unknown grant ID {grant_id}")))?;
+    if args.json {
+        #[derive(Serialize)]
+        struct Recorded {
+            grant_id: usize,
+            result: NoticeResult,
+            at: jiff::Timestamp,
+        }
+        output::json(&Recorded {
+            grant_id,
+            result,
+            at,
+        })
+    } else {
+        writeln!(
+            io::stdout().lock(),
+            "Grant {grant_id}: recorded {word} at {at}."
+        )
+    }
+    .map_err(CliError::Stdout)
+}
+
+/// Record a notice or perform an action in one ranked read under the machine lock.
 pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "slot notice" {
+        return slot_notice(args);
+    }
     let repo = Repository::load(&Repository::discover(&env::current_dir()?)?)?;
     let ticket = *args
         .words
         .first()
         .ok_or_else(|| usage("give a ticket ID"))?;
     if repo.get(ticket).is_none() {
-        return Err(usage(&format!("{ticket} is not a ticket in this checkout")).into());
+        return Err(refusal(
+            RefusalCode::NotFound,
+            format!("{ticket} is not a ticket in this checkout"),
+        )
+        .into());
     }
     let action = slot_action(args, ticket)?;
     let limits = Limits::read(&docket_platform::window_config()?)?;
     if limits.global.is_none() {
-        return Err(
-            usage("No total is set, so docket grants no slots. Start work as before.").into(),
-        );
+        return Err(refusal(
+            RefusalCode::NoAction,
+            "No total is set, so docket grants no slots. Start work as before.",
+        )
+        .into());
     }
     let config = Config::read()?;
     let machine = crate::slots::Machine::load(&repo, &config)?;
@@ -314,7 +367,11 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
     let reading = match slots {
         Slots::Ranked(reading) => reading,
-        Slots::Refused(refusal) => return Err(usage(&refusal.message(ticket)).into()),
+        Slots::Refused(reason) => {
+            let words = redundant_ask(&machine, &repo, &config, &settings, action, reason)
+                .unwrap_or_else(|| reason.message(ticket));
+            return Err(refusal(slot_refusal_code(reason), words).into());
+        }
         Slots::Paused(reason) => {
             return Err(
                 io::Error::other(format!("Slots paused: history not saved ({reason})")).into(),
@@ -324,14 +381,71 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             return Err(io::Error::other(UNRANKED).into());
         }
     };
-    if let Some(refusal) = reading
+    if let Some(reason) = reading
         .admission
         .as_deref()
         .and_then(|admission| admission.action_refusal)
     {
-        return Err(usage(&refusal.message(ticket)).into());
+        return Err(refusal(slot_refusal_code(reason), reason.message(ticket)).into());
     }
     write_slot_result(args.json, ticket, action, &reading)
+}
+
+fn slot_refusal_code(reason: Refusal) -> RefusalCode {
+    match reason {
+        Refusal::NoAsk => RefusalCode::NoMatchingAsk,
+        Refusal::NoBuild
+        | Refusal::Queued(_)
+        | Refusal::NoGrant
+        | Refusal::NoRedemption
+        | Refusal::NotSelf => RefusalCode::NoAction,
+        Refusal::CannotWithdrawActive
+        | Refusal::NotOpen
+        | Refusal::LaunchUnresolved
+        | Refusal::LaunchWorktreeUnresolved => RefusalCode::NotAllowed,
+        Refusal::NotFinishing | Refusal::NeedsRedemption => RefusalCode::InvalidArguments,
+        Refusal::ReportsUnavailable => RefusalCode::DocketFailed,
+    }
+}
+
+/// A refused ask for a job the ticket already holds or waits for, with the
+/// grant's job and expiry or the place in line. `None` for any other refusal.
+fn redundant_ask(
+    machine: &crate::slots::Machine,
+    repo: &Repository,
+    config: &Config,
+    settings: &BuildSettings,
+    action: Action<'_>,
+    refusal: Refusal,
+) -> Option<String> {
+    let Action::Ask { ticket, .. } = action else {
+        return None;
+    };
+    let Refusal::Queued(State::Granted | State::Waiting) = refusal else {
+        return None;
+    };
+    // The refusal stands as its plain message if this second read can't rank.
+    let Ok((_snapshot, _facts, Slots::Ranked(reading))) =
+        machine.read(repo, config, settings, None)
+    else {
+        return None;
+    };
+    if let Some(grant) = reading.granted.iter().find(|grant| grant.ticket == ticket) {
+        return Some(format!(
+            "{ticket} already has a slot granted for {}. Start it by {}.",
+            job_words(grant.job),
+            grant.expires
+        ));
+    }
+    let queued = reading
+        .waiting
+        .iter()
+        .find(|queued| queued.ticket == ticket)?;
+    Some(format!(
+        "{ticket} already waits for a slot for {}; place {} in line.",
+        job_words(queued.job),
+        queued.place
+    ))
 }
 
 fn write_slot_result(
@@ -378,6 +492,7 @@ fn write_slot_result(
             Action::TakeSelf { .. } | Action::Redeem { as_self: true, .. } => "running",
             Action::Redeem { .. } => "launching",
             Action::Release { .. } => "freed",
+            Action::Withdraw { .. } => "withdrawn",
         };
         let id = if let Action::Redeem {
             id, as_self: true, ..
@@ -395,7 +510,7 @@ fn write_slot_result(
                     line.ticket == ticket
                         && line.event == docket_core::slots::history::Event::Started
                 })
-                .and_then(|line| line.admission.as_ref())
+                .and_then(|line| line.admission.as_deref())
         } else {
             None
         };
@@ -419,7 +534,7 @@ fn write_slot_result(
     .map_err(CliError::Stdout)
 }
 
-fn slot_action<'a>(args: &Args<'_>, ticket: &'a str) -> Result<Action<'a>, CliError> {
+fn slot_action<'a>(args: &Args<'a>, ticket: &'a str) -> Result<Action<'a>, CliError> {
     let action = match args.cmd.path {
         "slot ask" => {
             let job = args
@@ -428,6 +543,14 @@ fn slot_action<'a>(args: &Args<'_>, ticket: &'a str) -> Result<Action<'a>, CliEr
                 .and_then(|word| JobKind::finishing_named(word))
                 .ok_or_else(|| usage("ask for fix_round, resume, step_up or after_pick"))?;
             Action::Ask { ticket, job }
+        }
+        "slot withdraw" => {
+            let job = args
+                .words
+                .get(1)
+                .and_then(|word| JobKind::finishing_named(word))
+                .ok_or_else(|| usage("withdraw fix_round, resume, step_up or after_pick"))?;
+            Action::Withdraw { ticket, job }
         }
         "slot self" => Action::TakeSelf { ticket },
         "slot redeem" => {
@@ -448,6 +571,11 @@ fn slot_action<'a>(args: &Args<'_>, ticket: &'a str) -> Result<Action<'a>, CliEr
         "slot launch-failed" => Action::LaunchFailed {
             ticket,
             id: launch_id(args, 1)?,
+            reason: args
+                .options
+                .get("--reason")
+                .map(|reason| reason.trim())
+                .filter(|reason| !reason.is_empty()),
         },
         "slot release" => Action::Release { ticket },
         _ => return Err(usage("give a slot action").into()),
@@ -501,10 +629,13 @@ fn said(
                 None => format!("{ticket}: launch {id} reserved."),
             }
         }
-        Action::LaunchFailed { ticket, id } => {
+        Action::LaunchFailed { ticket, id, .. } => {
             format!("{ticket}: launch {id} released; waiting for a slot.")
         }
         Action::Release { ticket } => format!("{ticket}: slot freed."),
+        Action::Withdraw { ticket, job } => {
+            format!("{ticket}, {}: slot ask withdrawn.", job_words(job))
+        }
     }
 }
 
@@ -529,7 +660,11 @@ fn queue<'a>(
     line: &[&Queued],
     collision_waits: &BTreeMap<&str, &CollisionVerdict>,
 ) -> (Vec<&'a str>, Excluded) {
-    let granted: BTreeSet<_> = grants.iter().map(|g| g.ticket.as_str()).collect();
+    let granted: BTreeSet<_> = grants
+        .iter()
+        .filter(|grant| !grant.job.finishing())
+        .map(|grant| grant.ticket.as_str())
+        .collect();
     let waiting: BTreeSet<_> = line.iter().map(|w| w.ticket.as_str()).collect();
     let mut next = Vec::new();
     let mut counts = Excluded::default();
@@ -540,11 +675,16 @@ fn queue<'a>(
             *count = count.saturating_add(1);
             continue;
         }
+        if facts.pauses.contains(&ticket.id) && !facts.terminal(ticket) {
+            let count = counts.paused.get_or_insert(0);
+            *count = count.saturating_add(1);
+            continue;
+        }
         let count = match facts.base_pickup(ticket) {
             stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
                 counts.stopped.entry(stopped.key()).or_default()
             }
-            Pickup::Held | Pickup::WaitingForUndo => &mut counts.held,
+            Pickup::Held | Pickup::WaitingForUndo | Pickup::Paused => &mut counts.held,
             // A design round with no terminal starts like a new start.
             Pickup::NeedsDesign
                 if granted.contains(ticket.id.as_str()) && !facts.terminal(ticket) =>
@@ -730,7 +870,11 @@ pub(super) fn collision_reason(verdict: &CollisionVerdict) -> String {
 
 pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
     if !args.options.contains_key("--owner") {
-        return Err(usage("Only the owner may change build limits. Use --owner.").into());
+        return Err(refusal(
+            RefusalCode::OwnerOnly,
+            "Only the owner may change build limits. Use --owner.",
+        )
+        .into());
     }
     let value = match (args.words.as_slice(), args.options.contains_key("--clear")) {
         ([], true) => None,
@@ -780,7 +924,11 @@ pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
 /// The owner's project order, top first. Each word must be a project in the owner's docket config.
 pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
     if !args.options.contains_key("--owner") {
-        return Err(usage("Only the owner may change project order. Use --owner.").into());
+        return Err(refusal(
+            RefusalCode::OwnerOnly,
+            "Only the owner may change project order. Use --owner.",
+        )
+        .into());
     }
     let order = if args.options.contains_key("--clear") {
         if !args.words.is_empty() {

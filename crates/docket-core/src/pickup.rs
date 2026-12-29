@@ -311,6 +311,7 @@ pickups! {
     BuildBlocked,
     BuildError,
     Held,
+    Paused,
     NeedsDesign,
     InReview,
     WaitingOnYou,
@@ -330,7 +331,8 @@ impl From<crate::herdr::Turn> for Pickup {
             Turn::Building => Self::Building,
             Turn::Ended => Self::TurnEnded,
             Turn::Blocked => Self::BuildBlocked,
-            Turn::Error => Self::BuildError,
+            // A dead agent stops like an errored one; the stalled list gives the reason.
+            Turn::Error | Turn::Dead => Self::BuildError,
         }
     }
 }
@@ -369,7 +371,9 @@ impl Pickup {
             Self::WaitingForSlot => "waiting_for_slot",
             Self::Granted => "granted",
             Self::WaitingForUndo => "waiting_for_undo",
-            Self::Building | Self::Held | Self::Unclaimed | Self::Map => self.label(),
+            Self::Building | Self::Held | Self::Paused | Self::Unclaimed | Self::Map => {
+                self.label()
+            }
         }
     }
     #[must_use]
@@ -380,6 +384,7 @@ impl Pickup {
             Self::BuildBlocked => "build blocked",
             Self::BuildError => "build error",
             Self::Held => "held",
+            Self::Paused => "paused",
             Self::NeedsDesign => "Needs design approval",
             Self::InReview => "in review",
             Self::WaitingOnYou => "waiting on you",
@@ -408,6 +413,37 @@ pub fn map_work(ticket: &crate::Ticket) -> bool {
         .labels
         .iter()
         .any(|label| MAP_LABELS.contains(&label.as_str()))
+}
+
+/// The nearest map, including the ticket itself when it is labelled `wayfinder:map`.
+#[must_use]
+pub fn map_epic<'a>(repo: &'a crate::Repository, ticket: &'a crate::Ticket) -> Option<&'a str> {
+    if ticket.labels.iter().any(|label| label == "wayfinder:map") {
+        return Some(&ticket.id);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut parent = ticket.parent.as_deref();
+    while let Some(id) = parent {
+        if !seen.insert(id) {
+            return None;
+        }
+        let ancestor = repo.get(id)?;
+        if ancestor.labels.iter().any(|label| label == "wayfinder:map") {
+            return Some(&ancestor.id);
+        }
+        parent = ancestor.parent.as_deref();
+    }
+    None
+}
+
+/// The stage a ticket sits at once its pull request is published and waits to merge.
+const PULL_OPEN_STAGE: &str = "merge-approval";
+
+/// Local evidence of an open pull request, for when the forge cannot be read.
+/// A failed read is unknown, never empty, so this stands in for the listing.
+#[must_use]
+pub fn pull_by_stage(ticket: &crate::Ticket) -> bool {
+    ticket.stage.as_deref() == Some(PULL_OPEN_STAGE)
 }
 
 pub const HOLD_UNREADABLE: &str = "Hold unreadable";

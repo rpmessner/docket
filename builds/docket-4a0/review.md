@@ -1,0 +1,2 @@
+docket-4a0 review r1: findings. Five idle cores per extra lane keeps it mostly at one lane (no third lane in an hour, second on 14/60); gates use ~3 cores. Round 2: base the reserve on gate job caps and replay.
+docket-4a0 review r2: pass. Three-core reserve with one spare: replay opens 2+ lanes on 20/60 readings vs 15 (old) and makes 2 extra starts vs 0 with real queue; tests red then green; gate passed at b89689de.

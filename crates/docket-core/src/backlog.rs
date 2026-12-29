@@ -65,9 +65,20 @@ impl Repository {
     }
 
     pub(crate) fn approved_ancestor(&self, ticket: &Ticket) -> Option<&Ticket> {
+        self.approved_ancestor_excluding(ticket, None)
+    }
+
+    pub(crate) fn approved_ancestor_excluding(
+        &self,
+        ticket: &Ticket,
+        exclude: Option<&str>,
+    ) -> Option<&Ticket> {
         let mut ancestor = ticket.parent.as_deref();
         while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
-            if parent.ticket_type == crate::TicketType::Epic && parent.own_go().is_some() {
+            if Some(parent.id.as_str()) != exclude
+                && parent.ticket_type == crate::TicketType::Epic
+                && parent.own_go().is_some()
+            {
                 return Some(parent);
             }
             ancestor = parent.parent.as_deref();

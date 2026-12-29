@@ -58,12 +58,24 @@ impl Model {
         design: Option<&str>,
     ) -> Approved<'a> {
         let id = &ticket.id;
-        let unreadable_hold = self
+        let repo = self
             .repos
             .iter()
             .find(|repo| repo.root == root)
-            .and_then(crate::model::Checkout::readable)
-            .is_some_and(|repo| repo.unreadable_hold(id));
+            .and_then(crate::model::Checkout::readable);
+        if build.is_none()
+            && !building
+            && let Some(pause) = repo.and_then(|repo| repo.pause_for(id))
+        {
+            return Approved {
+                ticket,
+                state: Pickup::Paused,
+                reason: Some(format!("Paused on {} by you", pause.ticket)),
+                warning: None,
+                pulls_checked: pulls.checked(root),
+            };
+        }
+        let unreadable_hold = repo.is_some_and(|repo| repo.unreadable_hold(id));
         let unreadable_question = self
             .partial_questions(root)
             .iter()
@@ -107,7 +119,8 @@ impl Model {
             target,
             design,
             question.is_some() || step.is_some(),
-            pull.is_some(),
+            pull.is_some()
+                || (pulls.read_failed(root) && docket_core::pickup::pull_by_stage(ticket)),
         )
         .for_ticket(ticket);
         if state == Pickup::InReview {
@@ -181,8 +194,48 @@ impl Shell {
             steps: model.complete_steps(&repo.root),
             holds: model.holds.get(&repo.root),
             pulls: self.pulls.ticket_reviews(&repo.root),
+            pulls_unknown: self.pulls.read_failed(&repo.root),
+            foreign_asks: Self::foreign_asks(repo, model).into(),
         })
     }
+
+    /// Open asks of the repos holding Backlog blockers, from what the window already read.
+    fn foreign_asks(repo: &Repository, model: &Model) -> Vec<docket_core::stalled::ForeignAsk> {
+        use docket_core::stalled::ForeignAsk;
+        let mut asks = Vec::new();
+        for root in docket_core::stalled::foreign_ask_roots(repo) {
+            if !model.incomplete_questions(&root) {
+                asks.extend(
+                    model
+                        .questions
+                        .get(&root)
+                        .into_iter()
+                        .flatten()
+                        .filter(|q| q.header.status == docket_core::question::State::Open)
+                        .map(|q| ForeignAsk {
+                            repo: root.clone(),
+                            id: q.header.id.clone(),
+                            ticket: q.header.ticket.clone(),
+                            evidence: q.evidence.clone(),
+                        }),
+                );
+            }
+            asks.extend(
+                model
+                    .complete_steps(&root)
+                    .iter()
+                    .filter(|s| s.state == docket_core::steps::State::Open)
+                    .map(|s| ForeignAsk {
+                        repo: root.clone(),
+                        id: s.id.clone(),
+                        ticket: s.ticket.clone(),
+                        evidence: s.evidence.clone(),
+                    }),
+            );
+        }
+        asks
+    }
+
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
         if self
             .model
@@ -197,6 +250,9 @@ impl Shell {
         let mut rows: Vec<_> = docket_core::stalled::account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
+                if repo.pause_for(&id).is_some() {
+                    return None;
+                }
                 let (root, why) = value.problem_with_live(&id, self.live.as_ref())?;
                 let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();

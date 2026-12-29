@@ -207,7 +207,18 @@ impl Questions {
 
     fn read_text(&self, id: &str) -> Result<(PathBuf, String), RepositoryError> {
         let path = Records::Questions.source(&self.root, id)?;
-        let text = crate::repository::read_record(&path)?;
+        let text = crate::repository::read_record(&path).map_err(|error| {
+            if let RepositoryError::Io { path, source } = &error
+                && source.kind() == std::io::ErrorKind::NotFound
+            {
+                return io(
+                    path,
+                    crate::consumer_contract::RefusalCode::NotFound
+                        .error(source.kind(), source.to_string()),
+                );
+            }
+            error
+        })?;
         Ok((path, text))
     }
     pub(crate) fn decode(
@@ -256,7 +267,7 @@ impl Questions {
         for id in Records::Questions.joined(&self.root)? {
             questions.push(self.read_file(&id)?.0);
         }
-        self.validate_chains(&questions)?;
+        self.validate_chains(&questions, None)?;
         sort_questions(&mut questions);
         Ok(questions)
     }
@@ -282,7 +293,7 @@ impl Questions {
             unreadable.push(UnreadableQuestion { id, ticket });
         }
         if unreadable.is_empty() {
-            self.validate_chains(&questions)?;
+            self.validate_chains(&questions, None)?;
         } else {
             questions.retain(|q| {
                 !matches!(q.header.kind, super::Kind::Design | super::Kind::Review)
@@ -310,6 +321,140 @@ impl Questions {
             ));
         }
         Repository::with_write_lock(&self.root, || self.insert(draft, None, None))
+    }
+    /// File the question unless the ticket already has an open one that asks the
+    /// same thing, all under the checkout write lock. A new ask also releases
+    /// the ticket's owner hold.
+    /// # Errors
+    /// Refuses the same drafts as `create` or store failures.
+    pub fn file_or_reuse(
+        &self,
+        draft: Draft,
+        design: Option<(super::DesignOptions, Option<String>)>,
+        scope: crate::ask::Scope<'_>,
+    ) -> Result<crate::ask::Outcome<Question>, RepositoryError> {
+        self.file_with_key(draft, design, scope, None)
+    }
+
+    /// File once for a durable caller key, even if the question was already answered.
+    /// # Errors
+    /// Refuses conflicting asks, invalid drafts and failed writes.
+    pub fn file_for_connection(
+        &self,
+        draft: Draft,
+        design: Option<(super::DesignOptions, Option<String>)>,
+        scope: crate::ask::Scope<'_>,
+        key: (&str, &str),
+    ) -> Result<crate::ask::Outcome<Question>, RepositoryError> {
+        let material = format!(
+            "docket-connect-question\0{}:{}{}",
+            key.0.len(),
+            key.0,
+            key.1
+        );
+        let encoded = crate::pull::signed::crypto::sha256_hex(material.as_bytes());
+        let suffix = encoded
+            .get(..16)
+            .ok_or_else(|| invalid(&self.root, "invalid question key"))?;
+        self.file_with_key(
+            draft,
+            design,
+            scope,
+            Some(format!("{}-q-{suffix}", self.prefix)),
+        )
+    }
+
+    fn file_with_key(
+        &self,
+        draft: Draft,
+        design: Option<(super::DesignOptions, Option<String>)>,
+        scope: crate::ask::Scope<'_>,
+        key: Option<String>,
+    ) -> Result<crate::ask::Outcome<Question>, RepositoryError> {
+        use crate::ask::{Decision, Existing, Outcome, Wanted, decide};
+        if draft.kind == super::Kind::Review {
+            return Err(invalid(
+                &self.root,
+                "ask for a review with: docket review report <id> --note <path>",
+            ));
+        }
+        let Some(ticket) = draft.ticket.clone() else {
+            return Err(invalid(&self.root, "missing --ticket"));
+        };
+        Repository::with_write_lock_waiting(&self.root, || {
+            let repo = Repository::load(&self.root)?;
+            let waits_on = repo.hold_waits_on(&ticket).map(str::to_owned);
+            if let Some(id) = key.as_deref()
+                && let Some(found) = self.list()?.into_iter().find(|q| q.header.id == id)
+            {
+                if found.header.ticket.as_deref() != Some(ticket.as_str())
+                    || found.header.kind != draft.kind
+                    || found.header.title.trim() != draft.title.trim()
+                    || found.ask.trim() != draft.ask.trim()
+                {
+                    return Err(invalid(
+                        &self.root,
+                        "question key belongs to a different ask",
+                    ));
+                }
+                if waits_on.as_deref() == Some("owner") {
+                    Repository::release_locked(&self.root, &ticket)?;
+                }
+                return Ok(Outcome::Reused(found));
+            }
+            // The gates a fresh filing meets apply to a reused ask too.
+            if let Some(found) = repo
+                .get(&ticket)
+                .filter(|_| ticket.starts_with(&format!("{}-", self.prefix)))
+            {
+                self.admit(found, &draft)?;
+            }
+            drop(repo);
+            let steps = crate::steps::Steps::open(&self.root)?.list()?;
+            let rows = self.list()?;
+            let wanted = Wanted::Question {
+                kind: draft.kind,
+                title: &draft.title,
+                ask: &draft.ask,
+            };
+            let mut decision = decide(&ticket, waits_on.as_deref(), &steps, &rows, &wanted, scope);
+            // A successor is a new record by definition, never a reuse.
+            if matches!(design, Some((_, Some(_))))
+                && let Decision::Reuse { release, .. } = decision
+            {
+                decision = Decision::File { release };
+            }
+            match decision {
+                Decision::Pull(url) => Ok(Outcome::Pull(url)),
+                Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
+                Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
+                Decision::Reuse { existing, release } => {
+                    let Existing::Question(id) = existing else {
+                        return Err(invalid(&self.root, "matched a step for a question"));
+                    };
+                    if key.is_some() {
+                        return Ok(Outcome::Conflict {
+                            kind: "question",
+                            id,
+                        });
+                    }
+                    let found = rows.into_iter().find(|q| q.header.id == id);
+                    if release {
+                        Repository::release_locked(&self.root, &ticket)?;
+                    }
+                    found
+                        .map(Outcome::Reused)
+                        .ok_or_else(|| invalid(&self.root, "matched question vanished"))
+                }
+                Decision::File { release } => {
+                    let q = self.insert_keyed(draft, None, design, key)?;
+                    if release {
+                        Repository::release_locked(&self.root, &ticket)?;
+                    }
+                    Ok(Outcome::Filed(q))
+                }
+            }
+        })
     }
     /// Accept the displayed confirmation, including a legacy ticket question.
     /// # Errors
@@ -378,7 +523,16 @@ impl Questions {
         head: Option<&str>,
         design: Option<(super::DesignOptions, Option<String>)>,
     ) -> Result<Question, RepositoryError> {
-        let q = self.prepare_draft(draft, head, design)?;
+        self.insert_keyed(draft, head, design, None)
+    }
+    fn insert_keyed(
+        &self,
+        draft: Draft,
+        head: Option<&str>,
+        design: Option<(super::DesignOptions, Option<String>)>,
+        key: Option<String>,
+    ) -> Result<Question, RepositoryError> {
+        let q = self.prepare_keyed(draft, head, design, key)?;
         self.save(&q, None)?;
         Ok(q)
     }
@@ -387,6 +541,15 @@ impl Questions {
         draft: Draft,
         head: Option<&str>,
         design: Option<(super::DesignOptions, Option<String>)>,
+    ) -> Result<Question, RepositoryError> {
+        self.prepare_keyed(draft, head, design, None)
+    }
+    fn prepare_keyed(
+        &self,
+        draft: Draft,
+        head: Option<&str>,
+        design: Option<(super::DesignOptions, Option<String>)>,
+        key: Option<String>,
     ) -> Result<Question, RepositoryError> {
         if let Some(id) = &draft.ticket {
             let repo = Repository::load(&self.root)?;
@@ -400,15 +563,18 @@ impl Questions {
             self.admit(ticket, &draft)?;
         }
         let dir = self.directory()?;
-        let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
-        let id = format!("{}-q-{random:016x}", self.prefix);
+        let id = if let Some(key) = key {
+            key
+        } else {
+            let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
+            format!("{}-q-{random:016x}", self.prefix)
+        };
         let mut q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
         if let Some((options, supersedes)) = design {
             q.header.design_options = Some(options);
             q.header.supersedes = supersedes;
-            let mut rows = self.list()?;
-            rows.push(q.clone());
-            self.validate_chains(&rows)?;
+            let rows = self.list()?;
+            self.validate_chains(&rows, Some(&q))?;
         }
         if let Some(head) = head {
             q.apply(Action::Accept, Some(crate::Role::Owner))

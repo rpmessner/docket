@@ -154,31 +154,24 @@ impl Viewport {
         };
         let open = self.jump.open.is_some();
         let id = d.id.clone();
-        kit::control(
-            t,
-            "jump-epic",
-            counter.clone(),
-            Kind::Menu,
-            t.accent,
-            open.into(),
-        )
-        .px_2()
-        .aria_label(format!("{hint}: {counter}"))
-        .when_some(self.jump.focus.as_ref(), InteractiveElement::track_focus)
-        .tooltip(move |_, cx| cx.new(|_| Tip(hint.into(), t)).into())
-        .capture_key_down(cx.listener(Shell::jump_key))
-        .on_click(cx.listener(move |s, _, w, cx| {
-            let jump = &mut s.graph.jump;
-            if let Some(focus) = &jump.focus {
-                focus.focus(w, cx);
-            }
-            if open {
-                jump.dismiss();
-            } else {
-                jump.change(MenuEvent::Show, Some((at, id.clone())));
-            }
-            cx.notify();
-        }))
+        kit::dropdown(t, "jump-epic", None, counter.clone(), open.into())
+            .px_2()
+            .aria_label(format!("{hint}: {counter}"))
+            .when_some(self.jump.focus.as_ref(), InteractiveElement::track_focus)
+            .tooltip(move |_, cx| cx.new(|_| Tip(hint.into(), t)).into())
+            .capture_key_down(cx.listener(Shell::jump_key))
+            .on_click(cx.listener(move |s, _, w, cx| {
+                let jump = &mut s.graph.jump;
+                if let Some(focus) = &jump.focus {
+                    focus.focus(w, cx);
+                }
+                if open {
+                    jump.dismiss();
+                } else {
+                    jump.change(MenuEvent::Show, Some((at, id.clone())));
+                }
+                cx.notify();
+            }))
     }
 
     pub(super) fn menu(
@@ -186,6 +179,7 @@ impl Viewport {
         t: Theme,
         d: &Diagram,
         width: u32,
+        shell: &Shell,
         cx: &Context<Shell>,
     ) -> Option<impl IntoElement + use<>> {
         let (at, _) = self.jump.open.as_ref()?;
@@ -240,7 +234,7 @@ impl Viewport {
                                 .child(title.clone()),
                         ),
                 )
-                .child(counts(t, peer).map(crate::hit!(format!("Menu counts {id}"))))
+                .child(counts(t, peer, shell).map(crate::hit!(format!("Menu counts {id}"))))
                 .tooltip(move |_, cx| cx.new(|_| Tip(title.clone(), t)).into())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.choose_epic(&id, cx);

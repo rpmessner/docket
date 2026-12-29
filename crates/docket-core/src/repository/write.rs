@@ -9,6 +9,8 @@ mod batch;
 mod remote;
 pub(crate) use remote::{WorkUndo, global_limit};
 mod decision;
+mod epic_park;
+pub use epic_park::{EpicParkPreview, EpicRestore, EpicRestoreReceipt, ParkedEpic};
 mod withdrawal;
 pub use withdrawal::Withdrawal;
 mod keep;
@@ -20,6 +22,7 @@ enum Proposal {
     Required,
     IfWaiting,
     Exempt,
+    ParkEpic,
 }
 
 const WRITE_LOCK: &str = ".docket-write-lock";
@@ -61,6 +64,7 @@ impl Repository {
             related: Vec::new(),
             supersedes: Vec::new(),
             discovered_from: None,
+            provenance: None,
             labels: Vec::new(),
             created: crate::status::today(),
             closed: None,
@@ -293,12 +297,61 @@ impl Repository {
         })
     }
 
+    /// Append a note built from the ticket as it stands under the write lock, or none.
+    /// # Errors
+    /// Refuses a missing ticket, a refusal from `build` or a failed write.
+    pub fn note_checked(
+        root: &Path,
+        id: &str,
+        actor: &str,
+        build: impl FnOnce(&Ticket) -> Result<Option<String>, String>,
+    ) -> Result<Ticket, RepositoryError> {
+        Self::with_store(root, |dir| {
+            Self::write_locked(root, dir, |repo| {
+                let mut ticket = repo
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| std::io::Error::other("ticket not found"))?;
+                if let Some(text) = build(&ticket).map_err(std::io::Error::other)? {
+                    ticket.add_note(actor, &text);
+                }
+                Ok((ticket, Proposal::Exempt))
+            })
+            .map(|(ticket, _)| ticket)
+        })
+    }
+
     pub(crate) fn with_write_lock<T>(
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
         let path = Self::git_dir(root)?.join(WRITE_LOCK);
         let lock = WriteLock::acquire(&path).map_err(|e| io(&path, e))?;
+        let result = operation();
+        lock.release().map_err(|e| io(&path, e))?;
+        result
+    }
+
+    /// `with_write_lock` for filing an ask: a second filer waits for the first
+    /// to finish, so it sees the first record and reuses it.
+    pub(crate) fn with_write_lock_waiting<T>(
+        root: &Path,
+        operation: impl FnOnce() -> Result<T, RepositoryError>,
+    ) -> Result<T, RepositoryError> {
+        let path = Self::git_dir(root)?.join(WRITE_LOCK);
+        let started = std::time::Instant::now();
+        let lock = loop {
+            match WriteLock::acquire(&path) {
+                Ok(lock) => break lock,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        && started.elapsed() < std::time::Duration::from_secs(20) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => return Err(io(&path, e)),
+            }
+        };
         let result = operation();
         lock.release().map_err(|e| io(&path, e))?;
         result
@@ -375,6 +428,19 @@ impl Repository {
         let id = ticket.id.clone();
         let affected = repo.affected(Some(&id));
         let reason = repo.edit_reason(&ticket);
+        let epic = if matches!(proposal, Proposal::ParkEpic) {
+            repo.get(&id).cloned().map(|epic| {
+                let approval = repo.go_source(&id).and_then(|source| {
+                    source
+                        .own_go()
+                        .cloned()
+                        .map(|mark| (source.id.clone(), mark))
+                });
+                (epic, approval)
+            })
+        } else {
+            None
+        };
         repo.tickets.insert(id.clone(), ticket);
         repo.validate()?;
         let mut parked = repo.reconcile(affected, &reason);
@@ -405,22 +471,31 @@ impl Repository {
             return Err(invalid(&path, reason.clone()));
         }
         let mut cascade = decision::Parking::default();
+        let mut epic_park = None;
         Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
             let mut current = BTreeMap::new();
             Self::load_snapshot(root, Some(&mut current), Some(store))?;
             if current != sources {
                 return Err(invalid(root, "tickets changed since read"));
             }
-            cascade = repo.save_parking(&parked, &sources)?;
+            let edits = repo.parking_edits(&parked)?;
+            if let Some((epic, approval)) = epic {
+                epic_park = Some(epic_park::save(
+                    &repo, &epic, approval, &sources, &text, &edits,
+                )?);
+            }
+            cascade = Self::save_edits(edits, &sources)?;
             Ok(())
         })
         .map_err(|e| cascade.rollback(e))?;
         if original.is_none() {
             super::store::record_filer(store, &ticket.id);
         }
-        let receipt = sources
-            .remove(&path)
-            .map(|before| TriageReceipt::new(path, before, text));
+        let receipt = sources.remove(&path).map(|before| {
+            let mut receipt = TriageReceipt::new(path, before, text);
+            receipt.epic_park = epic_park;
+            receipt
+        });
         if closing {
             if Self::is_main_checkout(root)? {
                 super::store::remove(&mark)?;
@@ -429,18 +504,27 @@ impl Repository {
         } else if ticket.is_backlogged()
             && let Some(saved) = &receipt
         {
-            let consume = repo.legacy.get(&ticket.id).map_or(Ok(()), |old| {
-                super::store::save(
-                    &store.join(crate::store_paths::MIGRATED).join(&ticket.id),
-                    &old.at,
-                )
-            });
-            if let Err(error) = consume.and_then(|()| super::store::remove(&mark)) {
-                saved.restore_ticket()?;
-                return Err(cascade.rollback(error));
-            }
+            repo.revoke_parked_mark(&ticket.id, store, &mark, saved, &cascade)?;
         }
         Ok((ticket, receipt))
+    }
+
+    fn revoke_parked_mark(
+        &self,
+        id: &str,
+        store: &Path,
+        mark: &Path,
+        saved: &TriageReceipt,
+        cascade: &decision::Parking,
+    ) -> Result<(), RepositoryError> {
+        let consume = self.legacy.get(id).map_or(Ok(()), |old| {
+            super::store::save(&store.join(crate::store_paths::MIGRATED).join(id), &old.at)
+        });
+        if let Err(error) = consume.and_then(|()| super::store::remove(mark)) {
+            saved.restore_ticket()?;
+            return Err(cascade.rollback(error));
+        }
+        Ok(())
     }
 
     fn stage(

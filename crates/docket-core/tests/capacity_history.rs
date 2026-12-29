@@ -22,6 +22,7 @@ mod tests {
             working: &BTreeSet::new(),
             live_builds: &BTreeMap::new(),
             running: &[],
+            owner_stopped: &BTreeSet::new(),
             startable: &[],
             staying: &[],
             review: &[],

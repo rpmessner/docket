@@ -47,38 +47,56 @@ impl Questions {
 
     // Each (ticket, predecessor) has at most one successor. Walk from each
     // root, consuming every edge exactly once; leftover edges include cycles.
-    pub(super) fn validate_chains(&self, rows: &[Question]) -> Result<(), RepositoryError> {
+    pub(super) fn validate_chains(
+        &self,
+        rows: &[Question],
+        proposal: Option<&Question>,
+    ) -> Result<(), RepositoryError> {
         let mut edges = BTreeMap::new();
         let mut tickets = BTreeSet::new();
         let source = crate::evidence::Source::for_repo(&self.root);
+        let saved = rows.iter().filter(|q| q.header.kind == Kind::Design);
+        if source.is_local() {
+            let not_local = |q: &Question| {
+                !q.header
+                    .design_options
+                    .as_ref()
+                    .is_some_and(DesignOptions::all_local)
+            };
+            if let Some(first) = saved
+                .clone()
+                .filter(|q| not_local(q))
+                .min_by_key(|q| (&q.header.created, &q.header.id))
+            {
+                return Err(invalid(
+                    &self.root,
+                    format!(
+                        "Saved design question {} uses pr-assets URLs. Turn on local_design_pictures only before a project's first design question.",
+                        first.header.id
+                    ),
+                ));
+            }
+            if proposal.is_some_and(not_local) {
+                return Err(invalid(
+                    &self.root,
+                    "design images must be local paths to PNGs inside the ticket checkout",
+                ));
+            }
+        }
         let mut origin = None;
-        for q in rows.iter().filter(|q| q.header.kind == Kind::Design) {
+        for q in saved.chain(proposal) {
             let h = &q.header;
-            match source {
-                crate::evidence::Source::Local => {
-                    if !h
-                        .design_options
-                        .as_ref()
-                        .is_some_and(DesignOptions::all_local)
-                    {
-                        return Err(invalid(
-                            &self.root,
-                            "linked repo design images must be local paths",
-                        ));
-                    }
-                }
-                crate::evidence::Source::PrAssets => {
-                    let home = match &origin {
-                        Some(home) => home,
-                        None => origin.insert(Self::origin(&self.root)?),
-                    };
-                    if !h
-                        .design_options
-                        .as_ref()
-                        .is_some_and(|mapping| mapping.same_repo(home))
-                    {
-                        return Err(invalid(&self.root, "design images must match origin"));
-                    }
+            if !source.is_local() {
+                let home = match &origin {
+                    Some(home) => home,
+                    None => origin.insert(Self::origin(&self.root)?),
+                };
+                if !h
+                    .design_options
+                    .as_ref()
+                    .is_some_and(|mapping| mapping.same_repo(home))
+                {
+                    return Err(invalid(&self.root, "design images must match origin"));
                 }
             }
             let ticket = h.ticket.as_deref();

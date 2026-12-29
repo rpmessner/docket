@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import pty
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -24,8 +25,11 @@ class Setup(unittest.TestCase):
                            'printf \'{"machines":[{"name":"other","id":"other-1"},'
                            '{"name":"desktop","id":"desk-77","state":"connected"}]}\\n\'\n')
         self.hc.chmod(0o700)
+        self.cargo = fake_bin / 'cargo'
+        self.cargo.write_text('#!/bin/sh\necho cargo 1.0\n')
+        self.cargo.chmod(0o700)
 
-    def setup_command(self, action, answer=None, *, extra_args=(), extra_env=None):
+    def setup_command(self, action, answer=None, *, extra_args=(), extra_env=None, as_mac=False):
         master, slave = pty.openpty()
         try:
             if answer is not None:
@@ -38,7 +42,14 @@ class Setup(unittest.TestCase):
                 extra_args = ('--desktop', 'desktop', '--alias', 'viewer-7')
             if extra_env:
                 env.update(extra_env)
-            return subprocess.run([Path(__file__).with_name('bootstrap'), action, *extra_args],
+            bootstrap = Path(__file__).with_name('bootstrap')
+            cmd = [bootstrap]
+            if as_mac:
+                code = ("import os, runpy, sys; sys.platform = 'darwin'; sys.argv = sys.argv[1:]; "
+                        "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
+                        "runpy.run_path(sys.argv[0], run_name='__main__')")
+                cmd = [sys.executable, '-c', code, bootstrap]
+            return subprocess.run([*cmd, action, *extra_args],
                                   stdin=slave if answer is not None else subprocess.DEVNULL,
                                   env=env,
                                   text=True, capture_output=True, timeout=5)
@@ -130,6 +141,97 @@ class Setup(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
         self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def test_enroll_refuses_the_desktop_name_as_this_machine_alias(self):
+        self.prepare_remote()
+        expected = 'The alias names this machine, not the pinned desktop. Choose a different alias.'
+        for args, answer in (
+            (('--desktop', 'desktop', '--alias', 'desktop'), 'enroll'),
+            (('--desktop', 'desktop'), 'desktop\nenroll'),
+            (('--desktop', 'desktop', '--alias', 'Desktop'), 'enroll'),
+        ):
+            with self.subTest(args=args):
+                result = self.setup_command('--enroll', answer, extra_args=args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                if '--alias' not in args:
+                    self.assertIn('Name for this machine (not the pinned desktop): ', result.stdout)
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def test_check_tells_legacy_matching_alias_to_revoke_and_reenroll(self):
+        self.prepare_remote()
+        enrolled = self.setup_command('--enroll', 'enroll')
+        self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
+        record, = self.home.rglob('enrollment.json')
+        data = json.loads(record.read_text())
+        data['alias'] = data['desktop']['name']
+        record.write_text(json.dumps(data))
+        original = record.read_bytes()
+
+        result = self.setup_command('--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, 'The alias matches the pinned desktop. Run scripts/bootstrap --revoke '
+                                       'and enroll again with this machine’s own name.\n')
+        self.assertEqual(record.read_bytes(), original)
+
+    def test_mac_enrollment_refuses_when_cargo_is_missing(self):
+        self.prepare_remote()
+        self.cargo.unlink()
+        result = self.setup_command('--enroll', 'enroll', as_mac=True,
+                                    extra_env={'PATH': str(self.hc.parent)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, 'Cannot enroll: cargo not found on PATH. '
+                                        'Install Rust or fix PATH and retry.\n')
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def asdf_toolchain(self):
+        """Shims that need `asdf`, which only the owner's PATH has, in front of a real toolchain."""
+        asdf = self.home / 'asdf-bin'
+        real = self.home / 'toolchain/bin'
+        shims = self.home / 'shims'
+        for folder in (asdf, real, shims):
+            folder.mkdir(parents=True)
+        (asdf / 'asdf').write_text('#!/bin/sh\nexit 0\n')
+        (real / 'cargo').write_text('#!/bin/sh\necho cargo 1.0\n')
+        (real / 'rustc').write_text('#!/bin/sh\n'
+                                    'test "$*" = "--print sysroot" && echo "$(dirname "$0")/.." && exit 0\n'
+                                    'echo rustc 1.0\n')
+        for name in ('cargo', 'rustc'):
+            (shims / name).write_text('#!/bin/sh\n'
+                                      'asdf >/dev/null || exit 127\n'
+                                      f'exec "{real / name}" "$@"\n')
+        for path in (*asdf.iterdir(), *real.iterdir(), *shims.iterdir()):
+            path.chmod(0o700)
+        return asdf, real, shims
+
+    def test_mac_enrollment_records_the_real_toolchain_behind_version_manager_shims(self):
+        self.prepare_remote()
+        asdf, real, shims = self.asdf_toolchain()
+        self.cargo.unlink()
+        result = self.setup_command('--enroll', 'enroll', as_mac=True, extra_env={
+            'PATH': f'{shims}:{asdf}:{self.hc.parent}:{os.environ["PATH"]}'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record, = self.home.rglob('enrollment.json')
+        self.assertEqual(Path(json.loads(record.read_text())['cargo']).resolve(), (real / 'cargo').resolve())
+
+    def test_mac_enrollment_refuses_a_cargo_that_fails_under_launchd_path(self):
+        self.prepare_remote()
+        asdf, real, shims = self.asdf_toolchain()
+        self.cargo.unlink()
+        (real / 'rustc').write_text('#!/bin/sh\nexit 3\n')  # No sysroot to resolve, and it fails.
+        result = self.setup_command('--enroll', 'enroll', as_mac=True, extra_env={
+            'PATH': f'{shims}:{asdf}:{self.hc.parent}:{os.environ["PATH"]}'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cannot enroll: cargo does not run under the scheduler\'s PATH', result.stderr)
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def test_build_path_puts_the_recorded_toolchain_first(self):
+        self.assertEqual(enrollment.toolchain_path('/t/bin/cargo', '/usr/bin:/bin'), '/t/bin:/usr/bin:/bin')
+        self.assertEqual(enrollment.toolchain_path('cargo', '/usr/bin'), '/usr/bin')
+
+    def test_alias_equal_to_the_desktop_name_in_any_case_is_refused(self):
+        with self.assertRaises(ValueError):
+            enrollment.require_distinct_alias('Desktop', dict(name='desktop', id='d'))
 
     def prepare_remote(self):
         remote = self.home / 'fixture-remote'

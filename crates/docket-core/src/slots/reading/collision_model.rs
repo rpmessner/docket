@@ -334,6 +334,7 @@ fn job(id: &str) -> Job {
         size: Size::Medium,
         go_at: "2026-12-21T08:00:00Z".parse().unwrap(),
         unblocks: 0,
+        first: None,
     }
 }
 
@@ -559,6 +560,7 @@ fn locked_read(
         working: &sight.working,
         live_builds: &sight.live_builds,
         running: &sight.running,
+        owner_stopped: &BTreeSet::new(),
         startable: &sight.startable,
         specified: &BTreeSet::new(),
         staying: &sight.staying,
@@ -751,6 +753,7 @@ fn take(bounds: &Bounds, sys: &Sys, lines: &[WaitLine], step: Step) -> (Sys, Tak
         Step::LaunchFailed(index) => Some(Some(Action::LaunchFailed {
             ticket: ticket(index),
             id: world.tickets[index].known.unwrap(),
+            reason: None,
         })),
         Step::Forge(_)
         | Step::Open(_)
@@ -1002,7 +1005,7 @@ fn outcome(ids: &[usize], taken: &Taken) -> String {
                 line.admission
                     .as_ref()
                     .map(|pin| (renamed(ids, pin.id), &pin.tip, &pin.footprint)),
-                line.collision.as_ref().map(observation_key),
+                line.collision.as_deref().map(observation_key),
                 line.collision_hold.as_ref(),
                 line.collision_roster.as_ref().map(|mark| &mark.pulls),
             )
@@ -1028,7 +1031,10 @@ fn in_flight(
         Some(State::Granted) => return Some("holds a grant"),
         Some(State::Launching) => return Some("holds a redeemed launch"),
         Some(State::Starting | State::Running) => return Some("is building"),
-        Some(State::NotStartable | State::Waiting | State::Stopped | State::Done) | None => {}
+        Some(
+            State::NotStartable | State::Waiting | State::Stopped | State::Paused | State::Done,
+        )
+        | None => {}
     }
     match (tk.tree, tk.pr) {
         (Tree::Dirty, _) => Some("has uncommitted edits"),
@@ -1049,7 +1055,9 @@ fn holds_grant(jobs: &BTreeMap<String, (State, Option<usize>, bool)>, id: &str) 
         .is_some_and(|(state, _, ungranted)| match state {
             State::Granted | State::Launching => true,
             State::Starting | State::Running => !ungranted,
-            State::NotStartable | State::Waiting | State::Stopped | State::Done => false,
+            State::NotStartable | State::Waiting | State::Stopped | State::Paused | State::Done => {
+                false
+            }
         })
 }
 
@@ -1129,7 +1137,8 @@ fn bad_redemption(
             | Line::Seen
             | Line::Collision
             | Line::Revoked
-            | Line::LaunchFailed => {}
+            | Line::LaunchFailed
+            | Line::OwnerPaused => {}
         }
     }
     None
@@ -1595,8 +1604,8 @@ fn two_tickets_one_shared_path() {
             Reached::SecondRedeemRefused,
             Reached::LaunchFailedAccepted,
         ],
-        7_145,
-        32_841,
+        7_063,
+        32_515,
     );
 }
 
@@ -1616,8 +1625,8 @@ fn a_disjoint_third_ticket_shares_the_machine() {
     checked(
         &bounds,
         &[Reached::DisjointTogether, Reached::GrantAfterLanding],
-        414_018,
-        2_741_431,
+        410_204,
+        2_718_835,
     );
 }
 
@@ -1639,8 +1648,8 @@ fn an_unknown_footprint_serializes() {
             Reached::GrantAfterLanding,
             Reached::GrantAfterDiscard,
         ],
-        8_775,
-        40_203,
+        8_691,
+        39_861,
     );
 }
 
@@ -1786,7 +1795,7 @@ fn a_forge_outage_releases_nothing() {
         allows: &[Allow::Discard, Allow::Failures, Allow::Outage],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 39_912, 223_426);
+    checked(&bounds, &[Reached::GrantAfterLanding], 23_926, 133_788);
 }
 
 /// One coordinator read Git and the forge, then waited for the lock while
@@ -1800,7 +1809,7 @@ fn a_reader_with_older_evidence() {
         allows: &[Allow::Slow, Allow::Discard, Allow::Failures],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 164_696, 862_158);
+    checked(&bounds, &[Reached::GrantAfterLanding], 160_283, 842_202);
 }
 
 /// A reader sees an old retire, but a later round starts, edits, and loses its terminal
@@ -1839,6 +1848,73 @@ fn an_old_retire_cannot_release_a_newer_start() {
     ));
 }
 
+#[test]
+fn withdrawing_a_finishing_grant_releases_only_its_reservation() {
+    let mut sys = PAIR.start();
+    for step in [
+        Step::Read(Reader::Coordinator),
+        Step::Learn(0),
+        Step::Redeem(0),
+        Step::Open(0),
+        Step::Read(Reader::Coordinator),
+        Step::TurnEnds(0),
+    ] {
+        (sys, _) = take(&PAIR, &sys, &sys.lines(), step);
+    }
+    let mut history = sys.lines();
+    let snapshot = evidence(&sys.world, sys.ticks, &history);
+    let ticket = A.id;
+    let job = JobKind::FixRound;
+    let asked = locked_read(
+        &PAIR,
+        &sys,
+        &history,
+        &snapshot,
+        true,
+        Some(Action::Ask { ticket, job }),
+    )
+    .unwrap();
+    let [grant] = asked.granted.as_slice() else {
+        panic!("expected only the finishing grant: {:?}", asked.granted);
+    };
+    assert_eq!(grant.ticket, ticket);
+    assert!(grant.admission.is_some());
+    history.extend(asked.lines);
+    let started = replay(&history)
+        .records
+        .remove(ticket)
+        .unwrap()
+        .started_claims;
+    assert!(!started.is_empty());
+
+    // The prior build may already have edited, but Git has not seen it yet.
+    change(&mut sys.world, Step::Edit(0));
+    let withdrawn = locked_read(
+        &PAIR,
+        &sys,
+        &history,
+        &snapshot,
+        true,
+        Some(Action::Withdraw { ticket, job }),
+    )
+    .unwrap();
+    assert!(
+        withdrawn
+            .lines
+            .iter()
+            .any(|line| line.ticket == ticket && line.withdrawn)
+    );
+    assert_eq!(withdrawn.granted.as_slice(), &[]);
+    assert_eq!(withdrawn.free, PAIR.total);
+    history.extend(withdrawn.lines);
+
+    let replayed = replay(&history).records.remove(ticket).unwrap();
+    assert!(replayed.reservation.is_none());
+    assert_eq!(replayed.started_claims, started);
+    let next = locked_read(&PAIR, &sys, &history, &snapshot, true, None).unwrap();
+    assert_eq!(next.granted.as_slice(), &[]);
+}
+
 /// Grants lapse and rosters age.
 #[test]
 fn grants_lapse_and_rosters_age() {
@@ -1849,7 +1925,7 @@ fn grants_lapse_and_rosters_age() {
         allows: &[Allow::Clock, Allow::Discard, Allow::Failures],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 89_559, 590_587);
+    checked(&bounds, &[Reached::GrantAfterLanding], 88_575, 584_707);
 }
 
 /// A launcher reports `launch-failed` after its terminal ran, edited and
@@ -1873,5 +1949,5 @@ fn a_late_launch_failure_needs_fresh_evidence() {
         allows: &[Allow::Slow, Allow::LateFailures],
         ..PAIR
     };
-    checked(&slow, &reached, 109_935, 729_552);
+    checked(&slow, &reached, 108_397, 719_981);
 }

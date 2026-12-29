@@ -23,7 +23,7 @@
   "retired_pickup_values": {},
   "guard_paths_keys": [
     "checkout", "config", "data", "data_root", "git_common", "owner_commands", "owner_flags",
-    "owner_ui_send", "projects", "projects_local"
+    "owner_ui_send", "projects", "projects_local", "settings"
   ],
   "launcher_fields": {
     "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "status", "title", "why"],

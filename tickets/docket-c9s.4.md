@@ -2,7 +2,7 @@
 id: docket-c9s.4
 title: "Open the build session from a ticket card while it is building"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-c9s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #553 as a7509466448b08a98c5d63950a2baaa8b5ace0ac"
+stage: "end"
 ---
 
 ## For you

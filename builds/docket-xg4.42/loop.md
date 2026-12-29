@@ -1,0 +1,80 @@
+# Loop: docket-xg4.42
+
+- Build name: docket-xg4.42-footer-condense
+- Tickets: docket-xg4.42
+- Worktree: ~/dev/utils/docket-worktrees/docket-xg4.42-footer-condense
+- Branch: feat/docket-xg4.42-footer-condense
+- Base SHA: 83131006d8cfdb908ba8706aca3f9f0b32d80c18
+- Harness: pi
+- Model: anthropic/claude-fable-5-2
+- Model policy: default
+- Stage log: {"at": "2026-12-22T00:05:35Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.42-footer-fit --branch proto/docket-xg4.42-footer-fit", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:05:35Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-xg4.42-footer-fit --branch proto/docket-xg4.42-footer-fit", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:06:00Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t661 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T00:06:00Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t661", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-22T00:06:05Z", "kind": "event", "event": "recovery", "stage": "design", "foreman": "t5cg", "reason": "replaced the 2026-12-20 attempt (coordinator t4d6, terminal t4z8 gone, worktree narrowfoot at 63bf85f3 with pictures and no report): its loop.md and brief are kept in ~/.local/state/dispatch/abandoned/docket-xg4.42-narrowfoot; the new round reads and reuses its prototype, without the Resume case", "evidence": "launch.py restart refused: grant is design_round, not resume; new terminal t661"}
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T02:01:29Z", "kind": "event", "event": "fallback", "stage": "design", "foreman": "t5cg", "reason": "requested model is limited", "evidence": "t716 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-23T02:01:29Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t716", "foreman": "t5cg", "gate": "design-question"}
+- Stage log: {"at": "2026-12-23T02:33:43Z", "kind": "check", "check": "gate", "head": "0e2af825d0cb8d32b90b258cb7d65d7931b2a7d5", "result": "fail", "stage": "build", "foreman": "t729", "evidence": "builds/docket-xg4.42/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-23T02:54:10Z", "kind": "check", "check": "gate", "head": "e3af2e09ce7a2c748e0b8aced269a70985cd621f", "result": "pass", "stage": "build", "foreman": "t72w", "evidence": "builds/docket-xg4.42/gates.json"}
+- Stage log: {"at": "2026-12-23T02:55:44Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD e3af2e09ce7a2c748e0b8aced269a70985cd621f", "foreman": "t5cg", "head": "e3af2e09ce7a2c748e0b8aced269a70985cd621f"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T06:44:44Z", "kind": "check", "check": "review", "head": "e3af2e09ce7a2c748e0b8aced269a70985cd621f", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r3.md"}
+- Stage log: {"at": "2026-12-23T06:44:44Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r3.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T06:48:08Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 615ec0cbc2e638a866ffbb1a70e24373faf2e876", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.42/report-r3.md at 2026-12-23T08:16:25Z
+- Stage log: {"at": "2026-12-23T08:25:37Z", "kind": "check", "check": "gate", "head": "4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.42/gates.json"}
+- Stage log: {"at": "2026-12-23T08:25:37Z", "kind": "check", "check": "review", "head": "4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.42/pr.md"}
+- Stage log: {"at": "2026-12-23T08:25:37Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T08:25:37Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T08:25:46Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/549 at 4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/549", "head": "4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "target": "main", "base": "679b574191c8939b34a607dca786712578865c73"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/549", "head": "4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "status": "started"}
+- Stage log: {"at": "2026-12-23T15:00:18Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/549 at 4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "foreman": "t5cg"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T15:41:41Z", "kind": "stage", "from": "integrate", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r4.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T15:41:42Z", "kind": "check", "check": "review", "head": "4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r4.md"}
+- Stage log: {"at": "2026-12-23T15:41:42Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r4.md", "foreman": "t5cg"}
+- Design: docket-xg4.42 docket-q-3fa1059f38997d80 f7a39cfd7c9027814da8f9323b1ad54f539d5e3ddb606fe5eed4a03dc186662c One row, shorten the title
+- Design replaced: docket-xg4.42 docket-q-2aebe0f881676580 f2677c85493197ea510f0af8afc3f8c061ccca972d47cf401717cd0bdc17eab7 Condense at 2026-12-23T15:52:13Z
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-23T16:23:14Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r5.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T16:23:14Z", "kind": "check", "check": "review", "head": "ab82a1618981d6a7af21bc52db3e1ffe54ec68b1", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r5.md"}
+- Stage log: {"at": "2026-12-23T16:23:14Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r5.md", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T16:59:44Z", "kind": "event", "event": "hold", "stage": "correct", "foreman": "t5cg", "reason": "Codex usage limit; every listed model is limited", "evidence": "hc error: Codex error: The usage limit has been reached"}
+- Stage log: {"at": "2026-12-23T17:16:28Z", "kind": "check", "check": "gate", "head": "d0471c774540bdd68759e9e0a210ed99abb3867c", "result": "pass", "stage": "correct", "foreman": "t7jr", "evidence": "builds/docket-xg4.42/gates.json"}
+- Stage log: {"at": "2026-12-23T17:17:42Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD d0471c774540bdd68759e9e0a210ed99abb3867c", "foreman": "t5cg"}
+- Coordinator: t5cg
+- Brief: ~/dev/utils/docket/builds/docket-xg4.42/brief-r6.md
+- Report: ~/dev/utils/docket/builds/docket-xg4.42/report-r6.md
+- Fix rounds: 4
+- Round HEAD: d0471c774540bdd68759e9e0a210ed99abb3867c
+- Previous terminal: t7dn
+- Switch model: anthropic/claude-fable-5-2
+- Launch: attempted
+- Terminal: t7dn
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-23T17:24:11Z", "kind": "check", "check": "review", "head": "d0471c774540bdd68759e9e0a210ed99abb3867c", "result": "findings", "stage": "review", "foreman": "t5cg", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r6.md"}
+- Stage log: {"at": "2026-12-23T17:24:11Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-xg4.42/brief-r6.md", "foreman": "t5cg"}
+- Usage limit: docket-xg4.42 t7dn anthropic/claude-fable-5-2: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiK3eUFhfaV5wDFVo8rVW"}
+- Fallback attempt: t7dn turn 4
+- Fallback: docket-xg4.42 t7dn anthropic/claude-fable-5-2 -> openai-codex/gpt-6.2-sol: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiK3eUFhfaV5wDFVo8rVW"}
+- Fallback model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-23T17:26:59Z", "kind": "event", "event": "fallback", "stage": "correct", "foreman": "t5cg", "reason": "provider usage limit", "evidence": "t7dn anthropic/claude-fable-5-2 -> openai-codex/gpt-6.2-sol: Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"},\"request_id\":\"req_011CiK3eUFhfaV5wDFVo8rVW\"}"}
+- Stage log: {"at": "2026-12-23T17:30:24Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD a54894d1ea452cf4d93543888930c34e930b8771", "foreman": "t5cg"}
+- Reviewed: ~/dev/utils/docket/builds/docket-xg4.42/report-r6.md at 2026-12-23T19:06:48Z
+- Stage log: {"at": "2026-12-23T19:18:15Z", "kind": "check", "check": "gate", "head": "4e836dc563cf974fa8d82e66d2f747b47e4099d7", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.42/gates.json"}
+- Stage log: {"at": "2026-12-23T19:18:15Z", "kind": "check", "check": "review", "head": "4e836dc563cf974fa8d82e66d2f747b47e4099d7", "result": "pass", "stage": "review", "foreman": "t5cg", "evidence": "builds/docket-xg4.42/pr.md"}
+- Stage log: {"at": "2026-12-23T19:18:15Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 4e836dc563cf974fa8d82e66d2f747b47e4099d7", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T19:18:15Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 4e836dc563cf974fa8d82e66d2f747b47e4099d7", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T19:18:25Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/549 at 4e836dc563cf974fa8d82e66d2f747b47e4099d7", "foreman": "t5cg", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/549", "head": "4e836dc563cf974fa8d82e66d2f747b47e4099d7", "target": "main", "base": "d1d3a1c422bf105c9dd77117cd6b3c0012752c4c"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/549", "head": "4e836dc563cf974fa8d82e66d2f747b47e4099d7", "status": "started"}
+- Stage log: {"at": "2026-12-23T19:27:50Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/549 at 4e836dc563cf974fa8d82e66d2f747b47e4099d7", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T19:30:13Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/549", "foreman": "t5cg"}
+- Stage log: {"at": "2026-12-23T19:30:22Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close merged #549 as 36114c00305f80f123cfae87475445c25517ec12", "foreman": "t5cg"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 4, "minutes_to_publish": 384.1333333333333, "model_switches": 2}

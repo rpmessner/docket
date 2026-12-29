@@ -304,8 +304,25 @@ impl Steps {
         )
     }
     /// # Errors
-    /// Rejects malformed instructions, invalid image origins and publication failures.
+    /// Rejects malformed instructions, hidden update preconditions, invalid image origins
+    /// and publication failures.
     pub fn create_with_details(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        extras: Extras,
+    ) -> Result<OwnerStep, RepositoryError> {
+        Repository::with_write_lock(&self.root, || {
+            self.create_locked(ticket, instruction, then, copy, asker, extras)
+        })
+    }
+    /// `create_with_details` for a caller that already holds the checkout write lock.
+    /// # Errors
+    /// The same refusals as `create_with_details`.
+    pub(crate) fn create_locked(
         &self,
         ticket: Option<&str>,
         instruction: &str,
@@ -319,7 +336,16 @@ impl Steps {
             details.validate(copy).map_err(|e| invalid(&self.root, e))?;
             details.check_origin(&self.root)?;
         }
-        Repository::with_store(&self.root, |store| {
+        if copy.is_none()
+            && extras.details.as_ref().is_none_or(|d| d.actions.is_empty())
+            && details::opens_with_update_precondition(instruction)
+        {
+            return Err(invalid(
+                &self.root,
+                "This step asks the owner to update something first. Give that as its own --action with --run (another machine) or --copy (this machine), or say in the instruction that nothing needs updating.",
+            ));
+        }
+        Repository::with_common_store_lock(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             if let Some(id) = ticket
                 && repo.get(id).is_none_or(|t| t.status() == Status::Closed)
@@ -350,6 +376,63 @@ impl Steps {
             }
             record.publish(&store.join(crate::store_paths::STEPS), None)?;
             Ok(record)
+        })
+    }
+    /// File the step unless the ticket already has an open one with the same
+    /// instruction, all under the checkout write lock. A new ask also releases
+    /// the ticket's owner hold.
+    /// # Errors
+    /// The refusals of `create_with_details` or store failures.
+    pub fn file_or_reuse(
+        &self,
+        reuse: crate::ask::Reuse<'_>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        extras: Extras,
+    ) -> Result<crate::ask::Outcome<OwnerStep>, RepositoryError> {
+        use crate::ask::{Decision, Existing, Outcome, Wanted, decide};
+        let crate::ask::Reuse { ticket, scope } = reuse;
+        Repository::with_write_lock_waiting(&self.root, || {
+            let waits_on = Repository::load(&self.root)?
+                .hold_waits_on(ticket)
+                .map(str::to_owned);
+            let rows = self.list()?;
+            let questions = crate::question::Questions::open(&self.root)?.list()?;
+            let decision = decide(
+                ticket,
+                waits_on.as_deref(),
+                &rows,
+                &questions,
+                &Wanted::Step { instruction },
+                scope,
+            );
+            match decision {
+                Decision::Pull(url) => Ok(Outcome::Pull(url)),
+                Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
+                Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
+                Decision::Reuse { existing, release } => {
+                    let Existing::Step(id) = existing else {
+                        return Err(invalid(&self.root, "matched a question for a step"));
+                    };
+                    let found = rows.into_iter().find(|s| s.id == id);
+                    if release {
+                        Repository::release_locked(&self.root, ticket)?;
+                    }
+                    found
+                        .map(Outcome::Reused)
+                        .ok_or_else(|| invalid(&self.root, "matched step vanished"))
+                }
+                Decision::File { release } => {
+                    let step =
+                        self.create_locked(Some(ticket), instruction, then, copy, asker, extras)?;
+                    if release {
+                        Repository::release_locked(&self.root, ticket)?;
+                    }
+                    Ok(Outcome::Filed(step))
+                }
+            }
         })
     }
     fn read_stored(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
@@ -596,8 +679,7 @@ mod tests {
         let step = parse(Path::new("app-s-123.json"), "app", old).unwrap();
         assert_eq!(serde_json::to_vec(&step).unwrap(), old.as_bytes());
     }
-    #[test]
-    fn refuses_symlinks_and_stale_or_unauthorized_changes() {
+    fn scratch_store() -> (tempfile::TempDir, Steps) {
         use std::io::Write;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -616,6 +698,106 @@ mod tests {
                 .success()
         );
         let store = Steps::open(root).unwrap();
+        (temp, store)
+    }
+
+    #[test]
+    fn creation_refuses_a_hidden_update_precondition() {
+        let (_temp, store) = scratch_store();
+        let instruction = "On work_mac with docket updated, look at the top bar: repo requests are one menu button and no label is cut off.";
+        let create = |instruction, copy, details| {
+            store.create_with_details(
+                None,
+                instruction,
+                "Publish",
+                copy,
+                "t7",
+                Extras {
+                    details,
+                    ..Extras::default()
+                },
+            )
+        };
+        create(
+            "Open Filters and choose Saved. You should see your last search.",
+            None,
+            None,
+        )
+        .unwrap();
+        let machine = Details {
+            machine: Some("work_mac".into()),
+            ..Details::default()
+        };
+        create(
+            instruction,
+            None,
+            Some(Details {
+                actions: vec![Instruction {
+                    action: "Update docket on work_mac".into(),
+                    run: Some("scripts/mac/install.sh".into()),
+                    expect: "docket --version shows the new revision".into(),
+                    ..Instruction::default()
+                }],
+                ..machine.clone()
+            }),
+        )
+        .unwrap();
+        create(
+            "After installing docket, check the top bar.",
+            Some("cargo install docket"),
+            None,
+        )
+        .unwrap();
+        create(
+            "Open the top bar. After installing docket, check it again.",
+            None,
+            None,
+        )
+        .unwrap();
+        create(
+            "With the updated window open, check the top bar.",
+            None,
+            None,
+        )
+        .unwrap();
+
+        for blocked in [
+            instruction,
+            "After installing docket, check the top bar.",
+            "Once you update docket, check the top bar.",
+            "With docket upgraded, check the top bar.",
+        ] {
+            let error = create(blocked, None, Some(machine.clone())).unwrap_err();
+            assert!(matches!(
+                error,
+                RepositoryError::Invalid { reason, .. }
+                    if reason == "This step asks the owner to update something first. Give that as its own --action with --run (another machine) or --copy (this machine), or say in the instruction that nothing needs updating."
+            ));
+        }
+        assert_eq!(store.list().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn legacy_step_with_update_precondition_can_still_be_withdrawn() {
+        use std::io::Write;
+        let (temp, store) = scratch_store();
+        let dir = temp.path().join(".git/docket/steps");
+        fs::create_dir_all(&dir).unwrap();
+        let id = "app-s-123";
+        let old = br#"{"id":"app-s-123","repo":"app","ticket":null,"instruction":"With docket updated, check the top bar","then":"Publish","copy":null,"evidence":[],"result":null,"asked_by":"t8","created":"2026-01-01T00:00:00Z","state":"open","reason":null,"resolved":null}"#;
+        fs::File::create_new(dir.join(format!("{id}.json")))
+            .unwrap()
+            .write_all(old)
+            .unwrap();
+        assert_eq!(store.show(id).unwrap().state, State::Open);
+        let receipt = store.change(id, Action::Withdraw("t8"), None).unwrap();
+        assert_eq!(receipt.record.state, State::Withdrawn);
+    }
+
+    #[test]
+    fn refuses_symlinks_and_stale_or_unauthorized_changes() {
+        let (temp, store) = scratch_store();
+        let root = temp.path();
         let create = || store.create(None, "Check drive", "Run backup", None, "t7");
         let id = create().unwrap().id;
         assert!(store.change(&id, Action::Done(None), None).is_err());

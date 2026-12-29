@@ -296,7 +296,7 @@ fn step_checkbox() {
             } else {
                 // In split mode the divider and ticket pane also have tab stops.
                 if s.visible("Divider") {
-                    for _ in 0..4 {
+                    for _ in 0..5 {
                         s.list_key("tab");
                     }
                 }
@@ -318,8 +318,9 @@ fn step_checkbox() {
                     for button in ["Done", "Add result", "Cannot do"] {
                         s.list_key("tab");
                         let label = format!("{button} {}", row.id);
-                        assert_pixel(&mut s, &label, 16, t.foreground);
-                        assert_pixel(&mut s, &label, 17, t.accent);
+                        // The 3px bottom border puts the measured center 1px above the slot center.
+                        assert_pixel(&mut s, &label, 15, t.foreground);
+                        assert_pixel(&mut s, &label, 16, t.accent);
                     }
                     s.list_key("tab");
                 }
@@ -341,6 +342,107 @@ fn step_checkbox() {
             assert_eq!(saved.result, None);
             assert!(!s.visible(&target));
         }
+    }
+}
+
+const LONG_INTRO: &str = "Use the sample archive from the training folder for this check. Keep the originals untouched, put the exported files in a new folder, and confirm that both pages open before you share the result.";
+const SHORT_INTRO: &str = "Use the sample archive.";
+
+fn intro_details(note: &str) -> Details {
+    let mut details = Details {
+        actions: vec![Instruction {
+            action: "Open the exported report".into(),
+            expect: "Both pages open.".into(),
+            ..Instruction::default()
+        }],
+        ..Details::default()
+    };
+    details.context.notes.push(note.into());
+    details
+}
+
+fn assert_intro(s: &mut Session, id: &str, note: &str) {
+    use crate::input_tests::TextTargets;
+    let card = s.bounds(&format!("Rich step {id}"));
+    let count = s.bounds(&format!("Action count {id}"));
+    s.app.update(|cx| {
+        let layout = cx.global::<TextTargets>().0.get(note).unwrap();
+        let start = layout.position_for_index(0).unwrap();
+        let end = layout.position_for_index(note.len()).unwrap();
+        for i in note.char_indices().map(|(i, _)| i).chain([note.len()]) {
+            let point = layout.position_for_index(i).unwrap();
+            assert!(
+                card.contains(&point),
+                "Intro note at {point:?} extends outside the card {card:?} (byte {i})"
+            );
+        }
+        assert!(layout.bounds().bottom() < card.bottom());
+        if note == LONG_INTRO {
+            assert!(end.y > start.y, "The long intro note should wrap");
+        } else {
+            assert_eq!(start.y, end.y);
+            assert!(start.x > count.left() && start.y < count.bottom());
+            assert!(layout.bounds().bottom() <= count.bottom());
+        }
+    });
+}
+
+#[test]
+fn local_step_intro_wraps_inside_card() {
+    if !isolated("steps::rich::local_step_intro_wraps_inside_card") {
+        return;
+    }
+    for width in [658., 1198.] {
+        for note in [LONG_INTRO, SHORT_INTRO] {
+            let s = Session::sized(width, 800.);
+            let root = s.dir.path().join("alpha");
+            step_tickets(&root);
+            let store = Steps::open(&root).unwrap();
+            let step = store
+                .create_with_details(
+                    Some("test-1"),
+                    "Verify the sample export",
+                    "I’ll publish the report.",
+                    None,
+                    "t99",
+                    Extras {
+                        details: Some(intro_details(note)),
+                        evidence: vec![],
+                    },
+                )
+                .unwrap();
+            let (mut s, _) = show_steps(s, store);
+            s.hit(&format!("Show actions {}", step.id));
+            assert_intro(&mut s, &step.id, note);
+        }
+    }
+}
+
+#[test]
+fn remote_step_intro_wraps_inside_card() {
+    if !isolated("steps::rich::remote_step_intro_wraps_inside_card") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        let mut step = crate::input_tests::machines::example_step();
+        step.details = Some(intro_details(LONG_INTRO));
+        // Remote steps use the rich card when evidence supplies a gallery.
+        step.evidence.push(CHART.into());
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.step_fixture(Some(&step), None);
+        });
+        s.draw();
+        s.hit("Your steps");
+        s.hit("Project picker");
+        s.hit("Choose alpha");
+        assert_intro(&mut s, &step.id, LONG_INTRO);
     }
 }
 
@@ -467,7 +569,7 @@ fn inline_actions() {
         capture(&mut s, width, "rich-rest");
         let ticket = rows[1].ticket.as_deref().unwrap();
         s.hit(&format!("{id} link {ticket}"));
-        s.bounds("Approval");
+        s.bounds("reader footer");
         assert_eq!(s.state().selection.as_deref(), Some(ticket));
         s.hit("Close");
         s.assert_desk_count(8);

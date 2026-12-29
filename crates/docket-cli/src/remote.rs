@@ -64,6 +64,13 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
             let allocation = crate::slots::allocation(&config, &limits);
             serde_json::to_vec(&remote::AllocationSnapshot { store, allocation })?
         }
+        "snapshot" if version.read.as_deref() == Some("triage") => {
+            let _request: Request = serde_json::from_slice(&bytes)?;
+            let store = book.store.clone();
+            drop(book);
+            let page = crate::ticket_state::remote_triage();
+            serde_json::to_vec(&remote::TriageSnapshot { store, page })?
+        }
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]
             #[serde(untagged)]
@@ -153,6 +160,7 @@ fn revision() -> remote::PeerRevision {
 fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Overview {
     let mut result = Overview {
         ticket_version: Some(1),
+        triage_version: Some(1),
         signed_approval_version: None,
         revision: Some(revision()),
         store,
@@ -284,6 +292,7 @@ fn ledger(
 ) {
     let (questions, steps, pulls) = inputs;
     let holds = repo.observed_holds(roots);
+    let foreign_asks = docket_core::stalled::foreign_asks(repo);
     let evidence = docket_core::stalled::Evidence {
         questions,
         steps,
@@ -298,6 +307,8 @@ fn ledger(
                     .map(move |id| (id, pull.number))
             })
             .collect(),
+        pulls_unknown: false,
+        foreign_asks: foreign_asks.into(),
     };
     remote::ledger(repo, &evidence, a.live.as_ref(), rows);
 }

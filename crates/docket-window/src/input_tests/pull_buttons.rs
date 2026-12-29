@@ -1,3 +1,4 @@
+mod fitted;
 mod header_note;
 mod linked;
 mod order;
@@ -206,9 +207,7 @@ fn first_read_and_remote_have_no_local_actions() {
     s.draw();
     s.hit("Pull requests");
     s.draw();
-    assert!(
-        s.visible("Send back for a fix") && !s.visible("Approve") && !s.visible("approval slot")
-    );
+    assert!(s.visible("Send back") && !s.visible("Approve") && !s.visible("approval slot"));
 }
 
 fn check_labels(s: &mut Session, state: &str) {
@@ -222,7 +221,6 @@ fn check_labels(s: &mut Session, state: &str) {
     let (send, icon) = match state {
         "sending" | "telling" => ("Sending…", 0.),
         "retry" => ("Send again", 0.),
-        "sent" => ("Sent back", 0.),
         "failed" | "conflict" | "missing" | "error" => ("Send back", 19.),
         _ => ("Send back", 0.),
     };
@@ -257,6 +255,55 @@ fn check_labels(s: &mut Session, state: &str) {
     }
 }
 
+fn check_ticket_before_send(
+    s: &mut Session,
+    card: gpui::Bounds<gpui::Pixels>,
+    send: gpui::Bounds<gpui::Pixels>,
+) {
+    let ticket = s.bounds("pull ticket");
+    assert!(
+        ticket.left() >= card.left()
+            && ticket.right() <= card.right()
+            && (ticket.bottom() <= send.top() || ticket.right() <= send.left())
+    );
+}
+
+fn check_reason_layout(s: &mut Session) {
+    let card = s.bounds("measured pull");
+    let field = s.bounds("editor field");
+    let send = s.bounds("send slot");
+    let note = s.bounds("pull reason");
+    let approve = s.bounds("approval slot");
+    assert!(note.bottom() <= field.top());
+    assert_eq!(
+        u32::from(field.bottom()),
+        u32::from(send.bottom()).saturating_add(2)
+    );
+    assert!(field.left() >= card.left() && send.right() <= card.right());
+    assert_eq!(
+        u32::from(send.left()).saturating_sub(u32::from(field.right())),
+        10
+    );
+    assert_eq!(send.right(), approve.right());
+}
+
+fn check_disabled_approval(s: &mut Session, root: &std::path::Path, state: &str) {
+    let approvals = |s: &mut Session| {
+        s.shell.update(&mut s.app, |shell, _| {
+            buttons::approvals(&shell.pulls, root)
+        })
+    };
+    let before = approvals(s);
+    s.hit("approval slot");
+    s.list_key("enter");
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    }));
+    s.draw();
+    assert!(s.visible("pull row"), "{state}");
+    assert_eq!(approvals(s), before, "{state}");
+}
+
 #[test]
 fn stationary_actions_and_guarded_approval() {
     for width in [1000, 658, 1198] {
@@ -274,7 +321,6 @@ fn stationary_actions_and_guarded_approval() {
             "failed",
             "sending",
             "telling",
-            "sent",
             "retry",
             "error",
             "missing",
@@ -308,57 +354,65 @@ fn stationary_actions_and_guarded_approval() {
                     "{width} {state}"
                 );
             }
-            let ticket = s.bounds("pull ticket");
-            assert!(
-                ticket.left() >= card.left()
-                    && ticket.right() <= card.right()
-                    && (ticket.bottom() <= send.top() || ticket.right() <= send.left())
-            );
-            assert!(
-                send.left() >= card.left()
-                    && send.right() < approve.left()
-                    && approve.right() <= card.right(),
-                "{state} {send:?} {approve:?} {card:?}"
-            );
-            assert_eq!(send.top(), approve.top());
-            // Test hit bounds exclude both 1px borders.
-            assert_eq!(send.size.height, gpui::px(30.));
-            assert_eq!(approve.size.height, send.size.height);
+            check_ticket_before_send(&mut s, card, send);
+            // `hit!` measures inside the borders. All slots stay 32px tall, but raised
+            // keys have a 3px bottom edge and unavailable keys and receipts have 1px.
+            for interior in [send, approve] {
+                assert!([gpui::px(28.), gpui::px(30.)].contains(&interior.size.height));
+            }
             assert!(approve.bottom() <= note.top() && note.bottom() <= card.bottom());
             assert_eq!(note.size.height, gpui::px(18.));
-            let geometry = (
-                send.left(),
-                send.size,
-                approve.left(),
-                approve.size,
-                note.size,
-                note.top() - send.top(),
-                card.bottom() - note.bottom(),
-            );
-            assert_eq!(
-                *reference.get_or_insert(geometry),
-                geometry,
-                "{state} at {width}"
-            );
+            if matches!(
+                state,
+                "failed" | "conflict" | "missing" | "download" | "outside" | "error"
+            ) {
+                check_reason_layout(&mut s);
+            } else {
+                assert!(
+                    send.left() >= card.left()
+                        && send.right() < approve.left()
+                        && approve.right() <= card.right(),
+                    "{state} {send:?} {approve:?} {card:?}"
+                );
+                assert_eq!(send.top(), approve.top());
+                let geometry = (
+                    send.left(),
+                    send.size.width,
+                    approve.left(),
+                    approve.size.width,
+                    note.size,
+                    note.top() - send.top(),
+                    card.bottom() - note.bottom(),
+                );
+                assert_eq!(
+                    *reference.get_or_insert(geometry),
+                    geometry,
+                    "{state} at {width}"
+                );
+            }
             let enabled = matches!(state, "ready" | "loading" | "unsaved" | "draft" | "pending");
             assert_eq!(s.visible("Approve"), enabled, "{state}");
             if !enabled {
-                let approvals = |s: &mut Session| {
-                    s.shell.update(&mut s.app, |shell, _| {
-                        buttons::approvals(&shell.pulls, &root)
-                    })
-                };
-                let before = approvals(&mut s);
-                s.hit("approval slot");
-                s.list_key("enter");
-                s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
-                }));
-                s.draw();
-                assert!(s.visible("pull row"), "{state}");
-                assert_eq!(approvals(&mut s), before, "{state}");
+                check_disabled_approval(&mut s, &root, state);
             }
         }
+    }
+}
+
+#[test]
+fn delivered_receipt_sits_above_pictures_and_explains_disabled_approval() {
+    for width in [658, 1198] {
+        let mut s = fixture(width, 900.);
+        show(&mut s, &["sent"], false);
+        assert!(s.bounds("pull metadata").bottom() <= s.bounds("send-back receipt").top());
+        assert!(s.bounds("send-back receipt").bottom() <= s.bounds("evidence panel").top());
+        let approve = s.bounds("approval slot");
+        for label in ["Already sent back", "Needs new commit"] {
+            let note = s.bounds(label);
+            assert!(note.right() < approve.left());
+            assert!(note.top() >= approve.top() && note.bottom() <= approve.bottom());
+        }
+        assert!(!s.visible("send slot") && !s.visible("Approve"));
     }
 }
 

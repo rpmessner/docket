@@ -4,17 +4,19 @@ mod coordinators;
 mod pulls;
 mod revision;
 mod tickets;
+mod triage;
 pub use actions::*;
 pub use revision::{
     Effect as AgreementEffect, Event as AgreementEvent, State as AgreementState,
     step as agreement_step,
 };
 pub use revision::{PeerRevision, Updater, fresh_event, observe as observe_peer, read_updater};
+pub use triage::{TriageCard, TriagePage, TriageSnapshot};
 mod notify;
 mod outcomes;
 pub use coordinators::*;
 pub use notify::{notifications, pickup};
-pub use outcomes::{PullOutcome, outcomes};
+pub use outcomes::{PullOutcome, outcomes, recent_merges};
 pub use pulls::pulls;
 pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
@@ -27,6 +29,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub struct Overview {
     pub v: u32,
     pub ticket_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage_version: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_approval_version: Option<u32>,
     /// Running revisions of the peer; absent from snapshots by older peers.
@@ -187,6 +191,8 @@ pub fn ledger(
 pub struct Work {
     pub ledger: Option<Ledger>,
     ticket: Option<WorkTicket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_version: Option<String>,
     pub excluded: Option<usize>,
     pub id: String,
     pub title: String,
@@ -220,6 +226,19 @@ mod proposal {
     }
 }
 
+/// Identify the exact attachment list, without binding image reads to unrelated edits.
+#[must_use]
+pub fn work_image_version(ticket: &crate::Ticket) -> Option<String> {
+    let pictures = crate::ticket_pictures::references(ticket);
+    if pictures.is_empty() {
+        return None;
+    }
+    let Ok(version) = digest(&("ticket-pictures", &ticket.id, pictures)) else {
+        return None;
+    };
+    Some(version)
+}
+
 #[must_use]
 pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>>) -> Vec<Work> {
     let holds = repo.observed_holds(roots);
@@ -230,12 +249,13 @@ pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>
         .map(|t| Work {
             ledger: None,
             ticket: Some(WorkTicket(t.clone())),
+            image_version: work_image_version(t),
             excluded: (t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
                 .then(|| repo.preview_new_epic(&t.id).1),
             id: t.id.clone(),
             title: t.title.clone(),
             priority: t.priority,
-            approved_by: repo.go_source(&t.id).map(|mark| mark.id.clone()),
+            approved_by: repo.go_approver(&t.id).map(str::to_owned),
             blocked_by: t.blocked_by.clone(),
             progress: format!("{:?}", graph::state(repo, t, live)),
             hold: if repo.unreadable_hold(&t.id) {
@@ -287,6 +307,8 @@ pub struct PullDetails {
     pub signed_review: Option<crate::pull::signed::SignedReview>,
     pub fix_version: Option<String>,
     pub sent_back: Option<crate::pull::sent_back::Record>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_back_receipt: Option<crate::pull::sent_back::Receipt>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

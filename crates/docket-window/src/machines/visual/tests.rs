@@ -29,8 +29,8 @@ fn one_request_per_gallery_and_only_its_own_reply_can_settle() {
         first: 0,
         body: None,
     };
-    let job = gallery.next().unwrap();
-    assert!(gallery.next().is_none());
+    let job = gallery.next(None).unwrap();
+    assert!(gallery.next(None).is_none());
     gallery.finish(&Arc::new(job.as_ref().clone()), Err("old reply"));
     assert_eq!(gallery.state(), State::Fetching);
     assert!(gallery.loaded.is_empty());
@@ -40,5 +40,5 @@ fn one_request_per_gallery_and_only_its_own_reply_can_settle() {
         gallery.loaded.get("preview"),
         Some(Err("offline"))
     ));
-    assert!(gallery.next().is_none());
+    assert!(gallery.next(None).is_none());
 }

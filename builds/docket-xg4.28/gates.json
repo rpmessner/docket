@@ -1,0 +1,26 @@
+{
+  "base": "9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc",
+  "base_source": "local_tracking_ref",
+  "tip": "eceb30e3802d6cb5508fbc9949b0c03ac56698b9",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-20T04:39:11.774428+00:00"
+    },
+    {
+      "command": "git diff --check 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc...HEAD",
+      "exit": 0,
+      "time": "2026-12-20T04:39:11.792065+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-xg4.28/brief-r2.md",
+    "builds/docket-xg4.28/brief.md",
+    "builds/docket-xg4.28/pr.md",
+    "builds/docket-xg4.28/report-r2.md",
+    "builds/docket-xg4.28/report.md",
+    "tickets/docket-xg4.28.md"
+  ],
+  "tested": "3dddfd23d20cf98cb1d2c8467957ae30e60df571"
+}

@@ -206,6 +206,64 @@ pub(crate) fn json(value: &impl Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)
 }
+/// A filed or reused ask: the record's own fields plus `reused`.
+#[derive(Serialize)]
+struct Filed<'a, T: Serialize> {
+    #[serde(flatten)]
+    record: &'a T,
+    /// Only present when true, so a freshly filed record is byte-for-byte what `show` prints.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reused: bool,
+}
+pub(crate) fn json_filed(record: &impl Serialize, reused: bool) -> io::Result<()> {
+    json(&Filed { record, reused })
+}
+/// The ticket waits on this pull request, which is the ask; nothing was filed.
+pub(crate) fn pull_is_the_ask(url: &str, as_json: bool) -> io::Result<()> {
+    if as_json {
+        #[derive(Serialize)]
+        struct Pull<'a> {
+            id: &'a str,
+            #[serde(rename = "pull")]
+            url: &'a str,
+            reused: bool,
+        }
+        return json(&Pull {
+            id: url,
+            url,
+            reused: true,
+        });
+    }
+    writeln!(
+        io::stdout().lock(),
+        "The ticket waits on {url}; that pull request is the ask. Nothing was filed."
+    )
+}
+/// `--one-ask` found a different open ask: the refusal and exit code `ask.py` gives.
+pub(crate) fn one_ask_conflict(ticket: &str, kind: &str, id: &str) -> crate::CliError {
+    crate::CliError::Refused {
+        message: format!(
+            "refused: {ticket} already has open {kind} {id}; withdraw it with \
+             `docket {kind} withdraw {id}`, then file one ask that covers both"
+        ),
+        exit: 2,
+        reason: docket_core::consumer_contract::RefusalCode::AskConflict,
+    }
+}
+/// `--one-ask` could not judge the ticket: `ask.py`'s other refusal.
+pub(crate) fn one_ask_refused(reason: &str) -> crate::CliError {
+    crate::CliError::Refused {
+        message: format!("refused: {reason}"),
+        exit: 1,
+        reason: docket_core::consumer_contract::RefusalCode::DocketFailed,
+    }
+}
+pub(crate) fn reuse_note(id: &str) -> io::Result<()> {
+    writeln!(
+        io::stderr().lock(),
+        "reused open ask {id}; nothing new was filed"
+    )
+}
 pub(crate) fn sent_back(
     out: &mut impl Write,
     r: docket_core::pull::sent_back::Record,
@@ -233,6 +291,21 @@ pub(crate) fn sent_back(
 mod tests {
     #[test]
     fn ready_json_keeps_the_fields_dispatch_reads() {
+        // Only sometimes emitted; `ready_json_declares_every_field_it_can_emit` covers them.
+        const SOMETIMES: [&str; 12] = [
+            "foreign_blockers",
+            "go",
+            "go_from",
+            "held_by",
+            "kind",
+            "pause",
+            "provenance",
+            "pulls_checked",
+            "send_back",
+            "stage",
+            "started_by",
+            "unreadable_hold",
+        ];
         let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
         let mut ticket = docket_core::parse(text).unwrap();
         ticket.labels.push("wayfinder:map".into());
@@ -247,6 +320,7 @@ mod tests {
             why: Some(super::Why::Design("missing")),
             held_by: None,
             hold: Some(&hold),
+            pause: None,
             unreadable_hold: false,
             pulls_checked: None,
             send_back: None,
@@ -257,7 +331,51 @@ mod tests {
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
         for key in contract.launcher_fields.get("ready --go").unwrap() {
+            if SOMETIMES.contains(&key.as_str()) {
+                continue;
+            }
             assert!(row.contains_key(key), "ready --go no longer reports {key}");
+        }
+    }
+
+    /// docket-n0r.12: every key a `ready --go` row can carry is declared for the launcher.
+    #[test]
+    fn ready_json_declares_every_field_it_can_emit() {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let ticket = docket_core::parse(text).unwrap();
+        let hold = serde_json::from_str(
+            r#"{"reason":"Waiting","waits_on":"owner","by":"test","at":"","approved_at":""}"#,
+        )
+        .unwrap();
+        let verdict = docket_core::slots::collision::CollisionVerdict::Clear;
+        let bytes = serde_json::to_vec(&super::Ready {
+            ticket: &ticket,
+            stale_claim: true,
+            pickup: Some(docket_core::pickup::Pickup::Held),
+            why: Some(super::Why::Design("missing")),
+            held_by: Some(&verdict),
+            hold: Some(&hold),
+            pause: Some(&docket_core::pause::Pause {
+                ticket: ticket.id.clone(),
+                by: docket_core::pause::Owner::Owner,
+                at: jiff::Timestamp::UNIX_EPOCH,
+                until: None,
+            }),
+            unreadable_hold: true,
+            pulls_checked: Some(true),
+            send_back: Some(super::SendBack {
+                question: "q-1",
+                reviewed: "builds/x/report.md",
+            }),
+        })
+        .unwrap();
+        let row: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
+            serde_json::from_slice(&bytes).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
+        let declared = contract.launcher_fields.get("ready --go").unwrap();
+        for key in row.keys() {
+            assert!(declared.contains(key), "ready --go emits undeclared {key}");
         }
     }
 
@@ -280,6 +398,80 @@ mod tests {
             assert_eq!(facts.design_round(&ticket), round, "{reason}");
         }
         assert!(!super::Facts::default().design_round(&ticket));
+    }
+
+    fn at_stage(stage: &str) -> docket_core::Ticket {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let mut ticket = docket_core::parse(text).unwrap();
+        ticket.stage = Some(stage.into());
+        ticket
+    }
+
+    /// A failed pull request read is unknown, never empty: the published stage still
+    /// says the pull request is open.
+    #[test]
+    fn a_failed_pull_read_at_merge_approval_is_not_unclaimed() {
+        use docket_core::pickup::Pickup;
+        let ticket = at_stage("merge-approval");
+        let failed = super::Facts {
+            pulls_unknown: true,
+            ..super::Facts::default()
+        };
+        assert_eq!(failed.base_pickup(&ticket), Pickup::InReview);
+    }
+
+    #[test]
+    fn a_working_pull_read_at_merge_approval_reads_in_review() {
+        use docket_core::pickup::Pickup;
+        let ticket = at_stage("merge-approval");
+        let facts = super::Facts {
+            reviews: Some([(ticket.id.clone(), 600)].into()),
+            ..super::Facts::default()
+        };
+        assert_eq!(facts.base_pickup(&ticket), Pickup::InReview);
+        let empty = super::Facts {
+            reviews: Some(std::collections::BTreeMap::new()),
+            ..super::Facts::default()
+        };
+        assert_eq!(empty.base_pickup(&ticket), Pickup::Unclaimed);
+    }
+
+    #[test]
+    fn a_failed_pull_read_without_a_published_pull_still_reads_unclaimed() {
+        use docket_core::pickup::Pickup;
+        let failed = super::Facts {
+            pulls_unknown: true,
+            ..super::Facts::default()
+        };
+        for stage in ["build", "publish"] {
+            assert_eq!(failed.base_pickup(&at_stage(stage)), Pickup::Unclaimed);
+        }
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let mut bare = docket_core::parse(text).unwrap();
+        bare.stage = None;
+        assert_eq!(failed.base_pickup(&bare), Pickup::Unclaimed);
+    }
+
+    #[test]
+    fn ready_explains_why_a_design_pick_keeps_the_ticket_out_of_line() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("tickets")).unwrap();
+        let repo = super::Repository::load_with(dir.path(), Some(&[])).unwrap();
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let ticket = docket_core::parse(text).unwrap();
+        let facts = super::Facts {
+            designs: [(ticket.id.clone(), "pending")].into(),
+            ..super::Facts::default()
+        };
+        let mut out = Vec::new();
+        super::write_ticket_status(&mut out, &repo, &facts, &ticket, None).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line
+                    == "  Out of the slot line: waiting for the owner to pick a design."),
+            "{text}"
+        );
     }
 
     #[test]
@@ -341,6 +533,7 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
                 writeln!(out, "Go: {source} at {}", go.at)?;
             }
             docket_core::Approval::Inherited { go_from } => writeln!(out, "Go: via {go_from}")?,
+            docket_core::Approval::Settings { .. } => writeln!(out, "Started by: settings")?,
         }
     }
     if let Some(stage) = &ticket.stage {
@@ -363,6 +556,52 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
+pub(super) fn show(repo: &Repository, ticket: &Ticket, json_output: bool) -> io::Result<()> {
+    let foreman = crate::connect::view(repo, &ticket.id).unwrap_or(None);
+    if json_output {
+        #[derive(serde::Serialize)]
+        struct Shown<'a> {
+            #[serde(flatten)]
+            ticket: &'a Ticket,
+            proposal_complete: bool,
+            visual: Option<&'static str>,
+            visual_quote: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            foreman: Option<crate::connect::RunView>,
+        }
+        use docket_core::work_approval::{Visual, check};
+        let proposal = check(ticket);
+        let (visual, visual_quote) = match proposal.visual {
+            Some(Visual::Yes) => (Some("yes"), None),
+            Some(Visual::No) => (Some("no"), None),
+            Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
+            None => (None, None),
+        };
+        return json(&Shown {
+            ticket,
+            proposal_complete: proposal.gaps.is_empty(),
+            visual,
+            visual_quote,
+            foreman,
+        });
+    }
+    self::ticket(ticket, false)?;
+    if let Some(run) = foreman.filter(crate::connect::RunView::is_open) {
+        let connection = if run.connected {
+            "connected"
+        } else {
+            "not connected"
+        };
+        writeln!(
+            io::stdout().lock(),
+            "Foreman ({connection}): {:?} {}",
+            run.state,
+            run.stage.join(" / ")
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn live_labels(
     repo: &Repository,
 ) -> io::Result<Option<std::collections::BTreeSet<String>>> {
@@ -411,6 +650,8 @@ struct Ready<'a> {
     held_by: Option<&'a docket_core::slots::collision::CollisionVerdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<&'a docket_core::pickup::Hold>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pause: Option<&'a docket_core::pause::Pause>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -463,10 +704,13 @@ impl<'a> SendBack<'a> {
 #[derive(Default)]
 pub(super) struct Facts {
     reviews: Option<std::collections::BTreeMap<String, u64>>,
+    /// The pull request read was tried and failed: open pulls are unknown, not absent.
+    pulls_unknown: bool,
     waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     unreadable_holds: std::collections::BTreeSet<String>,
+    pub(super) pauses: std::collections::BTreeSet<String>,
     questions: Vec<docket_core::question::Question>,
     designs: std::collections::BTreeMap<String, &'static str>,
     steps: std::collections::BTreeSet<String>,
@@ -487,13 +731,30 @@ impl Facts {
         snapshot: Option<&docket_core::herdr::Snapshot>,
         reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
     ) -> io::Result<Self> {
+        let holds = repo
+            .active_holds(&docket_core::coordinator::Config::read()?.repos)
+            .map_err(io::Error::other)?;
+        Self::read_pickup(repo, snapshot, reviews, holds)
+    }
+
+    pub(super) fn read_passive(
+        repo: &Repository,
+        roots: &[std::path::PathBuf],
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+    ) -> io::Result<Self> {
+        Self::read_pickup(repo, None, reviews, repo.observed_holds(roots))
+    }
+
+    fn read_pickup(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+        holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
+    ) -> io::Result<Self> {
         let terminals = match snapshot {
             Some(observed) => observed.terminals_for(repo),
             None => std::collections::BTreeMap::new(),
         };
-        let holds = repo
-            .active_holds(&docket_core::coordinator::Config::read()?.repos)
-            .map_err(io::Error::other)?;
         let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
         let steps = if docket_core::steps::Steps::may_have_records(&main) {
             docket_core::steps::Steps::open(&main)
@@ -513,10 +774,12 @@ impl Facts {
         };
         let mut facts = Self {
             reviews: None,
+            pulls_unknown: false,
             waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
             unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
+            pauses: repo.paused_ids(),
             designs: design_waits(&repo.list(None, None), &questions)?,
             questions,
             steps,
@@ -530,6 +793,7 @@ impl Facts {
             .any(|t| facts.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed)
         {
             facts.reviews = reviews(&repo.root);
+            facts.pulls_unknown = facts.reviews.is_none();
         }
         Ok(facts)
     }
@@ -544,14 +808,28 @@ impl Facts {
         self
     }
     pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        use docket_core::{pickup::Pickup, slots::reading::Standing};
+        if self.pauses.contains(&ticket.id)
+            && !self.terminal(ticket)
+            && self.base_pickup(ticket) != Pickup::InReview
+            && !self
+                .standings
+                .get(&ticket.id)
+                .is_some_and(|standing| match standing {
+                    Standing::Waiting { job, .. } | Standing::Granted(job) => job.finishing(),
+                    Standing::SelfBuild => true,
+                })
+        {
+            return Pickup::Paused;
+        }
         if self.unreadable_holds.contains(&ticket.id) {
-            return docket_core::pickup::Pickup::Held;
+            return Pickup::Held;
         }
         if let Some(pickup) = self.standing(ticket) {
             return pickup;
         }
         if self.waits.contains_key(&ticket.id) {
-            return docket_core::pickup::Pickup::WaitingForSlot;
+            return Pickup::WaitingForSlot;
         }
         self.base_pickup(ticket)
     }
@@ -565,6 +843,9 @@ impl Facts {
             Standing::SelfBuild => return Some(Pickup::Building),
             Standing::Waiting { job, .. } | Standing::Granted(job) => job,
         };
+        if self.pauses.contains(&ticket.id) && !job.finishing() {
+            return None;
+        }
         let may_wait = match self.base_pickup(ticket) {
             Pickup::Unclaimed | Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
                 true
@@ -578,6 +859,7 @@ impl Facts {
             | Pickup::WaitingForSlot
             | Pickup::Granted
             | Pickup::WaitingForUndo
+            | Pickup::Paused
             | Pickup::Map => false,
         };
         match standing {
@@ -606,7 +888,8 @@ impl Facts {
             .filter(|hold| hold.kind().is_some_and(HoldKind::requires_recheck))
     }
     pub(super) fn available_offline(&self, repo: &Repository, ticket: &Ticket) -> bool {
-        !docket_core::graph::building(ticket, None)
+        self.pauses.contains(&ticket.id)
+            || !docket_core::graph::building(ticket, None)
             || self.unreadable_holds.contains(&ticket.id)
             || self.owner_wait(repo, ticket, None).is_some()
             || self.recheck_hold(ticket).is_some()
@@ -617,9 +900,11 @@ impl Facts {
     ) -> io::Result<Self> {
         let mut facts = Self {
             reviews: Some(evidence.pulls.clone()),
+            pulls_unknown: evidence.pulls_unknown,
             terminals: evidence.terminals.clone().unwrap_or_default(),
             holds: evidence.holds.cloned().unwrap_or_default(),
             unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
+            pauses: repo.paused_ids(),
             questions: evidence.questions.to_vec(),
             designs: design_waits(&repo.list(None, None), evidence.questions)?,
             steps: evidence
@@ -637,23 +922,45 @@ impl Facts {
         }
         Ok(facts)
     }
+    pub(super) fn confirmed_owner_stops(&self) -> impl Iterator<Item = &String> {
+        self.holds.iter().filter_map(|(id, hold)| {
+            (hold.kind() == Some(docket_core::pickup::HoldKind::Instruction)
+                && self
+                    .terminals
+                    .get(id)
+                    .is_none_or(|build| build.turn == docket_core::herdr::Turn::Ended))
+            .then_some(id)
+        })
+    }
     pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
         self.designs.get(&ticket.id).copied()
+    }
+    /// A design ticket with no design wait has a current approved pick unless
+    /// the owner specified the look instead.
+    pub(super) fn design_pick_approved(&self, ticket: &Ticket) -> bool {
+        ticket.labels.iter().any(|label| label == "design")
+            && self.design(ticket).is_none()
+            && !matches!(
+                docket_core::work_approval::check(ticket).visual,
+                Some(docket_core::work_approval::Visual::Specified(_))
+            )
     }
     /// A build terminal is open for the ticket, whatever its turn.
     pub(super) fn terminal(&self, ticket: &Ticket) -> bool {
         self.terminals.contains_key(&ticket.id)
     }
     /// The ticket needs a design round: its design is missing, incomplete or
-    /// not approved, and nothing waits on the owner. A pending pick is not one.
+    /// not approved, with no open owner step. A pending pick is not one.
     pub(super) fn design_round(&self, ticket: &Ticket) -> bool {
         matches!(
             self.design(ticket),
             Some("missing" | "incomplete" | "not_approved")
         ) && !self.steps.contains(&ticket.id)
-            && docket_core::pickup::open_question(&self.questions, &ticket.id).is_none()
     }
     fn why(&self, ticket: &Ticket) -> Option<Why> {
+        if self.pickup(ticket) == docket_core::pickup::Pickup::Paused {
+            return None;
+        }
         // A wait in the history keeps the per-repo pass's reason when it has one.
         match self.standing(ticket) {
             Some(docket_core::pickup::Pickup::WaitingForSlot) => {
@@ -748,7 +1055,8 @@ impl Facts {
         let reviewed = self
             .reviews
             .as_ref()
-            .is_some_and(|map| map.contains_key(&ticket.id));
+            .is_some_and(|map| map.contains_key(&ticket.id))
+            || (self.pulls_unknown && docket_core::pickup::pull_by_stage(ticket));
         docket_core::pickup::dispatch(
             turn,
             docket_core::pickup::building(ticket, hold, false),
@@ -898,6 +1206,14 @@ fn write_ticket_status(
     live: Option<&std::collections::BTreeSet<String>>,
 ) -> io::Result<()> {
     summary(out, ticket, "")?;
+    if let Some(pause) = repo.pause_for(&ticket.id) {
+        writeln!(
+            out,
+            "  paused by the owner on {} until {}",
+            pause.ticket,
+            pause.until.as_deref().unwrap_or("the owner resumes it")
+        )?;
+    }
     if repo.unreadable_hold(&ticket.id) {
         writeln!(out, "  held: {}", docket_core::pickup::HOLD_UNREADABLE)?;
     } else if let Some(hold) = facts.owner_wait(repo, ticket, live) {
@@ -920,6 +1236,12 @@ fn write_ticket_status(
     } else if docket_core::graph::stale_claim(ticket, live) {
         writeln!(out, "  claimed, nothing running")?;
     }
+    if matches!(facts.why(ticket), Some(Why::Design("pending"))) {
+        writeln!(
+            out,
+            "  Out of the slot line: waiting for the owner to pick a design."
+        )?;
+    }
     if let Some(why) = facts.collision_why(ticket) {
         writeln!(out, "  held by collision: {why}")?;
     }
@@ -927,6 +1249,24 @@ fn write_ticket_status(
         send_back.human(out, "  ")?;
     }
     Ok(())
+}
+
+fn include_paused<'a>(
+    repo: &'a Repository,
+    status: Option<&str>,
+    kind: Option<&str>,
+    tickets: &mut Vec<&'a Ticket>,
+) {
+    let listed: std::collections::BTreeSet<_> =
+        tickets.iter().map(|ticket| ticket.id.as_str()).collect();
+    let extra: Vec<_> = repo
+        .list(status, kind)
+        .into_iter()
+        .filter(|ticket| {
+            !listed.contains(ticket.id.as_str()) && repo.pause_for(&ticket.id).is_some()
+        })
+        .collect();
+    tickets.extend(extra);
 }
 
 pub(crate) fn tickets(
@@ -966,7 +1306,11 @@ pub(crate) fn tickets(
         List::Ready => repo.ready_with_live(status, kind, live),
         List::All => repo.list(status, kind),
     };
+    if matches!(list, List::Go { unclaimed: false }) {
+        include_paused(repo, status, kind, &mut tickets);
+    }
     let omitted = if matches!(list, List::Ready) {
+        tickets.retain(|ticket| repo.pause_for(&ticket.id).is_none());
         omit_designs(repo, &mut tickets)?
     } else {
         Vec::new()
@@ -986,10 +1330,11 @@ pub(crate) fn tickets(
     if matches!(list, List::Go { unclaimed: true }) {
         // A granted ticket is unclaimed work whose slot is reserved: start it.
         tickets.retain(|ticket| {
-            matches!(
-                facts.pickup(ticket),
-                docket_core::pickup::Pickup::Unclaimed | docket_core::pickup::Pickup::Granted
-            )
+            repo.pause_for(&ticket.id).is_none()
+                && matches!(
+                    facts.pickup(ticket),
+                    docket_core::pickup::Pickup::Unclaimed | docket_core::pickup::Pickup::Granted
+                )
         });
     }
     if use_json {
@@ -1001,7 +1346,8 @@ pub(crate) fn tickets(
                 .iter()
                 .map(|ticket| Ready {
                     ticket,
-                    stale_claim: docket_core::graph::stale_claim(ticket, live)
+                    stale_claim: repo.pause_for(&ticket.id).is_none()
+                        && docket_core::graph::stale_claim(ticket, live)
                         && facts.owner_wait(repo, ticket, live).is_none()
                         && facts.recheck_hold(ticket).is_none()
                         && !repo.unreadable_hold(&ticket.id),
@@ -1009,6 +1355,7 @@ pub(crate) fn tickets(
                     why: facts.why(ticket),
                     held_by: facts.collision_hold(ticket),
                     hold: facts.holds.get(&ticket.id),
+                    pause: repo.pause_for(&ticket.id),
                     unreadable_hold: repo.unreadable_hold(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. })
                         .then_some(facts.reviews.is_some()),

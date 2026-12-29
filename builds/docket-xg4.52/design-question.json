@@ -1,0 +1,15 @@
+{
+  "title": "All-projects footer: stop the Limit button clipping at 860-914 px",
+  "ask": "Between 860 and 914 px wide the all-projects footer's 'Limit for all projects: 10' button runs past the right edge (width-860-dark, width-900-dark, width-914-light show today's clip next to the fix). The fix uses the short wording the narrow window already has: '7 running', 'Limit: 10', 'docket: 2 of 3'. At 1198 px nothing changes (width-1198-dark). Do you want the short wording in that range?",
+  "options": [
+    {
+      "name": "short-limit",
+      "summary": "From 860 px until the full row fits (about 915 px), show '7 running' and 'Limit: 10'; the tooltip keeps the full 'Limit for all projects: 10'. Wider windows are unchanged."
+    },
+    {
+      "name": "leave as is",
+      "summary": "Keep the clipped button at 860-914 px."
+    }
+  ],
+  "recommendation": "short-limit"
+}

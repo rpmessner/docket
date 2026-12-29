@@ -5,6 +5,8 @@ mod bounded;
 pub mod checkout;
 #[cfg(feature = "window")]
 mod chrome;
+#[cfg(all(test, feature = "client"))]
+mod executable_fixture;
 #[cfg(feature = "client")]
 pub mod gate_locks;
 #[cfg(feature = "client")]
@@ -15,6 +17,8 @@ pub mod https;
 pub mod op;
 #[cfg(feature = "client")]
 pub mod owner_boundary;
+#[cfg(feature = "client")]
+pub mod terminal;
 #[cfg(feature = "window")]
 pub use chrome::*;
 mod file_stamp;
@@ -23,6 +27,10 @@ pub use file_stamp::FileStamp;
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
+#[cfg(feature = "client")]
+mod journal_open;
+#[cfg(feature = "client")]
+pub use journal_open::{journal_dir, journal_options, state_home};
 #[cfg(feature = "window")]
 pub mod graph_input;
 #[cfg(feature = "client")]

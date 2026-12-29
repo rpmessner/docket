@@ -2,7 +2,7 @@
 id: docket-1ph.11
 title: "Chat buttons are offered on a machine whose launcher cannot start an issue chat"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #540 as 998a79b756ecb836dfc3c9f3b13f7e0354778f20"
+stage: "end"
 ---
 
 ## For you

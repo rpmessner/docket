@@ -17,6 +17,12 @@ pub(super) enum Scope {
 }
 
 impl Pull {
+    pub(super) fn delivered_fix(&self) -> Option<&Record> {
+        self.sent_back
+            .as_ref()
+            .filter(|r| self.is_sent_back_at_head() && matches!(r.delivery, Delivery::Sent(_)))
+    }
+
     pub(super) fn decision(&self, approved: bool, scope: Scope) -> State {
         match scope {
             Scope::Unrecorded => return State::Unrecorded,
@@ -27,6 +33,9 @@ impl Pull {
         }
         if self.carried_from.is_some() {
             return State::Approved;
+        }
+        if self.delivered_fix().is_some() {
+            return State::SentBack;
         }
         let mut status = self.status().0;
         if !approved && !matches!(status, State::Failing | State::Conflicts) {
@@ -47,11 +56,7 @@ impl Pull {
             }
         }
         if step(status, Event::SendBack).is_ok() {
-            if self
-                .sent_back
-                .as_ref()
-                .is_some_and(|r| r.pull == self.url && r.head == self.head_ref_oid)
-            {
+            if self.is_sent_back_at_head() {
                 State::SentBack
             } else {
                 status

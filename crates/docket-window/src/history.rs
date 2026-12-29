@@ -195,7 +195,6 @@ impl Shell {
         if let Some(before) = self.history.leaving.take() {
             if let Some(after) = self.entry() {
                 if before.place != after.place {
-                    self.go.menu = None;
                     self.selection.clear();
                 }
                 self.history.visit(before, after);
@@ -376,6 +375,7 @@ impl Shell {
             Screen::Graph => Nav::ShowGraph,
             Screen::List => Nav::ShowList,
             Screen::Timeline => Nav::ShowTimeline,
+            Screen::Triage => Nav::ShowTriage,
             Screen::Dashboard => Nav::Home,
             Screen::BacklogReading
             | Screen::BacklogDocument
@@ -388,6 +388,8 @@ impl Shell {
             | Screen::Evidence
             | Screen::TimelineReading
             | Screen::TimelineDocument
+            | Screen::TriageReading
+            | Screen::TriageDocument
             | Screen::Pulls
             | Screen::PullReading
             | Screen::Go

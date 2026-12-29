@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Bounds, Div, Pixels, Point, UniformListDecoration, WeakEntity, Window, div,
-    img, prelude::*, px, rgb,
+    img, prelude::*, px, rems, rgb,
 };
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
@@ -71,6 +71,8 @@ fn scrollbar(scroll: gpui::UniformListScrollHandle, t: Theme) -> impl IntoElemen
     .w(px(4.))
 }
 
+const ROW_GUTTER: gpui::Rems = rems(1.);
+
 struct Visible {
     shell: WeakEntity<Shell>,
     id: Arc<()>,
@@ -80,10 +82,10 @@ struct Visible {
 impl UniformListDecoration for Visible {
     fn compute(
         &self,
-        range: Range<usize>,
-        _: Bounds<Pixels>,
-        _: Point<Pixels>,
-        _: Pixels,
+        virtual_rows: Range<usize>,
+        bounds: Bounds<Pixels>,
+        offset: Point<Pixels>,
+        row_height: Pixels,
         _: usize,
         w: &mut Window,
         cx: &mut App,
@@ -92,22 +94,32 @@ impl UniformListDecoration for Visible {
         let id = Arc::clone(&self.id);
         let wanted: BTreeSet<_> = self
             .rows
-            .get(range.clone())
+            .get(virtual_rows.clone())
             .unwrap_or_default()
             .iter()
             .flat_map(ChangeRow::urls)
             .cloned()
             .collect();
+        // GPUI includes any intersecting virtual row. With padding at the
+        // bottom of each row, only the first can intersect by gutter alone.
+        let remaining = offset.y.to_f64().rem_euclid(row_height.to_f64());
+        let gutter = ROW_GUTTER.to_pixels(w.rem_size()).to_f64();
+        let gutter_only = remaining > 0. && remaining <= gutter;
+        let visible = if bounds.size.height <= Pixels::ZERO || virtual_rows.is_empty() {
+            0..0
+        } else {
+            virtual_rows.start.saturating_add(usize::from(gutter_only))..virtual_rows.end
+        };
         if shell.upgrade().is_some_and(|shell| {
             shell
                 .read(cx)
                 .pulls
                 .picture_browser
                 .as_ref()
-                .is_some_and(|browser| browser.visible != range || browser.wanted != wanted)
+                .is_some_and(|browser| browser.visible != visible || browser.wanted != wanted)
         }) {
             w.defer(cx, move |_, cx| {
-                drop(shell.update(cx, |s, cx| s.want_pictures(&id, wanted, Some(range), cx)));
+                drop(shell.update(cx, |s, cx| s.want_pictures(&id, wanted, Some(visible), cx)));
             });
         }
         div().into_any_element()
@@ -234,6 +246,15 @@ impl Shell {
         let failed = visible_states
             .filter(|state| matches!(state, SlotState::Retryable | SlotState::Unavailable))
             .count();
+        let label = if browser.visible.is_empty() {
+            format!("{total} changes")
+        } else {
+            format!(
+                "Showing {}–{} of {total}",
+                browser.visible.start.saturating_add(1),
+                browser.visible.end
+            )
+        };
         div()
             .flex()
             .flex_wrap()
@@ -245,15 +266,8 @@ impl Shell {
             .border_color(rgb(t.border))
             .text_sm()
             .text_color(rgb(t.muted))
-            .child(if browser.visible.is_empty() {
-                format!("{total} changes")
-            } else {
-                format!(
-                    "Showing {}–{} of {total}",
-                    browser.visible.start.saturating_add(1),
-                    browser.visible.end
-                )
-            })
+            .map(crate::hit!(label.clone()))
+            .child(label)
             .when(loading > 0 || failed > 0, |d| {
                 d.child(
                     [
@@ -389,7 +403,7 @@ impl Shell {
             )
             .on_click(cx.listener(move |s, _, w, cx| s.open_pull_comparison(i, w, cx)));
         Some(
-            div().h(row_height).pb_4().child(
+            div().h(row_height).pb(ROW_GUTTER).child(
                 div()
                     .size_full()
                     .rounded(px(9.))

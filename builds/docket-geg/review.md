@@ -1,0 +1,1 @@
+docket-geg review r1: pass. Lock-file diff limited to zbus 6.9.0 and its edges; one advisory exception bounded to the four exact zbus 5 dependents, with reason and removal condition; negative controls show it hides nothing else. Owner approved deny.toml in docket-q-e76bf30922b1d6f5. Gate passed at 70d7d1a7.

@@ -1,0 +1,6 @@
+{
+  "title": "Open build from the Board and Graph with the keyboard",
+  "ask": "Board already reaches the local terminal icon with Tab and Shift+Tab. Keep that order; make its keyboard tooltip read ‘Open build in Herdr’ on one line instead of wrapping down the card. On Graph, Tab can skip the icon while the batch approval preview hides it. Put the existing Graph toolbar between batch approval and the shortcut so the preview closes before focus reaches the icon. Tab and Shift+Tab then move through the shortcut in order. Use the same ring and one-line tooltip in both panes. Graph cards themselves gain no stop, and ‘Runs on studio’ is plain text, not a stop. The pictures show the Board card before its shortcut (board-card), Tab onto the Board icon and the tooltip change (board-tab), and the Graph shortcut skipped today versus focused by Shift+Tab from the next control (graph-shift-tab), at 1198 dark and 658 light. Is this the order and focus treatment you want?",
+  "options": ["Fix tooltip and Graph order"],
+  "recommendation": "Fix tooltip and Graph order"
+}

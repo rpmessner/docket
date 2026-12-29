@@ -1,0 +1,18 @@
+{
+  "title": "Model defaults: one page for this machine",
+  "ask": "In Docket, open Projects to find Model defaults. The page puts Builds, Coordinators and Chats together. If a saved model is limited or missing, that row says what will start instead. Should we build this page as shown?",
+  "design_options": {
+    "A: Build the Model defaults page": {
+      "entry-1600": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/entry-1600/before-entry-1600.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/entry-1600/a-entry-1600.png?raw=true"},
+      "everyday-1600": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/everyday-1600/before-everyday-1600.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/everyday-1600/a-everyday-1600.png?raw=true"},
+      "failed-1600": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/failed-1600/before-failed-1600.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/failed-1600/a-failed-1600.png?raw=true"},
+      "limited-1600": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/limited-1600/before-limited-1600.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/limited-1600/a-limited-1600.png?raw=true"},
+      "missing-1600": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/missing-1600/before-missing-1600.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/missing-1600/a-missing-1600.png?raw=true"},
+      "everyday-800": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/everyday-800/before-everyday-800.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/everyday-800/a-everyday-800.png?raw=true"},
+      "failed-800": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/failed-800/before-failed-800.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/failed-800/a-failed-800.png?raw=true"},
+      "limited-800": {"before":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/limited-800/before-limited-800.png?raw=true","after":"https://github.com/rpmessner/docket/blob/f67f2906ef16cfc5426a6acec4f284798143fd9c/docket-n0r.15/limited-800/a-limited-800.png?raw=true"}
+    },
+    "Change something first": {}
+  },
+  "recommendation": "A: Build the Model defaults page"
+}

@@ -121,7 +121,53 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
     check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None, None));
     Ok(())
 }
+// Every line can be followed alone: no two share a stretch, except that lines
+// into one ticket join for their last bend and arrival, and arrive together.
+fn check_apart(diagram: &Diagram) {
+    let segments: Vec<_> = diagram
+        .lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, l)| {
+            let n = l.points.len().saturating_sub(1);
+            l.points
+                .windows(2)
+                .enumerate()
+                .map(move |(k, w)| (i, k.saturating_add(2) >= n, w[0], w[1]))
+        })
+        .collect();
+    let span = |a: i64, b: i64| (a.min(b), a.max(b));
+    for (n, &(i, tail, a, b)) in segments.iter().enumerate() {
+        for &(j, other, c, d) in &segments[n.saturating_add(1)..] {
+            if i == j || (tail && other && diagram.lines[i].to == diagram.lines[j].to) {
+                continue;
+            }
+            let (shared, p, q) = if a.y == b.y && c.y == d.y && a.y == c.y {
+                (true, span(a.x, b.x), span(c.x, d.x))
+            } else if a.x == b.x && c.x == d.x && a.x == c.x {
+                (true, span(a.y, b.y), span(c.y, d.y))
+            } else {
+                (false, (0, 0), (0, 0))
+            };
+            assert!(
+                !(shared && p.0.max(q.0) < p.1.min(q.1)),
+                "{} -> {} and {} -> {} share a stretch",
+                diagram.lines[i].from,
+                diagram.lines[i].to,
+                diagram.lines[j].from,
+                diagram.lines[j].to
+            );
+        }
+    }
+    // Lines into one ticket end at the same point, under one arrowhead.
+    let mut ends = std::collections::BTreeMap::new();
+    for line in &diagram.lines {
+        let end = line.points.last().copied();
+        assert_eq!(*ends.entry(&line.to).or_insert(end), end);
+    }
+}
 fn check_clearance(diagram: &Diagram) {
+    check_apart(diagram);
     assert_eq!(diagram.cards.len(), 31);
     assert_eq!(diagram.lines.len(), 24);
     for percent in [25, 28, 33, 45, 46, 54, 55, 60, 100, 300] {
@@ -220,7 +266,10 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let mut view = Viewport::default();
     let mut requested = None;
     let empty = Repository::load(root.path()).expect("empty repo");
-    assert!(view.prepare(&empty, None, &mut requested, None).is_none());
+    assert!(
+        view.prepare(&empty, None, None, &mut requested, None)
+            .is_none()
+    );
     assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
     for id in ["test-1", "test-2"] {
         let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
@@ -245,12 +294,18 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     }
     let repo = Repository::load(root.path()).expect("repo");
     view.invalidate();
-    assert!(view.prepare(&repo, None, &mut requested, None).is_none());
+    assert!(
+        view.prepare(&repo, None, None, &mut requested, None)
+            .is_none()
+    );
     assert_eq!(requested.as_deref(), Some("test-2"));
     view.framing = Framing::Manual(Camera::default());
     assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
-    assert!(view.prepare(&empty, None, &mut requested, None).is_some());
+    assert!(
+        view.prepare(&empty, None, None, &mut requested, None)
+            .is_some()
+    );
     assert!(matches!(view.framing, Framing::Opening));
     assert_eq!(view.gesture, State::Idle);
 }
@@ -282,7 +337,7 @@ fn go_lights_follow_direct_and_inherited_approval() {
         }
         let repo = Repository::load(dir.path()).expect("repo");
         let mut viewport = Viewport::default();
-        viewport.prepare(&repo, None, &mut None, None);
+        viewport.prepare(&repo, None, None, &mut None, None);
         let summary = &viewport.diagram().expect("epic").summary;
         assert_eq!((summary.go, summary.ready, summary.total), (1, 1, 1));
         let card = viewport

@@ -131,6 +131,7 @@ mod model {
         ChangedFile {
             filename: name.into(),
             previous_filename: previous.map(Into::into),
+            ..Default::default()
         }
     }
 
@@ -381,6 +382,7 @@ mod model {
             Ok(Allowed::Records) => Verdict::RecordsOnly,
             Ok(Allowed::Personal) => Verdict::TypePersonal,
             Ok(Allowed::Prototyping) => Verdict::TypePrototyping,
+            Ok(Allowed::Settings(_)) => Verdict::SettingsAllowed,
             Err(why) => why.reason(),
         }
     }

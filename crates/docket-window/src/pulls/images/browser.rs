@@ -145,7 +145,7 @@ impl Shell {
         }
         let body = Arc::clone(&pull.body);
         let card = super::Card::new(root, pull);
-        let source = self.evidence_source(root);
+        let source = pull.picture_source;
         let local_root = source.is_local().then(|| root.to_owned());
         let focus = cx.focus_handle();
         let return_focus = w.focused(cx);

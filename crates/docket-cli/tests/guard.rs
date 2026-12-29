@@ -18,6 +18,7 @@ mod tests {
         owner_flags: Vec<String>,
         owner_commands: Vec<String>,
         owner_ui_send: Vec<String>,
+        settings: Vec<PathBuf>,
     }
 
     #[test]
@@ -44,6 +45,7 @@ mod tests {
                 "docket/jev",
                 "docket/kept",
                 "docket/migrated",
+                "docket/pause",
                 "docket/questions",
                 "docket/review",
                 "docket/steps",
@@ -56,6 +58,7 @@ mod tests {
             facts.data,
             [
                 "approvals",
+                "first.json",
                 "pulls",
                 "remote",
                 "requests.json",
@@ -78,21 +81,49 @@ mod tests {
                 "capacity order",
                 "capacity set",
                 "check",
+                "first",
                 "go",
+                "model-defaults set",
                 "park",
+                "pause",
+                "project-type",
                 "pull unpair",
                 "question answer",
                 "question reopen",
                 "remote act",
                 "repo add",
+                "resume",
+                "settings change",
+                "settings connect",
+                "settings discard",
+                "settings local",
+                "settings preview",
+                "settings resolve",
+                "settings restore",
+                "settings save",
+                "settings sync",
+                "settings template-update",
                 "step cannot-do",
                 "step done",
+                "ticket-rules clear",
+                "ticket-rules set",
                 "triage",
                 "unpark",
                 "work-branch"
             ]
         );
         assert_eq!(facts.owner_ui_send, ["answer", "go", "ungo"]);
+        // Every settings path is under the data or config folder, which stay protected even when
+        // this query fails. The dotfiles guard protects everything at or under each entry.
+        assert_eq!(
+            facts.settings,
+            [
+                root.join("data/docket/releases"),
+                root.join("data/docket/rule-copies"),
+                root.join("data/docket/settings"),
+                root.join("docket/settings-local"),
+            ]
+        );
         assert!(!root.join("data").exists());
         assert!(!root.join("docket").exists());
     }

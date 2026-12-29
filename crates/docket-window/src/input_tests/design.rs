@@ -519,6 +519,11 @@ fn design_card_at_both_widths() {
         card.click("Review options");
         // Read both colours from the same pinned-font window as the hit targets.
         let s = &mut card.s;
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(1.), px(1.)),
+            ..Default::default()
+        }));
+        s.draw();
         let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
         let t = s.window_theme();
         for (label, color) in [
@@ -621,7 +626,8 @@ fn failed_option_has_no_pick_until_retry() {
         }
         s.release(position.x.into(), position.y.into());
         s.draw();
-        assert!(card.s.bounds("Not now").bottom() <= card.s.bounds("build indicator").top());
+        let menu = card.s.bounds(&format!("More actions for {}", card.id));
+        assert!(menu.bottom() <= card.s.bounds("build indicator").top());
         card.s
             .assert_ink("Image unavailable", |t| t.wash(t.colors[2], 9));
         card.capture("failed");

@@ -80,15 +80,17 @@ macro_rules! icons {
 icons! {
     ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
-    Approved => "circle-check", Files => "files", Document => "file-text",
+    Approved => "circle-check", Files => "files", Document => "file-text", Clock => "clock",
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
-    ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off",
+    ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",
+    Archive => "archive", Settings => "settings", Grip => "grip-vertical", Restore => "archive-restore",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
+    ServerOff => "server-off",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
-    Plus => "plus", Minus => "minus",
-    Clipboard => "clipboard", Scissors => "scissors",
+    Plus => "plus", Minus => "minus", Pause => "pause",
+    Clipboard => "clipboard", Scissors => "scissors", Info => "info",
 }
 
 impl Theme {

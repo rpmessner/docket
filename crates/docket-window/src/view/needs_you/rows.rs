@@ -160,6 +160,10 @@ fn steps<'a>(
         })
 }
 
+pub(super) fn listed_go(repo: &docket_core::Repository, id: &str) -> bool {
+    repo.go_source(id).is_some() && repo.finished_epic(id).is_none()
+}
+
 fn go<'a>(shell: &'a Shell, repo: &'a docket_core::Repository, done: bool) -> Vec<Entry<'a>> {
     let root = &repo.root;
     if !done {
@@ -191,7 +195,7 @@ fn go<'a>(shell: &'a Shell, repo: &'a docket_core::Repository, done: bool) -> Ve
         .into_iter()
         .filter_map(|ticket| {
             let id = &ticket.id;
-            if repo.go_source(id).is_none() || repo.finished_epic(id).is_some() {
+            if !listed_go(repo, id) {
                 return None;
             }
             let status = match evidence.ledger_row(

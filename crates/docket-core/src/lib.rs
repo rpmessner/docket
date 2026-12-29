@@ -1,5 +1,6 @@
 //! Shared ticket and question domain. No terminal or window dependencies.
 pub mod ages;
+pub mod ask;
 pub mod backlog;
 pub mod capacity;
 pub mod check;
@@ -11,25 +12,37 @@ pub mod coordinator;
 pub mod design_review;
 pub mod doc;
 pub mod evidence;
+pub mod factory;
+pub mod first;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
+pub mod instruction;
 pub mod issue_chat;
 pub mod jev;
 mod layout;
 pub mod onboarding;
 pub mod owner_ops;
 pub mod owner_request;
+pub mod pause;
 pub mod pickup;
+pub mod project_type;
+pub mod provenance;
 pub mod pull;
 pub mod question;
 pub mod remote;
 mod repository;
+pub mod rules;
+pub mod settings;
+pub use settings::model_defaults;
 pub mod slots;
 pub mod stalled;
 pub mod status;
 pub mod store_paths;
 mod ticket;
+pub mod ticket_pictures;
+pub mod ticket_state;
+pub mod triage;
 pub mod updater;
 pub mod updater_schedule;
 pub mod work_approval;
@@ -37,8 +50,13 @@ pub mod work_approval;
 pub use codec::{ParseError, parse, print};
 pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
-pub use repository::{ForeignBlocker, message, steps};
+pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, FirstReceipt, GoReceipt, ParkedEpic,
+    PauseBuilds, PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage,
+    TriageReceipt, Withdrawal,
 };
-pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};
+pub use repository::{ForeignBlocker, message, steps};
+pub use ticket::{
+    Approval, Decision, Role, StartedBy, Status, Ticket, TicketType, natural_cmp, valid_id,
+};

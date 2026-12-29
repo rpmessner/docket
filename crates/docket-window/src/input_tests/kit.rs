@@ -10,6 +10,85 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 use std::{fs, io::Write, path::Path, sync::OnceLock};
 
+#[test]
+fn disclosures_report_open_and_folded_states_and_destinations_are_links() {
+    use crate::kit::{self, LinkArrow, State};
+    use gpui::{TestAppContext, TestDispatcher, VisualTestContext, Window, size};
+
+    #[derive(serde::Deserialize)]
+    struct Tree {
+        nodes: std::collections::BTreeMap<String, Node>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Node {
+        aria: Aria,
+    }
+    #[derive(serde::Deserialize)]
+    struct Aria {
+        role: String,
+        label: Option<String>,
+        expanded: Option<bool>,
+    }
+
+    struct Controls;
+    impl Render for Controls {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::default();
+            div()
+                .child(kit::heading_disclosure(
+                    t,
+                    "harbour-fold",
+                    div().child("Harbour"),
+                    "Tickets in Harbour".into(),
+                    true,
+                ))
+                .child(kit::list_disclosure(
+                    t,
+                    "finished",
+                    "Show all 4".into(),
+                    false,
+                ))
+                .child(kit::navigation_link(
+                    t,
+                    "history",
+                    "History".into(),
+                    LinkArrow::Forward,
+                    State::Rest,
+                ))
+        }
+    }
+
+    let mut app = TestAppContext::build_with_text_system(
+        TestDispatcher::new(0),
+        None,
+        docket_platform::headless_text_system(),
+    );
+    app.update(crate::theme::pin_input_font);
+    let window = app.open_window(size(px(658.), px(684.)), |_, _| Controls);
+    let mut visual = VisualTestContext::from_window(window.into(), &app);
+    visual.simulate_accessibility_activation();
+    let tree = visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    let tree: Tree = serde_json::from_str(&tree).unwrap();
+    for (label, role, expanded) in [
+        ("Tickets in Harbour", "Button", Some(true)),
+        ("Show all 4", "Button", Some(false)),
+        ("History", "Link", None),
+    ] {
+        let aria = tree
+            .nodes
+            .values()
+            .map(|node| &node.aria)
+            .find(|aria| aria.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("missing accessible control: {label}"));
+        assert_eq!(aria.role, role, "{label}");
+        assert_eq!(aria.expanded, expanded, "{label}");
+    }
+}
+
 // shot() creates another GPUI app on the test thread. Render the sheet last.
 thread_local! { static SHEET: OnceLock<()> = const { OnceLock::new() }; }
 pub(crate) fn show_sheet() -> bool {
@@ -247,7 +326,8 @@ pub(super) fn key(s: &mut Session, k: &'static str) {
 fn rail_keyboard() {
     let mut s = sample(658, 760., LONG);
     open(&mut s, "list");
-    s.hit("Blocked");
+    s.type_search("docket-dnc.37");
+    s.hit("List status Done");
     key(&mut s, "right");
     key(&mut s, "enter");
     assert!(!s.visible("docket-dnc.37"));
@@ -377,50 +457,46 @@ fn rail_measure_list() {
             assert!(tool.top() >= backlog.top() && tool.bottom() <= backlog.bottom());
         }
         for label in [
-            "Blocked",
-            "Ready",
-            "Building",
-            "Done",
+            "List status Blocked",
+            "List status On deck",
+            "List status Building",
+            "List status Finishing up",
+            "List status Needs your approval",
+            "List status Stuck",
+            "List status Done",
             "Priority",
             "Age",
             "Last change",
         ] {
-            let b = s.bounds(if label == "Done" {
-                "List status Done"
-            } else {
-                label
-            });
+            let b = s.bounds(label);
             assert!(
                 b.left() >= px(16.) && b.right() <= end && b.size.height >= px(24.),
                 "{width} {label} {b:?}"
             );
         }
+        s.type_search(ID);
         let row = s.bounds(ID);
         let layouts = s
             .shell
             .update(&mut s.app, |shell, _| shell.selection.list_layouts());
-        let [title, status, meta, priority, age, changed] = layouts
-            .as_chunks::<6>()
-            .0
+        let title = layouts
             .iter()
-            .find(|cells| cells[2].text().starts_with(ID))
+            .find(|cell| {
+                cell.text().ends_with('…') && LONG.starts_with(cell.text().trim_end_matches('…'))
+            })
             .unwrap();
+        let meta = layouts
+            .iter()
+            .find(|cell| cell.text().starts_with(ID))
+            .unwrap();
+        let status = s.bounds(&format!("List {ID} Blocked"));
         assert!(
             title.text().ends_with('…') && LONG.starts_with(title.text().trim_end_matches('…'))
         );
-        assert!(title.bounds().bottom() <= status.bounds().top());
+        assert!(title.bounds().bottom() <= status.top());
         assert!(title.bounds().bottom() <= meta.bounds().top());
-        assert!(status.bounds().right() < meta.bounds().left());
-        assert!(age.bounds().bottom() <= changed.bounds().top());
-        let limit = priority.bounds().left();
-        for (cell, right) in [
-            (title, limit),
-            (status, meta.bounds().left()),
-            (meta, limit),
-            (priority, age.bounds().left()),
-            (age, end),
-            (changed, end),
-        ] {
+        assert!(row.contains(&status.center()));
+        for cell in [title, meta] {
             let b = cell.bounds();
             let lines = cell.line_layouts();
             let [line] = lines.as_slice() else {
@@ -429,11 +505,13 @@ fn rail_measure_list() {
             assert!(
                 line.wrap_boundaries().is_empty()
                     && b.left() >= row.left()
-                    && b.left() + line.width() <= right.min(row.right())
+                    && b.left() + line.width() <= end.min(row.right())
                     && b.top() >= row.top()
                     && b.bottom() <= row.bottom(),
-                "{} {b:?}",
-                cell.text()
+                "{width}px split={split:?}: {} {b:?}, row {row:?}, end {end:?}, shape width {:?}, wraps {:?}",
+                cell.text(),
+                line.width(),
+                line.wrap_boundaries()
             );
         }
     }
@@ -575,7 +653,9 @@ pub(crate) fn sheet(t: Theme) -> Div {
             let click = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
                 cx.set_global(Click(Some((label, state))));
             };
-            let cell = slot().id((label, i));
+            let cell = slot()
+                .id((label, i))
+                .map(crate::hit!(format!("Control cell {label} {i}")));
             if label == "Icon button" {
                 line = line.child(cell.child(kit::icon_button(
                     t,
@@ -603,7 +683,7 @@ pub(crate) fn sheet(t: Theme) -> Div {
                     true,
                 ),
                 "Sort" => kit::choice(t, "sort", "Priority", state, true, true),
-                "Menu" => named("Projects", kit::Kind::Menu),
+                "Menu" => kit::dropdown(t, "projects", None, "Projects".into(), state),
                 "Tab" => named("List", kit::Kind::Tab),
                 "Checkbox" => kit::checkbox(t, "check", "Mark done: Sample".into(), state, false),
                 _ => named("View step", kit::Kind::Link),
@@ -642,6 +722,45 @@ fn rail_sheet_activation() {
             key(&mut s, "tab");
             assert_eq!(s.bounds("Refresh"), refresh);
         }
+    }
+}
+
+#[test]
+fn hover_press_and_keyboard_focus_leave_the_rest_of_the_sheet_in_place() {
+    let mut s = sample(980, 860., LONG);
+    open(&mut s, "step");
+    enable_sheet();
+    s.app.update(|cx| cx.set_global(Click::default()));
+    s.draw();
+    let rest = s.app.update(|cx| cx.global::<Targets>().0.clone());
+    let check = |s: &mut Session, label: &str, state: &str| {
+        s.app.update(|cx| {
+            let current = &cx.global::<Targets>().0;
+            for (name, before) in &rest {
+                assert_eq!(
+                    current.get(name),
+                    Some(before),
+                    "{label} {state} moved {name}"
+                );
+            }
+        });
+    };
+    for label in ROWS {
+        let position = s.bounds(&format!("Control cell {label} 0")).center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        check(&mut s, label, "hover");
+        s.press(position.x.into(), position.y.into());
+        s.draw();
+        check(&mut s, label, "press");
+        s.release(1., 1.);
+    }
+    for _ in 0..ROWS.len() {
+        key(&mut s, "tab");
+        check(&mut s, "sheet", "keyboard focus");
     }
 }
 

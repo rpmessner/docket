@@ -849,6 +849,163 @@ def carry_merge(home, hooks, guard, node, env, cases):
     return len(set(modes)) == 1 and 'mismatch' not in modes
 
 
+FACTORY = '''x-house:
+  merge-types:
+    protectedPaths: [agents/claude-hooks/, pi/house-guard/, factory/, .factory/]
+    types:
+      production: {owner_approve: true, review: true, gate: full}
+'''
+SKILLS_ORIGIN = 'git@github.com:rpmessner/skills.git'
+
+
+def stage_line(**fields):
+    return '- Stage log: ' + json.dumps(dict(fields, head=HEAD)) + '\n'
+
+
+def followed_repo(home, env, name, approve, *, skipped=False, copy_approve='never'):
+    # docket-n0r.3: a project whose marker says it follows its settings. The build's rule copy and the
+    # saved settings decide; nothing here is an owner receipt.
+    skills = home / 'skills'
+    if not skills.exists():
+        run(['git', 'init', '-q', skills], env=env)
+        run(['git', 'remote', 'add', 'origin', SKILLS_ORIGIN], cwd=skills, env=env)
+        (skills / 'factory').mkdir()
+        (skills / 'factory/factory.yaml').write_text(FACTORY)
+        run(['git', 'add', 'factory/factory.yaml'], cwd=skills, env=env)
+        commit(skills, env)
+        run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=skills, env=env)
+        run(['git', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], cwd=skills, env=env)
+    repo = shutil.copytree(home / 'template', home / name)
+    (repo / 'tickets/test-1.md').write_text(
+        ticket('test-1').replace('type: task', 'type: bug', 1) + '\n\n## Visual change\n\nNo\n')
+    loop = repo / 'builds/test-1/loop.md'
+    loop.parent.mkdir(parents=True)
+    checks = [stage_line(kind='stage', **{'from': 'build', 'to': 'review'}, graph='allowed'),
+              stage_line(kind='stage', **{'from': 'review', 'to': 'publish'}, graph='allowed'),
+              stage_line(kind='check', check='gate', result='pass', stage='publish', evidence='builds/test-1/pr.md'),
+              stage_line(kind='check', check='review', result='pass', stage='try-it', evidence='builds/test-1/pr.md')]
+    if skipped:
+        # docket-n0r.14: review was skipped as risky and never ran at the head.
+        checks[-1] = stage_line(kind='event', event='skipped', skipped='review', value='risky')
+    loop.write_text('# Build loop\n\n- Tickets: test-1\n- Branch: feat/test-1-work\n' + ''.join(checks))
+    config = repo / '.config/docket'
+    config.mkdir(parents=True)
+    (config / 'config.toml').write_text('repos = ' + json.dumps([str(repo), str(skills)]))
+    (config / 'projects.toml').write_text(f"[[repos]]\nkey = '{name}'\npath = '{repo}'\ntype = 'production'\n")
+    case_env = dict(env, XDG_CONFIG_HOME=str(repo / '.config'))
+
+    def owner(*args):
+        run(['docket', *args, '--owner'], cwd=repo, env=case_env, capture_output=True)
+
+    if copy_approve != 'always':
+        owner('settings', 'change', f'approve={copy_approve}')
+        owner('settings', 'preview')
+        owner('settings', 'save', '--why', 'trial')
+    run(['docket', 'settings', 'rule-copy', 'test-1'], cwd=repo, env=case_env, capture_output=True)
+    if approve != copy_approve:
+        owner('settings', 'change', f'approve={approve}')
+        owner('settings', 'preview')
+        owner('settings', 'save', '--why', 'tighten')
+    marker = Path(env['XDG_DATA_HOME']) / 'docket/settings/projects' / name / 'follows'
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text('follows\n')
+    body = '## Merge Danger\n\n**Door:** two-way'
+    live = dict(url=A, state='OPEN', headRefOid=HEAD, headRefName='feat/test-1-work', baseRefName='main',
+                baseRefOid='c' * 40, body=body, changedFiles=1)
+    (repo / 'live').write_text(json.dumps(live))
+    (repo / 'pages').mkdir()
+    (repo / 'pages/1.json').write_text(json.dumps([dict(filename='src/app.rs', previous_filename=None)]))
+    return repo, live
+
+
+def followed_cases(home, env):
+    # The answer is `settings_allowed` (approved, no approved_at) or the plain wait (`missing`). The guards
+    # allow exactly the allowed one, pinned at the head docket answered for.
+    other = 'b' * 40
+    cases = []
+    for name, approve, reason in [('followed-allowed', 'never', 'settings_allowed'),
+                                  ('followed-waits', 'always', 'missing')]:
+        repo, live = followed_repo(home, env, name, approve)
+        expected = dict(version=1, pull=A, head=HEAD, approved=reason == 'settings_allowed',
+                        approved_at=None, reason=reason)
+        result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                                env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+        if result.returncode != 0 or json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        cases.append((repo, MERGE, reason == 'settings_allowed'))
+    # The exception changes a build whose copy and project both still require Approve.
+    for name, door, file, reason in [
+        ('followed-ticket-exception', 'two-way', 'src/app.rs', 'settings_allowed'),
+        ('followed-ticket-one-way', 'one-way', 'src/app.rs', 'missing'),
+        ('followed-ticket-protected', 'two-way', 'factory/guard.py', 'missing'),
+    ]:
+        repo, live = followed_repo(home, env, name, 'always', copy_approve='always')
+        case_env = dict(env, XDG_CONFIG_HOME=str(repo / '.config'))
+        run(['docket', 'ticket-rules', 'set', 'test-1', 'approve=never', '--owner'], cwd=repo,
+            env=case_env, capture_output=True)
+        (repo / 'live').write_text(json.dumps(dict(live, body=f'## Merge Danger\n\n**Door:** {door}')))
+        (repo / 'pages/1.json').write_text(json.dumps([dict(filename=file, previous_filename=None)]))
+        result = run(['docket', 'pull', 'show', A, '--json'], cwd=repo, env=case_env, capture_output=True)
+        expected = dict(version=1, pull=A, head=HEAD, approved=reason == 'settings_allowed',
+                        approved_at=None, reason=reason)
+        if json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        cases.append((repo, MERGE, reason == 'settings_allowed'))
+    # docket-n0r.14: review skipped as risky refuses a pull request where review applies, and the owner's
+    # Approve at the pinned head does not override it (skills sk-04s.10 checks before the pull lookup). The
+    # same owner receipt with a review that ran is the control.
+    for name, skipped, reason in [('followed-review-ran', False, 'owner_approved'),
+                                  ('followed-review-skipped', True, 'review_skipped')]:
+        repo, live = followed_repo(home, env, name, 'always', skipped=skipped)
+        receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
+        file = repo / '.git/docket/approvals/example/project/42' / f'{HEAD}.json'
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(receipt))
+        expected = dict(version=1, pull=A, head=HEAD, approved=reason == 'owner_approved',
+                        approved_at=AT if reason == 'owner_approved' else None, reason=reason)
+        result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                                env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+        if json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        cases.append((repo, MERGE, reason == 'owner_approved'))
+    # The settings answer belongs to the pinned head only: a different pin, --auto and a bare merge refuse.
+    allowed = home / 'followed-allowed'
+    for command in (MERGE.replace(HEAD, other), MERGE + ' --auto', MERGE.split(' --')[0]):
+        cases.append((allowed, command, False))
+    # The pull request moved on after the build's stage log: no evidence at the live head, so it waits.
+    repo, live = followed_repo(home, env, 'followed-moved', 'never')
+    (repo / 'live').write_text(json.dumps(dict(live, headRefOid=other)))
+    result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                            env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+    moved = json.loads(result.stdout)
+    if moved.get('approved') or moved.get('reason') == 'settings_allowed':
+        raise RuntimeError(f'followed-moved: expected a wait, got {result}')
+    cases.append((repo, MERGE, False))
+    cases.append((repo, MERGE.replace(HEAD, other), False))
+    print(f'docket: {len(cases)} followed-project cases, 0 mismatches')
+    return cases
+
+
+def followed_merge(home, hooks, guard, node, env, cases):
+    # docket-n0r.3: Python, the shell hook and Pi must all allow exactly the settings_allowed pin at the
+    # head docket answered for, and refuse the waiting project, the other head, --auto and a bare merge.
+    direct = [c for c in cases if c[1] == MERGE]
+    ordered = direct + [c for c in cases if c[1] != MERGE]
+    python, wrapper, pi = exercise(home, hooks, guard, node, env, ordered, len(direct))
+    expected = [allowed for _, _, allowed in ordered]
+    ok = True
+    for label, side, want in (('Python', python, expected[:len(direct)]), ('shell', wrapper, expected),
+                              ('Pi', pi, expected)):
+        good = side == want
+        print(f'{label} settings_allowed: {"exact" if good else "mismatch"}')
+        if not good:
+            ok = False
+            for (repo, command, allowed), actual in zip(ordered, side):
+                if actual != allowed:
+                    print(f'{label}: {repo.name} {command!r} expected={allowed} got={actual}')
+    return ok
+
+
 def compare(home, hooks, guard, node, previous=None):
     env = scratch(home, hooks)
     root = home / 'cases'
@@ -898,6 +1055,8 @@ def compare(home, hooks, guard, node, previous=None):
     if not records_merge(home, hooks, guard, node, env, records):
         return 1
     if not carry_merge(home, hooks, guard, node, env, carry_cases(home, env)):
+        return 1
+    if not followed_merge(home, hooks, guard, node, env, followed_cases(home, env)):
         return 1
     switched = modes[0] == 'switched'
     if switched:

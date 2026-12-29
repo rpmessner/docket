@@ -2,7 +2,7 @@
 id: docket-nwi.38
 title: "Gates wait in no order on a busy machine: a late gate takes the slot and an early one times out queued"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #529"
+stage: "end"
 ---
 
 ## For you

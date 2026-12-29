@@ -1,0 +1,15 @@
+{
+  "title": "Projects menu from \"Projects · N running\": get the order arrows and type button back",
+  "ask": "Pictured at 1198 dark and 658 light, with made-up data (five projects, saved order herald, dockyard, form-bench-perf, skyline, dotcraft; form-bench-perf is hidden and has 2 builds running): before-menu-1198 and before-menu-658 are today's menu (running project on top, no place numbers, arrows or type button, narrow panel); the option pictures use a wider panel so the running project's name stays readable; a-menu-1198 and a-menu-658 keep saved order, so the hidden running project sits at its place 3 with its '2 running' label, and every row has place number, arrows, type, Park and Pin; b-menu-1198 and b-menu-658 pin the running project at the top of the same full rows, its place number still showing 3. Which should the menu be? Anything to change?",
+  "options": [
+    {
+      "name": "A: saved order",
+      "summary": "Saved order stays; the '2 running' label shows which projects are running. Arrows and place numbers always match what you see. A running project is no longer first, so it can be farther down a long list."
+    },
+    {
+      "name": "B: running on top",
+      "summary": "Running projects first, then the rest in saved order. Place numbers stay true (3, then 1, 2, 4, 5), but an arrow on the top row changes its number without moving the row, which looks broken."
+    }
+  ],
+  "recommendation": "A: saved order"
+}

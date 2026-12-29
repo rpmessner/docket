@@ -2,12 +2,35 @@
 use std::{
     ffi::OsStr,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+
+/// Find an executable on the installed tools' PATH, ignoring directories relative to the checkout.
+#[must_use]
+pub fn installed_command(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable(candidate))
+}
+
+pub(crate) fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{Access, AtFlags, CWD, accessat};
+        accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    true
+}
 
 #[cfg(any(test, target_os = "macos"))]
 fn mac_command(program: &str, inherited: Option<&OsStr>, brew: [&Path; 2]) -> Command {
@@ -66,6 +89,26 @@ pub fn remote_url_using(root: &Path, command: impl Fn() -> Command) -> Option<St
         "--",
         tracked.as_deref().unwrap_or("origin"),
     ])
+}
+
+/// Path to an empty input or discarded output for a subprocess configuration.
+#[cfg(unix)]
+pub const NULL_DEVICE: &str = "/dev/null";
+#[cfg(not(unix))]
+pub const NULL_DEVICE: &str = "NUL";
+
+/// Create a subprocess's state directory. New directories are accessible only to the OS user.
+/// # Errors
+/// Returns failure to create the directory or any missing ancestors.
+pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
+    let mut dir = std::fs::DirBuilder::new();
+    dir.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        dir.mode(0o700);
+    }
+    dir.create(path)
 }
 
 fn drain(
@@ -129,7 +172,7 @@ pub fn run(
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            thread::sleep(remaining()?.min(Duration::from_millis(2)));
+            thread::sleep(remaining()?.min(Duration::from_micros(200)));
         };
         Ok(Output {
             status,
@@ -148,18 +191,13 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn stub(file: &Path, body: &str) {
-        use std::{fs, io::Write, os::unix::fs::PermissionsExt};
-        writeln!(fs::File::create_new(file).unwrap(), "#!/bin/sh\n{body}").unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    use crate::executable_fixture;
 
     #[test]
     fn dock_finds_gh_outside_the_inherited_path() {
         let dock = tempfile::tempdir().unwrap();
         let brew = tempfile::tempdir().unwrap();
-        stub(&brew.path().join("gh"), "echo '[]'");
+        executable_fixture::install(&brew.path().join("gh"), "echo '[]'").expect("install fake gh");
         let cmd = mac_command(
             "gh",
             Some(dock.path().as_os_str()),
@@ -184,7 +222,7 @@ mod tests {
             })
         };
         assert_eq!(read(), None);
-        stub(
+        executable_fixture::install(
             &brew.path().join("git"),
             r#"case "$*" in
     'branch --show-current') echo feature;;
@@ -192,7 +230,8 @@ mod tests {
     'remote get-url -- upstream') echo git@github.com:demo/app.git;;
     *) exit 1;;
 esac"#,
-        );
+        )
+        .expect("install fake git");
         assert_eq!(read().as_deref(), Some("git@github.com:demo/app.git"));
     }
 

@@ -14,6 +14,17 @@ categories = ["command-line-utilities"]
 [profile.dev]
 debug = "line-tables-only"
 
+# Window tests use real layout, font shaping, rasterization and PNG encoding.
+# Optimize those dependencies without changing the test profile's assertions or overflow checks.
+[profile.test.package]
+gpui = { opt-level = 1 }
+cosmic-text = { opt-level = 2 }
+harfrust = { opt-level = 2 }
+skrifa = { opt-level = 2 }
+ttf-parser = { opt-level = 2 }
+image = { opt-level = 2 }
+png = { opt-level = 2 }
+
 [profile.release]
 overflow-checks = true
 

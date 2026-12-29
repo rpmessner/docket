@@ -26,11 +26,16 @@ mod display_state;
 mod divider;
 mod drawer;
 mod editor;
+mod epic_park;
 mod epic_progress;
 mod evidence;
+#[cfg(test)]
+#[path = "../../test-support/executable.rs"]
+mod executable;
 mod go;
 mod graph;
 mod history;
+pub mod home;
 #[cfg(test)]
 mod input_tests;
 
@@ -41,6 +46,7 @@ pub(crate) fn local_evidence_pill(t: theme::Theme) -> gpui::Div {
         .child(theme::Icon::Monitor.draw(11., t.accent))
         .child("On this machine")
 }
+mod first;
 mod journal;
 mod kit;
 mod list;
@@ -52,9 +58,11 @@ mod mermaid;
 mod model;
 mod navigation;
 mod number;
+mod open_build;
 mod overview;
 mod paired;
 mod pairing;
+mod pause;
 mod prose;
 mod pulls;
 mod questions;
@@ -68,6 +76,7 @@ mod shot;
 mod steps;
 mod theme;
 mod timeline;
+mod triage_page;
 mod update;
 mod view;
 mod viewer;
@@ -94,6 +103,7 @@ struct Shell {
     model: Option<Model>,
     journal: Option<journal::Journal>,
     scroll: control::Scroll,
+    home: home::Home,
     size: gpui::Size<gpui::Pixels>,
     scale: f32,
     appearance: Option<docket_platform::Appearance>,
@@ -105,6 +115,9 @@ struct Shell {
     repo: usize,
     scope: scope::Scope,
     picker: view::Picker,
+    model_defaults: Option<view::model_defaults::Page>,
+    /// The open project settings screen, drawn in place of the board.
+    settings: Option<view::SettingsScreen>,
     popup: menu::Popup,
     inboxes: std::collections::BTreeMap<PathBuf, questions::Inbox>,
     review: Option<docket_core::onboarding::Request>,
@@ -115,6 +128,7 @@ struct Shell {
     last_write: Option<Instant>,
     graph: graph::Viewport,
     board_finished: board::sections::Finished,
+    epic_park: epic_park::Panel,
     last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
@@ -125,12 +139,16 @@ struct Shell {
     selected: Option<String>,
     document: Option<String>,
     drawer: drawer::Sections,
+    ticket_rule_editor: Option<drawer::ticket_rules::Editor>,
     mermaid: mermaid::Reader,
     inbox: questions::Inbox,
     results: results::Results,
     steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
+    first: first::Panel,
+    triage_page: triage_page::Panel,
+    pause: pause::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screenshot_mode: paired::mode::State,
@@ -142,8 +160,13 @@ struct Shell {
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
+    factory_builds: Option<BTreeSet<String>>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
+    open_build: open_build::Builds,
     gate_stalled: std::collections::BTreeMap<String, i64>,
+    last_status_builds: Option<display_state::LastBuilds>,
+    recorded_status_stops: std::collections::BTreeMap<String, docket_core::ticket_state::Build>,
+    status_slots: display_state::Slots,
     builds: Option<Vec<String>>,
     slots: Option<SlotReading>,
     allocation: Option<docket_core::slots::reading::Allocation>,
@@ -168,6 +191,7 @@ impl Shell {
     fn new(
         path: PathBuf,
         read_slots: Option<SlotReader>,
+        read_home: Option<home::Reader>,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -184,7 +208,10 @@ impl Shell {
                 let (mut model, builds) = cx
                     .background_spawn(async move {
                         let mut model = Model::read(&config);
-                        let builds = model.refresh_routes();
+                        let builds = open_build::Observation::read(
+                            model.refresh_routes(),
+                            &model.status_terminals(),
+                        );
                         (model, builds)
                     })
                     .await;
@@ -192,7 +219,7 @@ impl Shell {
                 let feed = std::mem::take(&mut model.feed);
                 let stage_feed = model.stage_feed.take_reader();
                 match this.update(cx, |shell, cx| {
-                    shell.set_builds(builds);
+                    shell.set_build_observation(builds);
                     let installed = shell.install(model, reload, cx);
                     shell.slow("reload", reload);
                     installed
@@ -261,6 +288,15 @@ impl Shell {
         if let Err(e) = server::listen(window, cx) {
             drop(writeln!(io::stderr(), "docket window socket: {e}"));
         }
+        let mut shell = Self::desktop_shell(started, window.is_window_active());
+        if let Some(reader) = read_home {
+            shell.home.enable();
+            Self::poll_home(reader, cx);
+        }
+        shell
+    }
+
+    fn desktop_shell(started: Instant, active: bool) -> Self {
         let journal = match journal::Journal::open() {
             Ok(j) => Some(j),
             Err(e) => {
@@ -271,7 +307,8 @@ impl Shell {
         Self {
             started,
             alerts: alerts::Alerts::desktop(),
-            active: window.is_window_active(),
+            active,
+            chats: issue_chat::Chats::startup(&docket_platform::expand_home("~".into())),
             ..Self::empty(journal)
         }
     }
@@ -289,6 +326,8 @@ impl Shell {
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
             picker,
+            model_defaults: None,
+            settings: None,
             popup: menu::Popup::default(),
             divider,
             screenshot_mode,
@@ -297,6 +336,7 @@ impl Shell {
             divider_focus: None,
             journal,
             scroll: control::Scroll::default(),
+            home: home::Home::default(),
             size: gpui::Size::default(),
             scale: 1.,
             appearance: None,
@@ -315,6 +355,7 @@ impl Shell {
             last_write: None,
             graph: graph::Viewport::default(),
             board_finished: board::sections::Finished::default(),
+            epic_park: epic_park::Panel::default(),
             last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,
@@ -325,24 +366,33 @@ impl Shell {
             selected: None,
             document: None,
             drawer: drawer::Sections::default(),
+            ticket_rule_editor: None,
             mermaid: mermaid::Reader::default(),
             inbox: questions::Inbox::default(),
             results: results::Results::default(),
             steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
+            first: first::Panel::default(),
+            triage_page: triage_page::Panel::default(),
+            pause: pause::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,
             desk: desk::Desk::default(),
             strip: view::Strip::default(),
             live: None,
+            factory_builds: None,
             terminals: std::collections::BTreeMap::new(),
             gate_stalled: std::collections::BTreeMap::new(),
+            last_status_builds: None,
+            recorded_status_stops: std::collections::BTreeMap::new(),
+            status_slots: display_state::Slots::default(),
             builds: None,
+            open_build: open_build::Builds::default(),
             slots: None,
             allocation: None,
-            chats: issue_chat::Chats::default(),
+            chats: issue_chat::Chats::for_empty_shell(),
             limits: builds::State::Closed,
             limit_error: None,
             limit_edges: builds::Edges::default(),
@@ -405,7 +455,10 @@ impl Shell {
             self.save_view();
         }
         self.connections.observe(&model.routes);
+        self.chats.configure(&model, cx);
+        self.epic_park.prepare(&model, cx);
         self.model = Some(model);
+        self.triage_page.in_turn.remeasure();
         self.refresh_scope();
         self.start_pulls(cx);
         self.refresh_ready(startup, cx);
@@ -533,7 +586,7 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                let (next, (stages, handoffs)) = cx
+                let (next, (stages, status_records)) = cx
                     .background_spawn(async move {
                         let stages = feed.read();
                         (feed, stages)
@@ -544,10 +597,10 @@ impl Shell {
                     .update(cx, |shell, cx| {
                         let mut changed = false;
                         if let Some(model) = &mut shell.model
-                            && (model.stages != stages || model.handoffs != handoffs)
+                            && (model.stages != stages || model.status_records != status_records)
                         {
                             model.stages = stages;
-                            model.handoffs = handoffs;
+                            model.status_records = status_records;
                             shell.graph.invalidate();
                             changed = true;
                         }
@@ -576,8 +629,27 @@ impl Shell {
         })
     }
 
+    fn set_build_observation(&mut self, observed: open_build::Observation) -> bool {
+        let shortcuts_changed = self.set_build_shortcuts(observed.shortcuts);
+        let stops_changed = self.recorded_status_stops != observed.stops;
+        self.recorded_status_stops = observed.stops;
+        self.set_builds(observed.local) || shortcuts_changed || stops_changed
+    }
+
+    fn set_build_shortcuts(&mut self, shortcuts: open_build::Shortcuts) -> bool {
+        let changed = self.open_build.observe(shortcuts);
+        if changed {
+            self.graph.invalidate();
+        }
+        changed
+    }
+
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
         let chat_changed = self.chats.observe(snapshot.iter().next());
+        let factory_builds = snapshot
+            .iter()
+            .next()
+            .map(docket_core::herdr::Snapshot::live_build_ids);
         let (terminals, live, labels) = match snapshot {
             Ok(observed) => (
                 observed.ticket_terminals(),
@@ -595,11 +667,17 @@ impl Shell {
             .collect();
         let builds_changed = self.live != live || self.builds != labels;
         let gate_changed = self.gate_stalled != gate_stalled;
-        let changed = chat_changed || self.terminals != terminals || builds_changed || gate_changed;
+        let changed = chat_changed
+            || self.terminals != terminals
+            || builds_changed
+            || gate_changed
+            || self.factory_builds != factory_builds;
+        self.factory_builds = factory_builds;
         self.terminals = terminals;
         self.gate_stalled = gate_stalled;
         self.live = live;
         self.builds = labels;
+        self.remember_status_builds();
         if builds_changed {
             self.graph.invalidate();
         }
@@ -610,23 +688,23 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
-                let (config, ids, claimed, update_root, slot_input) =
-                    match this.update(cx, |shell, _| {
+                let (config, ids, (claimed, terminals), update_root, slot_input) = match this
+                    .update(cx, |shell, _| {
                         let root = shell.update_root();
                         shell.model.as_ref().map(|m| {
                             (
                                 m.routing.clone(),
                                 m.initiative_ids.clone(),
-                                m.claimed.clone(),
+                                (m.claimed.clone(), m.status_terminals()),
                                 root,
                                 read_slots.as_ref().and_then(|_| shell.slot_input()),
                             )
                         })
                     }) {
-                        Ok(Some(config)) => config,
-                        Ok(None) => continue,
-                        Err(_) => break,
-                    };
+                    Ok(Some(config)) => config,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
                 let (
                     global,
                     routes,
@@ -635,12 +713,13 @@ impl Shell {
                     watched_contacts,
                     builds,
                     observed_update,
-                    slots,
+                    (slots, status_slots),
                     next_reader,
                 ) = cx
                     .background_spawn(async move {
                         let (mut snapshot, slots) =
                             SlotReading::observe(read_slots.as_mut().zip(slot_input));
+                        let slots = (display_state::Slots::read(&slots.0), slots);
                         claimed.observe_window(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
@@ -651,9 +730,9 @@ impl Shell {
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
-                            snapshot,
+                            open_build::Observation::read(snapshot, &terminals),
                             observed_update,
-                            slots,
+                            (slots.1, slots.0),
                             read_slots,
                         )
                     })
@@ -673,8 +752,7 @@ impl Shell {
                             return;
                         }
                         let cleared = shell.connections.observe(&routes);
-                        let slots_changed = shell.set_slots(slots);
-                        let changed = shell.set_builds(builds) || slots_changed;
+                        let changed = shell.apply_ticket_observations(builds, slots, status_slots);
                         if let Some(model) = &mut shell.model
                             && (changed
                                 || update_changed
@@ -708,17 +786,29 @@ impl Shell {
             }
         })
     }
+    fn apply_ticket_observations(
+        &mut self,
+        builds: open_build::Observation,
+        slots: (SlotReading, Option<docket_core::slots::reading::Allocation>),
+        status_slots: display_state::Slots,
+    ) -> bool {
+        let status_changed = self.status_slots != status_slots;
+        self.status_slots = status_slots;
+        let slots_changed = self.set_slots(slots);
+        self.set_build_observation(builds) || slots_changed || status_changed
+    }
     fn needs_time_refresh(&self) -> bool {
-        self.model.as_ref().is_some_and(|m| {
-            m.checkins
-                .registry
-                .as_ref()
-                .is_ok_and(|r| !r.machines.is_empty())
-                || m.routes
-                    .values()
-                    .chain(m.initiatives.values().flat_map(|links| links.values()))
-                    .any(|l| l.ended.is_some())
-        })
+        (self.live.is_some() && self.repo().is_some())
+            || self.model.as_ref().is_some_and(|m| {
+                m.checkins
+                    .registry
+                    .as_ref()
+                    .is_ok_and(|r| !r.machines.is_empty())
+                    || m.routes
+                        .values()
+                        .chain(m.initiatives.values().flat_map(|links| links.values()))
+                        .any(|l| l.ended.is_some())
+            })
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
         self.activate(event, None, cx);
@@ -738,17 +828,32 @@ pub fn run() -> io::Result<()> {
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_on(initial: Option<String>) -> io::Result<()> {
-    launch(initial, None)
+    launch(initial, None, None)
 }
 
 /// Open the window with the shared capacity reader used by the CLI.
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_with_slots(initial: Option<String>, read_slots: SlotReader) -> io::Result<()> {
-    launch(initial, Some(read_slots))
+    launch(initial, Some(read_slots), None)
 }
 
-fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result<()> {
+/// Open the window with the shared capacity and Home readers used by the CLI.
+/// # Errors
+/// Returns setup and window creation failures.
+pub fn run_with_readers(
+    initial: Option<String>,
+    read_slots: SlotReader,
+    read_home: home::Reader,
+) -> io::Result<()> {
+    launch(initial, Some(read_slots), Some(read_home))
+}
+
+fn launch(
+    initial: Option<String>,
+    read_slots: Option<SlotReader>,
+    read_home: Option<home::Reader>,
+) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -774,7 +879,7 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
                     Shell::observe_dock_badge(cx, set_badge);
                 }
                 let ranked = read_slots.is_some();
-                let mut shell = Shell::new(path, read_slots, window, cx);
+                let mut shell = Shell::new(path, read_slots, read_home, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
                     shell.pairing.peer = peer;
                 }

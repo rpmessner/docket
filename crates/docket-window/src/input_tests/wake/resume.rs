@@ -150,8 +150,7 @@ fn repo_live() {
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &["pi"]);
     reload(&mut session, None);
-    session.bounds("Coordinator: test-coordinator");
-    session.bounds("Focus");
+    session.bounds("Focus repo coordinator + chat");
     assert!(!session.visible("Coordinator: stopped"));
 }
 
@@ -167,10 +166,8 @@ fn repo_conflict() {
         &["pi", "pi"],
     );
     reload(&mut session, None);
-    session.bounds(
-        "Two agent sessions are running for alpha (t42, t43). Choose one in Work approvals.",
-    );
-    assert!(!session.visible("Focus"));
+    session.bounds("A coordinator has not been chosen for alpha.");
+    assert!(!session.visible("Focus repo coordinator + chat"));
     assert!(!session.visible("Coordinator: stopped"));
 }
 
@@ -182,7 +179,7 @@ fn repo_missing() {
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &[]);
     reload(&mut session, None);
-    session.bounds("Start coordinator");
+    session.bounds("Start repo coordinator + chat");
 }
 
 fn global(programs: &[&str]) -> Session {
@@ -358,7 +355,7 @@ fn repo_resume_refuses_a_shell_that_started_a_foreground_job() {
     session.hit("Resume");
     session.draw();
     session.bounds("Sessions changed. No start command ran.");
-    session.bounds("An agent session is running for alpha (t42). Choose it in Work approvals.");
+    session.bounds("A coordinator has not been chosen for alpha.");
     assert!(!session.visible("Retry"));
     assert!(!bin.join("resume-calls").exists());
 }
@@ -408,8 +405,7 @@ fn repo_resume_shows_live_after_herdr_confirms_it() {
     );
     session.hit("Coordinator: stopped");
     session.hit("Resume");
-    session.bounds("Coordinator: resumed-coordinator");
-    session.bounds("Focus");
+    session.bounds("Focus repo coordinator + chat");
     assert!(!session.visible("Resume"));
 }
 

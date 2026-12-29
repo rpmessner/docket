@@ -254,8 +254,8 @@ esac"#,
         let held = stalled.tickets.iter().find(|row| row.id == ROOT).unwrap();
         assert_eq!(held.accounted.reason.as_deref(), Some("Hold unreadable"));
         assert!(
-            run_human(root, &["stalled"])
-                .contains(&format!("{ROOT} Land integration — held: Hold unreadable"))
+            !run_human(root, &["stalled"]).contains(ROOT),
+            "an unreadable hold is Blocked, not Stuck"
         );
         assert_eq!(capacity().next, [LONE]);
         fs::File::create(root.join("live")).unwrap();
@@ -602,14 +602,15 @@ esac"#,
             assert_eq!(row.send_back.as_ref(), Some(&expected));
         }
         assert_eq!(after.unreported, Vec::<ReportFile>::new());
-        for args in [&["stalled"][..], &["ready", "--go"]] {
-            let text = run_human(root, args);
-            assert_eq!(
-                text.matches(&format!("Research sent back ({id})")).count(),
-                1,
-                "{text}"
-            );
-        }
+        let ready_text = run_human(root, &["ready", "--go"]);
+        assert_eq!(
+            ready_text
+                .matches(&format!("Research sent back ({id})"))
+                .count(),
+            1,
+            "{ready_text}"
+        );
+        assert!(!run_human(root, &["stalled"]).contains("Research sent back"));
 
         let revision = report.with_file_name("report-r2.md");
         write_research_report(&revision);
@@ -1481,6 +1482,12 @@ esac"#,
 
     #[test]
     fn parked_repo_hold_signals_resume_after_unpark_without_releasing() {
+        type Fields = BTreeMap<String, Option<serde::de::IgnoredAny>>;
+        #[derive(Deserialize)]
+        struct ParkedFields {
+            parked_holds: BTreeMap<String, Fields>,
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let project = hold_on_parked_project(&root);
@@ -1506,7 +1513,18 @@ esac"#,
         unpark_project(&root, &project);
         assert_eq!(coordinator_source(&root, &project), "unreachable");
         expected.ready_to_resume = Some(true);
-        let returned = parked_board(&root);
+        let output = run(&root, &["stalled", "--json"]);
+        let fields: Fields = serde_json::from_str(&output).unwrap();
+        let holds: ParkedFields = serde_json::from_str(&output).unwrap();
+        let parked = holds.parked_holds.get(ROOT).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            json(&root, &["contract", "--json"]);
+        for (path, row) in [("stalled", &fields), ("stalled.parked_holds.*", parked)] {
+            for key in contract.launcher_fields.get(path).unwrap() {
+                assert!(row.contains_key(key), "{path} no longer reports {key}");
+            }
+        }
+        let returned: ParkedBoard = serde_json::from_str(&output).unwrap();
         assert_eq!(returned.board, "work");
         assert_wait(&returned, &expected);
         assert_eq!(fs::read(&record).unwrap(), before);
@@ -1689,15 +1707,10 @@ esac"#,
         fixture(root);
         assert_eq!(report(root, "stalled").skipped.len(), 2);
         let text = run_human(root, &["stalled"]);
-        assert!(text.contains("docket-dnc.37.3 Land integration — build status unknown"));
-        assert!(text.contains("docket-dnc.38 Choose an owner — build status unknown"));
-        assert_eq!(
-            text.lines()
-                .filter(|line| line.starts_with("  docket-"))
-                .count(),
-            0
-        );
-        assert!(text.ends_with("2 stalled\n"));
+        assert!(!text.contains("docket-dnc.37.3"));
+        assert!(!text.contains("docket-dnc.38"));
+        assert!(text.contains("Herdr unavailable; no last answer."));
+        assert!(text.ends_with("0 stuck\n"));
         assert_eq!(
             cmd(root)
                 .args(["stalled", "extra"])

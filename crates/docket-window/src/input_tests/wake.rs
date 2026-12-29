@@ -1,13 +1,14 @@
 use super::{Model, Session, fs};
-use crate::pulls::tests::{SAMPLE, stub};
+use crate::{
+    executable,
+    pulls::tests::{SAMPLE, stub},
+};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod approval_retry;
 mod backlog;
 mod chrome;
-#[path = "../../../test-support/executable.rs"]
-mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
@@ -15,9 +16,10 @@ mod resume;
 mod scoped;
 mod send_back;
 mod slots;
+mod timeout;
 
 // Run against a recording hc without touching the parent test runner's PATH.
-fn isolated(test: &str) -> bool {
+pub(super) fn isolated(test: &str) -> bool {
     isolated_case(test, &format!("input_tests::wake::{test}"))
 }
 
@@ -51,7 +53,7 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     executable::install_hc(
         &bin.join("hc"),
-        r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
+        &[send_back::HC_ROSTER, r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
 if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
@@ -141,7 +143,7 @@ send) if test -f "$TMPDIR/resume" && test -f "$TMPDIR/idle"; then
   fi
 fi
 if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
-esac"#,
+esac"#].concat(),
         0o700,
     );
 }
@@ -156,7 +158,7 @@ test ! -f "$TMPDIR/app-down""#,
     fs::rename(bin.join("gh"), bin.join("herdr-app")).expect("app");
 }
 
-fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
+pub(super) fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     let mut executable = env::current_exe().expect("runner");
     if test == "coordinator_controls" {
         let dir = bin.path().join("running docket");
@@ -276,7 +278,7 @@ fn assert_pull_only(s: &mut Session) {
             "Answered",
             "Questions",
             "Work approvals",
-            "Start coordinator",
+            "Start repo coordinator + chat",
             "Use this one",
             "choose t42",
             "choose t43",
@@ -620,7 +622,7 @@ fn reload(s: &mut Session, coordinator: Option<&str>) {
     model.add_repo(docket_core::Repository::load(&s.dir.path().join("alpha")).expect("repo"));
     install(s, model);
 }
-fn reload_override(s: &mut Session) {
+pub(super) fn reload_override(s: &mut Session) {
     let root = s.dir.path().join("alpha");
     let mut config = tempfile::NamedTempFile::new().expect("config");
     writeln!(
@@ -2072,9 +2074,24 @@ fn scrolled_epic_links() {
             ..Default::default()
         }));
         s.draw();
+        let target = "needs-test-2-test-1.1";
+        let viewport = s.bounds("overview viewport");
+        let link = s.bounds(target);
+        if !viewport.contains(&link.center()) {
+            s.dispatch(PlatformInput::Scroll(ScrollEvent {
+                position: viewport.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), viewport.center().y - link.center().y)),
+                ..Default::default()
+            }));
+            s.draw();
+        }
         let offset = s.state().map_scroll.expect("scroll");
         assert!(offset < 0.);
-        s.hit("needs-test-2-test-1.1");
+        assert!(
+            viewport.contains(&s.bounds(target).center()),
+            "{width}: {link:?} outside {viewport:?}"
+        );
+        s.hit(target);
         s.draw();
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
         assert!(s.state().map_scroll.expect("revealed") > offset);
@@ -2157,6 +2174,148 @@ fn board_fixture(width: f32, count: usize) -> Session {
     }
     reload_override(&mut s);
     s
+}
+
+pub(super) fn harbor_board(width: f32) -> Session {
+    use docket_core::{Repository, Role::Owner};
+    let mut s = board_fixture(width, 2);
+    let root = s.dir.path().join("alpha");
+    let path = root.join("tickets/test-1.1.md");
+    let task = fs::read_to_string(path).unwrap();
+    for index in 2..=8 {
+        let id = format!("test-1.{index}");
+        let text = task
+            .replace("test-1.1", &id)
+            .replace("Read me", &format!("Harbor task {index}"));
+        let text = if index <= 3 {
+            text.replace("status: open", "status: in_progress")
+        } else {
+            text
+        };
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for id in ["test-1", "test-1.8", "test-2"] {
+        repo.edit_go(id, true, Some(Owner)).unwrap();
+    }
+    reload_override(&mut s);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(["test-1.2".into(), "test-1.3".into()].into());
+    });
+    s.draw();
+    s.hit("Board");
+    s
+}
+
+#[test]
+fn board_epic_park_reviews_counts_then_undo_restores_the_group() {
+    if !isolated("board_epic_park_reviews_counts_then_undo_restores_the_group") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = harbor_board(width);
+        let root = s.dir.path().join("alpha");
+        let read = || docket_core::Repository::load(&root).unwrap();
+        s.hit("park epic test-1");
+        for text in [
+            "7 tickets move with this epic.",
+            "1 separately approved ticket stays approved.",
+            "2 builds already running are not stopped.",
+        ] {
+            assert!(s.visible(text), "{width}: {text}");
+        }
+        s.hit("confirm park epic test-1");
+        assert_eq!(read().backlog().len(), 8);
+        assert_eq!(read().go_source("test-1.8").unwrap().id, "test-1.8");
+        reload_override(&mut s);
+        assert!(!s.visible("tile-test-1"));
+        s.hit("undo-epic-park");
+        assert!(read().backlog().is_empty());
+        assert_eq!(read().go_source("test-1.7").unwrap().id, "test-1");
+        assert_eq!(read().go_source("test-2").unwrap().id, "test-2");
+    }
+}
+
+#[test]
+fn board_epic_park_escape_returns_keyboard_focus_to_the_action() {
+    if !isolated("board_epic_park_escape_returns_keyboard_focus_to_the_action") {
+        return;
+    }
+    let mut s = harbor_board(658.);
+    let root = s.dir.path().join("alpha");
+    s.hit("park epic test-1");
+    assert!(s.visible("confirm park epic test-1"));
+    s.list_key("escape");
+    assert!(!s.visible("confirm park epic test-1"));
+    assert!(s.visible("park epic test-1"), "{:?}", s.state());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            assert!(s.shell.read(cx).epic_park.row_focused(&root, "test-1", w));
+        })
+        .unwrap();
+    s.list_key("enter");
+    assert!(s.visible("confirm park epic test-1"), "{:?}", s.state());
+    s.list_key("enter");
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .backlog()
+            .len(),
+        8
+    );
+}
+
+#[test]
+fn board_epic_park_stale_undo_keeps_the_group_parked() {
+    if !isolated("board_epic_park_stale_undo_keeps_the_group_parked") {
+        return;
+    }
+    let mut s = harbor_board(1198.);
+    let root = s.dir.path().join("alpha");
+    s.hit("park epic test-1");
+    s.hit("confirm park epic test-1");
+    reload_override(&mut s);
+    docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
+    s.hit("undo-epic-park");
+    assert!(s.visible("Couldn’t restore the epic. Review the current Backlog."));
+    let repo = docket_core::Repository::load(&root).unwrap();
+    assert_eq!(repo.backlog().len(), 8);
+    assert!(repo.get("test-1.4").unwrap().body.contains("Review later"));
+}
+
+#[test]
+fn backlog_epic_card_brings_back_only_unchanged_members() {
+    if !isolated("backlog_epic_card_brings_back_only_unchanged_members") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = harbor_board(width);
+        let root = s.dir.path().join("alpha");
+        s.hit("park epic test-1");
+        s.hit("confirm park epic test-1");
+        reload_override(&mut s);
+        s.hit("Backlog tab");
+        assert!(s.visible("backlog group test-1 count 7"));
+        assert!(s.visible("backlog row test-1.4"));
+        docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
+        s.hit("Bring back epic");
+        assert!(s.visible("Backlog tab"));
+        assert!(s.visible("undo-epic-restore"));
+        assert!(s.visible("Skipped: Harbor task 4."));
+        let repo = docket_core::Repository::load(&root).unwrap();
+        assert_eq!(repo.go_source("test-1.7").unwrap().id, "test-1");
+        assert_eq!(repo.go_source("test-1.8").unwrap().id, "test-1.8");
+        assert_eq!(
+            repo.backlog()
+                .iter()
+                .map(|row| row.ticket.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test-1.4"]
+        );
+    }
 }
 
 #[test]
@@ -2482,7 +2641,7 @@ fn session_before_start() {
         assert!(
             !cx.global::<super::Targets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
 }
@@ -2508,10 +2667,11 @@ fn session_between_render_and_click() {
     install(&mut s, Model::read(config.path()));
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
+    s.reveal_work_target("Approve");
     s.hit("Approve");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     assert!(!bin.join("unexpected").exists());
     assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
 }
@@ -2556,14 +2716,14 @@ echo 'alpha-chat: started at t44'"#,
         }
         fs::File::create(bin.join("normal")).unwrap();
         reload(&mut s, None);
-        s.bounds("Start coordinator");
+        s.bounds("Start repo coordinator + chat");
         fs::remove_file(bin.join("normal")).unwrap();
         fs::File::create(bin.join("offline")).unwrap();
         reload(&mut s, None);
         fs::remove_file(bin.join("offline")).unwrap();
         coordinator_at(&root);
         reload(&mut s, None);
-        s.bounds("Coordinator: t42");
+        s.bounds("Focus repo coordinator + chat");
         assert!(rx.try_recv().is_err());
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, Some("t99"));
@@ -2582,12 +2742,12 @@ echo 'alpha-chat: started at t44'"#,
         assert!(!s.visible("lead (global)"));
         s.hit("Resume coordinator");
         s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.bounds("Focus");
+        s.bounds("Focus repo coordinator + chat");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, None);
         watch_shot(&mut s, &format!("ended-{width}"));
         s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42");
+        s.bounds("Focus repo coordinator + chat");
         assert!(rx.try_recv().is_err());
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
@@ -2623,7 +2783,7 @@ fn covered_coordinator_warning() {
     reload(&mut s, Some("t99"));
     watch_shot(&mut s, "dead-label");
     s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
-    s.bounds("Start coordinator");
+    s.bounds("Start repo coordinator + chat");
     assert!(!s.visible("global-focus"));
 }
 
@@ -2642,9 +2802,9 @@ fn compact_board() {
         assert!(card.top() < gpui::px(243.), "{card:?}");
         assert_eq!(card.left(), gpui::px(26.)); // 7px frame + 16px inset + 3px stripe
         assert!(card.size.width > gpui::px(600.));
-        s.bounds("Blocked (0)");
+        s.bounds("Blocked (1)");
         s.bounds("Building (0)");
-        s.bounds("Start coordinator");
+        s.bounds("Start repo coordinator + chat");
         assert!(!s.visible("global-resume"));
     }
 }
@@ -2664,7 +2824,7 @@ fn global_unsupported() {
     s.hit("All projects");
     s.hit("global-start");
     s.bounds("Update coordinator-start to manage the global coordinator.");
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
 }
 
 #[test]
@@ -2695,7 +2855,7 @@ esac"#,
         s.hit("Project picker");
         s.hit("All projects");
         s.bounds("No global coordinator");
-        assert!(!s.visible("Start coordinator"));
+        assert!(!s.visible("Start repo coordinator + chat"));
         s.hit("Start global coordinator");
         s.bounds("Global coordinator · Live");
         assert!(!s.visible("Global coordinator: t99"));
@@ -2797,7 +2957,7 @@ echo 'harbor-inventory: started at t42'"#,
         )
         .unwrap();
         install(&mut s, Model::read(config.path()));
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         s.draw();
         if let Some(folder) = env::var_os("FK5_SHOTS") {
             let png = s.shell.update(&mut s.app, |shell, cx| {
@@ -2817,7 +2977,7 @@ echo 'harbor-inventory: started at t42'"#,
         fs::remove_file(bin.join("flag")).unwrap();
         if flag == "--focus" {
             s.bounds("coordinator-start: error: unrecognized arguments: --focus");
-            s.bounds("Start coordinator");
+            s.bounds("Start repo coordinator + chat");
             assert_eq!(calls, format!("--pair --focus {}\n", root.display()));
             continue;
         }
@@ -2825,13 +2985,13 @@ echo 'harbor-inventory: started at t42'"#,
             calls,
             format!("--pair --focus {0}\n--focus {0}\n", root.display())
         );
-        s.bounds("Focus");
+        s.bounds("Focus repo coordinator + chat");
         s.bounds(notice);
         fs::remove_file(bin.join("root")).unwrap();
         fs::File::create_new(bin.join("updated")).unwrap();
         install(&mut s, Model::read(config.path()));
-        s.hit("Start coordinator");
-        s.bounds("Focus");
+        s.hit("Start repo coordinator + chat");
+        s.bounds("Focus repo coordinator + chat");
         assert!(!s.visible(notice));
         for file in ["calls", "root", "chat", "updated"] {
             fs::remove_file(bin.join(file)).unwrap();
@@ -2872,7 +3032,7 @@ fi"#,
         stub(s.dir.path(), "echo '[]'");
         reload(&mut s, None);
         watch_shot(&mut s, &format!("none-{width}"));
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         watch_shot(&mut s, &format!("connected-{width}"));
         fs::remove_file(bin.join("chat")).expect("chat started");
         let mut expected_path = env::var("PATH").unwrap();
@@ -2885,12 +3045,12 @@ fi"#,
             )
             .unwrap();
             fs::File::create(bin.join("app-down")).unwrap();
-            s.hit("Focus");
+            s.hit("Focus repo coordinator + chat");
             s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
             assert!(!bin.join("chat").exists());
             fs::remove_file(bin.join("app-down")).unwrap();
         }
-        s.hit("Focus");
+        s.hit("Focus repo coordinator + chat");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
         assert_eq!(
@@ -2909,9 +3069,9 @@ fi"#,
         s.bounds("Global coordinator t99 covers alpha");
         assert!(!s.visible("global-focus"));
         s.bounds("coordinator is deprecated. Use role=global-coordinator.");
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.hit("Focus");
+        s.hit("Focus repo coordinator + chat");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(
@@ -2942,7 +3102,7 @@ fn coordinator_failures() {
     )
     .expect("config");
     install(&mut s, Model::read(config.path()));
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
     stub(
         &bin,
@@ -2965,30 +3125,30 @@ exit 1"#,
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     fs::File::create_new(bin.join("old")).expect("old");
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("This launcher cannot focus: update coordinator-start");
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
     fs::remove_file(bin.join("old")).expect("updated");
     fs::File::create_new(bin.join("chat-failed")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("cannot start chat");
     fs::remove_file(bin.join("chat-failed")).unwrap();
     fs::File::create_new(bin.join("incomplete")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("This launcher cannot focus: update coordinator-start");
     fs::remove_file(bin.join("incomplete")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("Terminal t42 is gone.");
-    s.bounds("Start coordinator");
+    s.bounds("Start repo coordinator + chat");
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("Terminal t42 is gone."));
     fs::remove_file(bin.join("root")).expect("gone");
     fs::File::create_new(bin.join("offline")).expect("offline");
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("Herdr is offline.");
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
     assert_eq!(
         fs::read_to_string(bin.join("calls")).expect("calls"),
         format!(
@@ -3034,11 +3194,12 @@ echo 'alpha-chat: started at t44'"#,
         assert!(
             !cx.global::<super::Targets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
     fs::remove_file(bin.join("offline")).expect("online");
     install(&mut s, load());
+    s.reveal_work_target("Approve");
     s.hit("Approve");
     install(&mut s, load());
     s.bounds("Runs launch probe");
@@ -3052,14 +3213,14 @@ echo 'alpha-chat: started at t44'"#,
         assert!(
             !cx.global::<super::TextTargets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
     fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     s.bounds("cannot start probe");
     fs::remove_file(bin.join("fail-start")).expect("success");
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     install(&mut s, load());
     assert_eq!(
         fs::read_to_string(bin.join("launches")).expect("launches"),
@@ -3080,8 +3241,8 @@ fn unlabelled_requires_click() {
     let bin = env::temp_dir();
     fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
     reload(&mut s, None);
-    s.bounds("Start coordinator");
-    assert!(!s.visible("Coordinator: t42"));
+    s.bounds("Start repo coordinator + chat");
+    assert!(!s.visible("Focus repo coordinator + chat"));
     s.hit("Decisions");
     s.hit("Work approvals");
     assert!(!bin.join("labels").exists());
@@ -3090,7 +3251,7 @@ fn unlabelled_requires_click() {
         fs::read_to_string(bin.join("labels")).unwrap(),
         "label t42 role=coordinator --json\n"
     );
-    s.bounds("Coordinator: t42");
+    s.bounds("Focus repo coordinator + chat");
 }
 
 #[test]
@@ -3115,7 +3276,7 @@ fn choose_live_session() {
     };
     assert_eq!(observe().state(false), State::Choose);
     s.shell.update(&mut s.app, |shell,_| {
-        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Work approvals. · Configured address unavailable: t999"));
+        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("A coordinator has not been chosen for alpha. · Configured address unavailable: t999"));
     });
     assert_eq!(observe().stale, ["t999"]);
     s.hit("Decisions");
@@ -3256,7 +3417,6 @@ fn catch_up_once() {
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
     s.hit("test-1.1");
-    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, None);
     assert_eq!(
@@ -3319,7 +3479,12 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
             .routing
             .links(&Ok(docket_core::herdr::Snapshot::default()));
         shell.deliver_using(cx, |_, _, _, _, _| {
-            ("coordinator".into(), Err("offline".into()))
+            (
+                "coordinator".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "offline".into(),
+                )),
+            )
         });
         shell.request(Request::Send(Action::Repo("beta".into())));
     });
@@ -3338,10 +3503,22 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
         s.hit(repo);
         if repo == "alpha" {
+            let panel = s.bounds("footer panel");
             let warning = s.bounds("coordinator warning");
             let builds = s.bounds("build indicator");
-            assert!(warning.right() < builds.origin.x);
-            assert!(builds.right() <= gpui::px(658.));
+            assert!(
+                warning.right() < builds.left() || warning.bottom() < builds.top(),
+                "warning {warning:?} overlaps Limit {builds:?}"
+            );
+            for cell in [warning, builds] {
+                assert!(
+                    cell.left() >= panel.left()
+                        && cell.right() <= panel.right()
+                        && cell.top() >= panel.top()
+                        && cell.bottom() <= panel.bottom(),
+                    "{cell:?} outside {panel:?}"
+                );
+            }
         } else {
             s.app.update(|cx| {
                 assert!(
@@ -3378,7 +3555,7 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
         });
     });
     install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
     assert!(!s.visible("global-focus"));
     assert!(!s.visible("global-start"));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -3437,6 +3614,57 @@ fn unlisted_repo_has_no_wake_target() {
 }
 
 #[test]
+fn failed_answer_is_a_priority_decision() {
+    use docket_wire::{Action, Reply, Request, Response};
+    let mut s = Session::sized(658., 689.);
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().repos[0] =
+            docket_core::Repository::load(&root).unwrap().into();
+        crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
+    });
+    let (_, id) = s.ask_named(None, "test-1.1", "Keep the CSV export?", "test-1.1", "Yes");
+    s.hit("Decisions");
+    s.shell.update(&mut s.app, |shell, cx| {
+        for action in [
+            Action::Question(id.clone()),
+            Action::Answer(id, Response::Accept),
+        ] {
+            let reply = shell.request(Request::Send(action)).0;
+            assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+        }
+        let model = shell.model.as_mut().unwrap();
+        model.routing.repos = vec![root.clone()];
+        model.routes = model
+            .routing
+            .links(&Ok(docket_core::herdr::Snapshot::default()));
+        shell.deliver_using(cx, |_, _, _, _, _| {
+            (
+                "coordinator".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "terminal status changed".into(),
+                )),
+            )
+        });
+    });
+    s.app.run_until_parked();
+    assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
+    s.choose_desk_queue("All decisions");
+    s.bounds("Answer not delivered");
+    s.bounds("Resend");
+    assert!(!s.visible("Open History"));
+    s.assert_desk_count(1);
+
+    drop(s.ask_named(None, "test-1.1", "Use UTC?", "test-1.1", "Yes"));
+    s.assert_desk_count(2);
+    assert!(s.bounds("Answer not delivered").top() < s.bounds("Questions 1").top());
+}
+
+#[test]
 fn resend_uses_new_coordinator() {
     use docket_wire::{Action, Reply, Request, Response};
     if !isolated("resend_uses_new_coordinator") {
@@ -3479,6 +3707,61 @@ fn resend_uses_new_coordinator() {
 }
 
 #[test]
+fn review_desk_resends_a_saved_answer() {
+    use docket_wire::{Action, Reply, Request, Response};
+    if !isolated("review_desk_resends_a_saved_answer") {
+        return;
+    }
+    let mut s = Session::sized(1198., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let (_, id) = s.ask(None);
+    coordinator_at(&root);
+    reload_override(&mut s);
+    if !s.visible("Switch queue") {
+        s.hit("Decisions");
+    }
+    s.shell.update(&mut s.app, |shell, cx| {
+        for action in [
+            Action::Question(id.clone()),
+            Action::Answer(id.clone(), Response::Accept),
+        ] {
+            let reply = shell.request(Request::Send(action)).0;
+            assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+        }
+        shell.deliver_using(cx, |_, _, _, _, _| {
+            (
+                "t42".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "terminal status changed".into(),
+                )),
+            )
+        });
+    });
+    s.app.run_until_parked();
+    assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
+    let warning = s.bounds("warning alpha");
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: warning.center(),
+        ..Default::default()
+    }));
+    s.wait(900);
+    s.bounds("Tooltip alpha\nCoordinator: t42 · t42 (role=coordinator) · Configured address unavailable: t99, t11\n\n1 answer was not delivered.\nChoose Resend on the Review desk.");
+    s.choose_desk_queue("All decisions");
+    s.click_target("Resend");
+    s.draw();
+    assert!(s.state().undelivered_answers.is_empty());
+    assert!(!s.visible("Answer not delivered"));
+    assert!(!s.visible("warning alpha"));
+    assert_eq!(
+        messages()
+            .matches(&format!("[docket question {id}] answered."))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn replaced_coordinator() {
     if !isolated("replaced_coordinator") {
         return;
@@ -3489,7 +3772,6 @@ fn replaced_coordinator() {
     coordinator_at(&root);
     reload_override(&mut s);
     s.hit("test-1.1");
-    s.hit("Approval");
     s.hit("Approve");
     reload_override(&mut s);
     reload_override(&mut s);
@@ -3503,8 +3785,8 @@ fn replaced_coordinator() {
 }
 
 #[test]
-fn closed_dependant_labels_its_open_blocker_in_review() {
-    if !isolated("closed_dependant_labels_its_open_blocker_in_review") {
+fn closed_dependant_does_not_prove_its_open_blocker_is_in_review() {
+    if !isolated("closed_dependant_does_not_prove_its_open_blocker_is_in_review") {
         return;
     }
     let mut s = Session::sized(1198., 689.);
@@ -3524,11 +3806,11 @@ fn closed_dependant_labels_its_open_blocker_in_review() {
     .unwrap();
     reload(&mut s, Some("t99"));
     s.graph();
-    assert!(s.visible("node test-1.1 in review"));
+    assert!(s.visible("Graph node test-1.1 On deck"));
     watch_shot(&mut s, "review-graph");
     s.hit("Board");
     s.draw();
-    assert!(s.visible("board test-1.1 · in review"));
+    assert!(s.visible("board test-1.1 · Not in line yet"));
     watch_shot(&mut s, "review-board");
 }
 
@@ -3540,7 +3822,7 @@ fn go_wording_on_graph_and_reader() {
     for width in [658., 1198.] {
         for (mark, label, action) in [
             (Some("test-1"), "Approved via test-1", "Approve separately"),
-            (Some("test-1.1"), "Approved", "Remove Go"),
+            (Some("test-1.1"), "Approved", "Remove approval"),
             (None, "", "Approve"),
         ] {
             let mut s = Session::sized(width, 689.);
@@ -3554,37 +3836,35 @@ fn go_wording_on_graph_and_reader() {
             }
             reload(&mut s, Some("t99"));
             s.graph();
-            for status in ["Approved", "Approved via test-1"] {
-                assert_eq!(
-                    s.visible(&format!("node test-1.1 {status}")),
-                    label == status
-                );
-            }
+            let status = if mark.is_some() {
+                "On deck"
+            } else {
+                "Needs your approval"
+            };
+            assert!(s.visible(&format!("Graph node test-1.1 {status}")));
             s.hit("test-1.1");
             s.draw();
             for status in ["Approved", "Approved via test-1"] {
                 let header = status.replace("via", "through epic");
                 assert_eq!(s.visible(&format!("reader {header}")), label == status);
             }
-            s.hit("Approval");
-            s.draw();
-            assert!(s.visible("Move to Backlog"));
-            for button in ["Approve separately", "Remove Go", "Approve"] {
-                assert_eq!(s.visible(button), action == button);
+            assert_eq!(s.visible("Approve"), action == "Approve");
+            s.hit("More actions for test-1.1");
+            assert!(s.visible("Move to Backlog test-1.1"));
+            for item in ["Approve separately", "Remove approval"] {
+                assert_eq!(s.visible(&format!("{item} test-1.1")), action == item);
             }
             if mark == Some("test-1") {
                 watch_shot(&mut s, &format!("inherited-{width}"));
-                s.hit(action);
-                s.draw();
-                s.hit("Approval");
-                s.draw();
-                assert!(s.visible("Remove Go"));
+                s.hit("Approve separately test-1.1");
+                s.hit("More actions for test-1.1");
+                assert!(s.visible("Remove approval test-1.1"));
                 let mut repo = docket_core::Repository::load(&root).unwrap();
                 let owner = Some(docket_core::Role::Owner);
                 repo.edit_go("test-1", false, owner).unwrap();
                 assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
                 repo.edit_go("test-1", true, owner).unwrap();
-                s.hit("Remove Go");
+                s.hit("Remove approval test-1.1");
                 s.draw();
                 assert!(s.visible("reader Approved through epic test-1"));
                 assert!(!s.visible("Approve"));
@@ -3612,9 +3892,9 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
     if s.visible("tile-test-1") {
         s.hit("tile-test-1");
     }
-    let text = "board test-1.1 · No coordinator handoff recorded";
+    let text = "board test-1.1 · Finished, waiting for review";
     s.bounds(text);
-    s.bounds("1 stalled");
+    assert!(!s.visible("stalled chip"));
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").unwrap().clone();
         ticket.labels.push("design".into());
@@ -3626,8 +3906,9 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
         s.state().pickup_by_repo[&root]["test-1.1"].pickup,
         "needs_design"
     );
-    assert!(!s.visible(text));
-    assert!(!s.visible("1 stalled"));
+    // Pickup still guards the design; the ended turn is not itself a stall.
+    s.bounds(text);
+    assert!(!s.visible("stalled chip"));
 }
 
 #[test]
@@ -3668,8 +3949,9 @@ fn unreported_turn_on_go_and_board() {
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
         let [_, ready, _, building, stalled, _] = &board.lanes.headers;
-        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 1));
-        s.bounds("board test-1.1 · No coordinator handoff recorded");
+        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 0));
+        assert_eq!(board.handoffs.len(), 1);
+        s.bounds("board test-1.1 · Finished, waiting for review");
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);
@@ -3805,7 +4087,7 @@ fn pending_go_clicks() {
         assert_eq!(s.state().go_by_repo[&root], 2);
         s.hit("mark go test-1.2");
         assert_eq!(s.state().go_by_repo[&root], 1);
-        s.hit("park go test-1.3");
+        s.row_action("test-1.3", "Move to Backlog");
         s.hit("Park");
         reload(&mut s, None);
         assert_eq!(s.state().go_by_repo[&root], 0);
@@ -3835,7 +4117,7 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     reload(&mut s, None);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
-    s.hit("park go test-1.2");
+    s.row_action("test-1.2", "Move to Backlog");
     s.hit("Park");
     reload(&mut s, None);
     assert_eq!(s.state().go_by_repo[&root], 2);
@@ -3932,7 +4214,7 @@ fn backlog_history_never_parks_or_brings_back() {
         install(s, model);
     };
     s.hit("needs you alpha");
-    s.hit("park go test-1.1");
+    s.row_action("test-1.1", "Move to Backlog");
     let editor = s.shell.update(&mut s.app, |shell, _| {
         shell.backlog.editor.clone().expect("reason")
     });
@@ -4028,7 +4310,8 @@ fn backlog_dates_only_when_recorded() {
         install(&mut s, model);
         s.hit("Backlog tab");
         watch_shot(&mut s, &format!("backlog-{width}"));
-        s.text_at("test-1.2 · Parked 2026-12-13", 0);
+        s.text_at("2026-12-13", 0);
+        s.text_at("test-1.2", 0);
         s.text_at("test-1.1", 0);
         assert!(s.app.update(|cx| {
             !cx.global::<super::TextTargets>()
@@ -4058,10 +4341,10 @@ fn backlog_round_trip() {
             install(s, model);
         };
         s.hit("needs you alpha");
-        s.hit("park go test-1.1");
+        s.row_action("test-1.1", "Move to Backlog");
         s.list_key("escape");
         assert_eq!(s.state().go_by_repo[&root], 1);
-        s.hit("park go test-1.1");
+        s.row_action("test-1.1", "Move to Backlog");
         let editor = s
             .shell
             .update(&mut s.app, |shell, _| shell.backlog.editor.clone().unwrap());
@@ -4104,7 +4387,7 @@ fn backlog_round_trip() {
         assert!(!s.visible("Use epic approval"));
         assert_eq!(s.state().go_by_repo[&root], 0);
         assert_eq!(s.state().backlog[&root], ["test-1.1"]);
-        s.hit("Close as stale");
+        s.row_action("test-1.1", "Close as stale");
         s.hit("Confirm close");
         refresh(&mut s);
         assert_eq!(
@@ -4169,6 +4452,42 @@ esac"#,
     s.draw();
     reload(&mut s, Some("t99"));
     assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+#[test]
+fn unreadable_pulls_at_merge_approval_do_not_wake_as_unclaimed() {
+    if !isolated("unreadable_pulls_at_merge_approval_do_not_wake_as_unclaimed") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    stub(
+        s.dir.path(),
+        "echo 'GraphQL: API rate limit already exceeded' >&2; exit 1",
+    );
+    let file = root.join("tickets/test-1.1.md");
+    let text = fs::read_to_string(&file).expect("ticket");
+    fs::File::create(&file)
+        .expect("ticket file")
+        .write_all(
+            text.replacen("\n---\n", "\nstage: \"merge-approval\"\n---\n", 1)
+                .as_bytes(),
+        )
+        .expect("stage");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_ne!(
+        s.state().pickup_by_repo[&root]["test-1.1"].pickup,
+        "unclaimed"
+    );
+    assert!(!messages().contains("test-1.1"), "{}", messages());
 }
 
 fn step_questions(s: &mut Session) {
@@ -4340,8 +4659,8 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("1 running in all projects");
-    s.bounds("Limit for all projects: 8");
+    s.bounds("1 running");
+    s.bounds("Limit: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
@@ -4372,6 +4691,32 @@ fn check_limit_prompt(s: &mut Session, width: f32) {
     s.hit(label);
 }
 
+fn check_slot_card_copy(s: &mut Session, width: f32) {
+    let copy = s.bounds("Copy number test-1.42");
+    let (id, title) = s.app.update(|cx| {
+        let text = &cx.global::<super::TextTargets>().0;
+        (
+            text["test-1.42"].bounds(),
+            text["Export the weekly report"].bounds(),
+        )
+    });
+    assert!(
+        title.top() > id.top() && u32::from(title.top()) <= u32::from(id.top()).saturating_add(24),
+        "{width}px: title {title:?} should start on the line after the ticket ID {id:?}"
+    );
+    if width < 800. {
+        assert!(
+            copy.top() <= id.top() && copy.left() > title.left(),
+            "narrow Copy {copy:?} belongs beside the marks, above the ID {id:?}"
+        );
+    } else {
+        assert!(copy.left() >= id.right() && copy.top() < title.top());
+    }
+    let selection = s.state().ticket_selection;
+    s.copy_number("test-1.42");
+    assert_eq!(s.state().ticket_selection, selection);
+}
+
 fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     let mut full = Model::read(config);
     full.limits.global = Some(1);
@@ -4381,31 +4726,26 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     if width > 1000. {
         s.hit("Hide decisions");
     }
-    let [blocked, ready, slot, building] =
-        ["Blocked (1)", "Ready (1)", "Slot wait (1)", "Building (1)"].map(|label| s.bounds(label));
+    let [blocked, ready, building] =
+        ["Blocked (2)", "Ready (1)", "Building (1)"].map(|label| s.bounds(label));
     assert!(blocked.right() < ready.left());
-    assert!(ready.right() < slot.left());
-    assert!(slot.right() < building.left());
-    assert_eq!(s.bounds("test-4").right(), slot.right());
+    assert!(ready.right() < building.left());
+    assert_eq!(s.bounds("test-1.42").right(), ready.right());
     assert_eq!(s.bounds("test-2").right(), blocked.right());
-    let reason = if width < 800. {
-        "Slot wait"
-    } else {
-        "Waiting for a slot"
-    };
-    s.bounds(&format!("board test-4 · {reason}"));
+    s.bounds("board test-1.42 · Not in line yet");
     pickup_shot(s, width, "full");
+    check_slot_card_copy(s, width);
     s.hit("Blocked only");
     s.bounds("test-2");
-    assert!(!s.visible("test-4"));
+    assert!(!s.visible("test-1.42"));
     assert!(!s.visible("Slot wait (1)"));
     s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
     pickup_shot(s, width, "board");
     assert!(!s.visible("Slot wait (0)"));
     assert!(!s.visible("Slot wait (1)"));
-    s.bounds("board test-4 · Builds: set limit");
-    assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+    s.bounds("board test-1.42 · Not in line yet");
+    assert_eq!(s.bounds("test-1.42").right(), s.bounds("Ready (1)").right());
     if width > 1000. {
         s.hit("Show decisions");
     }
@@ -4431,7 +4771,7 @@ fn pickup_rows() {
             ("test-1.1", "Make the ticket list searchable"),
             ("test-2", "Add keyboard navigation"),
             ("test-3", "Group related notes"),
-            ("test-4", "Export the weekly report"),
+            ("test-1.42", "Export the weekly report"),
         ] {
             docket_core::Repository::write(&root, |repo| {
                 let mut ticket = repo.get("test-1.1").unwrap().clone();
@@ -4476,15 +4816,15 @@ fn pickup_rows() {
             "building test-1.1",
             "waiting on you test-2",
             "held test-3",
-            "waiting for a slot test-4",
+            "waiting for a slot test-1.42",
         ] {
             s.bounds(label);
         }
         let state = s.state();
         assert_eq!(state.stalled_by_repo[&root], 0);
-        assert!(state.pickup_by_repo[&root]["test-4"].warning.is_none());
+        assert!(state.pickup_by_repo[&root]["test-1.42"].warning.is_none());
         assert_eq!(
-            state.pickup_by_repo[&root]["test-4"].pickup,
+            state.pickup_by_repo[&root]["test-1.42"].pickup,
             "waiting_for_slot"
         );
         check_limit_prompt(&mut s, width);
@@ -4661,7 +5001,6 @@ fn stale_claim_go() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
-    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
@@ -4757,7 +5096,6 @@ fn busy_queue() -> Session {
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
-    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "");
@@ -4931,6 +5269,34 @@ fn ambiguous_until_claimed() {
             .values()
             .any(|warning| warning.contains("may not have reached") && warning.contains("draft"))
     );
+    s.hit("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.slots = Some(crate::SlotReading::Loading);
+        shell.refresh_ready(false, cx);
+    });
+    s.draw();
+    if !s.visible("Switch queue") {
+        s.hit("Decisions");
+    }
+    s.choose_desk_queue("All decisions");
+    s.bounds("Go mark delivery not confirmed");
+    s.assert_desk_count(1);
+    assert_eq!(
+        docket_core::owner_ops::notice_book::load(&root)
+            .unwrap()
+            .ready["test-1.1"]
+            .outcome,
+        docket_core::owner_ops::notice_book::Outcome::Uncertain,
+    );
+    assert!(!s.visible("Resend"));
+    s.click_target("Open decision");
+    s.bounds("Other decisions");
+    s.bounds("Approved 1");
+    assert!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.desk_go_reader("test-1.1"))
+    );
+    assert_eq!(messages().lines().count(), 2);
     docket_core::Repository::write(&s.dir.path().join("alpha"), |repo| {
         let mut ticket = repo.get("test-1.1").expect("ticket").clone();
         ticket.transition(docket_core::status::Event::Start, "");
@@ -4942,6 +5308,42 @@ fn ambiguous_until_claimed() {
     s.hit("alpha");
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 2);
+}
+
+#[test]
+fn review_desk_resends_only_the_failed_ready_notice() {
+    if !isolated("review_desk_resends_only_the_failed_ready_notice") {
+        return;
+    }
+    let mut s = busy_queue();
+    for delay in [1000, 2000, 4000] {
+        s.wait(delay);
+    }
+    assert_eq!(messages(), "refused\n".repeat(4));
+    s.hit("Close");
+    s.choose_desk_queue("All decisions");
+    s.bounds("Go mark not delivered");
+    s.assert_desk_count(1);
+    let root = s.dir.path().join("alpha");
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.window_warning(&root))
+            .as_deref(),
+        Some("A Go notice was not delivered.\nChoose Resend on the Review desk.")
+    );
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    let build = env::temp_dir().join("build");
+    fs::File::create_new(&build).expect("build started without a refresh");
+    s.click_target("Resend");
+    s.draw();
+    assert_eq!(messages(), "refused\n".repeat(4));
+    s.bounds("Go mark not delivered");
+    fs::remove_file(build).expect("build ended");
+    s.click_target("Resend");
+    s.draw();
+    assert!(!s.visible("Go mark not delivered"));
+    assert!(messages().ends_with("ready: test-1.1 This repo has no coordinator.\n"));
+    assert!(s.state().coordinator_warnings.is_empty());
 }
 
 #[test]
@@ -4980,7 +5382,6 @@ fn marked() -> Session {
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
-    s.hit("Approval");
     s.hit("Approve");
     s
 }
@@ -5120,7 +5521,6 @@ fn queue() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
-    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
@@ -5202,6 +5602,7 @@ fn window_unpark_sends_notice_once_and_skips_already_active() {
     s.draw();
     s.app.run_until_parked();
     assert_eq!(messages(), "");
+    s.hover_row("alpha");
     assert!(s.visible("Bring back alpha"));
 
     s.hit("Bring back alpha");
@@ -5214,6 +5615,7 @@ fn window_unpark_sends_notice_once_and_skips_already_active() {
     s.hit("Park alpha");
     s.draw();
     s.app.run_until_parked();
+    s.hover_row("alpha");
     assert!(s.visible("Bring back alpha"));
     let external = docket_core::coordinator::parking::change(
         &path,
@@ -5251,6 +5653,7 @@ fn window_unpark_succeeds_and_sends_nothing_when_herdr_unavailable() {
 
     s.hit("Project picker");
     s.draw();
+    s.hover_row("alpha");
     assert!(s.visible("Bring back alpha"));
     s.hit("Bring back alpha");
     s.draw();

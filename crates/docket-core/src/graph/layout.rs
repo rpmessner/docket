@@ -1,5 +1,6 @@
 use super::Edge;
 use std::collections::{BTreeMap, BTreeSet};
+mod route;
 #[cfg(test)]
 mod tests;
 
@@ -170,40 +171,6 @@ fn optimize(columns: &mut [Column<'_>], links: &[Link<'_>]) -> Option<()> {
     Some(())
 }
 
-// Only bends consume space. Downward bundles run leftmost, lowest first;
-// upward bundles follow, highest first. A straight arrival shares its bundle.
-fn tracks<'a>(column: &Column<'a>, left: &Rows<'a>, right: &Rows<'a>) -> Option<Rows<'a>> {
-    let mut bundles = BTreeMap::<_, Mean>::new();
-    for &(a, b) in &column.incoming {
-        let source = *left.get(a)?;
-        if source != *right.get(b)? {
-            bundles.entry(b).or_default().add(source);
-        }
-    }
-    let mut ordered = Vec::new();
-    for (id, mean) in bundles {
-        let dest = *right.get(id)?;
-        let down = mean.sum < dest.saturating_mul(mean.count);
-        ordered.push((
-            !down,
-            if down {
-                usize::MAX.saturating_sub(dest)
-            } else {
-                dest
-            },
-            id,
-        ));
-    }
-    ordered.sort_unstable();
-    Some(
-        ordered
-            .into_iter()
-            .enumerate()
-            .map(|(i, (_, _, id))| (id, i))
-            .collect(),
-    )
-}
-
 pub(super) fn arrange<'a>(ids: Vec<&'a str>, links: &[Link<'a>]) -> Option<Layout<'a>> {
     let depths = layers(&ids, links)?;
     let mut columns = vec![Column::default(); depths.values().max()?.checked_add(1)?];
@@ -224,36 +191,41 @@ pub(super) fn arrange<'a>(ids: Vec<&'a str>, links: &[Link<'a>]) -> Option<Layou
     }
     optimize(&mut columns, links)?;
     let rows: Vec<_> = columns.iter().map(Column::rows).collect();
-    let mut gutters = Vec::new();
-    for (i, col) in columns.iter().enumerate().skip(1) {
-        gutters.push(tracks(col, rows.get(i.checked_sub(1)?)?, rows.get(i)?)?);
-    }
     let mut cards = BTreeMap::new();
     for id in ids {
         let layer = *depths.get(id)?;
         cards.insert(id, (layer, *rows.get(layer)?.get(id)?));
     }
-    let mut edges = Vec::new();
+    let mut paths = Vec::new();
     for &(from, to) in links {
         let start = *depths.get(from)?;
         let end = *depths.get(to)?;
-        let waypoints = rows
-            .get(start.checked_add(1)?..end)?
-            .iter()
-            .map(|r| r.get(from).copied())
-            .collect::<Option<_>>()?;
-        let (last, via) = gutters.get(start..end)?.split_last()?;
-        let tracks = via
-            .iter()
-            .map(|g| g.get(from).copied())
-            .chain([last.get(to).copied()])
-            .collect();
-        edges.push(Edge {
+        let mut stops = vec![*rows.get(start)?.get(from)?];
+        for r in rows.get(start.checked_add(1)?..end)? {
+            stops.push(*r.get(from)?);
+        }
+        stops.push(*rows.get(end)?.get(to)?);
+        paths.push(route::Path {
             from,
             to,
-            waypoints,
-            tracks,
+            first: start,
+            stops,
         });
     }
+    let edges = paths
+        .iter()
+        .zip(route::route(&paths))
+        .map(|(path, routed)| Edge {
+            from: path.from,
+            to: path.to,
+            waypoints: path
+                .stops
+                .get(1..path.stops.len().saturating_sub(1))
+                .unwrap_or_default()
+                .to_vec(),
+            tracks: routed.tracks,
+            levels: routed.levels,
+        })
+        .collect();
     Some(Layout { cards, edges })
 }

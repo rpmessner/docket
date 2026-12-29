@@ -5,6 +5,8 @@ pub(crate) enum Job {
     Write,
     Documents,
     Questions,
+    Connect,
+    Inbox,
     Window,
 }
 
@@ -75,6 +77,11 @@ macro_rules! fields {
 ] };
 }
 const FIELDS: &[Flag] = fields!();
+const PICTURE: Flag = (
+    "--picture",
+    "REF",
+    "Attach a defect PNG. Repeat in viewer order.",
+);
 const REPORT: &[Flag] = &[
     (
         "--note",
@@ -102,7 +109,7 @@ const ASK: &[Flag] = &[
     (
         "--design-options",
         "JSON",
-        "Design only. Map options to changes with an after URL. Give before once per change, before its after in evidence. Legacy URL arrays still work.",
+        "Design only. Map options to changes with an after picture. Give before once per change, before its after in evidence. Use pr-assets URLs unless the project is linked or committed docket.toml sets local_design_pictures = true; then use relative PNG paths in the ticket checkout. Turn on the setting before the first design question. Legacy picture arrays still work.",
     ),
     (
         "--supersedes",
@@ -127,7 +134,9 @@ const ASK: &[Flag] = &[
         "ITEM",
         "Repeat for each source. Default: none (warns).",
     ),
+    ("--one-ask", "", ONE_ASK),
 ];
+const ONE_ASK: &str = "Keep one ask per ticket: refuse when a different ask is open, and stop when the ticket's pull request is the ask. Default: file alongside.";
 const ANSWER: &[Flag] = &[
     ("--owner", "", "Required. Only the owner may answer."),
     (
@@ -169,7 +178,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "pull",
         "Check pull approvals and read requests for fixes.",
-        "show <url> | sent-back [url] | pair | unpair | verify-design | check-body",
+        "show <url> | record-gate | sent-back [url] | pair | unpair | verify-design | check-body",
         "Show checks the live pull for configured repositories. Sent-back reads local history.\nPair and unpair manage directed signed-approval pairings on this host.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
@@ -214,10 +223,23 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check whether the live pull request may merge.",
         "<url>",
-        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, type_personal, type_prototyping, records_only. Use a reason only if the merge guards accept it.\nRefusals: blocked, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
+        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, type_personal, type_prototyping, settings_allowed, records_only. Use a reason only if the merge guards accept it.\nRefusals: blocked, review_skipped, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
+    ),
+    command!(
+        Write,
+        "pull record-gate",
+        "Record the result of checks run on one pull request head.",
+        "<url> <head> <pass|fail> <command>...",
+        "Run in the ticket repository after the checks. Supply the full live head SHA and quote each command separately. Commands are recorded, not run.\nCommit builds/<ticket>/gate-results.json with the ticket records, separately from the tested head. Pull show reads the main checkout's committed copy or the cached chore/<ticket>-records branch (latest round). Fetch the records branch on other machines. This does not approve the pull request.",
+        &[],
+        [
+            "pull record-gate \"$url\" \"$head\" pass 'cargo test --locked'",
+            "pull record-gate \"$url\" \"$head\" fail 'scripts/gate.sh'"
+        ],
+        "Path to the gate record relative to the checkout root."
     ),
     command!(
         Read,
@@ -267,13 +289,27 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "ticket-state",
+        "Read the state of every open ticket.",
+        "[--all-projects]",
+        "Reads this checkout's tickets, or all configured projects. Includes Backlog, where tickets have no state. Does not check pull requests, rank slots or write records.",
+        &[(
+            "--all-projects",
+            "",
+            "Read every configured project; works outside a checkout."
+        )],
+        ["ticket-state", "ticket-state --all-projects --json"],
+        "Observation time, Herdr availability and projects with ticket state, reason, cause, start time and age. Missing facts are null."
+    ),
+    command!(
+        Read,
         "stalled",
         "List Go tickets with no visible progress.",
         "",
         "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
         &[SCOPE],
         ["stalled", "stalled --json"],
-        "tickets: every open non-epic Go ticket with id, title and accounted.kind. skipped: unavailable reads."
+        "tickets: open non-epic Go tickets and paused work, with id, title and accounted.kind. A pause gives its source ticket and completion condition; it never counts as stalled. skipped: unavailable reads."
     ),
     command!(
         Read,
@@ -299,11 +335,40 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "capacity report",
         "Report slot waits and idle time from the wait history.",
-        "",
-        "Read only the machine's wait history, so it works after close and outside a repository. Measures: slot wait is from waiting for a slot to its grant; Go to start is from the ticket's Go time to its start; idle minutes are minutes with a free slot while some job was waiting, using the total on the latest granted line. Minutes before any granted line records a total are unmeasured, not idle. Median is the middle value (mean of the two middle values when even); p90 is nearest rank. Groups by project and job kind; idle is machine-wide.",
-        &[],
-        ["capacity report", "capacity report --json"],
-        "Per project and job kind: wait count, median and p90; Go to start count, median and p90, in seconds in JSON. Machine-wide idle and unmeasured seconds."
+        "[--since <time>] [--until <time>] [--by-project]",
+        "Read the machine's wait history without writing to it. With no time bounds, report the whole history. A wait counts at its grant and Go to start counts at its start; their durations can begin before --since. Idle is machine-wide time with a free slot and work waiting, clipped to the window between recorded observations. Time before any grant records a total is unmeasured. Median is the middle value (mean of the two middle values when even); p90 is nearest rank.",
+        &[
+            (
+                "--since",
+                "TIME",
+                "Inclusive start, as an RFC 3339 timestamp."
+            ),
+            (
+                "--until",
+                "TIME",
+                "Exclusive end, as an RFC 3339 timestamp."
+            ),
+            (
+                "--by-project",
+                "",
+                "Also pool samples across each project's job kinds. Show the first qualifying start per ticket, with both Go and start in range."
+            ),
+        ],
+        [
+            "capacity report",
+            "capacity report --since 2026-12-20T16:01:42Z --until 2026-12-27T16:01:42Z --by-project --json"
+        ],
+        "Wait and Go to start count, median and p90 by project and job kind; machine-wide idle and unmeasured time. With --by-project, also project totals and first-start statistics. JSON gives whole seconds and groups recorded notice results by grant, filtering them by their recording time."
+    ),
+    command!(
+        Connect,
+        "connect",
+        "Connect foreman to docket.",
+        "[--schema]",
+        "Exchange JSON lines over standard input and output. With --schema, print the protocol without connecting.",
+        &[("--schema", "", "Print the versioned JSON Schema.")],
+        ["connect", "connect --schema"],
+        "One JSON message per line, or the JSON Schema."
     ),
     command!(
         Read,
@@ -320,7 +385,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
-        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them\nuntil then. With --go, JSON reports pickup needs_design and why.",
+        "New work qualifies when it is open, not paused, and has no unfinished blockers or closed parent. Epics are containers, not builds.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them until then. With --go, JSON reports pickup needs_design and why. It also reports paused work (even blocked or unapproved), its source ticket or epic, and its completion condition.",
         &[
             STATUS,
             TYPE,
@@ -333,12 +398,12 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--go",
                 "",
-                "Only owner-approved work, including via an epic. Sort by priority then ID. JSON includes pickup. The CLI does not check pull requests; the window does."
+                "Approved work, including via an epic, plus owner pauses. JSON includes pickup and any pause."
             ),
             (
                 "--unclaimed",
                 "",
-                "With --go, omit known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
+                "With --go, omit pauses, known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -453,7 +518,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "repo",
         "Add a checkout or request a place in the window.",
-        "add --owner | request | status | review-routing | withdraw",
+        "add --owner | request | status | review-routing | rules | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
         ["repo add --owner", "repo request", "repo status"],
@@ -502,6 +567,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["repo review-routing", "repo review-routing --json"],
         "Project type and whether review is required. JSON uses null for unknown values."
+    ),
+    command!(
+        Read,
+        "repo rules",
+        "Say which stages and approvals apply to a ticket, and which rule decided each.",
+        "<ticket> [--pull <url>]",
+        "Reads the project's type and the shared factory's cached default branch, then the ticket. With --pull, also reads the open pull request's changes and evidence at its head; a pull request that cannot be read counts every fact as a match, so the owner's Approve is asked for. Reads no settings file. Run in the project's checkout.",
+        &[("--pull", "URL", "An open pull request of this project.")],
+        [
+            "repo rules docket-1",
+            "repo rules docket-1 --pull \"$url\" --json"
+        ],
+        "Project type, the ticket's facts, how it starts, each stage with whether it applies and its rule, and the approval: whether the owner's Approve is needed, every rule that asks for it, and what a merge without the owner would rest on. JSON has version 1 and a null answer when the project's rules cannot be read."
     ),
     command!(
         Write,
@@ -556,11 +634,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Create a ticket.",
         "<title> --body TEXT [options]",
         "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nOrdinary filing inherits Go from an approved epic; otherwise starts in Backlog.\nFor one new non-epic ticket, --owner-request starts work approved from your\nmessage. Pickup waits 30 seconds. Requires HC_TERMINAL_ID. Dotfiles must allow\nonly a live role=owner-chat session in its own main checkout, never a coordinator\nor build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
-        fields!((
-            "--owner-request",
-            "TEXT",
-            "Quote the owner's direct message exactly. Creation only."
-        )),
+        fields!(
+            (
+                "--owner-request",
+                "TEXT",
+                "Quote the owner's direct message exactly. Creation only."
+            ),
+            PICTURE,
+            (
+                "--provenance",
+                "JSON",
+                "Who raised it, from what, when. Creation only; omit if unknown. Keys: raised_by, source_kind (owner_chat, inbox_message, build_report, ticket), source_ref (optional: turn id, message id, repo-relative report path, ticket id), raised_at (UTC, e.g. 2026-12-16T15:20:00Z)."
+            )
+        ),
         [
             "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
             "new --title 'Index notes' --parent app-1 --body \"$(cat proposal.md)\""
@@ -577,6 +663,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "update app-1 --status in_progress",
             "update app-1 --labels cli,docs"
+        ],
+        TICKET
+    ),
+    command!(
+        Write,
+        "attach",
+        "Attach defect pictures to a ticket.",
+        "<id> --picture REF [--picture REF ...]",
+        "Use a same-project pr-assets PNG URL pinned to a full commit, or a relative\nPNG in git-ignored evidence for a project that keeps evidence local.",
+        &[PICTURE],
+        [
+            "attach app-1 --picture builds/app-1/evidence/defect.png",
+            "attach app-1 --picture builds/app-1/evidence/wide.png --picture builds/app-1/evidence/narrow.png"
         ],
         TICKET
     ),
@@ -600,11 +699,11 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "instruction",
-        "Record and read typed build instructions.",
-        "abandon | list | outcome",
-        "An owner can confirm abandonment in Questions. Docket never retires the build.",
+        "Record and read build instructions.",
+        "new | outcome | stop | resume | status | pending | check | abandon | list",
+        "Ordinary and stop instructions are ticket notes; abandon needs the owner in Questions. Docket never retires the build.",
         &[],
-        ["instruction --help", "instruction list --json"],
+        ["instruction --help", "instruction pending --json"],
         "JSON instruction records."
     ),
     command!(
@@ -638,21 +737,124 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "instruction outcome",
         "Record that a typed instruction was handled.",
-        "ID --acceptance TOKEN --detail TEXT [--json]",
-        "Run in the main checkout. Record once, after verifying the result. This does not run the instruction.",
+        "ID --acceptance TOKEN --detail TEXT | TICKET ID seen|acting|paused|done --evidence TEXT [--actor NAME] [--json]",
+        "Run in the main checkout. With one word it records an abandon outcome once, after verifying the result. With TICKET ID STATUS it moves an ordinary instruction: seen then acting then done or paused; after paused only lookup evidence (starting 'lookup ') reconciles it. A done resume releases the stop hold. This does not run the instruction.",
         &[
             (
                 "--acceptance",
                 "TOKEN",
-                "Required. Copy acceptance from instruction list."
+                "Abandon. Copy acceptance from instruction list."
             ),
-            ("--detail", "TEXT", "Required. What the runner verified.")
+            ("--detail", "TEXT", "Abandon. What the runner verified."),
+            ("--evidence", "TEXT", "Ordinary. What was seen or done."),
+            (
+                "--actor",
+                "NAME",
+                "Ordinary. Author. Defaults to DOCKET_ACTOR, then user."
+            )
         ],
         [
             "instruction outcome --help",
-            "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json"
+            "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json",
+            "instruction outcome app-1 0123456789ab acting --evidence 'editing now'"
         ],
-        "One JSON instruction record with state handled."
+        "Abandon: one JSON instruction record with state handled. Ordinary: id, ticket, status, written and released."
+    ),
+    command!(
+        Write,
+        "instruction new",
+        "Record an ordinary or stop instruction as a ticket note.",
+        "TICKET --text TEXT [--stop --round N --terminal tID] [--actor NAME] [--json]",
+        "Run in the main checkout. The note is [instruction ID] TEXT, the form instruct.py writes. A stop adds its round and terminal.",
+        &[
+            ("--text", "TEXT", "Required. The instruction."),
+            ("--stop", "", "Record a stop instruction."),
+            ("--round", "N", "Stop. The build round."),
+            ("--terminal", "tID", "Stop. The build terminal."),
+            (
+                "--actor",
+                "NAME",
+                "Author. Defaults to DOCKET_ACTOR, then user."
+            )
+        ],
+        [
+            "instruction new app-1 --text 'use the new flag' --json",
+            "instruction new app-1 --stop --round 2 --terminal t12 --text 'stop now'"
+        ],
+        "A JSON object with the instruction id and ticket."
+    ),
+    command!(
+        Write,
+        "instruction stop",
+        "Move a stop instruction through its lifecycle.",
+        "TICKET ID acting|paused|done --evidence TEXT [--actor NAME] [--json]",
+        "Run in the main checkout. Records the transition only; the interrupt and the hold stay with the dispatcher. After a stop, only an explicit resume completes work.",
+        &[
+            ("--evidence", "TEXT", "Required. What was seen or done."),
+            (
+                "--actor",
+                "NAME",
+                "Author. Defaults to DOCKET_ACTOR, then user."
+            )
+        ],
+        [
+            "instruction stop app-1 0123456789ab acting --evidence 'interrupting t12'",
+            "instruction stop app-1 0123456789ab done --evidence 'interrupted t12'"
+        ],
+        "A JSON object with id, ticket, status, written and released."
+    ),
+    command!(
+        Write,
+        "instruction resume",
+        "Record the explicit resume that ends a stop.",
+        "TICKET [--actor NAME] [--json]",
+        "Run in the main checkout. Records an ordinary instruction 'resume TICKET'; mark it done with instruction outcome.",
+        &[(
+            "--actor",
+            "NAME",
+            "Author. Defaults to DOCKET_ACTOR, then user."
+        )],
+        [
+            "instruction resume app-1",
+            "instruction resume app-1 --json"
+        ],
+        "A JSON object with the instruction id and ticket."
+    ),
+    command!(
+        Read,
+        "instruction status",
+        "Read every ordinary and stop instruction on a ticket.",
+        "TICKET [--json]",
+        "Run in the main checkout. Rows come in note order; a stop shows whether it is still binding.",
+        &[],
+        [
+            "instruction status app-1",
+            "instruction status app-1 --json"
+        ],
+        "A JSON array of id, kind, status, round, terminal, order, created_order and binding."
+    ),
+    command!(
+        Read,
+        "instruction pending",
+        "Read every instruction not yet done on an open ticket.",
+        "[--json]",
+        "Run in the main checkout. Any unreadable ticket fails the whole read.",
+        &[],
+        ["instruction pending", "instruction pending --json"],
+        "A JSON array of id, ticket and kind."
+    ),
+    command!(
+        Read,
+        "instruction check",
+        "Refuse a submission while a stop is binding.",
+        "TICKET... [--json]",
+        "Run in the main checkout. Exits nonzero and names the stop.",
+        &[],
+        [
+            "instruction check app-1",
+            "instruction check app-1 app-2 --json"
+        ],
+        "ok, or the refusal."
     ),
     command!(
         Write,
@@ -700,6 +902,307 @@ pub(crate) static COMMANDS: &[Command] = &[
         )],
         ["unpark --owner", "unpark --owner --json"],
         "True if parked."
+    ),
+    command!(
+        Read,
+        "model-defaults",
+        "Show or set defaults for new sessions on this machine.",
+        "show | set",
+        "Applies across projects. Running sessions keep their current model.",
+        &[],
+        ["model-defaults show", "model-defaults show --json"],
+        "The saved choices for builds, coordinators and chats."
+    ),
+    command!(
+        Read,
+        "model-defaults show",
+        "Show the machine's saved model defaults.",
+        "",
+        "JSON also includes the model that would start next for each session kind.",
+        &[],
+        ["model-defaults show", "model-defaults show --json"],
+        "Saved choices and, in JSON, availability and next models."
+    ),
+    command!(
+        Write,
+        "model-defaults set",
+        "Set the machine's model defaults (owner only).",
+        "<builds=MODEL|coordinators=MODEL|chats=MODEL>... --owner",
+        "Uses provider/model for Pi, claude:model for Claude Code, agy:model for Antigravity, codex:model for Codex CLI, and automatic for separate owner and issue chat choices. Only models this machine can start for that kind may be selected. All changes are saved together.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not change model defaults."
+        )],
+        [
+            "model-defaults set chats=automatic --owner",
+            "model-defaults set builds=openai-codex/gpt-6.2-sol --owner --json"
+        ],
+        "The saved choices."
+    ),
+    command!(
+        Read,
+        "settings",
+        "Show, change, preview, save and restore this project's settings (owner only to change).",
+        "show | history | change | preview | save | discard | restore | resolve | template-update | rule-copy | connect | sync | sync-status | local",
+        "Settings start from a template and record only what differs. A change is staged, previewed and saved. Shared projects can sync through the owner's private Git repository. Settings for projects registered only on this machine, and machine exceptions, stay local. Saving does not change how a project behaves on a machine until it follows settings there.",
+        &[],
+        ["settings show", "settings history --json"],
+        "The project's settings, or the state of its edits."
+    ),
+    command!(
+        Read,
+        "settings show",
+        "Show this project's saved settings beside its template's values.",
+        "",
+        "Shows the template and its version, each setting with the template's value where it differs, custom steps and any unsaved changes. When the stored settings can't be read it shows the last good copy and its age; with no copy, everything needs Approve. Reads only.",
+        &[],
+        ["settings show", "settings show --json"],
+        "Phase (viewing, unsaved, preview, cant_read), saved version, template, settings, last good copy, and which settings are in force."
+    ),
+    command!(
+        Read,
+        "settings history",
+        "List every saved version with who, when and why.",
+        "",
+        "Oldest first. A version that went back to an earlier one says which.",
+        &[],
+        ["settings history", "settings history --json"],
+        "Version, time, who, why and the version it restored."
+    ),
+    command!(
+        Write,
+        "settings change",
+        "Stage changes to this project's settings (owner only).",
+        "<setting=value>... --owner",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design_pick (owner|agent), design, review, try_it, approve (always|risky|never), install (always|risky|never), visual_skips_review (true|false), checklist (visual,hard_to_undo,named_folders,new_dependency,size or none), size_over (lines or none), template (production|personal|prototyping). A value of template puts the template's own value back. Changes stay unsaved until previewed and saved; discard drops them.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings change approve=risky --owner",
+            "settings change review=never try_it=risky --owner"
+        ],
+        "The phase after the change."
+    ),
+    command!(
+        Write,
+        "settings preview",
+        "Preview the staged changes against the saved settings (owner only).",
+        "--owner",
+        "Splits the changes into stricter (starts now) and looser (only for builds that start later). A change whose direction is not obvious counts as looser. Names builds that hold a rule copy. A save writes exactly this preview.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings preview --owner",
+            "settings preview --owner --json"
+        ],
+        "Stricter and looser lines, and the effect on builds and pull requests."
+    ),
+    command!(
+        Write,
+        "settings save",
+        "Save the previewed settings as a new version (owner only).",
+        "[--why <text>] --owner",
+        "Writes exactly what the last preview showed. Refused without a preview, with changes made since, and while the settings can't be read. If the saved settings changed since the preview, nothing is written, a new preview is shown and the exit code is 1.",
+        &[
+            ("--why", "TEXT", "Why, kept in the history."),
+            ("--owner", "", "Required. Agents must not change settings.")
+        ],
+        [
+            "settings save --owner",
+            "settings save --why 'trial' --owner"
+        ],
+        "The new version number."
+    ),
+    command!(
+        Write,
+        "settings discard",
+        "Drop the staged changes (owner only).",
+        "--owner",
+        "The only way to lose staged changes besides saving them.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings discard --owner",
+            "settings discard --owner --json"
+        ],
+        "The phase after the discard."
+    ),
+    command!(
+        Write,
+        "settings restore",
+        "Go back to an earlier version, as a new change (owner only).",
+        "<version> --owner",
+        "Stages that version's settings and previews them. Saving writes a new version that says which one it restored; no version is rewritten. Refused with unsaved changes.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings restore 1 --owner",
+            "settings restore 2 --owner --json"
+        ],
+        "The preview of going back."
+    ),
+    command!(
+        Write,
+        "settings resolve",
+        "Choose which value to keep after settings changed elsewhere (owner only).",
+        "(<setting> <mine|elsewhere> | <version> <setting> <first|second>) --owner",
+        "Use mine or elsewhere to update a local preview without saving. For a two-machine disagreement, use the version, setting key and side from settings sync-status. A stale question is refused. Until a choice is saved, the stricter rules apply to the overlap.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings resolve approve mine --owner",
+            "settings resolve 3 approve second --owner --json"
+        ],
+        "A new local preview or the updated sync status."
+    ),
+    command!(
+        Write,
+        "settings template-update",
+        "Preview moving to a newer version of this project's template (owner only).",
+        "--owner",
+        "Keeps settings you set yourself. Nothing changes until settings save. Refused with unsaved edits or when no newer version is shipped.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings template-update --owner",
+            "settings template-update --owner --json"
+        ],
+        "The affected project, settings that stay, and a preview of the update."
+    ),
+    command!(
+        Write,
+        "settings rule-copy",
+        "Save a build's copy of the rules, once.",
+        "<ticket>",
+        "Run at build start. Copies the saved settings (or the last good copy when they can't be read) to a place agents cannot edit. An existing copy is never replaced. With no readable settings and no last good copy there is no copy, and every merge for the build needs the owner's Approve.",
+        &[],
+        [
+            "settings rule-copy docket-1",
+            "settings rule-copy docket-1 --json"
+        ],
+        "Whether a copy was written or existed, its source and settings version."
+    ),
+    command!(
+        Read,
+        "ticket-rules",
+        "Read or change the rules for one ticket.",
+        "show | set | clear",
+        "Only projects that follow project settings use ticket exceptions.",
+        &[],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules set docket-1 review=always"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Read,
+        "ticket-rules show",
+        "Show this ticket's exceptions.",
+        "<ticket>",
+        "Shows each saved rule, its direction and who set it.",
+        &[],
+        [
+            "ticket-rules show docket-1",
+            "ticket-rules show docket-1 --json"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Write,
+        "ticket-rules set",
+        "Save an exception for this ticket.",
+        "<ticket> <setting=value> [--owner]",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design, review, try_it, approve (always|risky|never). Only the owner can make a rule looser. An exception takes effect immediately, including for a running build.",
+        &[("--owner", "", "Required to make a rule looser.")],
+        [
+            "ticket-rules set docket-1 review=always",
+            "ticket-rules set docket-1 approve=never --owner"
+        ],
+        "The ticket and its saved exceptions."
+    ),
+    command!(
+        Write,
+        "ticket-rules clear",
+        "Put back this ticket's project rule (owner only).",
+        "<ticket> <setting> --owner",
+        "Removes the ticket exception. Other rules are unchanged.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not clear ticket rules."
+        )],
+        [
+            "ticket-rules clear docket-1 approve --owner",
+            "ticket-rules clear docket-1 review --owner --json"
+        ],
+        "The ticket and its remaining exceptions."
+    ),
+    command!(
+        Write,
+        "settings connect",
+        "Connect this machine to the owner's private settings repository.",
+        "<private-git-url> <machine-label> --owner",
+        "Create an empty private Git repository first. Give each machine a different display label, and use the same repository on each. This command saves the connection only; use settings sync from a shared project to try it.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings connect ssh://git@example.test/private-settings studio --owner",
+            "settings connect ssh://git@example.test/private-settings laptop --owner --json"
+        ],
+        "Whether the connection was saved. Does not print the private URL."
+    ),
+    command!(
+        Write,
+        "settings sync",
+        "Receive and publish this project's saved settings (owner only).",
+        "--owner",
+        "Retries sync without answering disagreements. A local-only project never publishes anything.",
+        &[("--owner", "", "Required. Agents must not publish settings.")],
+        ["settings sync --owner", "settings sync --owner --json"],
+        "Sync status and any settings to decide."
+    ),
+    command!(
+        Read,
+        "settings sync-status",
+        "Show whether settings reached your other machines.",
+        "",
+        "Reads only. Shows the saved status, each unanswered disagreement, and any last-good fallback after a failed fetch.",
+        &[],
+        ["settings sync-status", "settings sync-status --json"],
+        "Version 1 status, with machine labels, both values, and the value in force for a disagreement."
+    ),
+    command!(
+        Write,
+        "settings local",
+        "List, preview or save exceptions for this machine only (owner only).",
+        "[<setting=value>...] [--save] --owner",
+        "No arguments lists the current exceptions. Give setting=value to preview an exception, or setting=shared to remove one. Use --save separately to install the preview. Exceptions are never sent to other machines.",
+        &[
+            (
+                "--owner",
+                "",
+                "Required. Agents must not change exceptions."
+            ),
+            ("--save", "", "Apply the last preview.")
+        ],
+        [
+            "settings local --owner",
+            "settings local approve=always --owner",
+            "settings local --save --owner"
+        ],
+        "Local values or a preview of the changes."
+    ),
+    command!(
+        Write,
+        "project-type",
+        "Set this project's merge type (owner only).",
+        "<type> --owner",
+        "Writes the type to this machine's project settings (projects.local.toml), which wins over projects.toml. Types are the ones the shared factory defines, plus production. A project with no type counts as production. Moving away from production lets agents merge its pull requests without Approve. Protected paths and one-way changes still need Approve. Agents must never change a type.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not change a project's type."
+        )],
+        [
+            "project-type personal --owner",
+            "project-type production --owner --json"
+        ],
+        "The type now in force and whether anything changed."
     ),
     command!(
         Write,
@@ -765,6 +1268,19 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "slot withdraw",
+        "Take back a finishing slot ask before it starts.",
+        "<id> fix_round|resume|step_up|after_pick",
+        "Withdraw a matching finishing job from the queue or return its unused grant. After redeeming, use slot launch-failed for a launch that cannot start or slot release for a self build.",
+        &[],
+        [
+            "slot withdraw app-1 fix_round",
+            "slot withdraw app-1 resume --json"
+        ],
+        "The withdrawn job."
+    ),
+    command!(
+        Write,
         "slot self",
         "Start a --self build on its ticket's live grant.",
         "<id>",
@@ -790,14 +1306,35 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "slot launch-failed",
         "Return a redeemed slot when no start can still occur.",
-        "<id> <launch-id>",
+        "<id> <launch-id> [--reason <text>]",
         "Use only with positive proof that the launch did not start and cannot still start. A timeout, missing terminal or interrupted launcher is not proof. Never retry an uncertain launch as a new one.",
-        &[],
+        &[(
+            "--reason",
+            "text",
+            "Record why the launcher refused to start."
+        )],
         [
             "slot launch-failed app-1 42",
             "slot launch-failed app-1 42 --json"
         ],
         "The job returned to waiting."
+    ),
+    command!(
+        Write,
+        "slot notice",
+        "Record what happened to a grant notice or before launch.",
+        "<grant-id> --result <result>",
+        "Appends an observation for a grant in this machine's history, even after expiry or redemption. Delivered means the notice route accepted it; read means a coordinator's capacity read returned the grant. Recording does not take or give back a slot.",
+        &[(
+            "--result",
+            "result",
+            "One of delivered, refused, failed, not-routed, uncertain, read, launch-attempted, launch-refused."
+        )],
+        [
+            "slot notice 42 --result delivered",
+            "slot notice 42 --result read --json"
+        ],
+        "The grant ID, result and recording time."
     ),
     command!(
         Write,
@@ -861,8 +1398,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "triage",
         "List idle tickets or record an owner decision.",
-        "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
-        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "--list | --backlog | <id> (still-wanted|park|bring-back|bring-back-epic|close-stale) --owner",
+        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic. Bring-back-epic restores a recorded epic park and names changed members it skipped.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
             ("--list", "", "Longest idle first, Backlog last."),
             ("--backlog", "", "List parked tickets, oldest first."),
@@ -872,9 +1409,42 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "triage --list",
             "triage app-1 park --owner",
-            "triage app-1 still-wanted --owner"
+            "triage app-1 bring-back-epic --owner"
         ],
-        "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
+        "JSON array of age facts or Backlog entries, the edited ticket, or restored IDs and skipped titles for bring-back-epic."
+    ),
+    command!(
+        Write,
+        "first",
+        "Change the machine-wide First order without changing approval.",
+        "<id> (add|earlier|later|remove) --owner",
+        "Add puts a ticket or epic at the end of First and clears its own pause. Earlier and later move one place at a time. Run in the ticket's main checkout.",
+        &[("--owner", "", "Required.")],
+        ["first app-1 add --owner", "first app-1 earlier --owner"],
+        "Ticket ID, First place and total (null if removed), and whether it resumed."
+    ),
+    command!(
+        Write,
+        "pause",
+        "Pause new builds for a ticket or epic without changing approval.",
+        "<id> [--until <ticket-id>] --owner",
+        "A build that has begun carries on. Without --until, the pause lasts until you resume it.",
+        &[
+            ("--until", "ID", "Resume when this ticket or epic closes."),
+            ("--owner", "", "Required.")
+        ],
+        ["pause app-1 --owner", "pause app-1 --until other-2 --owner"],
+        "The saved pause record."
+    ),
+    command!(
+        Write,
+        "resume",
+        "End the owner's pause on a ticket or epic.",
+        "<id> --owner",
+        "Use the ID where the pause was set. Approval and coordinator holds stay unchanged.",
+        &[("--owner", "", "Required.")],
+        ["resume app-1 --owner", "resume app-1 --owner --json"],
+        "The resumed ticket or epic ID."
     ),
     command!(
         Write,
@@ -1124,11 +1694,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step create",
         "Request an owner action.",
-        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
+        "INSTRUCTION --then TEXT [--ticket ID [--one-ask]] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
         "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
+            ("--one-ask", "", ONE_ASK),
             (
                 "--copy",
                 "TEXT",
@@ -1392,6 +1963,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Status and any answer on a terminal; a JSON question when piped."
     ),
     command!(
+        Inbox,
+        "inbox",
+        "Open the Needs you terminal inbox.",
+        "",
+        "Reads locally tracked projects. Run only in a terminal whose viewers are\nalready allowed to read those records. Only the verified owner terminal can\nApprove a pull request, after a separate confirmation. Use Ctrl+C to quit.",
+        &[],
+        ["inbox", "inbox --help"],
+        "Interactive terminal only. No --json support."
+    ),
+    command!(
         Window,
         "ui",
         if cfg!(feature = "window") {
@@ -1476,7 +2057,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "board | list | graph [board epic ID] | questions | timeline | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nBoard or Graph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID (use @none for No project on Board).\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "board | home (preview) | list | graph [board epic ID] | questions | timeline | triage | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nBoard or Graph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID (use @none for No project on Board).\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

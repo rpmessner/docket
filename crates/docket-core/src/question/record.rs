@@ -178,11 +178,16 @@ pub(crate) fn local_evidence(s: &str) -> bool {
                 .all(|part| matches!(part, std::path::Component::Normal(_))))
 }
 fn transition(state: State, event: Event) -> io::Result<Step> {
+    use crate::consumer_contract::RefusalCode;
     step(state, event).map_err(|reason| match reason {
-        super::Refused::OwnerOnly => Error::other("only the owner may answer or reopen a question"),
-        super::Refused::InvalidTransition => {
-            Error::other(format!("{event:?} refused: question is {}", state.as_str()))
-        }
+        super::Refused::OwnerOnly => RefusalCode::OwnerOnly.error(
+            io::ErrorKind::Other,
+            "only the owner may answer or reopen a question",
+        ),
+        super::Refused::InvalidTransition => RefusalCode::NotAllowed.error(
+            io::ErrorKind::Other,
+            format!("{event:?} refused: question is {}", state.as_str()),
+        ),
     })
 }
 pub use crate::forge::pull_identity;

@@ -59,6 +59,71 @@ fn large_body(id: &str, pin: &str) -> String {
     format!("{summary}{evidence}")
 }
 
+fn open_pictures_for_range_label() -> Session {
+    // At this window height the Pictures viewport shows three rows plus 8 px.
+    let (mut s, _store, _, text) = fixture(658, false, 981., large_proposal, large_body);
+    refresh(&mut s, &text);
+    s.hit("View 10 changes");
+    s.draw();
+    s
+}
+
+fn assert_range_label(s: &mut Session, expected: &str) {
+    s.draw();
+    let label = s.app.update(|cx| {
+        let targets = &cx.global::<crate::input_tests::Targets>().0;
+        targets
+            .keys()
+            .find(|name| name.starts_with("Showing "))
+            .cloned()
+    });
+    assert_eq!(label.as_deref(), Some(expected));
+}
+
+#[test]
+fn picture_range_label_excludes_the_gutter_at_the_end() {
+    if !isolated("marked_pull::many_pictures::picture_range_label_excludes_the_gutter_at_the_end") {
+        return;
+    }
+    let mut s = open_pictures_for_range_label();
+    let x = s.bounds("Open comparison 1").center().x.into();
+    s.scroll_at(x, -2600.);
+    assert_range_label(&mut s, "Showing 8–10 of 10");
+}
+
+#[test]
+fn picture_range_label_counts_both_partly_visible_cards_in_the_middle() {
+    if !isolated(
+        "marked_pull::many_pictures::picture_range_label_counts_both_partly_visible_cards_in_the_middle",
+    ) {
+        return;
+    }
+    let mut s = open_pictures_for_range_label();
+    let x = s.bounds("Open comparison 1").center().x.into();
+    s.scroll_at(x, -784.);
+    assert_range_label(&mut s, "Showing 4–7 of 10");
+    // Cross into row 4's gutter without changing the virtual row range.
+    s.scroll_at(x, -110.);
+    assert_range_label(&mut s, "Showing 5–7 of 10");
+    s.scroll_at(x, 110.);
+    assert_range_label(&mut s, "Showing 4–7 of 10");
+}
+
+#[test]
+fn picture_range_label_drops_a_card_exactly_when_only_its_padding_shows() {
+    if !isolated(
+        "marked_pull::many_pictures::picture_range_label_drops_a_card_exactly_when_only_its_padding_shows",
+    ) {
+        return;
+    }
+    let mut s = open_pictures_for_range_label();
+    let x = s.bounds("Open comparison 1").center().x.into();
+    s.scroll_at(x, -887.);
+    assert_range_label(&mut s, "Showing 4–7 of 10");
+    s.scroll_at(x, -1.);
+    assert_range_label(&mut s, "Showing 5–7 of 10");
+}
+
 #[test]
 fn last_change_opens_in_place_and_locked_approval_rechecks_all_twenty_pictures() {
     if !isolated(

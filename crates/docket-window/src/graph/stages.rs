@@ -6,55 +6,29 @@ pub(crate) type Stages = BTreeMap<String, Stage>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Stage {
-    label: String,
-    off_graph: bool,
+    pub(super) key: String,
+    pub(super) off_graph: bool,
+    pub(super) origin: Option<String>,
 }
 
 impl Stage {
-    pub(crate) fn new(stage: &str, off_graph: bool) -> Self {
-        let label = match stage {
-            "review" => "Review",
-            "correct" => "Correct",
-            "try-it" => "Try it",
-            _ => stage,
-        };
+    pub(crate) fn new(stage: &str, off_graph: bool, origin: Option<&str>) -> Self {
         Self {
-            label: label.to_owned(),
+            key: stage.to_owned(),
             off_graph,
+            origin: off_graph.then_some(origin).flatten().map(str::to_owned),
         }
     }
 }
 
 fn label(stage: Option<&Stage>) -> &str {
-    stage.map_or("Building", |stage| stage.label.as_str())
-}
-
-pub(super) fn metadata(stage: Option<&Stage>, id: &str, t: Theme) -> Div {
-    let _: &str = id;
-    let label = label(stage);
-    div()
-        .ml_auto()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(t.colors[0]))
-                .map(crate::hit!(format!("node {id} {label}")))
-                .child(label.to_owned()),
-        )
-        .when(stage.is_some_and(|stage| stage.off_graph), |row| {
-            row.child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(t.foreground))
-                    .map(crate::hit!(format!("node {id} Off graph")))
-                    .child("· Off graph"),
-            )
-        })
+    match stage.map(|s| s.key.as_str()) {
+        Some("review") => "Review",
+        Some("correct") => "Correct",
+        Some("try-it") => "Try it",
+        Some(key) => key,
+        None => "Building",
+    }
 }
 
 #[derive(Default)]

@@ -26,32 +26,44 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
-that checkout. Update both consumers before installing Docket. Once tested against contract version 1, their
-installers each write one JSON file containing `{"version":1}`:
+that checkout. In version 4, only the dotfiles guard hook must declare compatibility. Update
+it before installing Docket or publishing an install receipt. After checking the candidate,
+the guard hook installer writes `{"version":4}` to
+`~/.config/docket/consumer-contract/guard-hook.json`.
 
-| Consumer | File |
-| --- | --- |
-| Dispatch launcher (skills) | `~/.config/docket/consumer-contract/launcher.json` |
-| Guard hook (dotfiles) | `~/.config/docket/consumer-contract/guard-hook.json` |
+Use that path even if `XDG_CONFIG_HOME` is set. A valid declaration is a JSON object with only
+`version`, a positive integer. Missing, unreadable, or invalid files declare nothing. A higher
+version also passes the check. Keep supporting older CLI versions on machines that have not
+updated yet.
 
-Use these fixed paths even if `XDG_CONFIG_HOME` is set; the scheduled job may have a different
-shell environment. A valid declaration is a JSON object with only `version`, a positive integer.
-Missing, unreadable or invalid files declare nothing. A higher declaration also satisfies the
-check; consumers should keep support for older Docket versions still in use.
+If an installer refuses, update the guard hook so it writes the declaration, then retry. To
+proceed despite the warning, pass `--accept-behind guard-hook` to the manual installer.
+`docket ready --go` warns on stderr without changing the command's result. The scheduled
+updater has no override. **Waiting for hook update** clears on the next poll after the guard
+hook declares a compatible version.
 
-If an installer refuses, update the named consumer, let its installer write the declaration,
-then retry. To proceed despite the warning, pass `--accept-behind launcher` or
-`--accept-behind guard-hook` to the manual installer. Repeat the flag to name both consumers.
-`docket ready --go` warns on stderr once per behind consumer and contract version, without
-changing the command's result. The scheduled updater has no override. **Waiting for fork**
-means the Dispatch launcher is behind; **Waiting for hook update** means the guard hook is behind.
-The next poll can proceed once the consumer is updated.
+Version 4 drops the install requirement for the retired consumer and its launcher-only
+inventory entries. The CLI commands and their replies still work as before. Version 3 added
+the `paused` pickup, pause records in `ready --go` and `stalled`, and the `pause` and `resume`
+commands.
 
-For the first rollout, put both declarations in place before installing a build with contract version 1. Update the
-checkout that runs each enrolled scheduler to include the new preflight before publishing a
-version-1 install receipt; older scheduler scripts do not check the contract.
+A script command error with explicit `--json` writes `{"code":"…","message":"…"}` to stdout and the existing
+diagnostic to stderr. Branch on `code`, not `message`: `no_matching_ask` means a slot withdrawal found
+nothing to withdraw; `no_action` means no slot change was available; `not_found` means the requested record
+was absent. `owner_only`, `not_allowed`, and `ask_conflict` are refusals. `invalid_arguments` and
+`unknown_command` indicate invocation problems. Treat `docket_failed` and unrecognized codes as failures.
+Do not infer success from the presence of JSON. Existing result records (including pull and design verdicts,
+`check` reports and wait timeouts) keep their own fields and exit statuses, even on a nonzero exit.
 
-When changing the contract, raise its version and add a new test snapshot. Before removing a
+The inventory lists command paths and flags in `commands`, positional forms in `command_arguments`, and
+fields in `launcher_fields` or `guard_paths_keys`. `scalar_results` covers replies without object fields.
+Field lists include keys that only appear in some variants;
+`[]` marks an array item and `*` a dynamic object key. `result_codes` lists values read from existing result
+records, separately from the CLI error envelope. Fields not listed are not promised by this contract.
+
+Adding optional fields to `launcher_fields` keeps contract version 1 and leaves its test snapshot
+unchanged (owner decision `docket-q-659d19e4b869019b`). Removing or changing a listed field, or
+making any other contract change, requires a new version and a new test snapshot. Before removing a
 pickup value, list it in `retired_pickup_values` with the retirement version. Keep the old spelling
 working and listed for that release. Remove it only in a later version.
 
@@ -127,6 +139,16 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   to check on a build, a hold or a wait for a build slot.
 - **What's stuck?** Hover over the red **N stalled** count in the footer for directions.
   Open **Work approvals** and look under **Stuck · nobody on it** for the same tickets and why they stalled.
+- **What didn't arrive?** An answer, approval notice or Go mark that didn't reach its
+  coordinator is a priority row at the top of the Review desk, with **Resend**. Resend sends
+  the notice again after rechecking what it depends on; it never writes a second answer or
+  approval. A Go mark that may already have arrived offers **Open decision** instead. The
+  project tab's **!** tooltip points to the desk.
+- **Away from the window?** `docket inbox` shows what needs you in a terminal, for example on
+  a phone over SSH. On a terminal whose owner setup docket has verified, you can answer a
+  question, mark a step **Done** or **Cannot do**, and approve a pull request for exactly the
+  head shown (`a` to review, then capital `A`). Each write has a separate review before it
+  sends. Anywhere else every write key says **Owner access required** and changes nothing.
 - **What's finished?** On the **Epic map**, choose **Finished**. When every descendant is
   closed, an open epic still needs **Close epic**. Review the count and confirm. A full
   progress bar counts direct children only.
@@ -161,8 +183,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and idle time. Click the title to read the ticket. Hover over a row or press Tab to
   reach **Still wanted**, **Move to Backlog**, **Close as stale** and **Copy number**.
   Confirm a close in the row. Use **Undo** there to reverse a saved change.
-- **Backlog**: **New, not decided** comes before **Kept in Backlog**. On a new ticket,
-  choose **Approve** or **Keep in Backlog**. **Approve epic + N** includes the eligible
+- **Backlog**: tickets are grouped under their epics, with a **No epic** group last. Each
+  heading shows a count and **Hide tickets** or **Show tickets**, and each row says **New**,
+  **Kept** or **Parked with epic**. A parked epic's heading has **Bring back epic**, which
+  stays visible when folded; afterwards a receipt offers **Undo**, which refuses if any of
+  those tickets changed since. On a new ticket, choose **Approve** or **Keep in Backlog**. **Approve epic + N** includes the eligible
   descendants, not the ones you chose to keep. Click a title to read the ticket, then
   **Close** to return. On a kept ticket, **Use epic approval** reopens it under an approved
   epic. **Approve** reopens and approves it. One **Undo** reverses both changes.
@@ -186,12 +211,18 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   find the controls below it. For before and after pictures, choose **Single** or **Paired**.
   **Approve on Local** records the owner's assent in docket. The button shows **Saving…**
   while docket saves it. It does not merge or submit a GitHub review.
+  The selected repo and repos with something waiting are read every minute; other repos every
+  5 minutes, and parked repos not in the background. When GitHub refuses a read, docket waits
+  before trying again and records the refusal in its interaction log.
 
 - **Work approvals**: **Needs your decision** lists new tickets, finished epics awaiting
   closure and older tickets without approval. Click a title to read the ticket.
   **Approve** lets the coordinator pick up work. **Keep in Backlog** leaves a new ticket
   parked. Either choice offers **Undo**. Finished epics don't count toward the tab badge.
   The window sends one notice per batch of arrivals.
+  Each ticket says who raised it and from what (**Raised by**, **Source**) when it was filed
+  with `docket new --provenance`, and otherwise when it was filed. Expanding a ticket shows
+  **If approved now** under the queue counts: its place in line, or that a slot is free.
   On older tickets, choose **Move to Backlog** or, for a complete proposal, **Approve**.
   Approving blocked work doesn't start it. On Board, **Ready** means unblocked,
   whether approved or not.
@@ -214,6 +245,11 @@ To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approv
 Timeline. On an approved ticket the reader parks it straight away and offers **Undo**.
 If a reason field opens, type an optional reason and press Enter or click **Park**.
 Escape cancels. The ticket leaves Work approvals and the Board lanes.
+To park a whole epic, choose **Move to Backlog** on its Board row. A review beneath the row
+says how many tickets move, how many separately approved tickets stay approved, and which
+running builds are not stopped. Confirm to park the group, then **Undo** on the receipt if
+needed. In Backlog, **Bring back epic** restores the epic and the tickets that moved with it.
+
 The Backlog tab counts both new and kept tickets. Like other triage edits, the date and reason
 stay in the selected checkout’s ticket file for the coordinator to commit.
 
@@ -242,6 +278,16 @@ badges disappear, even if pinned. Open it under **Parked** or choose **Bring bac
 to resume. Running builds continue. Tickets, Go marks, questions and pins stay intact.
 Only the owner may do this, in the picker or from the checkout with `docket park --owner`
 and `docket unpark --owner`. Docket saves `parked` in the user config, not in Git.
+
+Each project row also has a **type button** beside Park. It shows the project's merge type
+and opens the types the shared factory defines, plus Production, each with what a pull
+request needs before it merges. A project with no type counts as Production; a type docket
+doesn't know shows as **Unknown type** and is never offered. Moving away from Production
+(or from an unknown type) asks you to confirm first, because agents can then merge that
+project's pull requests without your Approve. Protected paths and one-way changes always
+need Approve. The same change from a terminal is `docket project-type TYPE --owner`.
+Docket writes the type to `projects.local.toml` beside the project list on this machine,
+which wins over `projects.toml`, and keeps every other line as it was.
 
 Choose **All projects** to see active projects in both panes. **Pull requests**
 also includes parked projects, labelled by project. Inbox lists the newest messages first.
@@ -365,8 +411,6 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
 docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
-docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
-docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
 Every ticket needs a proposal. Bugs and chores need only `## For you`, `## How to check`
@@ -425,6 +469,40 @@ even if several terminals share it. A repo cap applies if any ID belongs to that
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
+
+### Build slots
+
+Build slots are shared by the projects on one machine, not across machines. Each
+unparked project can claim one slot inside the machine's total. The rest are shared.
+Other projects can borrow an unused guaranteed slot. If that project needs it back,
+it gets the next free slot ahead of shared work. Running builds are never stopped to
+make room. Parking a project stops new grants, not running builds.
+
+The owner sets the total in **Builds** in the footer or with `docket capacity set N --owner`.
+Zero pauses dispatch. **Clear** leaves the total unset, so nothing new starts. An
+optional repo cap (`docket capacity set N --repo --owner`) can only reduce that repo's
+slots. To change shared-slot priority, open **Projects** and drag an unparked project's
+row by its grip, or select it with the arrow keys and press **Alt+Up** or **Alt+Down**.
+Docket saves the order on this machine. P0, finishing work, and unblock value take
+precedence over project order in the shared queue.
+
+From the project's main checkout, run `docket capacity --json`. `next` lists this
+project's live grants, not all ready approvals. Start only on a live grant for the
+matching job. Free capacity alone is not permission to start. If Herdr is unavailable
+or the total is unset, no new grants are available. A grant expires if unused for ten
+minutes. **Work approvals → Approved** shows tickets waiting for a slot. Don't put a
+ticket on hold just because it's waiting for a slot.
+
+New starts and design rounds join the queue when they can start. For a fix round,
+resume, model step-up, or build after a design pick, use `docket slot ask <id> <kind>`.
+Docket refuses the ask if no build exists. A coordinator's `--self` build takes its
+grant with `docket slot self <id>` and holds it until `docket slot release <id>`,
+review, or close. A working turn without a grant still counts and appears in
+`ungranted`.
+
+`docket capacity report` reads the saved wait history without ranking or granting
+slots. It reports slot wait and Go to start by project and job kind, even after
+closed tickets lose their Go marks. See the [first live-week results](notes/2026-12-27-check-build-slots-live-week.md).
 
 ### Find stalled work
 
@@ -495,8 +573,10 @@ docket question new --ticket app-1 --kind design --title 'How should the forecas
 docket question show ID --json   # design_approved, proposal, approved_option
 ```
 
-Image links must be pinned to a commit, at most 16 per proposal, and the repo needs one
-GitHub origin. Designs live only in the shared store. To change a proposal, file a new
+By default, use PNG links pinned to full commits on `pr-assets` in the project's one
+GitHub origin. Linked projects and projects that [keep design pictures local](#keep-design-pictures-local)
+use relative PNG paths instead. Either way, a proposal can have up to 16 pictures.
+Design questions live only in the shared store. To change a proposal, file a new
 one with `--supersedes ID`. Every reader of the store must be a docket that knows this
 kind: install before creating the first one. The window card for reviewing and picking,
 the launch gate and the pull request check are described in
@@ -578,9 +658,9 @@ For a login prompt, run `hc machine login NAME` in a terminal.
 A machine's tab works like **Local**: the same Board, List and Graph, selectable text,
 pictures with the picker and viewer in visual approvals, and **Chat about this**, which
 starts a missing chat session on that machine. A green bar names the machine; actions
-there apply to it only. On a pull request recorded by another machine, **Approve on
-NAME** stays off and the card reads **Pair both windows to approve here**: approve in
-that machine's own window until signed approval is set up.
+there apply to it only. When a pull request on another machine needs pairing, the card
+shows **Pair windows** and its **⋯** menu explains why **Approve** is unavailable.
+You can still approve in that machine's own window.
 
 ### Machines follow desktop installs
 
@@ -603,6 +683,10 @@ work_mac, and only when work policy allows it.
 machine stops polling. The installed docket stays. To remove the installed files too, quit docket
 and run `scripts/bootstrap --remove`, then type `remove`.
 
+To drop a machine that no longer checks in from the enrolled list, run on the desktop
+`docket updater check-in-forget NAME --json`. It refuses a machine that checked in within the last
+15 minutes. A machine that is still enrolled returns at its next check-in, so revoke it there first.
+
 The revision line under the machine strip shows only while the two revisions differ. **Here** is
 this window; the other name is the far machine. Its status says what that machine's updater is doing:
 
@@ -611,7 +695,7 @@ this window; the other name is the far machine. Its status says what that machin
 | Updating | Building or activating a newer revision. |
 | Ready to relaunch | Staged and verified. Click **Relaunch to update** on that machine. |
 | Waiting for hook update | Needs a live guard update before it can activate. Rechecks on its own. |
-| Waiting for fork | Needs an owner-reviewed fork port. Rechecks on its own. |
+| Waiting for fork | An older update target is waiting on a retired consumer. Contract version 4 and later do not need it. |
 | Waiting for reconnect | Cannot reach the desktop. Shows its last known revision until a fresh check agrees. |
 | Retrying | The last build, check or relaunch failed. The updater retries on its own. |
 | Version unknown | Its report could not be verified, or it is unreachable and has not reported a revision. Retry after reconnecting. |
@@ -680,55 +764,7 @@ and repo limits. `docket ready --go --json --scope <epic id>` lists one epic's q
 notices fall back to the repo coordinator.
 
 For a repo, use **Start coordinator** in the footer (**Start** when space is short). The session runs in the
-**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the IDs that fit, in priority then ticket order. `excluded` counts otherwise ready
-approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`, plus
-`turn_ended`, `build_blocked` and `build_error` when nonzero. If Herdr is unavailable,
-`next` is empty and `excluded` is null. Wait before starting work.
-
-Open **Set build limit** or the current **Build limit** in the footer to change the global limit.
-In a compact footer the button reads **Limit**.
-Zero pauses builds. **Clear** returns to unset, not unlimited. A repo limit can only
-reduce the available slots. Until the owner chooses, `docket check` warns in the main
-checkout and **Work approvals** flags approved work waiting for that choice.
-
-For example, with one ready approval, no global limit, a repo cap of two and no running builds,
-`docket capacity --json` returns:
-
-```json
-{"limit":null,"running":0,"ids":[],"repo_limit":2,"repo_running":0,"remaining":null,"status":"global limit unset","next":[],"excluded":{"held":0,"waiting_on_you":0,"waiting_for_slot":1,"building":0}}
-```
-
-The same ticket in `ready --go --json` and `stalled --json` (selected fields):
-
-```json
-{"id":"demo-1","pickup":"waiting_for_slot","why":"limit_unset"}
-```
-```json
-{"id":"demo-1","accounted":{"kind":"waiting_for_slot","why":"limit_unset"}}
-```
-
-With a global limit, `why` is `limit_reached` when either cap is full or earlier
-approvals take the remaining slots. The tickets in `next` stay `unclaimed` and
-show as stalled unless another observation, such as an open pull, accounts for them.
-Unknown liveness never counts as a slot wait.
-
-`global limit unset` takes precedence even if Herdr is unavailable (`running`, `ids`,
-`repo_running` and `excluded` are then null). With a global limit, `status` is
-`running count unknown` when Herdr is unavailable, `limit reached` at zero slots,
-or `available` with positive `remaining`. Never launch on a null `remaining`.
-
-With a total set, every job needs a grant and counts while it runs. New starts and
-design rounds join the line by themselves; a design round waiting for its slot reads
-`waiting_for_slot`, then `granted`, not `needs_design` (a pending owner pick stays
-`needs_design`). A fix round, resume, model step-up or the build after a pick joins
-when its coordinator runs `docket slot ask <id> <kind>`, and goes before new starts;
-docket refuses it when no build exists (no logged start, build terminal or report).
-A coordinator's `--self` build takes its grant with `docket slot self <id>` and holds
-it until `docket slot release <id>`, review or close. `free` is the total minus running
-builds and every live grant; the text names each project's grant not yet started.
-A turn seen working with no grant still counts, even over the total, and is listed in
-`ungranted` with the warning "Started without a slot grant". `stalled` shows a job in
-the line as `waiting_for_slot` with `why: "in_line"` and its `place`.
+**main checkout** with `role=coordinator`. Use [Build slots](#build-slots) to see what can start.
 
 Click **Focus** beside the coordinator's name to visit that repo's coordinator. When the
 global coordinator covers the repo, notices go to the global terminal and say the repo
@@ -965,6 +1001,15 @@ pending or missing checks, or leaving the setting off still prevents the exempti
 It also applies when the default branch is the work branch, but never in linked
 projects. Merge guards allow `records_only` only after they are updated to accept it.
 
+A project that follows its settings (`docket-n0r`) merges by its Approve setting. With the
+`follows` marker file in the project's settings folder and a rule copy for the ticket,
+`docket pull show URL --json` answers `approved: true`, `approved_at: null`,
+`reason: "settings_allowed"` (the usual six keys; the human `pull show` text adds the setting and
+risks checked) only
+when the stricter of the copy and the saved setting allows that pull request at that head. The
+owner's Approve at the head still wins. A missing or unreadable copy, setting or fact asks for
+Approve. A project without the marker keeps today's rules exactly.
+
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
 To confirm the window has a pending request, look for its path in the `requests`
@@ -992,6 +1037,19 @@ global = 3
 Notices go through Herdr's `hc`; without it docket still records everything
 and sends nothing. Host integrations sit behind one crate: `docs/platform.md` lists them and what
 a macOS port needs.
+
+### Keep design pictures local
+
+Before filing the project's first design question, add `local_design_pictures = true`
+to the main ticket checkout's `docket.toml` and commit it. Docket ignores uncommitted
+edits and settings in a worktree's branch. Linked projects already use local pictures.
+
+Save PNGs under `builds/<ticket>/evidence/` in the ticket checkout and keep the
+files out of Git. Use relative paths for design questions and for the evidence of
+pull requests that require design review. Docket reads the files on this machine
+instead of fetching them from `pr-assets`. Ordinary pull request galleries in an
+unlinked project still show GitHub images. The setting does not migrate saved
+questions that already use `pr-assets` URLs.
 
 ## Watch a window
 

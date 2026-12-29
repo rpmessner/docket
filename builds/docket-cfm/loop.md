@@ -1,0 +1,53 @@
+# Loop: docket-cfm
+
+- Build name: docket-cfm-load-flakes
+- Tickets: docket-cfm
+- Worktree: ~/dev/utils/docket-worktrees/docket-cfm-load-flakes
+- Branch: fix/docket-cfm-load-flakes
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-cfm.json
+- Stage log: {"at": "2026-12-26T20:23:03Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-cfm-load-flakes --branch fix/docket-cfm-load-flakes", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T20:23:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-cfm-load-flakes --branch fix/docket-cfm-load-flakes", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T20:23:19Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t894", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T23:28:16Z", "kind": "check", "check": "gate", "head": "14c8c25961f5eff269724f44e6443b988bd9e6f7", "result": "fail", "stage": "build", "foreman": "t89x", "evidence": "builds/docket-cfm/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-27T00:27:20Z", "kind": "check", "check": "gate", "head": "3517c5aa5fe0e1b4b8ce0041bc5f0527ccf2e60c", "result": "pass", "stage": "build", "foreman": "t8cx", "evidence": "builds/docket-cfm/gates.json"}
+- Stage log: {"at": "2026-12-27T00:28:34Z", "kind": "check", "check": "gate", "head": "3517c5aa5fe0e1b4b8ce0041bc5f0527ccf2e60c", "result": "pass", "stage": "build", "foreman": "t894", "evidence": "builds/docket-cfm/gates.json"}
+- Stage log: {"at": "2026-12-27T00:29:05Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 3517c5aa5fe0e1b4b8ce0041bc5f0527ccf2e60c", "foreman": "t805", "head": "3517c5aa5fe0e1b4b8ce0041bc5f0527ccf2e60c"}
+- Reviewed: ~/dev/utils/docket/builds/docket-cfm/report.md at 2026-12-27T00:29:13Z
+- Stage log: {"at": "2026-12-27T00:38:11Z", "kind": "check", "check": "gate", "head": "be88fbf619a56eff16e69bd18cd5aa0b723d2180", "result": "fail", "stage": "review", "foreman": "t805", "evidence": "builds/docket-cfm/gate-fail-3.log"}
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-27T00:39:30Z", "kind": "check", "check": "review", "head": "be88fbf619a56eff16e69bd18cd5aa0b723d2180", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-cfm/brief-r2.md"}
+- Stage log: {"at": "2026-12-27T00:39:30Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-cfm/brief-r2.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T00:52:32Z", "kind": "check", "check": "gate", "head": "44a22f098edd4dc0b3c755339a0582ed8e0ba2c0", "result": "pass", "stage": "correct", "foreman": "t8g8", "evidence": "builds/docket-cfm/gates.json"}
+- Stage log: {"at": "2026-12-27T00:52:39Z", "kind": "check", "check": "gate", "head": "44a22f098edd4dc0b3c755339a0582ed8e0ba2c0", "result": "pass", "stage": "correct", "foreman": "t8gn", "evidence": "builds/docket-cfm/gates.json"}
+- Stage log: {"at": "2026-12-27T00:53:05Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 44a22f098edd4dc0b3c755339a0582ed8e0ba2c0", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-cfm/report-r2.md at 2026-12-27T00:53:08Z
+- Stage log: {"at": "2026-12-27T00:59:17Z", "kind": "check", "check": "gate", "head": "1de25ac329fe81e7c6c8ef8373e4b4622eeed975", "result": "fail", "stage": "review", "foreman": "t805", "evidence": "builds/docket-cfm/gate-fail-4.log"}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-cfm/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-cfm/report-r3.md
+- Fix rounds: 2
+- Round HEAD: 1de25ac329fe81e7c6c8ef8373e4b4622eeed975
+- Previous terminal: t894
+- Launch: attempted
+- Terminal: t894
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-27T01:00:10Z", "kind": "check", "check": "review", "head": "1de25ac329fe81e7c6c8ef8373e4b4622eeed975", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-cfm/brief-r3.md"}
+- Stage log: {"at": "2026-12-27T01:00:10Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-cfm/brief-r3.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T01:16:09Z", "kind": "check", "check": "gate", "head": "6f8b481cc3bf4cb902122de66f115a2a4fecd2c1", "result": "pass", "stage": "correct", "foreman": "t8hd", "evidence": "builds/docket-cfm/gates.json"}
+- Stage log: {"at": "2026-12-27T01:16:56Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 6f8b481cc3bf4cb902122de66f115a2a4fecd2c1", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-cfm/report-r3.md at 2026-12-27T01:16:59Z
+- Stage log: {"at": "2026-12-27T01:17:00Z", "kind": "check", "check": "gate", "head": "cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-cfm/gates.json", "tested": "6f8b481cc3bf4cb902122de66f115a2a4fecd2c1"}
+- Stage log: {"at": "2026-12-27T01:17:01Z", "kind": "check", "check": "review", "head": "cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-cfm/pr.md"}
+- Stage log: {"at": "2026-12-27T01:17:01Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "foreman": "t805", "head": "cf1de84d06ebfaa2df52ed435cb2e72d172baa4d"}
+- Stage log: {"at": "2026-12-27T01:17:07Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/620 at cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/620", "head": "cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "target": "main", "base": "635258113f0be282b353789b0ae962706a6f3990"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/620", "head": "cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "status": "started"}
+- Stage log: {"at": "2026-12-27T01:27:52Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/620 at cf1de84d06ebfaa2df52ed435cb2e72d172baa4d", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T01:28:18Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/620", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T01:28:22Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Three load-sensitive tests now wait on conditions, and gate-lock inspection finds an orphaned holder on btrfs via fdinfo lock ids; merged in #620", "foreman": "t805"}

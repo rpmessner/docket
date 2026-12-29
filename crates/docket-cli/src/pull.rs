@@ -5,6 +5,7 @@ use docket_core::{
     forge,
     pull::{
         Approval,
+        gate_record::Outcome,
         receipt::{
             Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, PullChanges, PullHead,
             Refused, Store, Verdict, evaluate_base_comparison, evaluate_checks,
@@ -163,6 +164,7 @@ fn notify_finished(url: &str) {
 
 struct Lookup {
     head: String,
+    state: RunPullState,
     reason: Verdict,
     approved_at: Option<String>,
     // The earlier approved head, only with `ApprovalCarried`.
@@ -171,31 +173,118 @@ struct Lookup {
     blockers: Option<Vec<String>>,
     // The resolution error behind `WorkBranchUnresolved`.
     detail: Option<String>,
+    // The rule behind a followed project's answer: it let the merge through (`SettingsAllowed`) or
+    // made it wait (`Missing`, `Stale`).
+    why: Option<docket_core::rules::Why>,
+}
+
+/// One log line the first time GitHub refuses this process a read, with the quota
+/// read once beside it. A merge check reads many times; later refusals add nothing.
+fn log_refusal(store: &Store<'_>, stderr: &[u8]) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(refusal) = forge::refusal::parse(stderr) else {
+        return;
+    };
+    if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Ok(dir) = docket_platform::journal_dir() else {
+        return;
+    };
+    let snapshot = forge::refusal::snapshot(store.checkout(), None);
+    drop(docket_wire::journal::record(
+        &dir,
+        "pull",
+        Some(store.slug().to_owned()),
+        docket_wire::Detail::GithubRefused {
+            message: refusal.message,
+            retry_after: refusal.retry_after,
+            rate_limit: snapshot.map(|s| s.summary()),
+            refused: forge::refusal::refused_bucket(store.checkout(), None),
+        },
+    ));
 }
 
 fn read_live(store: &Store<'_>, url: &str, fields: &str) -> Result<Live, Verdict> {
+    read_live_with(store, url, fields, log_refusal)
+}
+
+fn read_live_with(
+    store: &Store<'_>,
+    url: &str,
+    fields: &str,
+    on_refusal: impl FnOnce(&Store<'_>, &[u8]),
+) -> Result<Live, Verdict> {
     let command = forge::command(&["pr", "view", url, "--json", fields]);
-    let bytes = forge::response(docket_platform::checkout::run(
+    let output = docket_platform::checkout::run(
         store.checkout(),
         None,
         Duration::from_secs(10),
         524_288,
         command,
-    ))
-    .map_err(|_error| Verdict::Unavailable)?;
+    );
+    if let Ok(reply) = &output
+        && !reply.status.success()
+    {
+        on_refusal(store, &reply.stderr);
+    }
+    let bytes = forge::response(output).map_err(|_error| Verdict::Unavailable)?;
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Verdict::Unavailable);
     }
     serde_json::from_slice(&bytes).map_err(|_error| Verdict::Unavailable)
 }
 
+pub(super) fn record_gate(
+    root: &std::path::Path,
+    args: &crate::args::Args<'_>,
+) -> Result<(), CliError> {
+    let &[url, head, result, ref commands @ ..] = args.words.as_slice() else {
+        return Err(crate::usage("expected URL, head, pass or fail, and gate commands").into());
+    };
+    let outcome = match result {
+        "pass" => Outcome::Pass,
+        "fail" => Outcome::Fail,
+        _ => return Err(crate::usage("gate result must be pass or fail").into()),
+    };
+    let refused = |reason| io::Error::other(message(reason));
+    let store = resolve(url).map_err(refused)?;
+    let live =
+        read_live(&store, url, "url,state,headRefOid,headRefName,baseRefName").map_err(refused)?;
+    if live.url != url || live.state != "OPEN" || live.head_ref_oid != head {
+        return Err(
+            crate::usage("the open pull request no longer matches the supplied head").into(),
+        );
+    }
+    let path = store.record_gate(
+        root,
+        PullHead::new(head, &live.head_ref_name, &live.base_ref_name),
+        outcome,
+        commands,
+    )?;
+    if args.json {
+        output::json(&path).map_err(CliError::Stdout)
+    } else {
+        writeln!(io::stdout().lock(), "{path}").map_err(CliError::Stdout)
+    }
+}
+
 fn read_changes<'a>(store: &Store<'_>, url: &str, fields: &str, live: &'a Live) -> PullChanges<'a> {
+    pinned_changes(store, live, || read_live(store, url, fields))
+}
+
+fn pinned_changes<'a>(
+    store: &Store<'_>,
+    live: &'a Live,
+    reread: impl FnOnce() -> Result<Live, Verdict>,
+) -> PullChanges<'a> {
+    let url = &live.url;
     let files = read_files(store, url, live.changed_files);
     if store.has_type_rule()
         && matches!(files, FileList::Complete(_))
         // GitHub's files endpoint is not pinned to a SHA. Recheck the live head, target,
         // base tip, door, check status and count after pagination, before using its paths.
-        && (live.base_ref_oid.is_none() || !read_live(store, url, fields).is_ok_and(|after| after == *live))
+        && (live.base_ref_oid.is_none() || !reread().is_ok_and(|after| after == *live))
     {
         return FileList::Unreadable.into();
     }
@@ -205,9 +294,8 @@ fn read_changes<'a>(store: &Store<'_>, url: &str, fields: &str, live: &'a Live) 
     }
 }
 
-fn lookup(url: &str) -> Result<Lookup, Verdict> {
-    let store = resolve(url)?;
-    let fields = if store.has_type_rule() {
+fn live_fields(store: &Store<'_>) -> &'static str {
+    if store.has_type_rule() {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles,baseRefOid,body"
     } else if store.is_linked() {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
@@ -215,47 +303,317 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles"
     } else {
         "url,state,headRefOid,headRefName,baseRefName"
+    }
+}
+
+fn live_check(store: &Store<'_>, live: &Live) -> LiveCheck {
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    let checks = evaluate_checks(rollup);
+    let base = if checks == CheckStatus::Passed {
+        read_base_freshness(store, &live.head_ref_oid)
+    } else {
+        BaseFreshness::Unavailable
     };
+    LiveCheck { checks, base }
+}
+
+fn open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed, Refused> {
+    verdict_with_changes(store, live, || read_changes(store, &live.url, fields, live))
+}
+
+fn verdict_with_changes<'a>(
+    store: &Store<'_>,
+    live: &Live,
+    changes: impl FnOnce() -> PullChanges<'a>,
+) -> Result<Allowed, Refused> {
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    store.merge_verdict(
+        head,
+        || live_check(store, live),
+        || read_live_base_tip(store, head.base),
+        rollup,
+        changes,
+    )
+}
+
+/// Inspect exactly the head from the open listing, without finish messages,
+/// refusal telemetry or hold cleanup.
+pub(super) fn listed_verdict(
+    config: &Config,
+    row: &docket_core::owner_ops::pull_listing::OpenPull,
+) -> Result<Allowed, Refused> {
+    let p = &row.metadata;
+    let store = Store::resolve(&p.url, config)?;
+    let fields = live_fields(&store);
+    let read = || read_live_with(&store, &p.url, fields, |_, _| {});
+    let live = if store.has_type_rule() || store.rules().records_merge().is_some() {
+        let live = read()?;
+        if live.state != "OPEN"
+            || live.url != p.url
+            || live.head_ref_oid != p.head_ref_oid
+            || live.head_ref_name != p.head_ref_name
+            || live.base_ref_name != p.base_ref_name
+            || live
+                .base_ref_oid
+                .as_ref()
+                .is_some_and(|oid| oid != &p.base_ref_oid)
+        {
+            return Err(Verdict::Unavailable.into());
+        }
+        live
+    } else {
+        Live {
+            url: p.url.clone(),
+            state: "OPEN".into(),
+            head_ref_oid: p.head_ref_oid.clone(),
+            head_ref_name: p.head_ref_name.clone(),
+            base_ref_name: p.base_ref_name.clone(),
+            status_check_rollup: Some(p.check_rollup()),
+            changed_files: None,
+            base_ref_oid: None,
+            body: None,
+        }
+    };
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    let allowed = match verdict_with_changes(&store, &live, || pinned_changes(&store, &live, read))
+    {
+        Err(
+            refused @ Refused::Verdict(
+                Verdict::ChecksMissing
+                | Verdict::ChecksPending
+                | Verdict::ChecksFailed
+                | Verdict::BaseBehind,
+            ),
+        ) => {
+            // Checks and retesting can prevent the merge, but cannot undo an
+            // exact owner approval of the listed head or restart its clock.
+            let provenance = store
+                .provenance_pull(head.oid, head.branch, head.base)
+                .map_err(|_no_exact_approval| refused)?;
+            let blockers = store.open_blockers(head.branch)?;
+            if !blockers.is_empty() {
+                return Err(Refused::Blocked(blockers));
+            }
+            Allowed::Owner(provenance.at())
+        }
+        other => other?,
+    };
+    if store.review_skipped(head, || {
+        let Ok(facts) = facts_with_changes(&store, &live, || pinned_changes(&store, &live, read))
+        else {
+            return None;
+        };
+        Some(facts)
+    }) {
+        return Err(Verdict::ReviewSkipped.into());
+    }
+    Ok(allowed)
+}
+
+/// What the typed route read about an open pull request, as facts for `rules::answer`.
+/// A pull request that cannot be read leaves every fact unreadable, which counts as a match.
+pub(super) fn rule_facts(url: &str) -> Result<docket_core::rules::Pull, Verdict> {
+    let store = resolve(url)?;
+    let fields = live_fields(&store);
+    let live = read_live(&store, url, fields)?;
+    if live.url != url {
+        return Err(Verdict::WrongPull);
+    }
+    if live.state != "OPEN" {
+        return Err(Verdict::Closed);
+    }
+    facts_of(&store, &live, fields)
+}
+
+fn facts_of(
+    store: &Store<'_>,
+    live: &Live,
+    fields: &str,
+) -> Result<docket_core::rules::Pull, Verdict> {
+    facts_with_changes(store, live, || read_changes(store, &live.url, fields, live))
+}
+
+fn facts_with_changes<'a>(
+    store: &Store<'_>,
+    live: &Live,
+    changes: impl Fn() -> PullChanges<'a>,
+) -> Result<docket_core::rules::Pull, Verdict> {
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    if let Some(facts) = store.followed_pull_facts(head, &changes) {
+        return facts;
+    }
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    Ok(store
+        .merge_evaluation(
+            head,
+            || live_check(store, live),
+            || read_live_base_tip(store, head.base),
+            rollup,
+            changes,
+        )
+        .typed
+        .facts())
+}
+
+/// Read the verdict without the ordinary CLI lookup's finish notices or hold cleanup.
+/// Never interpret a verdict for a different listed head as an invitation to approve.
+pub(super) fn inbox_needs_approval(
+    store: &Store<'_>,
+    row: &docket_core::owner_ops::pull_listing::PullMetadata,
+) -> Result<bool, Verdict> {
+    if store
+        .provenance_pull(&row.head_ref_oid, &row.head_ref_name, &row.base_ref_name)
+        .is_ok()
+    {
+        return Ok(false);
+    }
+    let fields = live_fields(store);
+    let live = if store.has_type_rule() || store.rules().records_merge().is_some() {
+        let live = read_live(store, &row.url, fields)?;
+        if live.url != row.url
+            || live.head_ref_oid != row.head_ref_oid
+            || live.head_ref_name != row.head_ref_name
+            || live.base_ref_name != row.base_ref_name
+            || live
+                .base_ref_oid
+                .as_ref()
+                .is_some_and(|oid| oid != &row.base_ref_oid)
+        {
+            return Err(Verdict::Unavailable);
+        }
+        live
+    } else {
+        // The open listing already pins all inputs used by the ordinary verdict.
+        Live {
+            url: row.url.clone(),
+            state: "OPEN".into(),
+            head_ref_oid: row.head_ref_oid.clone(),
+            head_ref_name: row.head_ref_name.clone(),
+            base_ref_name: row.base_ref_name.clone(),
+            status_check_rollup: Some(row.check_rollup()),
+            changed_files: None,
+            base_ref_oid: None,
+            body: None,
+        }
+    };
+    match live.state.as_str() {
+        "CLOSED" | "MERGED" => return Ok(false),
+        "OPEN" => (),
+        _ => return Err(Verdict::Unavailable),
+    }
+    match open_verdict(store, &live, fields) {
+        Ok(_) | Err(Refused::Blocked(_)) => Ok(false),
+        Err(Refused::Verdict(Verdict::Missing | Verdict::Stale)) => Ok(true),
+        Err(Refused::Verdict(reason)) => Err(reason),
+    }
+}
+
+struct RunPull<'a> {
+    root: &'a std::path::Path,
+    project: &'a str,
+    ticket: &'a str,
+}
+
+pub(super) enum RunPullState {
+    Open,
+    Closed,
+    Merged { owner_approved: bool },
+}
+
+pub(super) struct RunVerdict {
+    pub head: String,
+    pub state: RunPullState,
+    pub approved: bool,
+}
+
+pub(super) fn for_run(
+    root: &std::path::Path,
+    project: &str,
+    ticket: &str,
+    url: &str,
+) -> Result<RunVerdict, Verdict> {
+    let lookup = lookup_pull(
+        url,
+        Some(&RunPull {
+            root,
+            project,
+            ticket,
+        }),
+    )?;
+    Ok(RunVerdict {
+        head: lookup.head,
+        state: lookup.state,
+        approved: is_approved(lookup.reason),
+    })
+}
+
+fn lookup(url: &str) -> Result<Lookup, Verdict> {
+    lookup_pull(url, None)
+}
+
+fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> {
+    let store = resolve(url)?;
+    let fields = live_fields(&store);
     let started = std::time::SystemTime::now();
     let live = read_live(&store, url, fields)?;
     if live.url != url {
         return Err(Verdict::WrongPull);
     }
-    let mut blockers = None;
-    let (reason, approved_at, approved_head) = match live.state.as_str() {
-        "OPEN" => {
-            let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
-            let freshness = || {
-                let checks = evaluate_checks(rollup);
-                let base = if checks == CheckStatus::Passed {
-                    read_base_freshness(&store, &live.head_ref_oid)
-                } else {
-                    BaseFreshness::Unavailable
-                };
-                LiveCheck { checks, base }
-            };
-            let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-            match store.merge_verdict(
-                head,
-                freshness,
-                || read_live_base_tip(&store, head.base),
-                rollup,
-                || read_changes(&store, url, fields, &live),
-            ) {
-                Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
-                Ok(Allowed::Carried { head, at }) => {
-                    (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
-                }
-                Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
-                Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
-                Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
-                Err(Refused::Blocked(open)) => {
-                    blockers = Some(open);
-                    (Verdict::Blocked, None, None)
-                }
-                Err(Refused::Verdict(reason)) => (reason, None, None),
-            }
+    if let Some(run) = run {
+        let tracked = store.tracked_checkout().ok_or(Verdict::WrongPull)?;
+        let root = docket_core::Repository::main_checkout(run.root)
+            .map_err(|_error| Verdict::Unavailable)?;
+        let tracked = docket_core::Repository::main_checkout(tracked)
+            .map_err(|_error| Verdict::Unavailable)?;
+        let ticket =
+            docket_core::pull::recorded::branch_ticket_id(&live.head_ref_name, run.project);
+        if tracked != root || ticket.as_deref() != Some(run.ticket) {
+            return Err(Verdict::WrongPull);
         }
+    }
+    let mut blockers = None;
+    let mut why = None;
+    let (reason, approved_at, approved_head) = match live.state.as_str() {
+        "OPEN" => match open_verdict(&store, &live, fields).and_then(|allowed| {
+            // docket-n0r.14: review skipped as not risky, now risky here. No approval overrides.
+            let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+            if store.review_skipped(head, || {
+                let Ok(facts) = facts_of(&store, &live, fields) else {
+                    return None;
+                };
+                Some(facts)
+            }) {
+                Err(Refused::Verdict(Verdict::ReviewSkipped))
+            } else {
+                Ok(allowed)
+            }
+        }) {
+            Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
+            Ok(Allowed::Carried { head, at }) => {
+                (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
+            }
+            Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
+            Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
+            Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
+            Ok(Allowed::Settings(allowed)) => {
+                why = Some(allowed.why);
+                (Verdict::SettingsAllowed, None, None)
+            }
+            Err(Refused::Blocked(open)) => {
+                blockers = Some(open);
+                (Verdict::Blocked, None, None)
+            }
+            Err(Refused::Verdict(reason)) => {
+                if matches!(reason, Verdict::Missing | Verdict::Stale) {
+                    // A followed project says which setting made this wait.
+                    let head =
+                        PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+                    why = store.settings_waiting(head, || read_changes(&store, url, fields, &live));
+                }
+                (reason, None, None)
+            }
+        },
         "CLOSED" | "MERGED" => {
             notify_finished(url);
             let _cleanup =
@@ -278,13 +636,29 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             .map(|open| format!("waiting on {}", open.join(", ")))
     };
     Ok(Lookup {
+        state: pull_state(&store, &live, run.is_some()),
         head: live.head_ref_oid,
         reason,
         approved_at,
         approved_head,
         blockers,
         detail,
+        why,
     })
+}
+
+// This accounts for a completed merge; it cannot authorize a new one.
+fn pull_state(store: &Store<'_>, live: &Live, for_run: bool) -> RunPullState {
+    match live.state.as_str() {
+        "OPEN" => RunPullState::Open,
+        "MERGED" => RunPullState::Merged {
+            owner_approved: for_run
+                && store
+                    .provenance_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
+                    .is_ok(),
+        },
+        _ => RunPullState::Closed,
+    }
 }
 
 #[derive(Serialize)]
@@ -301,10 +675,14 @@ struct Report<'a> {
     // docket-p9m.10: present only with `blocked`.
     #[serde(skip_serializing_if = "Option::is_none")]
     blockers: Option<Vec<String>>,
+    // docket-n0r.3: the setting, its value and the risks behind a followed project's answer. Shown
+    // only in the human text: the merge guard accepts exactly the keys above.
+    #[serde(skip)]
+    why: Option<docket_core::rules::Why>,
 }
 
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let (head, reason, approved_at, approved_head, blockers, detail) = match lookup(url) {
+    let (head, reason, approved_at, approved_head, blockers, detail, why) = match lookup(url) {
         Ok(found) => (
             Some(found.head),
             found.reason,
@@ -312,25 +690,20 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             found.approved_head,
             found.blockers,
             found.detail,
+            found.why,
         ),
-        Err(reason) => (None, reason, None, None, None, None),
+        Err(reason) => (None, reason, None, None, None, None, None),
     };
     let verdict = Report {
         version: 1,
         pull: url,
         head,
-        approved: matches!(
-            reason,
-            Verdict::OwnerApproved
-                | Verdict::ApprovalCarried
-                | Verdict::RecordsOnly
-                | Verdict::TypePersonal
-                | Verdict::TypePrototyping
-        ),
+        approved: is_approved(reason),
         approved_at,
         reason,
         approved_head,
         blockers,
+        why,
     };
     if json {
         output::json(&verdict)
@@ -342,14 +715,19 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         }
         if matches!(
             reason,
-            Verdict::RecordsOnly | Verdict::TypePersonal | Verdict::TypePrototyping
+            Verdict::RecordsOnly
+                | Verdict::TypePersonal
+                | Verdict::TypePrototyping
+                | Verdict::SettingsAllowed
         ) {
             writeln!(
                 out,
                 "{url}: Allowed without owner approval for {}: {}",
                 verdict.head.as_deref().unwrap_or_default(),
-                message(reason)
-            )
+                allowance_message(reason, verdict.why.as_ref())
+            )?;
+            write_why(&mut out, verdict.why.as_ref())?;
+            Ok(())
         } else if let Some(approved) = verdict.approved_head.as_deref() {
             writeln!(
                 out,
@@ -366,7 +744,8 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         } else if let Some(detail) = detail {
             writeln!(out, "{url}: Not approved: {}: {detail}", message(reason))
         } else {
-            writeln!(out, "{url}: Not approved: {}", message(reason))
+            writeln!(out, "{url}: Not approved: {}", message(reason))?;
+            write_why(&mut out, verdict.why.as_ref())
         }
     }
     .map_err(CliError::Stdout)?;
@@ -378,9 +757,11 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::RecordsOnly
                 | Verdict::TypePersonal
                 | Verdict::TypePrototyping
+                | Verdict::SettingsAllowed
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::Blocked
+                | Verdict::ReviewSkipped
                 | Verdict::ReleaseBranch
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
@@ -631,6 +1012,58 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Whether the verdict lets the merge through.
+fn is_approved(reason: Verdict) -> bool {
+    matches!(
+        reason,
+        Verdict::OwnerApproved
+            | Verdict::ApprovalCarried
+            | Verdict::RecordsOnly
+            | Verdict::TypePersonal
+            | Verdict::TypePrototyping
+            | Verdict::SettingsAllowed
+    )
+}
+
+fn allowance_message(reason: Verdict, why: Option<&docket_core::rules::Why>) -> &'static str {
+    if why.is_some_and(|why| why.ticket_exception.is_some()) {
+        "a ticket rule allows it at this head"
+    } else {
+        message(reason)
+    }
+}
+
+/// The rule behind a followed project's answer, one line under the verdict.
+fn write_why(out: &mut impl Write, why: Option<&docket_core::rules::Why>) -> io::Result<()> {
+    let Some(why) = why else {
+        return Ok(());
+    };
+    let risks: Vec<String> = why.risks.iter().map(|r| format!("{:?}", r.risk)).collect();
+    if let Some(exception) = why.ticket_exception {
+        use docket_core::rules::exception::{Actor, Field};
+        let actor = match exception.by {
+            Actor::Agent => "an agent",
+            Actor::Owner => "the owner",
+        };
+        let rule = if exception.choice.field() == Field::Review {
+            "Review"
+        } else {
+            "Approve"
+        };
+        write!(
+            out,
+            "  {rule} is set to {} by a ticket exception from {actor}",
+            why.value
+        )?;
+    } else {
+        write!(out, "  Approve is set to {}", why.value)?;
+    }
+    if !risks.is_empty() {
+        write!(out, "; checked: {}", risks.join(", "))?;
+    }
+    writeln!(out)
+}
+
 fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
@@ -640,9 +1073,13 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::ApprovalCarried => "every commit since is a clean merge of the base branch",
         Verdict::TypePersonal => "personal rule: gate and clean review at this head",
         Verdict::TypePrototyping => "prototyping rule: build and tests passed at this head",
+        Verdict::SettingsAllowed => "the project's approval setting allows it at this head",
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
         Verdict::Blocked => "the pull request's ticket waits on an open ticket",
+        Verdict::ReviewSkipped => {
+            "review was skipped as not risky, but it applies at this pull request: run review first"
+        }
         Verdict::Closed => "pull request is not open",
         Verdict::Unconfigured => "no configured checkout for this pull request",
         Verdict::Unavailable => "could not read the checkout, live head or approval record",

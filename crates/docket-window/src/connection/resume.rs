@@ -154,7 +154,7 @@ impl Shell {
             ))
         } else {
             let root = self.checkout_root()?;
-            if self.has_scoped_footer(root) {
+            if self.parked(root) {
                 return None;
             }
             let phase = Phase::repo(self.repo_coordinator_state(root, self.link(root)?))?;

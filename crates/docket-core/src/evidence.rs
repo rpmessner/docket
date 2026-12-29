@@ -1,5 +1,5 @@
-//! One evidence source per project: `pr-assets` for unlinked repos, local files
-//! in the ticket checkout for linked repos.
+//! One evidence source per project: `pr-assets` by default, local files in
+//! the ticket checkout for linked projects and projects that opt in.
 use crate::{Repository, forge, question::design::segment};
 use std::{collections::BTreeSet, fs::File, io, path::Path};
 
@@ -16,11 +16,14 @@ pub enum Source {
 impl Source {
     #[must_use]
     pub fn for_repo(root: &Path) -> Self {
-        if Repository::code_link(root).is_some() {
-            Self::Local
-        } else {
-            Self::PrAssets
-        }
+        let local = Repository::committed_project_config(root).is_some_and(|(_, config)| {
+            config.contains_key("code_repo")
+                || config
+                    .get("local_design_pictures")
+                    .and_then(toml::Value::as_bool)
+                    == Some(true)
+        });
+        if local { Self::Local } else { Self::PrAssets }
     }
 
     #[must_use]

@@ -420,7 +420,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
         1
     );
     s.side(Forward);
-    s.reader_action("Remove Go");
+    s.reader_action("Remove approval");
     s.side(Back);
     s.side(Forward);
     for _ in 0..2 {

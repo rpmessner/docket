@@ -2,7 +2,7 @@
 id: docket-e7x.6
 title: "Mac debug test builds fail: the window test binary's unwind section is over the macOS linker's 16 MB limit"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #535 as a71809e3abaaa0b721319b7fe7cca6b682ed776a"
+stage: "end"
 ---
 
 ## For you

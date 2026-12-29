@@ -220,9 +220,12 @@ fn mark(icon: Option<Icon>, color: u32) -> Div {
 }
 
 fn revision_line(entry: &MachineCheckin, t: Theme, mono_font: &'static str) -> Div {
-    let running = short_sha(&entry.running_sha);
     let target = short_sha(&entry.target_sha);
-    let text = if entry.running_sha == entry.target_sha {
+    let running = entry
+        .running_sha
+        .as_deref()
+        .map_or_else(|| "unknown".to_owned(), short_sha);
+    let text = if entry.running_sha.as_deref() == Some(entry.target_sha.as_str()) {
         format!(
             "Running {running} · Target {target} · gen {}",
             entry.generation
@@ -550,6 +553,7 @@ impl Shell {
             pad_x,
         )
         .map(crate::hit!("checkins trigger"))
+        .when(icon_only, |b| b.aria_label("Check-ins"))
         .when(!icon_only, |b| b.map(crate::hit!(label)))
         .child(bounds_probe)
         .on_click(cx.listener(|shell, _, window, cx| {

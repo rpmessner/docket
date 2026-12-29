@@ -1,7 +1,7 @@
 use super::{
-    BaseFreshness, ChangeCheck, CheckStatus, LiveCheck, MergeEvaluation, ProjectType, Provenance,
-    ReceiptV2, Refused, Requirement, ReviewRouting, TrustSource, TypedPolicy, Verdict,
-    decode_with_trust, pull_identity, valid_head,
+    BaseFreshness, CheckStatus, LiveCheck, MergeEvaluation, ProjectType, Provenance, ReceiptV2,
+    Refused, Requirement, ReviewRouting, TrustSource, TypedPolicy, Verdict, decode_with_trust,
+    pull_identity, valid_head,
 };
 use crate::{
     Repository,
@@ -9,6 +9,8 @@ use crate::{
     forge::Remote,
     pull::{
         carry::{Carry, GitGraph, NoCarry, carry},
+        gate_record::{self, Outcome},
+        merge_settings::{self, SettingsAllowed},
         merge_types::{self, Evidence, FactoryPolicy, Policy, Stages},
         records::FileList,
         rules::Rules,
@@ -47,10 +49,29 @@ pub struct Store<'a> {
 struct ProjectPolicy {
     kind: ProjectType,
     policy: Option<Policy>,
+    /// Set only when the project has moved over to following its settings (docket-n0r.3).
+    follows: Option<Follows>,
+}
+
+/// A project whose merges follow its settings: where they are saved, and the protected
+/// folders (the factory's and the project's) that the changed files are judged against.
+/// `factory` is `None` when they can't be read, which asks for the owner's Approve.
+#[derive(Debug)]
+struct Follows {
+    settings: crate::settings::Store,
+    factory: Option<PathBuf>,
+    legacy_protected: Option<Vec<String>>,
 }
 
 #[cfg(test)]
 mod tests;
+
+const fn gate_outcome(outcome: Outcome) -> Requirement {
+    match outcome {
+        Outcome::Pass => Requirement::Satisfied,
+        Outcome::Fail => Requirement::Unmet,
+    }
+}
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
     let target = match Repository::code_link(path) {
@@ -99,16 +120,13 @@ fn matches_url(url: &str, slug: &str) -> bool {
             || origin == format!("ssh://git@{host}/{}", repo.slug()))
 }
 
-/// Read the project's ordinary build route without inspecting any pull request.
-#[must_use]
-pub fn review_routing(checkout: &Path) -> ReviewRouting {
+/// The project's type and the factory's cached policy for it, read without a pull request.
+fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
     let Ok(main) = super::super::recorded::main_root(checkout) else {
-        return ReviewRouting::default();
+        return None;
     };
-    let Some(settings) = crate::config::project_merge_settings(&main) else {
-        return ReviewRouting::default();
-    };
-    let kind = settings.kind;
+    let settings = crate::config::project_merge_settings(&main)?;
+    let kind = settings.kind?;
     let policy = settings
         .protected
         .and_then(|protected| match Config::read() {
@@ -117,6 +135,33 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
             }
             Ok(_) | Err(_) => None,
         });
+    Some((kind, policy))
+}
+
+/// Read the project's ordinary build route without inspecting any pull request.
+#[must_use]
+pub fn review_routing(checkout: &Path) -> ReviewRouting {
+    if let Some(store) = followed_store(checkout) {
+        return store.effective_source(jiff::Timestamp::now()).map_or_else(
+            ReviewRouting::default,
+            |(document, effective)| ReviewRouting {
+                project_type: Some(
+                    crate::settings::format::words::template(document.template).to_owned(),
+                ),
+                needs_review: Some(
+                    crate::rules::answer(
+                        &effective.values().settings(),
+                        crate::rules::Ticket::default(),
+                        None,
+                    )
+                    .applies(crate::rules::Stage::Review),
+                ),
+            },
+        );
+    }
+    let Some((kind, policy)) = routing_policy(checkout) else {
+        return ReviewRouting::default();
+    };
     let needs_review = policy.as_ref().map(FactoryPolicy::needs_review);
     let project_type =
         (policy.is_some() || ProjectType::from_kind(&kind) != ProjectType::Unknown).then_some(kind);
@@ -126,13 +171,72 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
     }
 }
 
+/// Return the active template or factory type and the ticket's rule answer.
+/// Followed settings use the stricter of the current rules and the build copy, then apply
+/// ticket exceptions. An unreadable followed rule never falls back to the factory type.
+#[must_use]
+pub fn ticket_rule_answer(
+    checkout: &Path,
+    id: &str,
+    ticket: crate::rules::Ticket,
+    pull: Option<&crate::rules::Pull>,
+) -> (Option<String>, Option<crate::rules::Answer>) {
+    use crate::{rules, settings::format::words};
+    let Some(store) = followed_store(checkout) else {
+        return match routing_policy(checkout) {
+            Some((kind, Some(policy))) => (
+                Some(kind),
+                Some(rules::answer(&policy.settings(), ticket, pull)),
+            ),
+            _ => (None, None),
+        };
+    };
+    let Some((document, effective)) = store.effective_source(jiff::Timestamp::now()) else {
+        return (None, None);
+    };
+    let current = effective.values().settings();
+    let baseline = match store.existing_copy(id) {
+        Ok(Some(copy)) => copy.values.settings().stricter(current),
+        Ok(None) => current,
+        Err(_) => return (None, None),
+    };
+    let project_type = Some(words::template(document.template).to_owned());
+    let Ok(exceptions) = store.ticket_rules(id) else {
+        return (project_type, None);
+    };
+    let answer = rules::answer_with_exceptions(&baseline, ticket, pull, exceptions.entries());
+    (project_type, Some(answer))
+}
+
+fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {
+    let Ok(main) = super::super::recorded::main_root(checkout) else {
+        return None;
+    };
+    let project = crate::config::project_merge_settings(&main)?;
+    let Ok(store) = crate::settings::Store::open(&project.key) else {
+        return None;
+    };
+    store.follows().then(|| settings_checkout(store, &main))
+}
+
+fn settings_checkout(store: crate::settings::Store, main: &Path) -> crate::settings::Store {
+    match docket_platform::registry_dir() {
+        Some(dir) => store.for_checkout(main, &dir),
+        None => store,
+    }
+}
+
 fn load_factory_policy(
     repos: &[PathBuf],
     kind: &str,
     protected: Vec<String>,
 ) -> Option<FactoryPolicy> {
-    // The owner must have registered the skills checkout. Do not use the skills
-    // working tree, an arbitrary neighbor, or a pull request's factory blob.
+    FactoryPolicy::load(&skills_checkout(repos)?, kind, protected)
+}
+
+/// The owner must have registered the skills checkout. Do not use the skills
+/// working tree, an arbitrary neighbor, or a pull request's factory blob.
+pub(crate) fn skills_checkout(repos: &[PathBuf]) -> Option<PathBuf> {
     let mut skills = None;
     for path in repos {
         let path = expand_home(path.clone());
@@ -155,7 +259,7 @@ fn load_factory_policy(
             skills = Some(path);
         }
     }
-    FactoryPolicy::load(&skills?, kind, protected)
+    skills
 }
 
 /// Why an open pull request may merge.
@@ -172,6 +276,8 @@ pub enum Allowed {
     Prototyping,
     /// docket-0my: records only, without the owner.
     Records,
+    /// docket-n0r.3: the project follows its settings and they allow this merge.
+    Settings(SettingsAllowed),
 }
 
 /// The live head and branch names of one pull request.
@@ -468,7 +574,8 @@ impl<'a> Store<'a> {
     /// ordinary production requests do not fetch any of it.
     #[must_use]
     pub fn has_type_rule(&self) -> bool {
-        self.project_policy().policy.is_some()
+        let project = self.project_policy();
+        project.policy.is_some() || project.follows.is_some()
     }
 
     fn project_policy(&self) -> &ProjectPolicy {
@@ -485,11 +592,25 @@ impl<'a> Store<'a> {
         let Some(settings) = crate::config::project_merge_settings(&main) else {
             return ProjectPolicy::default();
         };
+        // The marker is a file the guard keeps agents from writing; no marker, no change.
+        let follows = match crate::settings::Store::open(&settings.key) {
+            Ok(store) if store.follows() => Some(Follows {
+                settings: settings_checkout(store, &main),
+                factory: self.repos.as_deref().and_then(skills_checkout),
+                legacy_protected: settings.protected.clone(),
+            }),
+            Ok(_) | Err(_) => None,
+        };
         ProjectPolicy {
-            kind: ProjectType::from_kind(&settings.kind),
+            kind: settings
+                .kind
+                .as_deref()
+                .map_or(ProjectType::Unknown, ProjectType::from_kind),
             policy: settings
-                .protected
-                .and_then(|paths| self.load_type_policy(&settings.kind, paths)),
+                .kind
+                .as_deref()
+                .and_then(|kind| self.load_type_policy(kind, settings.protected?)),
+            follows,
         }
     }
 
@@ -500,14 +621,306 @@ impl<'a> Store<'a> {
         load_factory_policy(self.repos.as_deref()?, kind, protected)?.into_typed()
     }
 
-    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
-        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)
-        else {
+    fn build_location(&self, branch: &str) -> Option<(PathBuf, String)> {
+        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, branch) else {
             return None;
         };
-        let id = ticket.file_stem()?.to_str()?;
-        let stages = Stages::load(ticket.parent()?.parent()?, id, head_ref_name, head)?;
-        Some((id.to_owned(), stages))
+        let id = ticket.file_stem()?.to_str()?.to_owned();
+        Some((ticket.parent()?.parent()?.to_path_buf(), id))
+    }
+
+    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
+        let (main, id) = self.build_location(head_ref_name)?;
+        let stages = Stages::load(&main, &id, head_ref_name, head)?;
+        Some((id, stages))
+    }
+
+    /// Save coordinator gate evidence for the pinned pull head in the caller's worktree.
+    /// The caller verifies the URL, state, branch and head with the forge before writing.
+    /// # Errors
+    /// The worktree does not belong to the tracked ticket repository, the branch does not
+    /// name a ticket, or the record is invalid or cannot be written.
+    pub fn record_gate(
+        &self,
+        root: &Path,
+        head: PullHead<'_>,
+        outcome: Outcome,
+        commands: &[&str],
+    ) -> io::Result<String> {
+        let Some((main, id)) = self.build_location(head.branch).filter(|_| !self.watched) else {
+            return Err(io::Error::other(
+                "expected a tracked pull branch that names a Docket ticket",
+            ));
+        };
+        if Repository::main_checkout(root).map_err(io::Error::other)? != main {
+            return Err(io::Error::other(
+                "run in the pull request's ticket repository",
+            ));
+        }
+        gate_record::write(root, &main, &id, self.url, head.oid, outcome, commands)
+    }
+
+    fn gate_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        let Some((main, id)) = self.build_location(head.branch) else {
+            return Requirement::Unreadable;
+        };
+        let Ok(records) = gate_record::Records::load(&main, &id) else {
+            return Requirement::Unreadable;
+        };
+        let result = |oid: &str| {
+            records
+                .for_pull(self.url)
+                .find(|(sha, _)| *sha == oid)
+                .map(|(_, outcome)| outcome)
+        };
+        if let Some(outcome) = result(head.oid) {
+            return gate_outcome(outcome);
+        }
+        let legacy = self.legacy_gate_requirement(head, stages);
+        // An explicit check at the live head takes precedence over a carry from an older head.
+        if legacy != Requirement::Unmet
+            || stages.is_some_and(|(_, stages)| stages.has_gate_check())
+            || records.for_pull(self.url).next().is_none()
+        {
+            return legacy;
+        }
+        let Ok(mut graph) = self.carry_graph(head) else {
+            return Requirement::Unreadable;
+        };
+        match merge_types::carried_gate_head(&mut graph, head.oid, &id, |oid| result(oid).is_some())
+        {
+            Ok(tested) => tested
+                .as_deref()
+                .and_then(result)
+                .map_or(legacy, gate_outcome),
+            Err(_) => Requirement::Unreadable,
+        }
+    }
+
+    fn legacy_gate_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        stages.map_or(Requirement::Unreadable, |(ticket, stages)| {
+            stages.gate(head.oid, |tested| {
+                let Ok(mut graph) = self.carry_graph(head) else {
+                    return Requirement::Unreadable;
+                };
+                match merge_types::gate_carries(&mut graph, head.oid, tested, ticket) {
+                    Ok(true) => Requirement::Satisfied,
+                    Ok(false) => Requirement::Unmet,
+                    Err(_) => Requirement::Unreadable,
+                }
+            })
+        })
+    }
+
+    fn review_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        stages.map_or(Requirement::Unreadable, |(_, stages)| {
+            stages.review(head.oid, |review| {
+                match self.carry_from(head, |oid| oid == review) {
+                    Ok(_) => Requirement::Satisfied,
+                    Err(NoCarry::Unreadable) => Requirement::Unreadable,
+                    Err(_) => Requirement::Unmet,
+                }
+            })
+        })
+    }
+
+    /// What the rules a followed project merges under say about this pull request, or `None`
+    /// when anything they need can't be read (the owner's Approve is then needed).
+    fn settings_answer<'b>(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        changes: impl FnOnce() -> &'b PullChanges<'b>,
+        refresh: bool,
+    ) -> Option<merge_settings::SettingsAnswer> {
+        let stages = self.type_stages(head.branch, head.oid);
+        let (id, _) = stages.as_ref()?;
+        let Ok(main) = super::super::recorded::main_root(&self.checkout) else {
+            return None;
+        };
+        let Ok(repository) = Repository::load(&main) else {
+            return None;
+        };
+        let ticket = crate::rules::Ticket::read(&repository, repository.get(id)?);
+        let copy = match follows.settings.existing_copy(id) {
+            Ok(Some(copy)) => Some(copy.values.settings()),
+            Ok(None) | Err(_) => None,
+        };
+        let now = jiff::Timestamp::now();
+        let reading = if refresh {
+            follows.settings.refresh_for_merge(now)
+        } else {
+            follows.settings.cached_merge_reading(now)
+        };
+        let (document, effective) = follows.settings.effective_reading(reading)?;
+        let current = effective.values().settings();
+        let combined = copy?.stricter(current);
+        let Ok(exceptions) = follows.settings.ticket_rules(id) else {
+            return None;
+        };
+        let pull = self.followed_facts(
+            head,
+            follows,
+            &document,
+            combined,
+            stages.as_ref(),
+            changes(),
+        )?;
+        merge_settings::answer(copy, Some(current), ticket, &pull, exceptions.entries())
+    }
+
+    fn followed_facts(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        document: &crate::settings::Document,
+        settings: crate::rules::Settings,
+        stages: Option<&(String, Stages)>,
+        changes: &PullChanges<'_>,
+    ) -> Option<crate::rules::Pull> {
+        let protected = document
+            .protected_paths
+            .as_ref()
+            .or(follows.legacy_protected.as_ref())?;
+        // Shared protected paths come from the same trusted factory, regardless of template.
+        let (one_way, named_folders) =
+            Policy::followed(follows.factory.as_deref()?, settings, protected.clone())?
+                .check_changes(changes.body, &changes.files)
+                .facts();
+        Some(crate::rules::Pull {
+            one_way,
+            named_folders,
+            new_dependency: merge_settings::touches_dependencies(&changes.files),
+            size: merge_settings::changed_lines(&changes.files),
+            gate: self.gate_requirement(head, stages).evidence(),
+            review: self.review_requirement(head, stages).evidence(),
+        })
+    }
+
+    /// Facts under the followed document, if selected. Unreadable followed facts are distinct
+    /// from the legacy route so callers cannot silently substitute type facts.
+    #[must_use]
+    pub fn followed_pull_facts<'b>(
+        &self,
+        head: PullHead<'_>,
+        changes: impl FnOnce() -> PullChanges<'b>,
+    ) -> Option<Result<crate::rules::Pull, Verdict>> {
+        let follows = self.project_policy().follows.as_ref()?;
+        let read = || {
+            let (document, effective) = follows.settings.effective_source(jiff::Timestamp::now())?;
+            self.followed_facts(
+                head,
+                follows,
+                &document,
+                effective.values().settings(),
+                self.type_stages(head.branch, head.oid).as_ref(),
+                &changes(),
+            )
+        };
+        Some(read().ok_or(Verdict::Unavailable))
+    }
+
+    /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
+    /// build started under and the settings as saved now, whichever is stricter, applied to
+    /// this pull request. Anything that can't be read or isn't there asks for the owner's Approve.
+    fn settings_approval<'b>(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        reason: Verdict,
+        changes: impl FnOnce() -> &'b PullChanges<'b>,
+    ) -> Result<Allowed, Verdict> {
+        let answer = self
+            .settings_answer(head, follows, changes, true)
+            .ok_or(reason)?;
+        match answer.allowance {
+            Some(allowance) => Ok(Allowed::Settings(SettingsAllowed {
+                allowance,
+                why: answer.why,
+                ticket_rules: answer.ticket_rules,
+            })),
+            None => Err(reason),
+        }
+    }
+
+    /// Why a followed project's pull request waits for the owner's Approve: the Approve setting
+    /// and the risks that counted. `None` for a project that does not follow its settings, and
+    /// when the rules or facts can't be read (then there is no rule to name).
+    #[must_use]
+    pub fn settings_waiting<'b>(
+        &self,
+        head: PullHead<'_>,
+        changes: impl FnOnce() -> PullChanges<'b>,
+    ) -> Option<crate::rules::Why> {
+        let project = self.project_policy();
+        let follows = project.follows.as_ref()?;
+        let changes = LazyCell::new(changes);
+        let answer = self.settings_answer(head, follows, || &changes, false)?;
+        answer.allowance.is_none().then_some(answer.why)
+    }
+
+    /// docket-n0r.14: true when this pull request may not merge because review was skipped as
+    /// not risky (the build's stage log) and docket's rules now say review applies here.
+    /// No approval overrides it. `facts` reads the pull request as `repo rules --pull` does,
+    /// `None` when it cannot be read. Anything unreadable on the way refuses; a branch that
+    /// names no ticket, or a build with no skip on record, does not.
+    #[must_use]
+    pub fn review_skipped(
+        &self,
+        head: PullHead<'_>,
+        facts: impl FnOnce() -> Option<crate::rules::Pull>,
+    ) -> bool {
+        use crate::rules::{self, Evidence, Fact, Stage};
+        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head.branch)
+        else {
+            return false;
+        };
+        let Some(id) = ticket.file_stem().and_then(|id| id.to_str()) else {
+            return false;
+        };
+        let Some(main) = ticket.parent().and_then(Path::parent) else {
+            return false;
+        };
+        match super::super::review_skip::read(main, id, head.oid) {
+            super::super::review_skip::Skip::Settled => return false,
+            super::super::review_skip::Skip::Unreadable => return true,
+            super::super::review_skip::Skip::Open => {}
+        }
+        let Ok(repository) = Repository::load(main) else {
+            return true;
+        };
+        let Some(ticket) = repository.get(id) else {
+            return true;
+        };
+        let ticket = rules::Ticket::read(&repository, ticket);
+        let pull = facts().unwrap_or(rules::Pull {
+            one_way: Fact::Unreadable,
+            named_folders: Fact::Unreadable,
+            new_dependency: Fact::Unreadable,
+            size: Fact::Unreadable,
+            gate: Evidence::Unreadable,
+            review: Evidence::Unreadable,
+        });
+        let (_, Some(answer)) = ticket_rule_answer(&self.checkout, id, ticket, Some(&pull)) else {
+            return true;
+        };
+        let mut review = answer.stages.iter().filter(|s| s.stage == Stage::Review);
+        match (review.next(), review.next()) {
+            (Some(row), None) => row.applies,
+            _ => true,
+        }
     }
 
     fn typed_approval<'b>(
@@ -521,6 +934,9 @@ impl<'a> Store<'a> {
             return approval;
         };
         let project = self.project_policy();
+        if let Some(follows) = &project.follows {
+            return self.settings_approval(head, follows, reason, changes);
+        }
         let Some(policy) = &project.policy else {
             if let Some(typed @ TypedPolicy::NotEvaluated) = explanation {
                 *typed = TypedPolicy::PolicyUnavailable;
@@ -528,38 +944,15 @@ impl<'a> Store<'a> {
             return Err(reason);
         };
         let stages = self.type_stages(head.branch, head.oid);
-        let gate = stages
-            .as_ref()
-            .map_or(Requirement::Unreadable, |(ticket, stages)| {
-                stages.gate(head.oid, |tested| {
-                    let Ok(mut graph) = self.carry_graph(head) else {
-                        return Requirement::Unreadable;
-                    };
-                    match merge_types::gate_carries(&mut graph, head.oid, tested, ticket) {
-                        Ok(true) => Requirement::Satisfied,
-                        Ok(false) => Requirement::Unmet,
-                        Err(_) => Requirement::Unreadable,
-                    }
-                })
-            });
+        let gate = self.gate_requirement(head, stages.as_ref());
         // The legacy verdict needs neither review nor paths once the gate fails. An
         // explanation also reports independent missing items and confirmed path refusals.
         if gate != Requirement::Satisfied && explanation.is_none() {
             return Err(reason);
         }
-        let review = policy.needs_review().then(|| {
-            stages
-                .as_ref()
-                .map_or(Requirement::Unreadable, |(_, stages)| {
-                    stages.review(head.oid, |review| {
-                        match self.carry_from(head, |oid| oid == review) {
-                            Ok(_) => Requirement::Satisfied,
-                            Err(NoCarry::Unreadable) => Requirement::Unreadable,
-                            Err(_) => Requirement::Unmet,
-                        }
-                    })
-                })
-        });
+        let review = policy
+            .needs_review()
+            .then(|| self.review_requirement(head, stages.as_ref()));
         let changes = changes();
         let changes = policy.check_changes(changes.body, &changes.files);
         if let Some(typed) = explanation {
@@ -580,7 +973,7 @@ impl<'a> Store<'a> {
                     ""
                 },
                 review_clean: review == Some(Requirement::Satisfied),
-                changes_allowed: changes == ChangeCheck::Clear,
+                changes,
             }),
         )
     }

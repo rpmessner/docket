@@ -51,6 +51,7 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
         Event::ShowTimeline => "Timeline",
+        Event::ShowTriage => "Triage",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
@@ -94,6 +95,8 @@ impl Shell {
         } else if state == State::Questions && self.desk.answers != crate::answered::State::Waiting
         {
             "Answered".into()
+        } else if state == State::Dashboard && self.home_finder() {
+            "Home".into()
         } else {
             format!("{state:?}")
         }
@@ -152,8 +155,10 @@ impl Shell {
             return state;
         }
         let graph = self.screen.graph();
-        let overview =
-            graph || (self.finder() == State::Dashboard && !self.graph.projects().is_empty());
+        let overview = graph
+            || (self.finder() == State::Dashboard
+                && !self.home_finder()
+                && !self.graph.projects().is_empty());
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
@@ -174,7 +179,7 @@ impl Shell {
             layout: format!("{:?}", self.desk.layout),
             all_projects: self.all_projects(),
             split_basis_points: self.divider.share,
-            tickets: format!("{:?}", self.finder()),
+            tickets: self.screen_name(self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
             decisions: self.decision_screen_name(),
             close_to: self.reader_return(),
@@ -333,12 +338,14 @@ impl Shell {
         else {
             return;
         };
-        if self.finder() == State::Dashboard {
-            self.graph.prepare_board(repo, self.live.as_ref());
+        let card_live = self.open_build.card_live(self.live.as_ref());
+        if self.finder() == State::Dashboard && !self.home_finder() {
+            self.graph.prepare_board(repo, card_live.as_deref());
         } else if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
                 repo,
                 self.live.as_ref(),
+                card_live.as_deref(),
                 &mut self.selected,
                 model.stages.get(&repo.root),
             )
@@ -357,6 +364,13 @@ impl Shell {
         ) {
             return self.decision_transition(event, target);
         }
+        let target = if event == Event::ShowGraph && target.is_none() && self.home_finder() {
+            self.home_epic()
+                .map(|(repo, epic)| (repo.root.clone(), epic.id.clone()))
+                .and_then(|(root, id)| self.target_project(&root).then_some(id))
+        } else {
+            target
+        };
         if event == Event::Pick
             && let Some(id) = target.as_deref()
             && self.drawer.links(id)
@@ -383,6 +397,7 @@ impl Shell {
                 | Event::ShowGraph
                 | Event::ShowList
                 | Event::ShowTimeline
+                | Event::ShowTriage
                 | Event::Pick
                 | Event::Toggle
                 | Event::Next
@@ -395,6 +410,31 @@ impl Shell {
             self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
+        if result.is_ok()
+            && matches!(
+                event,
+                Event::Home
+                    | Event::ShowGraph
+                    | Event::ShowList
+                    | Event::ShowTimeline
+                    | Event::ShowBacklog
+            )
+        {
+            self.home.selected = false;
+        }
+        if result.is_ok()
+            && matches!(
+                event,
+                Event::Home
+                    | Event::Switch
+                    | Event::ShowList
+                    | Event::ShowTimeline
+                    | Event::ShowBacklog
+                    | Event::ShowTriage
+            )
+        {
+            self.home.epic = None;
+        }
         self.log_transition(
             from,
             event,
@@ -404,6 +444,7 @@ impl Shell {
         result
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
+        self.epic_park.leave_for(event);
         if self.all_projects() && event == Event::Home {
             self.graph = graph::Viewport::at_map();
         } else if event == Event::Switch
@@ -607,6 +648,13 @@ impl Shell {
                 }
                 return Err("not a Backlog target".into());
             }
+            if self.screen.triage() && event == Event::Pick {
+                return if self.repo().is_some_and(|repo| repo.get(id).is_some()) {
+                    Ok(())
+                } else {
+                    Err("not a Triage target".into())
+                };
+            }
             if self.screen.timeline() && event == Event::Pick {
                 if self.finder_visible() && self.timeline().is_some_and(|chart| chart.contains(id))
                 {
@@ -669,9 +717,11 @@ impl Shell {
                 self.desk.layout.decisions()
             }
             Action::Board
+            | Action::Home
             | Action::Graph(_)
             | Action::List
             | Action::Timeline
+            | Action::Triage
             | Action::Backlog => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
@@ -730,9 +780,11 @@ impl Shell {
                 return self.decision_transition(Event::Close, None);
             }
             Action::Board => (Event::Home, None),
+            Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
             Action::Timeline => (Event::ShowTimeline, None),
+            Action::Triage => (Event::ShowTriage, None),
             Action::Backlog => (Event::ShowBacklog, None),
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {

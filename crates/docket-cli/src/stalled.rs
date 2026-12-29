@@ -10,7 +10,8 @@ use docket_core::{
     slots::{
         JobKind,
         collision::{Footprint, PullPin, PullRoster, Settlement, Target},
-        reading::Standing,
+        history::{GrantLapses, LapseSummary, lapse_label},
+        reading::{self, Standing},
     },
     stalled::{Accounted, Evidence, Slotted},
     steps::Steps,
@@ -19,7 +20,6 @@ use docket_platform::checkout;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{self, Write},
     path::Path,
     time::Duration,
 };
@@ -52,10 +52,31 @@ pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     pull_index(root).map(|index| index.mentions)
 }
 
+/// The open pull request that reviews `ticket`, read the way `docket stalled`
+/// reads it (one forge listing). `Ok(None)` is no such pull request, or no
+/// forge remote to ask. `Err` is a forge read that failed.
+pub(super) fn open_review(ticket: &str) -> Result<Option<String>, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let root = Repository::discover(&cwd).map_err(|e| e.to_string())?;
+    open_review_at(&root, ticket)
+}
+
+pub(super) fn open_review_at(root: &Path, ticket: &str) -> Result<Option<String>, String> {
+    let Some(remote) = Repository::code_remote(root) else {
+        return Ok(None);
+    };
+    let Some(repo) = remote.repo() else {
+        return Ok(None);
+    };
+    let index = pull_index(root).ok_or_else(|| "Pull request read skipped.".to_owned())?;
+    Ok(index.mentions.get(ticket).map(|number| repo.pull(*number)))
+}
+
 pub(super) struct PullIndex {
     pub mentions: BTreeMap<String, u64>,
     pub roster: Option<PullRoster>,
     branches: Option<BTreeSet<String>>,
+    pub listed: Vec<u8>,
 }
 
 pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
@@ -128,6 +149,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
         mentions: reviews,
         roster,
         branches,
+        listed: bytes,
     })
 }
 
@@ -186,6 +208,10 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     accounted: Accounted,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pause: Option<&'a docket_core::pause::Pause>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grant_lapses: Option<&'a LapseSummary>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,10 +234,12 @@ fn slot_waits<'a>(
             let Standing::Waiting { job, .. } = standing else {
                 return None;
             };
-            repo.get(id).filter(|_| owns(id)).map(|ticket| SlotWait {
-                ticket: &ticket.id,
-                job: *job,
-            })
+            repo.get(id)
+                .filter(|_| owns(id) && (job.finishing() || repo.pause_for(id).is_none()))
+                .map(|ticket| SlotWait {
+                    ticket: &ticket.id,
+                    job: *job,
+                })
         })
         .collect()
 }
@@ -221,6 +249,8 @@ struct Report<'a> {
     #[serde(flatten)]
     board: Board<'a>,
     tickets: Vec<Row<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_grant_lapses: Option<&'a LapseSummary>,
     skipped: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     slot_waits: Vec<SlotWait<'a>>,
@@ -233,52 +263,15 @@ impl Report<'_> {
             ..Self::default()
         }
     }
-
-    fn human(&self, mut out: impl Write) -> io::Result<()> {
-        for note in &self.skipped {
-            writeln!(out, "{note}")?;
-        }
-        let mut groups = BTreeMap::new();
-        let mut count = 0_usize;
-        for row in &self.tickets {
-            if let Some((root, why)) = row.accounted.problem(row.id) {
-                groups.entry(root).or_insert_with(Vec::new).push((row, why));
-                count = count.saturating_add(1);
-            }
-        }
-        for (root, mut group) in groups {
-            group.sort_by_key(|(row, _)| row.id != root);
-            let grouped = group.len() > 1;
-            if grouped && group.first().is_some_and(|(row, _)| row.id != root) {
-                writeln!(out, "Blocked by {root}:")?;
-            }
-            for (row, why) in group {
-                let indent = if grouped && row.id != root { "  " } else { "" };
-                writeln!(out, "{indent}{} {} — {why}", row.id, row.title)?;
-            }
-        }
-        for row in &self.tickets {
-            if row.unreadable_hold {
-                writeln!(
-                    out,
-                    "{} {} — held: {}",
-                    row.id,
-                    row.title,
-                    docket_core::pickup::HOLD_UNREADABLE
-                )?;
-            }
-            if let Some(send_back) = &row.send_back {
-                send_back.human(&mut out, &format!("{}: ", row.id))?;
-            }
-        }
-        writeln!(out, "{count} stalled")
-    }
 }
 
 pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
     let config = Config::read()?;
+    if !json {
+        return crate::ticket_state::stalled(repo, &config, scope);
+    }
     if config.is_parked(&repo.root) {
-        return show(&Report::parked(), json);
+        return output::json(&Report::parked()).map_err(CliError::Stdout);
     }
     let mut skipped = Vec::new();
     let holds = repo.observed_holds(&config.repos);
@@ -292,12 +285,15 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
     } else {
         (Vec::new(), Vec::new())
     };
-    let pulls = pull_index(&repo.root).unwrap_or_else(|| {
+    let index = pull_index(&repo.root);
+    let pulls_unknown = index.is_none();
+    let pulls = index.unwrap_or_else(|| {
         skipped.push("Pull request read skipped.");
         PullIndex {
             mentions: BTreeMap::new(),
             roster: None,
             branches: None,
+            listed: Vec::new(),
         }
     });
     let pull_skip = skipped.first().copied();
@@ -319,6 +315,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             (None, None, None, output::queue_filter(repo, scope, None)?)
         }
     };
+    let foreign_asks = docket_core::stalled::foreign_asks(repo);
     let evidence = Evidence {
         terminals,
         capacity,
@@ -326,62 +323,80 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         steps: &steps,
         holds: Some(&holds),
         pulls: pulls.mentions,
+        pulls_unknown,
+        foreign_asks: foreign_asks.into(),
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
-    let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
-        &docket_platform::window_config()?,
-    )?);
-    let (states, board, slot_waits) = if json {
-        let (states, mut board) = board::observe(
-            repo,
-            &main,
-            &evidence,
-            live.as_ref(),
-            (pulls.branches.as_ref(), pull_skip),
-            &owns,
-            &slots,
-        )?;
-        board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
-        (states, board, slot_waits(repo, &slots, &owns))
-    } else {
-        (
-            docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
-            Board::default(),
-            Vec::new(),
-        )
+    let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+    let (slots, lapses) = match crate::slots::pickup_history(&limits) {
+        Ok(history) => (
+            reading::standings(&history, jiff::Timestamp::now()),
+            GrantLapses::read(&history),
+        ),
+        Err(_unreadable) => (BTreeMap::new(), GrantLapses::default()),
     };
-    let tickets = states
+    let prefix = repo.prefix().unwrap_or_default();
+    let (states, mut board) = board::observe(
+        repo,
+        &main,
+        &evidence,
+        live.as_ref(),
+        (pulls.branches.as_ref(), pull_skip),
+        &owns,
+        &slots,
+    )?;
+    board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
+    let slot_waits = slot_waits(repo, &slots, &owns);
+    let tickets = ticket_rows(repo, states, &owns, &questions, live.as_ref(), &lapses);
+    output::json(&Report {
+        board,
+        tickets,
+        project_grant_lapses: lapses.project(prefix),
+        skipped,
+        slot_waits,
+    })
+    .map_err(CliError::Stdout)
+}
+
+fn ticket_rows<'a>(
+    repo: &'a Repository,
+    states: BTreeMap<String, Accounted>,
+    owns: &dyn Fn(&str) -> bool,
+    questions: &'a [docket_core::question::Question],
+    live: Option<&BTreeSet<String>>,
+    lapses: &'a GrantLapses,
+) -> Vec<Row<'a>> {
+    let prefix = repo.prefix().unwrap_or_default();
+    states
         .into_iter()
         .filter(|(id, _)| owns(id))
-        .filter_map(|(id, accounted)| {
+        .filter_map(|(id, mut accounted)| {
             let ticket = repo.get(&id)?;
+            let pause = repo.pause_for(&id);
+            let grant_lapses = lapses.ticket(prefix, &id).filter(|_| {
+                pause.is_none()
+                    && !ticket.is_backlogged()
+                    && !live.is_some_and(|live| live.contains(&id))
+                    && (matches!(&accounted, Accounted::WaitingForSlot { .. })
+                        || matches!(&accounted, Accounted::Stalled { root, .. } if root == &id))
+            });
+            if let Some(lapse) = grant_lapses {
+                accounted = Accounted::Stalled {
+                    root: id.clone(),
+                    why: lapse_label(lapse.count),
+                };
+            }
             Some(Row {
                 id: &ticket.id,
                 title: &ticket.title,
                 accounted,
+                pause,
+                grant_lapses,
                 unreadable_hold: repo.unreadable_hold(&id),
-                send_back: output::SendBack::for_ticket(&questions, &id),
+                send_back: output::SendBack::for_ticket(questions, &id),
             })
         })
-        .collect();
-    show(
-        &Report {
-            board,
-            tickets,
-            skipped,
-            slot_waits,
-        },
-        json,
-    )
-}
-
-fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
-    if json {
-        output::json(report)
-    } else {
-        report.human(io::stdout().lock())
-    }
-    .map_err(CliError::Stdout)
+        .collect()
 }
 
 #[cfg(test)]
@@ -464,6 +479,8 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
+                    pause: None,
+                    grant_lapses: None,
                     unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,
                 })
@@ -472,13 +489,14 @@ mod tests {
         Report {
             board: board_state,
             tickets,
+            project_grant_lapses: None,
             skipped,
             slot_waits: Vec::new(),
         }
     }
 
     #[test]
-    fn gate_stalled_build_surfaces_in_needs_attention_and_human_report_even_when_pulls_skipped() {
+    fn gate_stalled_build_surfaces_in_needs_attention_even_when_pulls_skipped() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let repo = write_repo(root);
@@ -542,15 +560,6 @@ mod tests {
         assert_eq!(holder.worktree.as_deref(), Some("/tmp/holder-wt"));
         assert_eq!(json.tickets[0].id, "test-1");
         assert_eq!(json.tickets[0].accounted.kind, "gate_stalled");
-
-        let mut human = Vec::new();
-        report.human(&mut human).unwrap();
-        let text = String::from_utf8(human).unwrap();
-        assert!(text.contains("test-1"), "{text}");
-        assert!(text.contains("77777"), "{text}");
-        assert!(text.contains("sleep 30"), "{text}");
-        assert!(text.contains("/tmp/holder-wt"), "{text}");
-        assert!(text.contains("1 stalled"), "{text}");
     }
 
     #[cfg(target_os = "linux")]

@@ -325,12 +325,20 @@ impl Shell {
             .gap_2()
             .child(
                 div().flex().child(
-                    t.button("step-back", "Back to steps".into(), false)
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.begin_visit();
-                            s.desk.step_preview.clear();
-                            cx.notify();
-                        })),
+                    crate::kit::navigation_link(
+                        t,
+                        "step-back",
+                        "Back to steps".into(),
+                        crate::kit::LinkArrow::Back,
+                        crate::kit::State::Rest,
+                    )
+                    .map(crate::hit!("Back to steps"))
+                    .tab_stop(false)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.begin_visit();
+                        s.desk.step_preview.clear();
+                        cx.notify();
+                    })),
                 ),
             )
             .child(crate::scroll_cue::wrap(

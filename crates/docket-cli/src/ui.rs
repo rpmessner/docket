@@ -43,6 +43,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["viewer", "previous"] => Action::ViewerPrevious,
         ["viewer", "close"] => Action::ViewerClose,
         ["board"] => Action::Board,
+        ["home"] => Action::Home,
         ["list"] => Action::List,
         ["focus"] => Action::Focus,
         ["split", "reset"] => Action::Split(None),
@@ -64,6 +65,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
         ["timeline"] => Action::Timeline,
+        ["triage"] => Action::Triage,
         ["backlog"] => Action::Backlog,
         ["pulls"] => Action::Pulls,
         ["all-projects"] => Action::AllProjects,
@@ -274,9 +276,10 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
         let claim = launcher::claim()?;
         let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
             Launch::Start => {
-                return Ok(docket_window::run_with_slots(
+                return Ok(docket_window::run_with_readers(
                     initial,
                     crate::slots::window::reader(),
+                    crate::ticket_state::home::reader(),
                 )?);
             }
             Launch::Reuse(_) if initial.is_some() => {

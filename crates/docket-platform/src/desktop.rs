@@ -1,9 +1,8 @@
 use gpui::{AppContext, HeadlessAppContext, Pixels, Render, Size};
 use std::{
-    env,
-    fs::{Metadata, OpenOptions},
+    fs::Metadata,
     io::{self, Cursor},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -19,12 +18,7 @@ pub use menu_bar::{MAC_MENU_BAR, MenuEntry, NATIVE_MENU_BAR};
 mod shortcuts;
 pub use shortcuts::{KeyMap, Shortcut, mac_menu_binding, remote_shortcut, shortcut, shortcut_hint};
 
-fn state_home() -> Option<PathBuf> {
-    env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".local/state")))
-}
+use crate::journal_open::state_home;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ThemeSource {
@@ -76,23 +70,6 @@ impl ThemeSource {
 #[must_use]
 pub fn theme_source() -> Option<PathBuf> {
     THEME_SOURCE.path()
-}
-
-/// # Errors
-/// Fails when no state directory is available.
-pub fn journal_dir() -> io::Result<PathBuf> {
-    Ok(state_home()
-        .ok_or_else(|| io::Error::other("no state directory"))?
-        .join("docket"))
-}
-
-#[must_use]
-pub fn journal_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
-    options
 }
 
 #[must_use]
@@ -180,7 +157,11 @@ pub fn headless_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        gpui_platform::current_platform(true).text_system()
+        // A whole headless platform starts dozens of dispatcher threads that outlive it, and
+        // tests build one app each, so build it once for the process and share its text system.
+        static TEXT_SYSTEM: std::sync::OnceLock<Arc<dyn gpui::PlatformTextSystem>> =
+            std::sync::OnceLock::new();
+        Arc::clone(TEXT_SYSTEM.get_or_init(|| gpui_platform::current_platform(true).text_system()))
     }
 }
 

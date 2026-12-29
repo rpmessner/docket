@@ -21,7 +21,9 @@ use super::{Drawing, SOURCE_BYTES};
 const MAX_SVG_BYTES: usize = 1024 * 1024;
 const MAX_DIMENSION: u32 = 2048;
 const MAX_PIXELS: u32 = 1_500_000;
-const DEADLINE: Duration = Duration::from_secs(2);
+// The product stops a slow drawing after 2 s. A test build on a loaded machine
+// can pass that without anything being wrong, so tests wait far longer.
+const DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Palette {

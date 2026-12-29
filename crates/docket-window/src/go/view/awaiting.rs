@@ -13,8 +13,16 @@ use std::collections::BTreeSet;
 use crate::selection::Pane::Go as GoText;
 use docket_core::work_approval::Verdict;
 pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a Ticket> {
+    ancestor_epic(ticket, |id| repo.get(id))
+}
+pub(super) fn ancestor_epic<'a>(
+    ticket: &'a Ticket,
+    find: impl Fn(&str) -> Option<&'a Ticket>,
+) -> Option<&'a Ticket> {
+    let mut visited = BTreeSet::new();
     let mut parent = ticket.parent.as_deref();
-    while let Some(t) = parent.and_then(|id| repo.get(id)) {
+    while let Some(id) = parent.filter(|&id| visited.insert(id)) {
+        let t = find(id)?;
         if t.ticket_type == TicketType::Epic {
             return Some(t);
         }
@@ -284,7 +292,7 @@ impl Shell {
     pub(super) fn go_row(
         &self,
         source: crate::go::Source<'_>,
-        (ticket, proposal): (&Ticket, Verdict),
+        (ticket, proposal, facts): (&Ticket, Verdict, Option<Div>),
         age: &str,
         t: Theme,
         cx: &Context<Self>,
@@ -313,9 +321,9 @@ impl Shell {
             ),
         };
         let eligible = go.label.is_none() && proposal.gaps.is_empty();
-        let actions = self.approval_buttons(repo, ticket, eligible, t, cx);
+        let actions = self.approval_buttons(repo, ticket, eligible, true, t, cx);
         self.approval_card(
-            (ticket, proposal),
+            (ticket, proposal, facts),
             age,
             (repo, state, wait, live),
             actions,
@@ -334,9 +342,9 @@ impl Shell {
         let state = graph::state(repo, ticket, self.live.as_ref());
         let wait = wait_line(repo, ticket, state);
         let eligible = crate::go::wording(ticket).label.is_none() && proposal.gaps.is_empty();
-        let actions = self.approval_buttons(Some(repo), ticket, eligible, t, cx);
+        let actions = self.approval_buttons(Some(repo), ticket, eligible, false, t, cx);
         let header = self.approval_card(
-            (ticket, proposal),
+            (ticket, proposal, None),
             "",
             (Some(repo), state, wait, self.live.as_ref()),
             div(),
@@ -372,6 +380,7 @@ impl Shell {
         repo: Option<&Repository>,
         ticket: &Ticket,
         eligible: bool,
+        row: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -385,24 +394,51 @@ impl Shell {
                 .child(div().text_color(rgb(t.closed)).child(label));
         } else {
             let mark = Action::Mark(id.clone());
+            actions = actions.when(eligible, |d| {
+                let control = if row { kit::secondary } else { kit::primary };
+                let disabled = target.as_ref().is_some_and(|w| !w.enabled);
+                let button = control(
+                    t,
+                    SharedString::from(format!("mark-{id}")),
+                    go.action.into(),
+                    if disabled {
+                        kit::State::Disabled
+                    } else {
+                        kit::State::Rest
+                    },
+                )
+                .map(crate::hit!(format!("mark go {id}")));
+                d.child(button.when(!disabled, |b| {
+                    invoke(b, cx, move |s, cx| {
+                        s.routed_go(target.as_ref(), &mark, cx);
+                    })
+                }))
+            });
+            if row {
+                use crate::menu::row;
+                let remote = self.machines.work_control(id);
+                let mut items = Vec::new();
+                let scope = if let Some(repo) = repo {
+                    let root = repo.root.clone();
+                    let target = id.clone();
+                    items.push(row::Item::action(
+                        "Move to Backlog",
+                        Icon::Archive,
+                        move |s, w, cx| {
+                            s.begin_park(&root, Go, &target, t, w, cx);
+                        },
+                    ));
+                    format!("awaiting-{}", repo.root.display())
+                } else {
+                    remote.as_ref().map_or_else(
+                        || "far-awaiting".into(),
+                        |work| work.row_scope("far-awaiting"),
+                    )
+                };
+                items.extend(remote.map(|w| w.park_item(t)));
+                return row::rail(&scope, id, actions, items, t, cx);
+            }
             actions = actions
-                .when(eligible, |d| {
-                    d.child(invoke(
-                        kit::primary(
-                            t,
-                            SharedString::from(format!("mark-{id}")),
-                            go.action.into(),
-                            if target.as_ref().is_some_and(|w| !w.enabled) {
-                                kit::State::Disabled
-                            } else {
-                                kit::State::Rest
-                            },
-                        )
-                        .map(crate::hit!(format!("mark go {id}"))),
-                        cx,
-                        move |s, cx| s.routed_go(target.as_ref(), &mark, cx),
-                    ))
-                })
                 .when_some(repo, |d, repo| {
                     d.child(Self::park_button(id, (&repo.root, Go), t, cx))
                 })
@@ -414,7 +450,7 @@ impl Shell {
     }
     fn approval_card(
         &self,
-        (ticket, proposal): (&Ticket, Verdict),
+        (ticket, proposal, facts): (&Ticket, Verdict, Option<Div>),
         age: &str,
         (repo, state, wait, live): (
             Option<&Repository>,
@@ -449,6 +485,7 @@ impl Shell {
                         .child(GoText.plain(cx, "Stale claim")),
                 )
             });
+        let has_facts = facts.is_some();
         let detail = column()
             .gap(px(6.))
             .child(if ticket.own_go().is_some() {
@@ -497,7 +534,14 @@ impl Shell {
                     None => c.child(parent_title),
                 }
             })
-            .child(card::answers(proposal, self.desk_go_reader(id), t, cx));
+            .children(facts)
+            .when(repo.is_none() || self.desk_go_reader(id), |detail| {
+                detail.children(self.defect_pictures(ticket, proposal.visual.as_ref(), repo, t, cx))
+            })
+            .child(
+                card::answers(proposal, self.desk_go_reader(id), t, cx)
+                    .when(has_facts, |d| d.mt(px(6.))),
+            );
         let row = column()
             .map(crate::hit!(format!("approval row {id}")))
             .px(px(8.))

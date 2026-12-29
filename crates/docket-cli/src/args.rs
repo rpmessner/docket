@@ -13,7 +13,9 @@ pub(super) const OWNER_ALIAS: &str = "--ryan";
 pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
+    pub explicit_json: bool,
     pub words: Vec<&'a str>,
+    pub pictures: Vec<&'a str>,
     pub step_evidence: Vec<String>,
     pub step_fields: Vec<(&'a str, &'a str)>,
     pub options: BTreeMap<&'a str, &'a str>,
@@ -144,10 +146,11 @@ fn options<'a>(
     let current = Some(cmd);
     let mut result = Args {
         cmd,
-        json: json
-            || (!matches!(cmd.job, Job::Documents | Job::Window) && !io::stdout().is_terminal()),
+        explicit_json: json,
+        json: false,
         words: Vec::new(),
         options: BTreeMap::new(),
+        pictures: vec![],
         step_evidence: vec![],
         step_fields: vec![],
     };
@@ -156,7 +159,7 @@ fn options<'a>(
     while let Some(arg) = tail.next() {
         match arg {
             "--help" => return Ok(Request::Help(current)),
-            "--json" => result.json = true,
+            "--json" => result.explicit_json = true,
             "--" if cmd.job == Job::Write => {
                 result.words.extend(tail);
                 break;
@@ -166,7 +169,10 @@ fn options<'a>(
                     .split_once('=')
                     .map_or((arg, None), |(k, v)| (k, Some(v)));
                 if cmd.path == "question new" && key == "--pull" {
-                    return Err(help::error(current, &crate::question::PULL_REFUSAL));
+                    return Err(crate::refusal(
+                        crate::RefusalCode::NotAllowed,
+                        help::diagnostic(current, &crate::question::PULL_REFUSAL),
+                    ));
                 }
                 let key = if arg == OWNER_ALIAS
                     && !cmd.path.starts_with("step ")
@@ -216,7 +222,9 @@ fn options<'a>(
                     }
                 } else if cmd.path == "step create" && grouped_step_field(key) {
                     result.step_fields.push((key, value));
-                } else if key == "--evidence" {
+                } else if key == "--picture" {
+                    result.pictures.push(value);
+                } else if key == "--evidence" && !cmd.path.starts_with("instruction ") {
                     result.step_evidence.push(value.to_owned());
                 } else if result
                     .options
@@ -233,11 +241,19 @@ fn options<'a>(
             _ => result.words.push(arg),
         }
     }
-    result.validate().map_err(|e| help::error(current, &e))?;
-    Ok(Request::Run(result))
+    result.finish()
 }
 
-impl Args<'_> {
+impl<'a> Args<'a> {
+    fn finish(mut self) -> io::Result<Request<'a>> {
+        self.json = self.explicit_json
+            || (!matches!(self.cmd.job, Job::Documents | Job::Window | Job::Inbox)
+                && !io::stdout().is_terminal());
+        self.validate()
+            .map_err(|e| help::error(Some(self.cmd), &e))?;
+        Ok(Request::Run(self))
+    }
+
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
             "repo add"
@@ -261,17 +277,29 @@ impl Args<'_> {
             | "ui"
             | "ui install-launcher"
             | "ui state"
-            | "ui events" => self.words.is_empty(),
-            "ui send" => !self.words.is_empty(),
-            "pull check-body" => self.words.len() >= 4,
+            | "ui events"
+            | "settings"
+            | "settings show"
+            | "settings history"
+            | "settings preview"
+            | "settings template-update"
+            | "settings save"
+            | "settings discard"
+            | "settings sync"
+            | "settings sync-status"
+            | "model-defaults show" => self.words.is_empty(),
+            "settings local" if self.options.contains_key("--save") => self.words.is_empty(),
+            "settings connect" => self.words.len() == 2,
+            "model-defaults set" | "ui send" => !self.words.is_empty(),
+            "attach" => self.words.len() == 1 && !self.pictures.is_empty(),
+            "pull check-body" | "pull record-gate" => self.words.len() >= 4,
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
-            "pull verify-design" | "pull show" | "pull unpair" | "ui shot" | "show" | "update"
-            | "reopen" | "go" | "close" | "score" | "slot self" | "slot release" => {
-                self.words.len() == 1
-            }
+            "project-type" | "settings restore" | "settings rule-copy" | "pull verify-design"
+            | "pull show" | "pull unpair" | "ui shot" | "show" | "update" | "reopen" | "go"
+            | "close" | "score" | "slot self" | "slot release" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())
@@ -280,10 +308,11 @@ impl Args<'_> {
                 self.words.len() == 1
                     || (self.words.is_empty() && self.options.contains_key("--title"))
             }
-            "note" | "dep add" | "dep rm" | "slot ask" | "slot launch-failed" => {
+            "note" | "dep add" | "dep rm" | "slot ask" | "slot withdraw" | "slot launch-failed" => {
                 self.words.len() == 2
             }
             "slot redeem" => self.words.len() == 3,
+            "settings resolve" => matches!(self.words.len(), 2 | 3),
             _ => true,
         };
         if !valid {

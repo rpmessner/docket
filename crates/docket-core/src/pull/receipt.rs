@@ -1,6 +1,7 @@
 //! Local v1 and paired remote v2 approval receipts. Never infer an approval from question history.
 mod explanation;
 mod store;
+pub use super::merge_settings::SettingsAllowed;
 use super::{
     pull_identity,
     signed::{
@@ -12,8 +13,10 @@ use super::{
 };
 pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, TypedPolicy};
 use serde::{Deserialize, Serialize};
+pub(crate) use store::skills_checkout;
 pub use store::{
     Allowed, PairedPublish, PullChanges, PullHead, RowExplanation, Store, review_routing,
+    ticket_rule_answer,
 };
 
 /// Pre-pull build review routing.
@@ -37,9 +40,15 @@ pub enum Verdict {
     TypePersonal,
     /// The project's type accepts the build and tests at this head, without review.
     TypePrototyping,
+    /// docket-n0r.3: the project follows its settings and they allow this merge at this head
+    /// without the owner. Reported with `why`.
+    SettingsAllowed,
     /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
     /// Reported with `blockers`; never approved.
     Blocked,
+    /// docket-n0r.14: review was skipped as not risky, but at this pull request docket's rules
+    /// say review applies. No approval overrides it; never approved.
+    ReviewSkipped,
     /// The target branch is managed outside Docket.
     ReleaseBranch,
     Missing,

@@ -189,6 +189,7 @@ fn breakdown(project_names: &[String], total: u32, t: Theme) -> Div {
 }
 
 struct BuildStatus {
+    running: Option<usize>,
     counts: String,
     note: String,
     waiting: bool,
@@ -201,6 +202,7 @@ impl BuildStatus {
             .and_then(|a| Some((a.total, a.usage.as_ref()?)));
         let Some((total, usage)) = usage else {
             return Self {
+                running: capacity.running,
                 counts: label(capacity, local),
                 note: String::new(),
                 waiting: capacity.running.is_none() || capacity.remaining == Some(0),
@@ -223,6 +225,7 @@ impl BuildStatus {
             };
         }
         Self {
+            running: Some(usage.running),
             counts,
             note,
             waiting: full,
@@ -246,6 +249,17 @@ impl BuildStatus {
         cx: &Context<Shell>,
     ) -> Div {
         let detail = self.text();
+        if fit.short_running() {
+            return running_text(
+                running_label(self.running, false),
+                detail,
+                self.waiting,
+                fit,
+                t,
+                cx,
+            )
+            .text_color(rgb(t.muted));
+        }
         let visible = |text: &str| {
             if compact && local {
                 text.replacen(ALL_PROJECTS, "", 1)
@@ -261,6 +275,11 @@ impl BuildStatus {
                     .strip_suffix(LIMIT_REACHED)
                     .map(|counts| (counts, "Limit reached", "Limit reached"))
             });
+        if matches!(fit.density, FooterDensity::CountsOnly)
+            && let Some(counts) = detail.strip_suffix(LIMIT_REACHED)
+        {
+            return running_text(visible(counts), detail, true, fit, t, cx);
+        }
         if matches!(fit.density, FooterDensity::ShortSlots)
             && let Some((counts, reason, _)) = short
         {
@@ -346,32 +365,27 @@ impl Shell {
         } else {
             title.clone()
         };
-        let visible_limit = match (tight, compact, capacity.limit) {
-            (true, _, _) => "Limit".into(),
-            (false, true, Some(n)) => format!("Limit: {n}"),
-            _ => title.clone(),
+        let (label, value) = match (tight, compact, far, capacity.limit) {
+            (true, _, _, _) => (None, "Limit".into()),
+            (_, true, _, Some(n)) => (Some("Limit:"), n.to_string()),
+            (_, _, true, Some(n)) => (Some("Builds:"), n.to_string()),
+            (_, _, false, Some(n)) => (Some("Limit for all projects:"), n.to_string()),
+            _ => (None, title.clone()),
         };
-        let menu = kit::control(
-            t,
-            "builds",
-            visible_limit,
-            kit::Kind::Menu,
-            t.accent,
-            (state == State::Open).into(),
-        )
-        .map(crate::hit!("build indicator"))
-        .aria_label(title)
-        .when(compact, |b| {
-            b.px(px(if tight {
-                3.
-            } else if compact_global {
-                4.
-            } else {
-                7.
-            }))
-        })
-        .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
-        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into());
+        let menu = kit::dropdown(t, "builds", label, value, (state == State::Open).into())
+            .map(crate::hit!("build indicator"))
+            .aria_label(title)
+            .when(compact, |b| {
+                b.px(px(if tight {
+                    3.
+                } else if compact_global {
+                    4.
+                } else {
+                    7.
+                }))
+            })
+            .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
+            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into());
         let share = self.repo_share(&capacity, compact, fit, t, cx);
         Some(
             div()
@@ -380,7 +394,9 @@ impl Shell {
                 .justify_end()
                 .min_w(px(if compact { 80. } else { 226. }))
                 .when(!tight && !waiting, Styled::flex_none)
-                .gap(px(if tight || compact_global {
+                .gap(px(if compact_global && !tight && !self.narrow_window() {
+                    8.
+                } else if tight || compact_global {
                     3.
                 } else if compact {
                     4.

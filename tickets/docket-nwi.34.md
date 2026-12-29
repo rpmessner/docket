@@ -2,7 +2,7 @@
 id: docket-nwi.34
 title: "Slot grants that run out unused are invisible: show lapsed grants as a stall reason"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #542 as 039fa3aea8f4b74b023757be9b75b3c92b071c0d"
+stage: "end"
 ---
 
 ## For you

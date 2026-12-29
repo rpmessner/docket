@@ -2,7 +2,7 @@
 id: docket-w5n
 title: "Mac: a two-finger right-click on a List row sometimes closes its menu straight away"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #532 as 840f4ec3a1adc76c2543981064cfdc6dab726cfd"
+stage: "end"
 ---
 
 ## For you

@@ -1,0 +1,15 @@
+{
+  "title": "Where should settings show whether they have reached your other machines?",
+  "ask": "Pictured at 1600 light (change sync-1600) and 800 dark (change sync-800), each against today's screen (before-settings): (1) synced, (2) saved here only (at 1600: no private repository yet, so settings stay on this machine; at 800: offline, not on your other machines yet), (3) two machines disagree (the stricter value applies meanwhile and you are asked which to keep). Option A puts a status in the header and the question in a banner above the steps. Option B puts a status line along the bottom of the settings screen and the question on the setting itself, with a 'Decide' marker on its step. The settings screen is not built yet, so these are drawn on the approved layout D mockup, not the real window. Which do you want, and does any wording need to change?",
+  "options": [
+    {
+      "name": "a-header-banner",
+      "summary": "Header badge (Synced / Saved here only / 2 settings to decide). Anything other than synced adds a banner under the header; for a disagreement the banner lists each setting with 'Keep this desktop's' and 'Keep my_mac's'."
+    },
+    {
+      "name": "b-bottom-line-in-place",
+      "summary": "A status line along the bottom of the settings screen, always there. A disagreement is answered on the setting itself (two cards, one per machine, 'Keep this' on each) and its step shows 'Decide'."
+    }
+  ],
+  "recommendation": "b-bottom-line-in-place"
+}

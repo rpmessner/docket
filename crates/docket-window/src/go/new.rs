@@ -3,6 +3,7 @@ use super::view::card;
 use super::{Action, GoReceipt, Repository, Role, Shell};
 use crate::{
     kit,
+    menu::row,
     theme::{Icon, Theme},
 };
 use docket_core::{RepositoryError, Ticket, TicketType, TriageReceipt, backlog::KeepReceipt};
@@ -20,6 +21,13 @@ docket_fsm::machine! {
         Expanded + Removed => Collapsed / [];
     }
     refuse {}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProposalSurface {
+    Backlog,
+    Work,
+    Review,
 }
 
 fn proposal_after(from: State, event: Event, id: &str) -> Option<String> {
@@ -188,82 +196,109 @@ impl Shell {
         &self,
         source: super::Source<'_>,
         ticket: &Ticket,
-        backlog: bool,
+        surface: ProposalSurface,
         t: Theme,
         cx: &Context<Self>,
     ) -> (Div, Option<String>, Option<usize>) {
         let id = &ticket.id;
-        let epic = ticket.ticket_type == TicketType::Epic;
         let (label, approve, note, included) = self.proposal_action(source, ticket);
         let eligible = docket_core::work_approval::incomplete(ticket).is_none();
-        let container = if backlog {
-            crate::backlog::action_column()
-        } else {
-            div().flex().gap_2().items_center().mt(px(2.)).flex_wrap()
+        let backlog = surface == ProposalSurface::Backlog;
+        let root = match source {
+            super::Source::Local(repo) => Some(repo.root.clone()),
+            super::Source::Far(_) => None,
         };
-        let actions = container.children(
-            [
-                (label, approve, true),
-                ("Keep in Backlog".into(), Action::Keep(id.clone()), false),
-            ]
-            .into_iter()
-            .filter(|(_, _, primary)| !primary || eligible)
-            .map(|(label, action, primary)| {
-                let root = match source {
-                    super::Source::Local(repo) => Some(repo.root.clone()),
-                    super::Source::Far(_) => None,
-                };
-                let remote = self.machines.work_control(id);
-                let disabled =
-                    root.is_none() && (!primary || remote.as_ref().is_none_or(|w| !w.enabled));
-                let state = if disabled {
-                    kit::State::Disabled
-                } else {
-                    kit::State::Rest
-                };
-                let key = SharedString::from(format!("{label}-{id}"));
-                let accessible = format!("{label} {id}");
-                let button = if primary {
-                    kit::primary(t, key, label, state)
-                } else {
-                    kit::secondary(t, key, label, state)
+        let remote = self.machines.work_control(id);
+        let button = |label: String, action: Action, filled| {
+            let disabled =
+                !eligible || root.is_none() && remote.as_ref().is_none_or(|w| !w.enabled);
+            let state = if disabled {
+                kit::State::Disabled
+            } else {
+                kit::State::Rest
+            };
+            let name = format!("{label} {id}");
+            let key = SharedString::from(format!("{label}-{id}"));
+            let button = if filled {
+                kit::primary(t, key, label, state)
+            } else {
+                kit::secondary(t, key, label, state)
+            }
+            .when(included.is_some(), |b| {
+                b.map(crate::hit!(format!("Approve {id}")))
+            })
+            .map(crate::hit!(name.clone()))
+            .aria_label(name);
+            let path = root.clone();
+            let target = remote.clone();
+            button.when(!disabled, |b| {
+                invoke(b.key_context("NewApprove"), cx, move |s, cx| {
+                    if let Some(path) = &path {
+                        s.new_action_at(path, &action, backlog, cx);
+                    } else if target.is_some() {
+                        s.routed_go(target.as_ref(), &action, cx);
+                    }
+                })
+            })
+        };
+        let keep = Action::Keep(id.clone());
+        let actions = if surface == ProposalSurface::Review {
+            let name = format!("Keep in Backlog {id}");
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .mt(px(2.))
+                .flex_wrap()
+                .when(eligible, |d| d.child(button(label, approve, true)))
+                .when_some(root, |d, path| {
+                    d.child(invoke(
+                        kit::secondary(
+                            t,
+                            SharedString::from(name.clone()),
+                            "Keep in Backlog".into(),
+                            kit::State::Rest,
+                        )
+                        .map(crate::hit!(name.clone()))
+                        .aria_label(name)
+                        .key_context("NewKeep"),
+                        cx,
+                        move |s, cx| s.new_action_at(&path, &keep, false, cx),
+                    ))
+                })
+        } else {
+            let primary = div().when(eligible || backlog, |d| {
+                d.child(button(label, approve, false))
+            });
+            let area = if backlog { "new-backlog" } else { "new-work" };
+            let scope = root.as_ref().map_or_else(
+                || format!("{area}-far"),
+                |path| format!("{area}-{}", path.display()),
+            );
+            let mut items = Vec::new();
+            if let Some(path) = root {
+                if backlog && !eligible {
+                    items.push(Self::ask_for_proposal(&path, id));
                 }
-                .when(backlog, Styled::w_full);
-                if disabled {
-                    return button;
-                }
-                button
-                    .when(primary && epic, |b| {
-                        b.map(crate::hit!(format!("Approve {id}")))
-                    })
-                    .map(crate::hit!(accessible.clone()))
-                    .aria_label(accessible)
-                    .when(!backlog, |button| {
-                        let keyboard = action.clone();
-                        let path = root.clone();
-                        let target = remote.clone();
-                        button
-                            .key_context(if primary { "NewApprove" } else { "NewKeep" })
-                            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
-                                if super::approved::activate(e) {
-                                    if let Some(path) = &path {
-                                        s.new_action_at(path, &keyboard, false, cx);
-                                    } else if target.is_some() {
-                                        s.routed_go(target.as_ref(), &keyboard, cx);
-                                    }
-                                    cx.stop_propagation();
-                                }
-                            }))
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(root) = &root {
-                            s.new_action_at(root, &action, backlog, cx);
-                        } else if remote.is_some() {
-                            s.routed_go(remote.as_ref(), &action, cx);
-                        }
-                    }))
-            }),
-        );
+                items.push(row::Item::action(
+                    "Keep in Backlog",
+                    Icon::Archive,
+                    move |s, _, cx| {
+                        s.new_action_at(&path, &keep, backlog, cx);
+                    },
+                ));
+            } else {
+                items.push(row::Item::refused(
+                    "Keep in Backlog",
+                    Icon::Archive,
+                    "Available on the project’s machine",
+                ));
+            }
+            if backlog {
+                items.push(row::Item::copy(id));
+            }
+            row::rail(&scope, id, primary, items, t, cx)
+        };
         (actions, note, included)
     }
 
@@ -341,7 +376,13 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let proposal = docket_core::work_approval::check(ticket);
-        let (actions, note, _) = self.new_actions(super::Source::Local(repo), ticket, false, t, cx);
+        let (actions, note, _) = self.new_actions(
+            super::Source::Local(repo),
+            ticket,
+            ProposalSurface::Review,
+            t,
+            cx,
+        );
         let content = div()
             .flex()
             .flex_col()
@@ -358,6 +399,7 @@ impl Shell {
                     .text_size(px(23.))
                     .line_height(px(29.)),
             )
+            .children(self.defect_pictures(ticket, proposal.visual.as_ref(), Some(repo), t, cx))
             .child(card::answers(proposal, true, t, cx))
             .children(note)
             .child(
@@ -389,7 +431,7 @@ impl Shell {
     pub(super) fn new_row(
         &self,
         source: super::Source<'_>,
-        ticket: &Ticket,
+        (ticket, facts): (&Ticket, Option<Div>),
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -404,14 +446,23 @@ impl Shell {
             meta = format!("{meta} · {count} open {noun}");
         }
         let proposal = docket_core::work_approval::check(ticket);
-        let (actions, note, _) = self.new_actions(source, ticket, false, t, cx);
+        let (actions, note, _) = self.new_actions(source, ticket, ProposalSurface::Work, t, cx);
         let complete = proposal.gaps.is_empty();
         let open = complete && self.open_proposal() == Some(id);
+        let has_facts = facts.is_some();
         self.decision_row((ticket, complete.then_some(open)), meta, actions, t, cx)
             .children(note)
+            .children(facts)
             .when(open, |d| d.bg(rgb(t.wash(t.accent, 7))))
             .when(open || !complete, |d| {
-                d.child(card::answers(proposal, open, t, cx).when(open, |a| a.mt(px(4.))))
+                d.when(matches!(source, super::Source::Far(_)), |d| {
+                    d.children(self.defect_pictures(ticket, proposal.visual.as_ref(), None, t, cx))
+                })
+                .child(
+                    card::answers(proposal, open, t, cx).when(open || has_facts, |a| {
+                        a.mt(px(if has_facts { 12. } else { 4. }))
+                    }),
+                )
             })
     }
 }

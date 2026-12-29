@@ -79,7 +79,10 @@ def validate_report(report):
         raise ValueError('invalid attempt_id')
     if type(report['generation']) is not int or not 0 < report['generation'] < 2**64:
         raise ValueError('invalid generation')
-    if not valid_sha(report['target_sha']) or not valid_sha(report['running_sha']):
+    if not valid_sha(report['target_sha']):
+        raise ValueError('invalid revision SHA')
+    # null: this machine has never activated a managed build, so what it runs is unknown.
+    if report['running_sha'] is not None and not valid_sha(report['running_sha']):
         raise ValueError('invalid revision SHA')
     if not isinstance(report['observed_at'], str) or not _TS_RE.fullmatch(report['observed_at']):
         raise ValueError('invalid observed_at timestamp')

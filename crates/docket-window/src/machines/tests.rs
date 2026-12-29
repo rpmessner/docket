@@ -18,6 +18,7 @@ fn route(id: &str) -> Machine {
 fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         ticket_version: Some(1),
+        triage_version: None,
         signed_approval_version: None,
         revision: None,
         v: 1,
@@ -79,6 +80,35 @@ fn legacy_approval_is_unknown() {
 }
 
 impl Machines {
+    pub(crate) fn fix_candidate_fixture(&mut self, alias: &str, address: &str, url: &str) {
+        let machine = Machine {
+            name: alias.into(),
+            ..route(alias)
+        };
+        let mut data = snapshot(vec![]);
+        let project = data.projects.first_mut().unwrap();
+        project.coordinator = Some(remote::Coordinator {
+            version: "1".into(),
+            group: String::new(),
+            launch_enabled: false,
+            presence: remote::Presence::Live {
+                address: address.into(),
+            },
+            chat: None,
+            issue_chats: None,
+            covered: None,
+            warning: None,
+            candidates: vec![],
+        });
+        project.sections.pulls.rows.as_mut().unwrap()[0].url = url.into();
+        let mut session = super::Session::new(super::Preferences::default());
+        assert!(session.apply(Event::Refresh, None));
+        session.finish(session.generation, Ok(data));
+        assert_eq!(session.state, State::Connected);
+        self.sessions.insert(machine.key.clone(), session);
+        self.routes.push(machine);
+    }
+
     pub(crate) fn signed_pull_setup(&mut self, recording_name: &str) {
         self.selected = Some("work_mac".into());
         self.pull_fixture(false);
@@ -401,6 +431,10 @@ impl Machines {
         assert!(self.reconcile(&key).is_empty());
     }
     pub(crate) fn strip_fixture(&mut self, names: &[&str]) {
+        self.strip_fixture_with_state(names, "connected");
+    }
+
+    pub(crate) fn strip_fixture_with_state(&mut self, names: &[&str], state: &str) {
         self.observe(Some(
             names
                 .iter()
@@ -410,7 +444,7 @@ impl Machines {
                         id: (*name).into(),
                         session: None,
                     },
-                    state: "connected".into(),
+                    state: state.into(),
                     since_ms: None,
                 })
                 .collect(),
@@ -479,6 +513,18 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn triage_reader_fixture(&mut self, page: remote::TriagePage) {
+        self.selected = Some("work_mac".into());
+        self.fixture("ready", vec![]);
+        self.routes.first_mut().unwrap().name = "Boathouse".into();
+        self.selected = Some("Boathouse".into());
+        let session = self.session_mut().unwrap();
+        session.data.as_mut().unwrap().triage_version = Some(1);
+        session.prefs.page.tickets.view = Some(super::Finder::Triage);
+        session.triage.finish(Some(page), SystemTime::UNIX_EPOCH);
+        session.state = State::Offline;
+    }
+
     pub(crate) fn studio_footer(&mut self, choose: bool) {
         let s = self.session_mut().unwrap();
         let c = s

@@ -13,7 +13,8 @@ mod notice;
 mod order;
 mod refresh;
 mod throttle;
-use refresh::{Cache, Trigger};
+use refresh::Cache;
+pub(super) use refresh::Trigger;
 #[cfg(test)]
 pub(super) mod tests;
 mod view;
@@ -68,48 +69,57 @@ enum NoticeRoute {
     Fix(Route),
 }
 
+enum ContactChoice {
+    Ready(Contact),
+    Missing,
+    Conflict(Vec<String>),
+}
+
 impl Contact {
     fn resolve(
         config: &Config,
         root: &Path,
         ticket: Option<String>,
         notice: &Notice,
-    ) -> Option<Self> {
+        peers: std::collections::BTreeSet<String>,
+    ) -> ContactChoice {
         if let Notice::Approval(approval) = notice {
-            let target = approval.resolve(config, root, ticket.as_deref())?;
-            let name = target.address()?.to_owned();
+            let Some(target) = approval.resolve(config, root, ticket.as_deref()) else {
+                return ContactChoice::Missing;
+            };
+            let Some(name) = target.address().map(str::to_owned) else {
+                return ContactChoice::Missing;
+            };
             let subject = PullSubject {
                 ticket,
                 legacy_merge: target.legacy_merge(),
             };
-            return Some(Self {
+            return ContactChoice::Ready(Self {
                 route: NoticeRoute::Approval(target),
                 name,
                 subject,
             });
         }
-        let snapshot = docket_core::herdr::snapshot();
-        let routes = config.notices(root, &snapshot);
-        let watched = notice.watched();
-        let route = if watched {
-            config.resolve_pull(root, &snapshot)
-        } else {
-            routes.ticket(ticket.as_deref()).clone()
-        };
-        let address = route.address()?;
-        let name = snapshot
-            .as_ref()
-            .map_or(address, |s| s.terminal_name(address).unwrap_or(address))
-            .to_owned();
-        let subject = PullSubject {
-            ticket,
-            legacy_merge: watched || !routes.scoped(),
-        };
-        Some(Self {
-            route: NoticeRoute::Fix(route),
-            name,
-            subject,
-        })
+        let (route, name) = config.resolve_send_back(root, ticket.as_deref(), notice.watched());
+        match route {
+            Route::Ambiguous { addresses, .. } => ContactChoice::Conflict(addresses),
+            Route::Covered { .. } | Route::Unreachable { .. } if peers.len() > 1 => {
+                ContactChoice::Conflict(peers.into_iter().collect())
+            }
+            Route::Parked
+            | Route::NotConfigured
+            | Route::Label { .. }
+            | Route::Repo { .. }
+            | Route::Covered { .. }
+            | Route::Conflict { .. }
+            | Route::Unreachable { .. } => name.map_or(ContactChoice::Missing, |name| {
+                ContactChoice::Ready(Self {
+                    route: NoticeRoute::Fix(route),
+                    name,
+                    subject: PullSubject::new(ticket),
+                })
+            }),
+        }
     }
 }
 
@@ -125,16 +135,22 @@ struct RowDetails {
     rules: Rules,
 }
 
+struct FixOutcome {
+    request: send_back::SavedFix,
+    saved: bool,
+    conflict: Option<Vec<String>>,
+    deferred: bool,
+}
+
 struct PullNoticeOutcome {
     receipt: Receipt,
-    fix: Option<(docket_core::pull::sent_back::Record, bool)>,
+    fix: Option<FixOutcome>,
     key: Option<(String, String)>,
     copy_failure: Option<String>,
     // Journaled for every failed attempt, with the reason it did not reach the coordinator.
     failure: Option<String>,
     // A failed approval stays queued; the window retries it on the next refresh.
     retry: bool,
-    deferred_fix: bool,
 }
 
 #[derive(Clone)]
@@ -153,6 +169,8 @@ enum Receipt {
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
     unavailable: BTreeMap<PathBuf, Cache>,
+    // Parked repos are never read in the background, so they count as settled.
+    parked: std::collections::BTreeSet<PathBuf>,
     limit: Arc<throttle::RateLimit>,
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
@@ -167,7 +185,7 @@ pub(super) struct Feed {
     subjects: BTreeMap<String, PullSubject>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
-    fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
+    fixes: BTreeMap<(String, String), send_back::SavedFix>,
     recording: std::collections::BTreeSet<String>,
     record_errors: BTreeMap<String, String>,
     // Preserve the matching holder if the merge check beats the approval paste.
@@ -227,6 +245,7 @@ impl Feed {
             .iter()
             .map(|repo| (&repo.root, repo.lists_pulls()))
             .collect();
+        self.parked.clone_from(&model.parked);
         self.unavailable
             .retain(|root, _| configured.contains_key(root));
         for (root, cache) in self
@@ -266,6 +285,12 @@ impl Feed {
             .get(root)
             .is_some_and(|cache| cache.rows.is_some() && cache.error.is_none())
     }
+    /// The listing was tried and failed: open pulls are unknown, not absent.
+    pub(super) fn read_failed(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .is_some_and(|cache| cache.error.is_some())
+    }
     pub(super) fn collision_roster(
         &self,
         root: &Path,
@@ -291,6 +316,58 @@ impl Feed {
         }
         reviews
     }
+    pub(super) fn ticket_status_pull<'a>(
+        &'a self,
+        repo: &Repository,
+        id: &str,
+        hold: Option<&str>,
+    ) -> (docket_core::ticket_state::Pull<'a>, Option<jiff::Timestamp>) {
+        use docket_core::ticket_state::{MergeClock, Pull as Evidence};
+        use forge::merge_info::TicketDecision;
+        let Some(cache) = self.listings.get(&repo.root) else {
+            return (Evidence::None, None);
+        };
+        let Some(rows) = cache.rows.as_deref() else {
+            return (Evidence::None, None);
+        };
+        let Some(row) = hold
+            .and_then(|url| rows.iter().find(|row| row.url == url))
+            .or_else(|| {
+                rows.iter().find(|row| {
+                    let [branch, title, _, files] = &row.sources.ordered;
+                    branch
+                        .iter()
+                        .chain(title)
+                        .chain(files)
+                        .any(|ticket| ticket == id)
+                })
+            })
+        else {
+            return (Evidence::None, None);
+        };
+        let evidence = match row.current_merge_info().map(|info| &info.status) {
+            Some(TicketDecision::Waiting) => Evidence::Waiting { url: &row.url },
+            Some(TicketDecision::Blocked(ticket)) => Evidence::Blocked { ticket },
+            Some(TicketDecision::Approved(at)) => Evidence::Ready {
+                clock: MergeClock::Owner(*at),
+                conflict: row.readiness()
+                    == docket_core::owner_ops::pull_listing::Readiness::Conflicts,
+            },
+            Some(TicketDecision::Exempt) => Evidence::Ready {
+                clock: MergeClock::Exempt(row.created_at.parse().into_iter().next()),
+                conflict: row.readiness()
+                    == docket_core::owner_ops::pull_listing::Readiness::Conflicts,
+            },
+            None | Some(TicketDecision::Other) => Evidence::None,
+        };
+        let as_of = cache.error.as_ref().and_then(|_| {
+            let age = jiff::SignedDuration::try_from(cache.last_read()?.elapsed())
+                .into_iter()
+                .next()?;
+            jiff::Timestamp::now().checked_sub(age).into_iter().next()
+        });
+        (evidence, as_of)
+    }
     pub(super) fn branch_pull(&self, root: &Path, id: &str) -> Option<u64> {
         let rows = self.listings.get(root)?.rows.as_ref()?;
         rows.iter()
@@ -310,9 +387,10 @@ impl Feed {
             .is_some_and(|rows| rows.iter().any(|p| p.url == url && p.head_ref_oid == head))
     }
     pub(super) fn settled(&self, root: &Path) -> bool {
-        self.listings.get(root).is_some_and(|cache| {
-            cache.remote.repo().is_none() || cache.rows.is_some() || cache.error.is_some()
-        })
+        self.parked.contains(root)
+            || self.listings.get(root).is_some_and(|cache| {
+                cache.remote.repo().is_none() || cache.rows.is_some() || cache.error.is_some()
+            })
     }
     pub(super) fn waiting<'a>(
         &'a self,
@@ -353,6 +431,18 @@ impl Feed {
                 })
         })
     }
+    /// An approved pull request is open here and its merge is not yet seen:
+    /// the wake check needs the next listing on time.
+    fn merge_pending(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .and_then(|cache| cache.rows.as_ref())
+            .is_some_and(|rows| {
+                rows.iter().any(|p| {
+                    self.receipts.contains_key(&p.url) && !self.merged.contains_key(&p.url)
+                })
+            })
+    }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
             .iter()
@@ -376,6 +466,38 @@ impl Shell {
             .iter()
             .find(|p| p.url == url)
     }
+    pub(super) fn ticket_merge_exceptions<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ticket: &'a str,
+        rules: &'a [docket_core::rules::exception::Exception],
+    ) -> impl Iterator<Item = (u64, docket_core::rules::exception::Exception)> + 'a {
+        self.pulls
+            .listings
+            .get(&repo.root)
+            .and_then(|cache| cache.rows.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(move |pull| {
+                let related = docket_core::pull::recorded::branch_ticket_id(
+                    &pull.head_ref_name,
+                    repo.prefix()?,
+                )?;
+                let checked = pull.current_merge_info()?.ticket_rule.as_ref()?;
+                (related == ticket && checked.snapshot == rules)
+                    .then_some((pull.number, checked.exception))
+            })
+    }
+
+    pub(super) fn refresh_ticket_merge(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if let Some(cache) = self.pulls.listings.get_mut(root)
+            && cache.remote.repo().is_some()
+            && cache.request(Trigger::Approved, cx.background_executor().now())
+        {
+            Self::read_pulls(root.to_owned(), cache, self.pulls.path.clone(), cx);
+        }
+    }
+
     pub(super) fn pull_title(&self, url: &str) -> Option<&str> {
         self.pull(url).map(|p| p.title.as_str())
     }
@@ -412,6 +534,10 @@ impl Shell {
             self.fetch_pulls(trigger, cx);
         }
     }
+    /// A project's merge type changed: re-evaluate the open pull requests it shows.
+    pub(super) fn refresh_after_type_change(&mut self, cx: &mut Context<Self>) {
+        self.fetch_pulls(Trigger::Manual, cx);
+    }
     pub(super) fn start_pulls(&mut self, cx: &mut Context<Self>) {
         self.fetch_pulls(Trigger::Startup, cx);
     }
@@ -422,12 +548,21 @@ impl Shell {
         self.all_projects() && self.desk.decision == crate::State::Pulls && self.decisions_visible()
     }
 
-    fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+    pub(super) fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
         let desk_all = self.all_projects() && self.desk_open_pulls();
         let all = self.combined_pull_queue() || desk_all;
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
+            let background = matches!(trigger, Trigger::Tick | Trigger::Startup);
+            if background && model.parked.contains(&repo.root) {
+                continue;
+            }
+            let trigger = if trigger == Trigger::Tick && !all && !self.pulls_wanted(index, repo) {
+                Trigger::Idle
+            } else {
+                trigger
+            };
             if !repo.lists_pulls()
                 || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
@@ -449,6 +584,34 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+    /// Whether something needs this repo's pull listing at the regular period:
+    /// the screen shows it, Go may pick a ticket up, a build is live, or a
+    /// notice or merge is waiting on a read. Anything else reads slowly.
+    fn pulls_wanted(&self, index: usize, repo: &crate::model::Checkout) -> bool {
+        let root = repo.root.as_path();
+        if (!self.all_projects() && index == self.repo)
+            || (self.decisions_visible()
+                && self.desk.decision.pulls()
+                && self.decision_root() == Some(root))
+            || self.pulls.merge_pending(root)
+            || self
+                .wakes
+                .get(root)
+                .is_some_and(crate::wake::Receipts::awaits_pulls)
+        {
+            return true;
+        }
+        repo.readable().is_some_and(|tickets| {
+            !tickets
+                .ready_go_with_live(None, None, self.live.as_ref())
+                .is_empty()
+                || self
+                    .live
+                    .iter()
+                    .flatten()
+                    .any(|id| tickets.get(id).is_some())
+        })
     }
     fn read_row_details(
         root: &Path,
@@ -667,7 +830,8 @@ impl Shell {
         };
         let watched = cache.watched;
         // A link fixes the rules; otherwise resolve them fresh with each read.
-        let linked = cache.rules.is_linked().then(|| cache.rules.clone());
+        let is_linked = cache.rules.is_linked();
+        let linked = is_linked.then(|| cache.rules.clone());
         let limit = Arc::clone(&cache.limit);
         let generation = Arc::clone(&cache.generation);
         let manual = cache.manual;
@@ -681,7 +845,7 @@ impl Shell {
                     let budget = Some((&*limit, manual));
                     let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
                         .inspect(|rows| forge::record_observed_pins(&repo, &dir, rows))
-                        .map(|rows| design::attach(rows, &dir, &repo, watched))
+                        .map(|rows| design::attach(rows, &dir, &repo, watched, is_linked))
                         .and_then(send_back::restore)
                         .and_then(|mut rows| {
                             let rules = linked.unwrap_or_else(|| Rules::resolve(&dir));
@@ -1017,7 +1181,6 @@ impl Shell {
             copy_failure: outcome.copy_failure,
             failure: outcome.failure,
             retry: outcome.retry,
-            deferred_fix: false,
         }
     }
 
@@ -1025,11 +1188,15 @@ impl Shell {
         config: &Config,
         defer_root: &Path,
         ticket: Option<String>,
-        target: Option<Contact>,
+        target: ContactChoice,
         notice: Notice,
     ) -> PullNoticeOutcome {
         match notice {
             Notice::Approval(approval) => {
+                let target = match target {
+                    ContactChoice::Ready(contact) => Some(contact),
+                    ContactChoice::Missing | ContactChoice::Conflict(_) => None,
+                };
                 Self::deliver_approval_notice(&approval, config, defer_root, target)
             }
             Notice::Fix {
@@ -1039,9 +1206,10 @@ impl Shell {
             } => {
                 let mut defer_ticket = None;
                 let mut failure = None;
+                let mut conflict = None;
                 let mut record = *record;
                 let receipt = match target {
-                    Some(Contact {
+                    ContactChoice::Ready(Contact {
                         route: NoticeRoute::Fix(route),
                         name,
                         subject,
@@ -1055,8 +1223,12 @@ impl Shell {
                             Receipt::Failed(name)
                         }
                     },
-                    None
-                    | Some(Contact {
+                    ContactChoice::Conflict(addresses) => {
+                        conflict = Some(addresses);
+                        Receipt::Local
+                    }
+                    ContactChoice::Missing
+                    | ContactChoice::Ready(Contact {
                         route: NoticeRoute::Approval(_),
                         ..
                     }) => {
@@ -1093,12 +1265,16 @@ impl Shell {
                 });
                 PullNoticeOutcome {
                     receipt,
-                    fix: Some((record, saved)),
+                    fix: Some(FixOutcome {
+                        request: send_back::SavedFix::read(record),
+                        saved,
+                        conflict,
+                        deferred: deferred_fix,
+                    }),
                     key: None,
                     copy_failure: None,
                     failure,
                     retry: false,
-                    deferred_fix,
                 }
             }
         }
@@ -1107,6 +1283,10 @@ impl Shell {
     fn tell_pull(&mut self, root: &Path, url: String, notice: Notice, cx: &Context<Self>) {
         let ticket = self.listed_ticket(root, &url);
         let config = self.model.as_ref().map_or_default(|m| m.routing.clone());
+        let peers = match &notice {
+            Notice::Fix { .. } => self.machines.send_back_candidates(&url),
+            Notice::Approval(_) => std::collections::BTreeSet::new(),
+        };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
             let checkout = root.clone();
@@ -1115,12 +1295,18 @@ impl Shell {
             let (target, notice) = cx
                 .background_spawn(async move {
                     (
-                        Contact::resolve(&resolve_config, &checkout, resolve_ticket, &notice),
+                        Contact::resolve(
+                            &resolve_config,
+                            &checkout,
+                            resolve_ticket,
+                            &notice,
+                            peers,
+                        ),
                         notice,
                     )
                 })
                 .await;
-            if let Some(Contact { name, subject, .. }) = &target
+            if let ContactChoice::Ready(Contact { name, subject, .. }) = &target
                 && this
                     .update(cx, |shell, cx| {
                         let telling = Receipt::Telling(name.clone());
@@ -1148,24 +1334,14 @@ impl Shell {
                 copy_failure,
                 failure,
                 retry,
-                deferred_fix,
             } = cx
                 .background_spawn(async move {
                     Self::deliver_pull_notice(&config, &defer_root, ticket, target, notice)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if let Some((record, saved)) = fix {
-                    if let Some(model) = &mut shell.model
-                        && let Some(holds) = model.holds.get_mut(&root)
-                    {
-                        holds.retain(|_, h| !h.waits_on.eq_ignore_ascii_case(&record.pull));
-                    }
-                    shell.pulls.finish_fix(record, saved);
-                    if deferred_fix {
-                        shell.resume_sent_back(&root, cx);
-                    }
-                    cx.notify();
+                if let Some(fix) = fix {
+                    shell.complete_send_back(&root, fix, cx);
                     return;
                 }
                 if let Some(reason) = copy_failure {

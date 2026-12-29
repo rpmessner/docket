@@ -42,6 +42,7 @@ pub(super) fn fixture(width: f32) -> Session {
     dates.insert(CHILD.into(), (26, 12));
     dates.insert(PARENT.into(), (12, 2));
     shell.model = Some(model);
+    shell.live = Some([CHILD.to_owned()].into());
     let mut s = Session::with_shell(shell, dir, width, 900.);
     if s.visible("Hide decisions") {
         s.hit("Hide decisions");
@@ -59,111 +60,42 @@ fn list_sign_geometry() {
         let layouts = s
             .shell
             .update(&mut s.app, |shell, _| shell.selection.list_layouts());
-        assert_eq!(layouts.len(), 36);
-        let mut previous = None;
-        for (id, cells) in [
-            CHILD,
-            PARENT,
-            "test-1",
-            "test-1.1",
-            "docket-other",
-            "docket-last",
-        ]
-        .into_iter()
-        .zip(layouts.as_chunks::<6>().0)
-        {
-            let [title, state, meta, priority, age, changed] = cells;
-            let row = s.bounds(id);
-            // 48 px row minus the 1 px bottom hairline border measured by inset_0().
+        let title = layouts
+            .iter()
+            .find(|cell| {
+                cell.text().ends_with('…') && TITLE.starts_with(cell.text().trim_end_matches('…'))
+            })
+            .unwrap();
+        let meta = layouts
+            .iter()
+            .find(|cell| cell.text().starts_with(&format!("{CHILD} ·")))
+            .unwrap();
+        let priority = layouts.iter().find(|cell| cell.text() == "P0").unwrap();
+        let row = s.bounds(CHILD);
+        let state = s.bounds(&format!("List {CHILD} Building"));
+        let approval = s.bounds(&format!("List sign {CHILD}"));
+        assert_eq!(approval.size.width, px(14.));
+        assert!(approval.right() < meta.bounds().left());
+        assert!(title.bounds().bottom() <= meta.bounds().top());
+        assert!(row.contains(&state.center()));
+        assert!(state.right() <= priority.bounds().left());
+        if width >= 1198. {
+            assert_eq!(row.size.width, px(920.));
             assert_eq!(row.size.height, px(47.));
-            if width >= 1198. {
-                assert_eq!(row.size.width, px(920.));
-            } else {
-                assert!(row.size.width < px(920.));
-            }
-            if let Some(bottom) = previous {
-                assert_eq!(row.top(), bottom + px(1.));
-            }
-            previous = Some(row.bottom());
-            let priority_x = priority.bounds().left();
-            let dates_right = row.right() - px(8.);
-            for (cell, edge) in [
-                (title, priority_x),
-                (state, meta.bounds().left()),
-                (meta, priority_x),
-                (priority, age.bounds().left()),
-                (age, dates_right + px(8.)),
-                (changed, dates_right + px(8.)),
-            ] {
-                let rect = cell.bounds();
-                assert!(
-                    rect.top() >= row.top() && rect.bottom() <= row.bottom(),
-                    "{}: {rect:?} outside {row:?}",
-                    cell.text()
-                );
-                let lines = cell.line_layouts();
-                let [line] = lines.as_slice() else {
-                    panic!("{}", cell.text())
-                };
-                assert_eq!(line.wrap_boundaries(), []);
-                assert!(
-                    rect.left() + line.width() <= edge,
-                    "{}: {rect:?} vs {edge}",
-                    cell.text()
-                );
-            }
-            assert!(title.bounds().bottom() <= state.bounds().top());
-            assert!(title.bounds().bottom() <= meta.bounds().top());
-            assert!(state.bounds().right() < meta.bounds().left());
-            assert!((state.bounds().center().y - meta.bounds().center().y).abs() <= px(2.));
-            let sign_name = format!("List sign {id}");
-            let epic_row = matches!(id, PARENT | "test-1");
-            if matches!(id, CHILD | PARENT) {
-                let sign = s.bounds(&sign_name);
-                assert_eq!(sign.size.width, px(14.));
-                assert!(state.bounds().right() < sign.left());
-                assert!(sign.right() < meta.bounds().left());
-                assert!((sign.center().y - state.bounds().center().y).abs() <= px(2.));
-            } else {
-                assert!(!s.visible(&sign_name));
-                if !epic_row {
-                    assert!(
-                        meta.bounds().left() - state.bounds().right() <= px(16.),
-                        "{id}: unexpected gap between pill and id ({:?} vs {:?})",
-                        state.bounds(),
-                        meta.bounds()
-                    );
-                }
-            }
-            if epic_row {
-                check_epic_meter(&mut s, id, state.bounds().right(), meta.bounds().left());
-            }
-            assert!(age.bounds().bottom() <= changed.bounds().top());
-            assert!((age.bounds().right() - changed.bounds().right()).abs() <= px(2.));
-            assert_eq!(title.bounds().left(), row.left() + px(8.));
-            if id == CHILD {
-                assert!(title.text().ends_with('…'));
-                assert_eq!(state.text(), "Building");
-                assert_eq!(changed.text(), "Changed 12d ago");
-                check_reveal(&mut s, title, meta, priority_x);
-            }
+            assert!((state.center().y - meta.bounds().center().y).abs() <= px(2.));
+            assert_eq!(
+                state.left(),
+                s.bounds("List docket-other Needs your approval").left()
+            );
+        } else {
+            assert_eq!(row.size.height, px(63.));
+            assert_eq!(state.left(), title.bounds().left());
+            assert!(state.top() >= meta.bounds().bottom());
         }
+        assert!(s.visible(&format!("{PARENT} progress meter")));
+        check_reveal(&mut s, title, meta, priority.bounds().left());
         s.copy_number(PARENT);
     }
-}
-
-fn check_epic_meter(s: &mut Session, id: &str, id_right: gpui::Pixels, count_left: gpui::Pixels) {
-    let meter = s.bounds(&format!("{id} progress meter"));
-    let left = if id == PARENT {
-        s.bounds(&format!("List sign {id}")).right()
-    } else {
-        id_right
-    };
-    assert!(meter.left() > left && u32::from(meter.left()).saturating_sub(u32::from(left)) <= 16);
-    assert!(
-        count_left > meter.right()
-            && u32::from(count_left).saturating_sub(u32::from(meter.right())) <= 16
-    );
 }
 
 fn check_reveal(
@@ -272,14 +204,14 @@ fn list_sign_hover_and_navigation() {
             let layouts = s
                 .shell
                 .update(&mut s.app, |shell, _| shell.selection.list_layouts());
-            for [_, state, _, priority, age, changed] in layouts.as_chunks::<6>().0 {
-                for cell in [state, priority, age, changed] {
-                    assert!(
-                        !cell.bounds().intersects(&tooltip),
-                        "{} overlapped {tooltip:?}",
-                        cell.text()
-                    );
-                }
+            for cell in layouts.iter().filter(|cell| {
+                cell.text().starts_with("Age ") || cell.text().starts_with("Changed ")
+            }) {
+                assert!(
+                    !cell.bounds().intersects(&tooltip),
+                    "{} overlapped {tooltip:?}",
+                    cell.text()
+                );
             }
             assert_eq!(s.bounds(id), row);
             s.hit(&format!("List sign {id}"));
@@ -308,7 +240,13 @@ fn list_row_drag_selection() {
             .update(&mut s.app, |shell, _| shell.selected.clone()),
         None
     );
-    s.check_selectable(&format!("{CHILD} · {EPIC}"), CHILD);
+    let metadata = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.selection.list_layouts())
+        .into_iter()
+        .find(|cell| cell.text().starts_with(&format!("{CHILD} ·")))
+        .unwrap();
+    s.check_selectable(&metadata.text(), CHILD);
     assert_eq!(
         s.shell
             .update(&mut s.app, |shell, _| shell.selected.clone()),

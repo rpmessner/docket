@@ -36,7 +36,7 @@ pub struct SlotObservation {
 pub enum SlotReading {
     #[default]
     Loading,
-    Ranked(Reading),
+    Ranked(Box<Reading>),
     Paused(String),
 }
 

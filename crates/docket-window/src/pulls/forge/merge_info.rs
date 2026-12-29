@@ -3,8 +3,9 @@ use docket_core::{
     forge,
     pull::{
         receipt::{
-            BaseFreshness, CheckRollup, CheckStatus, LiveCheck, MergeEvaluation, ProjectType,
-            PullChanges, PullHead, Store, TypedPolicy, evaluate_checks,
+            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, MergeEvaluation,
+            ProjectType, PullChanges, PullHead, Refused, Store, TypedPolicy, Verdict,
+            evaluate_checks,
         },
         records::FileList,
     },
@@ -22,6 +23,23 @@ pub(in crate::pulls) struct MergeInfo {
     head: String,
     pub(in crate::pulls) project_type: ProjectType,
     pub(in crate::pulls) outstanding_policy: Option<TypedPolicy>,
+    pub(in crate::pulls) ticket_rule: Option<TicketRule>,
+    pub(in crate::pulls) status: TicketDecision,
+}
+
+#[derive(Clone)]
+pub(in crate::pulls) enum TicketDecision {
+    Waiting,
+    Blocked(String),
+    Approved(jiff::Timestamp),
+    Exempt,
+    Other,
+}
+
+#[derive(Clone)]
+pub(in crate::pulls) struct TicketRule {
+    pub(in crate::pulls) exception: docket_core::rules::exception::Exception,
+    pub(in crate::pulls) snapshot: Vec<docket_core::rules::exception::Exception>,
 }
 
 impl From<MergeEvaluation<'_>> for MergeInfo {
@@ -31,6 +49,28 @@ impl From<MergeEvaluation<'_>> for MergeInfo {
             head: value.head.to_owned(),
             project_type: value.project_type,
             outstanding_policy: value.verdict.is_err().then_some(value.typed),
+            status: match &value.verdict {
+                Ok(Allowed::Owner(at) | Allowed::Carried { at, .. }) => {
+                    TicketDecision::Approved(*at)
+                }
+                Ok(_) => TicketDecision::Exempt,
+                Err(Refused::Blocked(blockers)) => {
+                    blockers.first().map_or(TicketDecision::Other, |id| {
+                        TicketDecision::Blocked(id.clone())
+                    })
+                }
+                Err(Refused::Verdict(Verdict::Missing | Verdict::Stale)) => TicketDecision::Waiting,
+                Err(_) => TicketDecision::Other,
+            },
+            ticket_rule: match value.verdict {
+                Ok(Allowed::Settings(settings)) => {
+                    settings.why.ticket_exception.map(|exception| TicketRule {
+                        exception,
+                        snapshot: settings.ticket_rules,
+                    })
+                }
+                _ => None,
+            },
         }
     }
 }
@@ -87,42 +127,60 @@ impl<'a> Reader<'a> {
         let typed = store.has_type_rule();
         let head = PullHead::new(&pull.head_ref_oid, &pull.head_ref_name, &pull.base_ref_name);
         let checks = pull.check_rollup();
-        store
-            .merge_evaluation(
-                head,
-                || {
-                    let checks = evaluate_checks(&checks);
-                    let base = if typed && checks == CheckStatus::Passed {
-                        store
-                            .target_branch()
-                            .and_then(|branch| {
-                                forge::compare_command(store.slug(), branch, head.oid)
-                            })
-                            .and_then(|command| self.read(store, command, 65_536))
-                            .and_then(|bytes| compare_freshness(&bytes))
-                            .unwrap_or(BaseFreshness::Unavailable)
-                    } else {
-                        BaseFreshness::Unavailable
-                    };
-                    LiveCheck { checks, base }
-                },
-                || {
-                    if !typed {
-                        return None;
-                    }
-                    let command = forge::base_ref_command(store.slug(), head.base)?;
-                    let bytes = self.read(store, command, 65_536)?;
-                    forge::base_ref_tip(&bytes, head.base)
-                },
-                &checks,
-                || {
-                    if !typed {
-                        return FileList::Unreadable.into();
-                    }
-                    self.read_changes(store, pull)
-                },
-            )
-            .into()
+        let evaluation = store.merge_evaluation(
+            head,
+            || {
+                let checks = evaluate_checks(&checks);
+                let base = if typed && checks == CheckStatus::Passed {
+                    store
+                        .target_branch()
+                        .and_then(|branch| forge::compare_command(store.slug(), branch, head.oid))
+                        .and_then(|command| self.read(store, command, 65_536))
+                        .and_then(|bytes| compare_freshness(&bytes))
+                        .unwrap_or(BaseFreshness::Unavailable)
+                } else {
+                    BaseFreshness::Unavailable
+                };
+                LiveCheck { checks, base }
+            },
+            || {
+                if !typed {
+                    return None;
+                }
+                let command = forge::base_ref_command(store.slug(), head.base)?;
+                let bytes = self.read(store, command, 65_536)?;
+                forge::base_ref_tip(&bytes, head.base)
+            },
+            &checks,
+            || {
+                if !typed {
+                    return FileList::Unreadable.into();
+                }
+                self.read_changes(store, pull)
+            },
+        );
+        let check_refusal = matches!(
+            evaluation.verdict,
+            Err(Refused::Verdict(
+                Verdict::ChecksMissing
+                    | Verdict::ChecksPending
+                    | Verdict::ChecksFailed
+                    | Verdict::BaseBehind
+            ))
+        );
+        let mut info = MergeInfo::from(evaluation);
+        // As in `ticket state`, checks can prevent a merge but do not reset an
+        // exact approval clock or hide a dependency on a different pull.
+        if check_refusal
+            && let Ok(record) = store.provenance_pull(head.oid, head.branch, head.base)
+            && let Ok(blockers) = store.open_blockers(head.branch)
+        {
+            info.status = blockers.into_iter().next().map_or_else(
+                || TicketDecision::Approved(record.at()),
+                TicketDecision::Blocked,
+            );
+        }
+        info
     }
 
     fn read_changes<'p>(&self, store: &Store<'_>, pull: &'p Pull) -> PullChanges<'p> {

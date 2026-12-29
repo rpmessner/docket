@@ -89,21 +89,23 @@ impl Shell {
         let panel = &self.desk.needs_you;
         let peek = panel.state == State::Peek;
         let queue = panel.queue_label();
-        let (label, accessible, focus) = if peek {
+        let (label, accessible, direction, focus) = if peek {
             (
-                format!("Resume: {title} ›"),
                 format!("Resume: {title}"),
+                format!("Resume: {title}"),
+                kit::LinkArrow::Forward,
                 panel.item_focus.as_ref(),
             )
         } else {
             // Reuse the row's handle so focus stays on GPUI's dispatch path when the pane switches.
             (
-                format!("‹ {queue}"),
+                queue.to_owned(),
                 format!("Back to {queue}"),
+                kit::LinkArrow::Back,
                 panel.focus.as_ref().map(|(_, handle)| handle),
             )
         };
-        let button = kit::secondary(t, "desk-item-route", label, kit::State::Rest)
+        let button = kit::navigation_link(t, "desk-item-route", label, direction, kit::State::Rest)
             .min_w_0()
             .max_w_full()
             .truncate()
@@ -137,10 +139,11 @@ impl Shell {
             .results_tab()
             .filter(|_| self.desk.needs_you.filter == Filter::Open);
         body.when_some(result, |body, count| {
-            let button = kit::secondary(
+            let button = kit::navigation_link(
                 t,
                 "desk-results",
-                format!("Results · {count} ›"),
+                format!("Results · {count}"),
+                kit::LinkArrow::Forward,
                 kit::State::Rest,
             )
             .when_some(
@@ -166,14 +169,20 @@ impl Shell {
     }
 
     pub(super) fn results_back(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let label = format!("‹ {}", self.desk.needs_you.queue_label());
-        let back = kit::secondary(t, "desk-results-back", label, kit::State::Rest)
-            .aria_label("Back to decision queue")
-            .when_some(
-                self.desk.needs_you.results_focus.as_ref(),
-                InteractiveElement::track_focus,
-            )
-            .map(crate::hit!("Back to list"));
+        let label = self.desk.needs_you.queue_label().to_owned();
+        let back = kit::navigation_link(
+            t,
+            "desk-results-back",
+            label,
+            kit::LinkArrow::Back,
+            kit::State::Rest,
+        )
+        .aria_label("Back to decision queue")
+        .when_some(
+            self.desk.needs_you.results_focus.as_ref(),
+            InteractiveElement::track_focus,
+        )
+        .map(crate::hit!("Back to list"));
         row()
             .px_3()
             .py_2()
@@ -189,27 +198,18 @@ fn tab_arrow(e: &gpui::KeyDownEvent) -> bool {
 }
 
 fn switch_tab(t: Theme, id: &'static str, label: &str, selected: bool) -> Stateful<Div> {
-    row()
-        .id(id)
-        .map(crate::hit!(id))
-        .role(gpui::Role::Tab)
-        .aria_label(label.to_owned())
-        .aria_selected(selected)
-        .cursor_pointer()
-        .focusable()
-        .tab_stop(true)
+    let slot = row()
         .h(px(34.))
         .px_2()
         .border_b_2()
-        .border_color(if selected {
-            rgb(t.accent).into()
-        } else {
-            gpui::transparent_black()
-        })
+        .border_color(gpui::transparent_black())
         .text_size(px(13.))
-        .text_color(rgb(if selected { t.foreground } else { t.muted }))
-        .hover(|d| d.bg(rgb(t.surface)))
-        .focus_visible(move |d| kit::ring(d, t))
+        .text_color(rgb(if selected { t.foreground } else { t.muted }));
+    kit::page_tab(t, slot, id, selected)
+        .map(crate::hit!(id))
+        .aria_label(label.to_owned())
+        .focusable()
+        .tab_stop(true)
         .child(div().min_w_0().truncate().child(label.to_owned()))
 }
 

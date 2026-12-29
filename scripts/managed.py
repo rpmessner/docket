@@ -72,7 +72,30 @@ def safe_parent(path):
         raise unmanaged(path)
 
 
-def legacy(root):
+class LegacyHistoryError(ValueError):
+    pass
+
+
+class HandInstall(ValueError):
+    pass
+
+
+def require_legacy_ancestor(source, installed, target):
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    unreadable = f'Cannot verify update history from installed {installed} to target {target}.'
+    try:
+        result = subprocess.run(['git', '--no-replace-objects', '-C', source, 'merge-base',
+                                 '--is-ancestor', installed, target], env=env,
+                                capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise LegacyHistoryError(unreadable) from error
+    if result.returncode == 1:
+        raise LegacyHistoryError(f'Target {target} does not descend from installed {installed}.')
+    if result.returncode != 0:
+        raise LegacyHistoryError(unreadable)
+
+
+def legacy(root, source, target_revision):
     destinations = links()
     for path in destinations.values():
         safe_parent(path)
@@ -82,20 +105,37 @@ def legacy(root):
     app = destinations.get('Docket.app')
     if not any(path.exists() for path in destinations.values()):
         return {}
-    if not cli.is_file() or identity(cli) != read(root / 'enrollment.json')['cli']:
+    if not cli.is_file():
         raise unmanaged(cli)
-    previous = {'bin/docket': identity(cli)}
+    cli_identity = identity(cli)
+    reviewed = cli_identity == read(root / 'enrollment.json')['cli']
+    if not app and not reviewed:
+        raise unmanaged(cli)
+    previous = {'bin/docket': cli_identity}
     if app:
         try:
             check_destination(app)
             previous['Docket.app'] = original_identity(app)
             info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
-            if (info['CFBundleExecutable'] != 'Docket'
+            if (info['CFBundleExecutable'] != 'Docket' or info['DocketCommit'] == '0' * 40
                     or not re.fullmatch('[0-9a-f]{40}', info['DocketCommit'])):
                 raise unmanaged(app)
             subprocess.run(['/usr/bin/codesign', '--verify', '--strict', app], check=True, capture_output=True)
         except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
             raise unmanaged(app) from error
+        if not reviewed:
+            binary_identity = previous['Docket.app'].get('Contents/MacOS/Docket')
+            if not binary_identity or binary_identity[1:] != cli_identity[1:]:
+                raise unmanaged(cli)
+            revision = info['DocketCommit']
+            guidance = (f'Found a hand install at {revision}. Run scripts/bootstrap --revoke '
+                        'and enroll again to hand it back to the updater.')
+            try:
+                require_legacy_ancestor(source, revision, target_revision)
+            except LegacyHistoryError as error:
+                raise HandInstall(f'{error} {guidance}') from error
+            raise HandInstall(guidance)
+        require_legacy_ancestor(source, info['DocketCommit'], target_revision)
     try:
         def probe(binary):
             return json.loads(subprocess.check_output([binary, 'updater', 'identity', '--json'],
@@ -112,8 +152,8 @@ def legacy(root):
     return previous
 
 
-def prepare(root, folder):
-    previous = legacy(root)
+def prepare(root, folder, source, target_revision):
+    previous = legacy(root, source, target_revision)
     if (root / 'previous').exists() or (root / 'previous').is_symlink():
         raise unmanaged(root / 'previous')
     plan = dict(previous=previous, links={str(path): str(root / 'current' / name)

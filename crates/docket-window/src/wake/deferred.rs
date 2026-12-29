@@ -204,7 +204,7 @@ impl RecordReplay for Record {
             Receipt::Retired => Some(Outcome::Dropped("no longer applies".into())),
             Receipt::Retrying | Receipt::Failed | Receipt::Waiting => Some(Outcome::Waiting),
             Receipt::Delivered => None,
-            Receipt::Baseline => return Ok(false),
+            Receipt::Baseline | Receipt::Resending => return Ok(false),
         };
         store::update(root, |book| {
             let Some(i) = book.other.iter().position(|r| r == self) else {
@@ -331,6 +331,19 @@ impl Receipts {
         self.saved.as_ref().is_some_and(|book| book.other.iter().any(|row| {
             matches!(&row.subject, Subject::Advisory(url, head, check, _) if url == &key.0 && head == &key.1 && check == &key.2) && !matches!(row.outcome, Outcome::Dropped(_))
         }))
+    }
+
+    /// A saved notice only a pull listing can release: advisory, closed or sent back.
+    pub(crate) fn awaits_pulls(&self) -> bool {
+        self.saved.as_ref().is_some_and(|book| {
+            book.other.iter().any(|row| {
+                row.outcome == Outcome::Waiting
+                    && matches!(
+                        row.subject,
+                        Subject::Advisory(..) | Subject::Closed(..) | Subject::SentBack(..)
+                    )
+            })
+        })
     }
 
     pub(super) fn waiting_count(&self) -> usize {

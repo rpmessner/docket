@@ -161,7 +161,8 @@ pub struct CheckinReport {
     pub attempt_id: String,
     pub generation: u64,
     pub target_sha: String,
-    pub running_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_sha: Option<String>,
     pub observed_at: String,
     pub window_open: bool,
     pub stage: Stage,
@@ -192,7 +193,8 @@ pub struct MachineCheckin {
     pub attempt_id: String,
     pub generation: u64,
     pub target_sha: String,
-    pub running_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_sha: Option<String>,
     pub observed_at: String,
     pub window_open: bool,
     pub stage: Stage,
@@ -238,7 +240,8 @@ pub struct MachineView {
     pub stage: Stage,
     pub generation: u64,
     pub target_sha: String,
-    pub running_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_sha: Option<String>,
     pub observed_at: String,
     pub age: String,
     pub window_open: bool,
@@ -306,7 +309,7 @@ fn validate_report(report: &CheckinReport) -> Result<(), ValidationError> {
     if report.generation == 0 {
         return Err(ValidationError("generation must be positive"));
     }
-    if !valid_sha(&report.target_sha) || !valid_sha(&report.running_sha) {
+    if !valid_sha(&report.target_sha) || !report.running_sha.as_deref().is_none_or(valid_sha) {
         return Err(ValidationError("invalid source SHA"));
     }
     if !valid_timestamp(&report.observed_at) {
@@ -336,7 +339,7 @@ fn validate_machine(key: &str, entry: &MachineCheckin) -> Result<(), ValidationE
     if entry.generation == 0 {
         return Err(ValidationError("invalid machine generation"));
     }
-    if !valid_sha(&entry.target_sha) || !valid_sha(&entry.running_sha) {
+    if !valid_sha(&entry.target_sha) || !entry.running_sha.as_deref().is_none_or(valid_sha) {
         return Err(ValidationError("invalid machine SHA"));
     }
     if !valid_timestamp(&entry.observed_at) {
@@ -474,25 +477,27 @@ impl MachineCheckin {
                 Some("Missed check-in (expected every 5m). Marked stale, not current.".into())
             }
             EffectiveStatus::Failed => {
-                let running = short_sha(&self.running_sha);
+                let running = match &self.running_sha {
+                    Some(sha) => format!("Still on {}", short_sha(sha)),
+                    None => "Running revision unknown".to_owned(),
+                };
                 let code = self.error_code.unwrap_or(ErrorCode::Check);
                 Some(match code {
-                    ErrorCode::WaitingFork => format!("Waiting for fork. Still on {running}."),
+                    ErrorCode::WaitingFork => format!("Waiting for fork. {running}."),
                     ErrorCode::WaitingHook => {
-                        format!("Waiting for hook update. Still on {running}.")
+                        format!("Waiting for hook update. {running}.")
                     }
                     ErrorCode::Incompatible => {
-                        format!("Incompatible updater. Still on {running}.")
+                        format!("Incompatible updater. {running}.")
                     }
                     ErrorCode::Check
                     | ErrorCode::Build
                     | ErrorCode::Verify
                     | ErrorCode::Activate
                     | ErrorCode::Relaunch
-                    | ErrorCode::Rollback => format!(
-                        "Update failed: {}. Still on {running}. Retrying.",
-                        code.label()
-                    ),
+                    | ErrorCode::Rollback => {
+                        format!("Update failed: {}. {running}. Retrying.", code.label())
+                    }
                 })
             }
         }
@@ -695,6 +700,48 @@ impl Registry {
         let bytes = serde_json::to_vec(&registry).map_err(io::Error::other)?;
         docket_platform::write_private_atomic(dir, &path, &bytes)?;
         Ok(result)
+    }
+
+    /// Remove one machine that no longer checks in, under the same lock and
+    /// atomic write as [`Self::record_in`]. Names match exactly, case included.
+    ///
+    /// # Errors
+    /// `NotFound` for an unknown name, `InvalidInput` for a malformed name or a
+    /// machine that checked in within the stale limit, or any read/write failure.
+    pub fn forget_in(dir: &Path, alias: &str, now: Timestamp) -> io::Result<MachineCheckin> {
+        if !valid_alias(alias) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid machine alias",
+            ));
+        }
+        fs::create_dir_all(dir)?;
+        let lock = docket_platform::open_private_lock(&dir.join(LOCK_FILE))?;
+        lock.lock()?;
+        let path = dir.join(REGISTRY_FILE);
+        let mut registry = Self::read(&path)?;
+        let Some(entry) = registry.machines.get(alias) else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no enrolled machine named {alias}"),
+            ));
+        };
+        if !entry.is_stale(now) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{alias} checked in {}, within the {}m stale limit; it is still checking in",
+                    format_age(&entry.observed_at, now),
+                    STALE_AFTER_SECS / 60
+                ),
+            ));
+        }
+        let removed = registry.machines.remove(alias).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "machine vanished under lock")
+        })?;
+        let bytes = serde_json::to_vec(&registry).map_err(io::Error::other)?;
+        docket_platform::write_private_atomic(dir, &path, &bytes)?;
+        Ok(removed)
     }
 
     #[must_use]

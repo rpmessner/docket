@@ -224,7 +224,11 @@ fn graph_places_isolates_last_and_routes_downward_bundles_first() {
         let arrivals: Vec<_> = epic.edges.iter().filter(|edge| edge.to == target).collect();
         assert!(!arrivals.is_empty());
         for edge in arrivals {
-            assert_eq!(edge.tracks, [Some(track)], "{target}");
+            // Lines into one ticket share its lane; a straight one needs none.
+            assert!(
+                edge.tracks == [Some(track)] || edge.tracks == [None],
+                "{target}"
+            );
         }
     }
 }

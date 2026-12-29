@@ -39,6 +39,8 @@ pub(crate) enum Trigger {
     Switch,
     Activate,
     Tick,
+    /// The slow tick for a repo nothing on screen or waiting needs fresh.
+    Idle,
     Manual,
     Approved,
 }
@@ -68,6 +70,8 @@ pub(super) struct Cache {
     pub(super) holders: std::collections::BTreeMap<String, String>,
 }
 const PERIOD: Duration = Duration::from_secs(60);
+/// A repo whose pull requests nobody looks at and no reader waits on.
+pub(super) const IDLE_PERIOD: Duration = Duration::from_secs(300);
 impl Cache {
     #[cfg(test)]
     pub(super) fn new(now: Instant) -> Self {
@@ -239,7 +243,9 @@ impl Cache {
         let wait = match trigger {
             _ if self.state == State::Limited => Duration::ZERO,
             Trigger::Manual | Trigger::Approved => Duration::ZERO,
+            Trigger::Idle if self.error.is_some() => self.delay.max(IDLE_PERIOD),
             _ if self.error.is_some() => self.delay,
+            Trigger::Idle => IDLE_PERIOD,
             Trigger::Tick => PERIOD,
             Trigger::Activate => Duration::from_secs(10),
             Trigger::Startup if self.read.is_some() => return false,
@@ -255,7 +261,8 @@ impl Cache {
             | Trigger::Enter
             | Trigger::Switch
             | Trigger::Activate
-            | Trigger::Tick => Event::Request,
+            | Trigger::Tick
+            | Trigger::Idle => Event::Request,
         };
         self.advance(event, now)
     }

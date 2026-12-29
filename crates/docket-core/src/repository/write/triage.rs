@@ -42,6 +42,8 @@ pub struct TriageReceipt {
     granted: Option<crate::ticket::GoMark>,
     finished: bool,
     epic_children: Option<Vec<Self>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) epic_park: Option<Box<str>>,
 }
 impl TriageReceipt {
     pub(super) fn new(path: PathBuf, before: String, after: String) -> Self {
@@ -52,6 +54,7 @@ impl TriageReceipt {
             granted: None,
             finished: false,
             epic_children: None,
+            epic_park: None,
         }
     }
 
@@ -68,6 +71,9 @@ impl TriageReceipt {
     }
 
     pub(super) fn undo_locked(&self, root: &Path, store: &Path) -> Result<(), RepositoryError> {
+        if let Some(stamp) = &self.epic_park {
+            return super::epic_park::undo(root, store, &self.path, stamp);
+        }
         let mut sources = BTreeMap::new();
         let mut repo = Repository::load_snapshot(root, Some(&mut sources), Some(store))?;
         if sources.get(&self.path) != Some(&self.after) {
@@ -453,7 +459,13 @@ impl Repository {
                 }
                 ticket.set_go(true, Some(owner))?;
             }
-            Ok((ticket, super::Proposal::Exempt))
+            let proposal =
+                if action == Triage::Park && ticket.ticket_type == crate::TicketType::Epic {
+                    super::Proposal::ParkEpic
+                } else {
+                    super::Proposal::Exempt
+                };
+            Ok((ticket, proposal))
         })?;
         let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
         receipt.finished = action == Triage::CloseFinished;

@@ -2,7 +2,7 @@
 id: docket-xg4.42
 title: "Footer cuts off the Builds button below about 693 px wide"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "design"
+closed: 2026-12-23
+close_reason: "merged #549 as 36114c00305f80f123cfae87475445c25517ec12"
+stage: "end"
 ---
 
 ## For you

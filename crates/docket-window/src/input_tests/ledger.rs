@@ -70,6 +70,7 @@ fn ledger_groups() {
             s.bounds(label);
         }
         assert!(!s.visible("Show approved 30"));
+        s.reveal_work_target("17 waiting on docket-dnc.38.4");
         s.hit("17 waiting on docket-dnc.38.4");
         s.bounds("expand docket-dnc.40.10");
     }
@@ -144,11 +145,11 @@ fn named_map_work_has_its_own_approval_group() {
     assert!(in_hand.bottom() <= map_group.top() && map_group.bottom() <= summary.top());
     assert!(summary.contains(&title.center()) && summary.contains(&attribution.center()));
     assert!(title.bottom() <= attribution.top() && summary.bottom() <= stuck.top());
-    assert!(!s.visible("Remove Go docket-map.1"));
-    assert!(!s.visible("Move to Backlog docket-map.1"));
+    assert!(!s.visible("More actions for docket-map.1"));
+    s.reveal_work_target("expand docket-map.1");
     s.hit("expand docket-map.1");
-    s.bounds("Move to Backlog docket-map.1");
-    s.hit("Remove Go docket-map.1");
+    s.reveal_work_target("More actions for docket-map.1");
+    s.row_action("docket-map.1", "Remove Go");
     let saved = Repository::load(&root).unwrap();
     assert!(saved.go_source(research).is_none());
     assert!(!s.visible("Map 1"));
@@ -171,7 +172,8 @@ fn ledger_cap_forgets_without_reverting() {
         s.hit(&format!("Approve {id}"));
     }
     s.bounds("Undo Approved docket-dnc.38.4");
-    s.hit("Remove Go docket-dnc.40.2");
+    s.reveal_work_target("More actions for docket-dnc.40.2");
+    s.row_action("docket-dnc.40.2", "Remove Go");
     assert!(!s.visible("Undo Approved docket-dnc.38.4"));
     let repo = docket_core::Repository::load(&s.dir.path().join("docket")).unwrap();
     assert!(repo.go_source(WORK[1].0).is_some());
@@ -217,11 +219,11 @@ fn ledger_text_stays_in_its_cell() {
     for (name, width, _, share) in SIZES {
         let mut s = fixture::build(width, 4000., share, true);
         let pane = s.bounds("Decision strip");
-        for (id, actions, owner) in NEW
-            .map(|(id, _)| (id, vec!["Approve", "Keep in Backlog"], false))
+        for (id, action, owner) in NEW
+            .map(|(id, _)| (id, Some("Approve"), false))
             .into_iter()
-            .chain(ASKS.map(|(id, _, link)| (id, vec![link], true)))
-            .chain(STUCK.map(|(id, _, _)| (id, vec!["Remove Go", "Move to Backlog"], false)))
+            .chain(ASKS.map(|(id, _, link)| (id, Some(link), true)))
+            .chain(STUCK.map(|(id, _, _)| (id, None, false)))
         {
             let mut title = fixture::long_title(id);
             assert_eq!(title.len(), 160);
@@ -234,11 +236,10 @@ fn ledger_text_stays_in_its_cell() {
             let slot = if owner { "owner title" } else { "read go" };
             let cell = s.bounds(&format!("{slot} {id}"));
             let mut boxes = vec![number, cell];
-            boxes.extend(
-                actions
-                    .iter()
-                    .map(|label| s.bounds(&format!("{label} {id}"))),
-            );
+            if !owner {
+                boxes.push(s.bounds(&format!("More actions for {id}")));
+            }
+            boxes.extend(action.map(|label| s.bounds(&format!("{label} {id}"))));
             for (i, rect) in boxes.iter().enumerate() {
                 assert!(
                     row.left() <= rect.left()

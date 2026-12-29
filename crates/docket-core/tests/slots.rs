@@ -25,6 +25,7 @@ mod tests {
             size: Size::Medium,
             go_at: at(0),
             unblocks: 0,
+            first: None,
         }
     }
 
@@ -72,6 +73,62 @@ mod tests {
         rank(jobs, occupied, settings, &BTreeSet::new(), &BTreeMap::new())
     }
 
+    #[test]
+    fn foreman_reads_the_queue_after_lapses_in_every_configured_project() {
+        use docket_core::slots::{
+            history::{Event, WaitLine},
+            reading::{ManagedRuns, Seen, read_with_managed_runs},
+        };
+        let jobs = ORDER.map(|project| new(&format!("{project}-1"), project));
+        let history = jobs
+            .each_ref()
+            .map(|job| WaitLine::new(at(60), Event::Lapsed, &job.project, &job.ticket, job.kind));
+        let settings = settings(3, &[], Lending::On);
+        let ids = BTreeSet::new();
+        let reports = BTreeMap::new();
+        let builds = BTreeMap::new();
+        let seen = Seen {
+            now: at(61),
+            settings: &settings,
+            working: &ids,
+            live_builds: &builds,
+            running: &[],
+            owner_stopped: &ids,
+            startable: &jobs,
+            specified: &ids,
+            staying: &[],
+            review: &[],
+            done: &ids,
+            reports: &reports,
+            built: &ids,
+            coordinator: None,
+        };
+        let projects = BTreeMap::new();
+        let window =
+            read_with_managed_runs(&history, &seen, None, &projects, ManagedRuns::default())
+                .expect("window rank");
+        assert_eq!(window.granted, []);
+        let foreman = read_with_managed_runs(
+            &history,
+            &seen,
+            None,
+            &projects,
+            ManagedRuns {
+                consumed: None,
+                coordinator: true,
+            },
+        )
+        .expect("foreman rank");
+        let acknowledged: BTreeSet<_> = foreman
+            .lines
+            .iter()
+            .filter(|line| line.event == Event::Seen)
+            .map(|line| line.project.as_str())
+            .collect();
+        assert_eq!(acknowledged, BTreeSet::from(ORDER));
+        assert_eq!(foreman.granted.len(), 3);
+    }
+
     // nwi.7's prototype tests, under the prototype's rule (lending off).
 
     #[test]
@@ -108,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn urgent_new_work_takes_the_next_free_shared_slot() {
+    fn urgent_new_work_waits_for_begun_work_in_the_shared_slot() {
         let slots = settings(4, &[], Lending::On);
         let occupied = [
             busy("d0", "docket"),
@@ -126,8 +183,8 @@ mod tests {
         let queue = [normal[0].clone(), normal[1].clone(), urgent];
         assert_eq!(run(&queue, &occupied, &slots), []);
         let next = run(&queue, &occupied[..3], &slots);
-        assert_eq!(ids(&next), [("f1", Slot::Shared)]);
-        assert_eq!(next[0].why, Why::Tier(Tier::Priority));
+        assert_eq!(ids(&next), [("s2", Slot::Shared)]);
+        assert_eq!(next[0].why, Why::Tier(Tier::Finishing));
     }
 
     #[test]
@@ -263,11 +320,27 @@ mod tests {
     // The real rule.
 
     #[test]
+    fn begun_work_beats_a_new_p0_for_the_shared_slot() {
+        let begun = job("docket-1", "docket", JobKind::FixRound);
+        let urgent = Job {
+            priority: 0,
+            ..new("skills-1", "skills")
+        };
+        let grants = run(
+            &[urgent, begun],
+            &[busy("docket-0", "docket"), busy("skills-0", "skills")],
+            &settings(3, &["dotfiles"], Lending::On),
+        );
+        assert_eq!(ids(&grants), [("docket-1", Slot::Shared)]);
+    }
+
+    #[test]
     fn tiers_are_exactly_the_spec_order() {
         assert_eq!(
             TIERS,
             [
                 Tier::Finishing,
+                Tier::First,
                 Tier::Unblocker,
                 Tier::UnblockCount,
                 Tier::ProjectOrder,
@@ -286,7 +359,7 @@ mod tests {
 
     /// For each tier: a winner better on that tier, equal above it and worse on
     /// every tier below it, against one free slot with no project hungry.
-    fn tier_cases() -> [(Tier, Job, Job); 9] {
+    fn tier_cases() -> [(Tier, Job, Job); 11] {
         // Better, then worse, on every tier below Finishing.
         let best = || Job {
             unblocks: 3,
@@ -307,7 +380,17 @@ mod tests {
             (
                 Tier::Finishing,
                 edit(worst(), |j| j.kind = JobKind::FixRound),
-                best(),
+                edit(best(), |j| (j.first, j.priority) = (Some(1), 0)),
+            ),
+            (
+                Tier::First,
+                edit(worst(), |j| j.first = Some(1)),
+                edit(best(), |j| (j.first, j.priority) = (Some(2), 0)),
+            ),
+            (
+                Tier::First,
+                edit(worst(), |j| j.first = Some(2)),
+                edit(best(), |j| j.priority = 0),
             ),
             (
                 Tier::Unblocker,
@@ -352,7 +435,9 @@ mod tests {
             (
                 Tier::Priority,
                 edit(best(), |j| (j.kind, j.priority) = (JobKind::Resume, 1)),
-                edit(best(), |j| (j.kind, j.priority) = (JobKind::FixRound, 2)),
+                edit(best(), |j| {
+                    (j.kind, j.priority, j.first) = (JobKind::FixRound, 2, Some(1));
+                }),
             ),
         ]
     }
@@ -385,6 +470,7 @@ mod tests {
             }
             seen.push(tier);
         }
+        seen.dedup();
         assert_eq!(seen[..TIERS.len()], TIERS);
     }
 
@@ -443,11 +529,11 @@ mod tests {
             ],
             &slots,
         );
-        assert_eq!(ids(&next), [("d10", Slot::Lent)]);
+        assert_eq!(ids(&next), [("d9", Slot::Lent)]);
     }
 
     #[test]
-    fn a_project_uses_its_guaranteed_slot_for_its_urgent_job() {
+    fn a_project_uses_its_guaranteed_slot_for_its_begun_job() {
         let queue = [
             job("d1", "docket", JobKind::FixRound),
             Job {
@@ -456,7 +542,7 @@ mod tests {
             },
         ];
         let g = run(&queue, &[], &settings(1, &[], Lending::On));
-        assert_eq!(ids(&g), [("d2", Slot::Guaranteed)]);
+        assert_eq!(ids(&g), [("d1", Slot::Guaranteed)]);
     }
 
     #[test]
@@ -482,8 +568,9 @@ mod tests {
         let mut mixed = control.to_vec();
         mixed.push(edit(new("s4", "skills"), |j| j.priority = 0));
         let after = run(&mixed, &occupied, &slots);
-        assert_eq!(after[0].ticket, "s4");
-        assert_eq!(after[1..], before);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1].ticket, "s4");
+        assert_eq!(after[2..], before[1..]);
         let urgent = control.map(|j| edit(j, |j| j.priority = 0));
         assert_eq!(run(&urgent, &occupied, &slots), before);
     }
@@ -562,6 +649,7 @@ mod tests {
                     .map(|(i, (p, k, priority, unblocks, go))| Job {
                         priority,
                         unblocks,
+                        first: None,
                         go_at: at(go),
                         ..job(&format!("w-{i}"), names[p], kinds[k])
                     })
@@ -649,14 +737,9 @@ mod tests {
                 let served: BTreeSet<&str> = grants[..first].iter().map(|g| g.project.as_str()).collect();
                 prop_assert_eq!(hungry, served);
             }
-            // Outside the guarantee pass, no new start while finishing work
-            // of equal or greater urgency waits.
-            for grant in grants.iter().filter(|g| g.slot != Slot::Guaranteed && !g.kind.finishing()) {
-                let started = jobs.iter().find(|j| j.ticket == grant.ticket).expect("job");
-                let finishing_waits = left.iter().any(|j| {
-                    j.kind.finishing() && !capped(j) && (j.priority == 0 || started.priority != 0)
-                });
-                prop_assert!(!finishing_waits);
+            // Outside the guarantee pass, no new start while finishing work waits.
+            if grants.iter().any(|g| g.slot != Slot::Guaranteed && !g.kind.finishing()) {
+                prop_assert!(!left.iter().any(|j| j.kind.finishing() && !capped(j)));
             }
             // Pure: input order and repetition do not change the result.
             let mut reversed = jobs.clone();

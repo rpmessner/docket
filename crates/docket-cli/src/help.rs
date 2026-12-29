@@ -1,4 +1,5 @@
 use crate::catalog::{COMMANDS, Command, Job};
+use docket_core::consumer_contract::RefusalCode;
 use std::io::{self, Write};
 
 pub(super) fn children(parent: &str) -> impl Iterator<Item = &'static Command> + '_ {
@@ -19,11 +20,15 @@ pub(super) fn usage(cmd: Option<&Command>) -> String {
 }
 
 pub(super) fn error(cmd: Option<&Command>, problem: &impl std::fmt::Display) -> io::Error {
+    crate::usage(&diagnostic(cmd, problem))
+}
+
+pub(super) fn diagnostic(cmd: Option<&Command>, problem: &impl std::fmt::Display) -> String {
     let hint = cmd.map_or_else(
         || "docket help".into(),
         |c| format!("docket {} --help", c.path),
     );
-    crate::usage(&format!("{problem}\n{}\nTry: {hint}", usage(cmd)))
+    format!("{problem}\n{}\nTry: {hint}", usage(cmd))
 }
 
 // One row of edit distances. Command names are short, even for long input.
@@ -58,11 +63,14 @@ pub(super) fn lookup(parent: Option<&Command>, word: &str) -> io::Result<&'stati
         return Ok(cmd);
     }
     if let Some(cmd) = children(path).min_by_key(|c| distance(word, name(c))) {
-        return Err(error(
-            parent,
-            &format!(
-                "unknown command '{word}'. Did you mean 'docket {}'?",
-                cmd.path
+        return Err(RefusalCode::UnknownCommand.error(
+            io::ErrorKind::InvalidInput,
+            diagnostic(
+                parent,
+                &format!(
+                    "unknown command '{word}'. Did you mean 'docket {}'?",
+                    cmd.path
+                ),
             ),
         ));
     }
@@ -85,7 +93,7 @@ Change tickets
   close, reopen         Close a ticket with a reason or reopen it.
   stage, dep, doc path  Set a stage, manage blockers or find a document path.
 Questions and steps for the owner
-  message               File or read an agent message in Inbox.
+  inbox, message        Open the Needs you inbox, or file or read a message.
   question, step        Ask for a decision or request an action.
   step create           Group instructions with --action, --run and --expect.
 Approval
@@ -95,7 +103,7 @@ Approval
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
   branch, work-branch   Show the target branch or register it as the owner.
-  instruction           Record or read an instruction to abandon a build.
+  instruction           Record or read build instructions, stops and abandon.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
   hold, release         Record why work is waiting or lift a hold.
@@ -174,7 +182,7 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
     if matches!(c.job, Job::Write | Job::Read) && flags.any(|(_, value, _)| !value.is_empty()) {
         writeln!(out, "  Value options also accept --name=value.")?;
     }
-    if c.job != Job::Window {
+    if !matches!(c.job, Job::Window | Job::Inbox) {
         writeln!(out, "  --json                  Force JSON output for data.")?;
     }
     writeln!(out, "  --help                  Show this page.\n\nExamples")?;
@@ -231,7 +239,7 @@ mod tests {
                 }
             }
             assert!(text.contains("  --help "));
-            if c.job != Job::Window {
+            if !matches!(c.job, Job::Window | Job::Inbox) {
                 assert!(text.contains("  --json "));
             }
         }

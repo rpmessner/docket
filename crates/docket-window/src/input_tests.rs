@@ -9,10 +9,12 @@ use std::{fs, io::Write, time::Duration};
 
 use crate::pulls::tests::HEAD;
 mod answered;
+mod backlog_groups;
 mod backlog_layout;
 mod board_lanes;
 mod checkins;
 mod colours;
+mod defect_pictures;
 mod design;
 mod divider;
 mod dock;
@@ -20,10 +22,14 @@ mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_backlog;
+mod graph_factory;
 mod graph_fit;
 mod graph_input;
 mod graph_stages;
+mod graph_unblocks;
 mod history;
+mod home;
 pub(crate) mod kit;
 mod list;
 mod list_header;
@@ -32,6 +38,7 @@ mod menu;
 mod mermaid;
 mod messages;
 mod needs_you;
+mod open_build;
 mod pairing;
 mod pane_pulls;
 mod projects;
@@ -132,6 +139,13 @@ pub(super) fn text_style_target(name: String) -> impl gpui::IntoElement {
         },
     )
     .absolute()
+}
+
+/// The project a menu-row tool label belongs to ("Pin alpha" → "alpha").
+fn row_tool_owner(label: &str) -> Option<&str> {
+    ["Settings ", "Pin ", "Unpin ", "Park ", "Bring back "]
+        .iter()
+        .find_map(|verb| label.strip_prefix(verb))
 }
 
 impl gpui::Global for Targets {}
@@ -506,15 +520,11 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         s.hit("Close");
         assert_eq!(s.state().screen, "Go");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
-        // The taller footer leaves the last action partly below the scrollport.
-        let approve = s.bounds("Approve");
-        if approve.bottom() >= s.bounds("footer panel").top() {
-            s.scroll_at(approve.center().x.into(), -60.);
-            s.draw();
-        }
+        s.reveal_work_target("Approve");
         s.hit("Approve");
         assert!(mark.exists());
         assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
+        s.reveal_work_target("Undo");
         s.hit("Undo");
         assert!(!mark.exists());
         s.hit("alpha");
@@ -579,11 +589,18 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
         }
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.bounds("context aa-1: Work in beta");
         s.hit("read go aa-1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
         s.hit("Waiting on bb-1");
         assert_eq!(s.state().repo.as_deref(), Some("beta"));
         assert_eq!(s.state().ticket_selection.as_deref(), Some("bb-1"));
+        s.hit("Close");
+        if width < 800. && !s.visible("Review desk") {
+            s.hit("Decisions");
+        }
+        s.hit("Work approvals");
+        s.bounds("context bb-1: Work in alpha");
     }
 }
 
@@ -637,6 +654,7 @@ mod card_titles;
 mod chat;
 mod choose_project;
 mod footer_scope;
+mod idle_reads;
 mod ledger;
 mod list_sign;
 mod machines;
@@ -649,7 +667,9 @@ mod results;
 mod scope_card;
 mod scroll_padding;
 mod stale_focus;
+mod stalled_asks;
 mod stalled_display;
+mod triage_page;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
@@ -853,10 +873,17 @@ impl Session {
             s.live = Some(std::collections::BTreeSet::new());
         });
         self.draw();
-        self.hit("Approval");
+        if label == "Approve" {
+            self.hit(label);
+        } else {
+            let id = self.state().selection.expect("ticket reader");
+            self.row_action(&id, label);
+        }
         self.draw();
-        self.hit(label);
-        self.draw();
+    }
+    fn row_action(&mut self, id: &str, label: &str) {
+        self.hit(&format!("More actions for {id}"));
+        self.hit(&format!("{label} {id}"));
     }
     fn hit(&mut self, label: &str) {
         // Detailed queue tests still exercise the real click paths. Only the
@@ -921,7 +948,22 @@ impl Session {
         {
             self.reveal(label, "›");
         }
+        // A project row's tools show on the hovered row, so reach for them the way a hand does.
+        if !self.visible(label)
+            && let Some(name) = row_tool_owner(label)
+        {
+            self.hover_row(name);
+        }
         self.click_target(label);
+    }
+    /// Park the mouse over a menu row and draw, so the row shows its tools.
+    fn hover_row(&mut self, name: &str) {
+        let p = self.bounds(&format!("Choose {name}")).center();
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: p,
+            ..Default::default()
+        }));
+        self.draw();
     }
     fn choose_desk_queue(&mut self, label: &str) {
         if !self.visible("Switch queue") {
@@ -1020,6 +1062,23 @@ impl Session {
     }
     fn wheel(&mut self, x: f32) {
         self.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
+    }
+    fn reveal_work_target(&mut self, label: &str) {
+        let top = self.bounds("Decision strip").bottom();
+        let bottom = self.bounds("footer panel").top();
+        for _ in 0..20 {
+            let target = self.bounds(label);
+            let scroll = if target.top() < top {
+                120.
+            } else if target.bottom() > bottom {
+                -120.
+            } else {
+                return;
+            };
+            self.scroll_at(target.center().x.into(), scroll);
+            self.draw();
+        }
+        panic!("not scrolled into view: {label}");
     }
     fn scroll_at(&mut self, x: f32, delta: f32) {
         self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
@@ -1567,6 +1626,11 @@ fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     s.wait(59_000);
     assert_eq!(badges(&mut s), [0, 0]);
     s.wait(1_000);
+    // The selected repo refreshes each minute; the unselected one waits five.
+    assert_eq!(badges(&mut s), [1, 0]);
+    s.wait(239_000);
+    assert_eq!(badges(&mut s), [1, 0]);
+    s.wait(1_000);
     assert_eq!(badges(&mut s), [1, 1]);
     assert_eq!(s.state().screen, "Dashboard");
 }
@@ -2069,6 +2133,11 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     s.hit("pull row");
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
+    s.hit("More actions for PR #7");
+    s.bounds("Send back is available when there are blockers.");
+    s.list_key("enter");
+    assert!(!s.visible("Reason (optional)"));
+    s.list_key("escape");
     s.hit("Approve");
     assert_approved(&store, ALPHA_PULL, HEAD);
     s.hit("Close");
@@ -2217,7 +2286,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
     session.reader_action("Approve");
     assert_eq!(ready(), 1);
     session.draw();
-    session.reader_action("Remove Go");
+    session.reader_action("Remove approval");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -2648,7 +2717,12 @@ fn answers_are_published_before_delivery_and_never_logged() {
             assert!(text.contains(secret));
             let q = store.show(&qid).expect("saved before send");
             tx.send((q.header.status, q.history.len())).expect("result");
-            ("stub".into(), Err("hc timed out".into()))
+            (
+                "stub".into(),
+                Err(docket_core::question::delivery::DeliveryError::Uncertain(
+                    "hc timed out".into(),
+                )),
+            )
         });
     });
     session.app.run_until_parked();
@@ -2726,7 +2800,12 @@ fn resent_answer_is_journaled_once_when_it_is_delivered() {
             Reply::State(_)
         ));
         s.deliver_using(cx, |_, _, _, _, _| {
-            ("stub".into(), Err("unreachable".into()))
+            (
+                "stub".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "unreachable".into(),
+                )),
+            )
         });
     });
     session.app.run_until_parked();
@@ -2887,9 +2966,9 @@ fn drawer_document_and_back_from_both_screens() {
         test.hit("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
-        assert!(test.visible("Approval"));
+        assert!(test.visible("reader footer"));
         test.hit("brief.md");
-        assert!(!test.visible("Approval"));
+        assert!(!test.visible("reader footer"));
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }

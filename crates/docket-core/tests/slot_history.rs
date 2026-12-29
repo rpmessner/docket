@@ -186,6 +186,7 @@ mod tests {
             size: Size::Medium,
             go_at: at("2026-12-19T09:00:00Z"),
             unblocks: 0,
+            first: None,
         }
     }
 
@@ -251,6 +252,7 @@ mod tests {
             working: &working,
             live_builds: &live_builds,
             running: &running,
+            owner_stopped: &BTreeSet::new(),
             startable: &startable,
             specified: &BTreeSet::new(),
             staying: &staying,

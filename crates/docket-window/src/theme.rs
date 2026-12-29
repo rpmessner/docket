@@ -80,7 +80,20 @@ pub(super) struct Theme {
     pub muted: u32,
     pub closed: u32,
     pub colors: [u32; 3],
+    warning_tones: [u32; 2],
     pinned: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum WarningTone {
+    Amber,
+    Orange,
+}
+
+pub(super) struct WarningBanner {
+    pub fill: u32,
+    pub ink: u32,
+    pub detail: u32,
 }
 impl Default for Theme {
     fn default() -> Self {
@@ -97,6 +110,7 @@ impl Default for Theme {
             muted: 0,
             closed: 0,
             colors: [0x00f9_e2af, 0x00a6_e3a1, 0x00f3_8ba8],
+            warning_tones: [0x00e5_a62e, 0x00ef_9857],
             pinned: false,
         }
         .with_hierarchy()
@@ -154,6 +168,7 @@ impl Theme {
                 muted: 0,
                 closed: 0,
                 colors: [0x0083_4800, 0x0019_612d, 0x00ac_173c],
+                warning_tones: [0x00df_8e1d, 0x00d8_4e2b],
                 pinned: false,
             }
             .with_hierarchy()
@@ -178,6 +193,32 @@ impl Theme {
             .map(|percent| blend(self.background, self.foreground, percent))
             .find(|&edge| fills.iter().all(|&bg| contrast(edge, bg, 3.0)))
             .unwrap_or(self.foreground)
+    }
+
+    pub(crate) fn key_fill(self, fill: u32, percent: u32) -> u32 {
+        blend(fill, self.on(fill), percent)
+    }
+
+    pub(crate) fn key_edge(self, fill: u32) -> u32 {
+        let toward = if self.is_light() {
+            self.on(self.background)
+        } else {
+            self.background
+        };
+        let surroundings = [
+            self.background,
+            self.surface,
+            self.chrome,
+            self.well,
+            self.inset_fill(),
+        ];
+        (28..=45)
+            .rev()
+            .map(|n| blend(fill, toward, n))
+            .find(|&edge| {
+                contrast(edge, fill, 1.25) && surroundings.iter().all(|&bg| contrast(edge, bg, 3.0))
+            })
+            .unwrap_or_else(|| self.control_border())
     }
 
     /// Whether this palette has a light background relative to its foreground.
@@ -313,6 +354,38 @@ impl Theme {
         }
     }
 
+    /// Tint with the unadjusted theme hue, then find readable ink for the banner and dot.
+    pub(super) fn warning_banner(self, tone: WarningTone) -> WarningBanner {
+        let [amber, orange] = self.warning_tones;
+        let hue = match tone {
+            WarningTone::Amber => amber,
+            WarningTone::Orange => orange,
+        };
+        let (fill, target) = if self.is_light() {
+            (blend(blend(self.background, 0x00ff_ffff, 60), hue, 20), 0)
+        } else {
+            (blend(self.background, hue, 14), 0x00ff_ffff)
+        };
+        let (fill, ink) = (0..=100)
+            .map(|amount| blend(hue, target, amount))
+            .find(|&ink| contrast(ink, fill, 4.5) && contrast(ink, self.background, 4.5))
+            .map_or((self.background, self.foreground), |ink| (fill, ink));
+        let detail = [self.muted, self.foreground, ink]
+            .into_iter()
+            .find(|&text| contrast(text, fill, 4.5))
+            .unwrap_or(ink);
+        WarningBanner { fill, ink, detail }
+    }
+
+    pub(crate) fn picker_fill(self, percent: u32) -> u32 {
+        let fill = self.wash(self.accent, percent);
+        if contrast(self.muted, fill, 4.5) {
+            fill
+        } else {
+            self.wash(self.accent, 15)
+        }
+    }
+
     pub(super) fn on(self, fill: u32) -> u32 {
         if contrast(self.background, fill, 4.5) {
             self.background
@@ -356,6 +429,10 @@ impl Theme {
                 color("yellow", building),
                 color("green", ready),
                 color("red", blocked),
+            ],
+            warning_tones: [
+                color("yellow", fallback.warning_tones[0]),
+                color("orange", fallback.warning_tones[1]),
             ],
             ..fallback
         }
@@ -534,6 +611,26 @@ mod tests {
     }
 
     #[test]
+    fn warning_banners_keep_warm_distinct_fills_and_readable_ink() {
+        for theme in [
+            Theme::default(),
+            Theme::default().resolve(Some(docket_platform::Appearance::Light)),
+        ] {
+            let amber = theme.warning_banner(WarningTone::Amber);
+            let orange = theme.warning_banner(WarningTone::Orange);
+            assert_ne!(amber.fill, orange.fill);
+            assert_ne!(amber.ink, orange.ink);
+            for banner in [amber, orange] {
+                let [_, red, _, blue] = banner.fill.to_be_bytes();
+                assert!(red > blue, "expected a warm fill, got #{:06x}", banner.fill);
+                assert!(contrast(banner.ink, theme.background, 4.5));
+                assert!(contrast(banner.ink, banner.fill, 4.5));
+                assert!(contrast(banner.detail, banner.fill, 4.5));
+            }
+        }
+    }
+
+    #[test]
     fn contrast_minimums_hold_across_default_light_and_low_contrast_themes() {
         let themes = [
             ("default-dark", Theme::default()),
@@ -562,6 +659,8 @@ mod tests {
                 t.wash(t.colors[1], 15),
                 t.wash(t.colors[2], 15),
                 t.wash(t.needs_you, 15),
+                t.picker_fill(14),
+                t.picker_fill(20),
             ];
             for bg in text_fills {
                 assert!(
@@ -595,13 +694,17 @@ mod tests {
                     );
                 }
             }
-            let edge_fills = [t.background, t.surface, t.chrome, t.well, t.inset_fill()];
-            let edge = t.control_border();
-            for bg in edge_fills {
-                assert!(
-                    contrast(edge, bg, 3.0),
-                    "{name}: control border {edge:06x} failed 3:1 on {bg:06x}"
-                );
+            assert_key_ink_contrast(name, t);
+            for (part, edge) in [
+                ("secondary key, field and tab", t.control_border()),
+                ("primary key", t.key_edge(t.accent)),
+            ] {
+                for bg in [t.background, t.surface, t.chrome, t.well, t.inset_fill()] {
+                    assert!(
+                        contrast(edge, bg, 3.0),
+                        "{name}: {part} edge {edge:06x} failed 3:1 on {bg:06x}"
+                    );
+                }
             }
             for bg in [t.background, t.chrome] {
                 assert!(
@@ -610,6 +713,31 @@ mod tests {
                     t.accent
                 );
             }
+        }
+    }
+
+    fn assert_key_ink_contrast(name: &str, t: Theme) {
+        let fills = [
+            ("key", t.foreground, t.surface),
+            ("key hover/press", t.foreground, t.wash(t.accent, 20)),
+            ("busy key", t.foreground, t.wash(t.colors[0], 10)),
+            ("primary", t.on(t.accent), t.accent),
+            (
+                "primary hover",
+                t.on(t.key_fill(t.accent, 8)),
+                t.key_fill(t.accent, 8),
+            ),
+            (
+                "primary press",
+                t.on(t.key_fill(t.accent, 16)),
+                t.key_fill(t.accent, 16),
+            ),
+        ];
+        for (part, ink, fill) in fills {
+            assert!(
+                contrast(ink, fill, 4.5),
+                "{name}: {part} text {ink:06x} failed 4.5:1 on {fill:06x}"
+            );
         }
     }
 

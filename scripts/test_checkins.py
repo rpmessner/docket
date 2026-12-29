@@ -111,6 +111,21 @@ class CheckinsTests(unittest.TestCase):
                 error_code='arbitrary log message with /home/user/secret',
             )
 
+    def test_report_allows_an_unknown_running_revision(self):
+        eid = updater_checkins.enrollment_id(TOKEN)
+        report = updater_checkins.build_report(
+            alias='birch-mac', enrollment_id=eid, generation=15, target_sha=NEW,
+            running_sha=None, window_open=True, stage='building',
+            observed_at='2026-12-17T20:01:00Z', attempt_id='att-n',
+        )
+        self.assertIn('running_sha', report)
+        self.assertIsNone(report['running_sha'])
+        with self.assertRaises(ValueError):
+            updater_checkins.build_report(
+                alias='birch-mac', enrollment_id=eid, generation=15, target_sha=NEW,
+                running_sha='nothex', window_open=True, stage='building',
+            )
+
     def test_unsent_failure_persists_with_0600_and_retries_after_recovery(self):
         eid = updater_checkins.enrollment_id(TOKEN)
         queue = updater_checkins.PendingReports(self.root)

@@ -1,0 +1,40 @@
+# Loop: docket-n0r.14
+
+- Build name: docket-n0r.14-review-skip
+- Tickets: docket-n0r.14
+- Worktree: ~/dev/utils/docket-worktrees/docket-n0r.14-review-skip
+- Branch: feat/docket-n0r.14-review-skip
+- Base SHA: b5ff03021482e96b665b3a695fdb2765091e33ba
+- Coordinator: t805
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/docket/builds/docket-n0r.14/brief.md
+- Report: ~/dev/utils/docket/builds/docket-n0r.14/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-n0r.14.json
+- Stage log: {"at": "2026-12-26T21:36:16Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.14-review-skip --branch feat/docket-n0r.14-review-skip", "foreman": "t805"}
+- Stage log: {"at": "2026-12-26T21:36:16Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-n0r.14-review-skip --branch feat/docket-n0r.14-review-skip", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t89s
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T21:36:36Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t89s", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T00:12:07Z", "kind": "check", "check": "gate", "head": "39d479939ec141b385667b4f9ab0f3fad105ae2f", "result": "pass", "stage": "build", "foreman": "t8b7", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T00:13:45Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 39d479939ec141b385667b4f9ab0f3fad105ae2f", "foreman": "t805", "head": "39d479939ec141b385667b4f9ab0f3fad105ae2f"}
+- Reviewed: ~/dev/utils/docket/builds/docket-n0r.14/report.md at 2026-12-27T01:17:49Z
+- Stage log: {"at": "2026-12-27T01:49:47Z", "kind": "check", "check": "gate", "head": "b212c0f7f282a772e2814851efca08c59442c8d4", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T01:49:47Z", "kind": "check", "check": "review", "head": "b212c0f7f282a772e2814851efca08c59442c8d4", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-n0r.14/pr.md"}
+- Stage log: {"at": "2026-12-27T01:49:47Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b212c0f7f282a772e2814851efca08c59442c8d4", "foreman": "t805", "head": "b212c0f7f282a772e2814851efca08c59442c8d4"}
+- Stage log: {"at": "2026-12-27T02:14:14Z", "kind": "check", "check": "gate", "head": "c9f899d6a03725da77fd05761ae1bd67fbc0c5ed", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T02:33:10Z", "kind": "check", "check": "gate", "head": "14dc02abee2d9cc0681274b22733642f79503772", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T03:01:06Z", "kind": "check", "check": "gate", "head": "cc1fe2a6ad83e9a50a5abeccbada29aa7c29ac3f", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T03:56:09Z", "kind": "check", "check": "gate", "head": "065770320d3dd64a1b18e56c64b6b618931d5d50", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T04:57:22Z", "kind": "check", "check": "gate", "head": "5031b9f1dd178d7089b2e2f9315a8545b5c9851c", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Stage log: {"at": "2026-12-27T04:57:29Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/630 at 5031b9f1dd178d7089b2e2f9315a8545b5c9851c", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/630", "head": "5031b9f1dd178d7089b2e2f9315a8545b5c9851c", "target": "main", "base": "a64b0a6d3b26fa2214f522d7d9f86f391ae145d5"}}
+- Stage log: {"at": "2026-12-27T06:45:43Z", "kind": "check", "check": "gate", "head": "bb37efb0fec1e62d8bf01215cb335a4014cec64d", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-n0r.14/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/630", "head": "5031b9f1dd178d7089b2e2f9315a8545b5c9851c", "status": "started"}
+- Stage log: {"at": "2026-12-27T06:45:53Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/630 at 5031b9f1dd178d7089b2e2f9315a8545b5c9851c", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:46:18Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/630", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T06:46:24Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close pull show refuses a merge when a risky review skip applies at the pull request; merged in #630", "foreman": "t805"}

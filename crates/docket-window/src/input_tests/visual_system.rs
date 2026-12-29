@@ -408,10 +408,30 @@ fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, temp
         theme: Theme::default().resolve(Some(appearance)).pinned(),
         ..Model::default()
     };
-    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    for id in ["atlas-1.1", "atlas-1.2"] {
+        repo.edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+    }
+    for id in ["atlas-2.1", "atlas-2.2"] {
+        if repo.open_ticket(id).is_some() {
+            repo.edit_go(id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+    }
+    model.add_repo(repo);
     let mut shell = Shell::empty(None);
     shell.model = Some(model);
     shell.live = Some(BTreeSet::from(["atlas-1.3".to_owned()]));
+    shell.terminals.insert(
+        CLAIM.into(),
+        docket_core::herdr::Build {
+            terminal: "t7".into(),
+            turn: docket_core::herdr::Turn::Error,
+            gate: None,
+            usage_limit: None,
+        },
+    );
     (shell, dir)
 }
 
@@ -440,22 +460,28 @@ fn status_vocabulary_graph_paints_two_pause_bars() {
             (runs.saturating_add(u32::from(on && !previous)), on)
         })
         .0;
-    assert_eq!(runs, 2, "Stalled must paint two needs-you bars");
+    assert_eq!(runs, 2, "Stuck must paint two needs-you bars");
     for prefix in ["Graph count", "Graph legend"] {
         let mut left = gpui::px(0.);
-        for (_, word) in ATLAS_STATES {
+        for word in [
+            "Building",
+            "Finishing up",
+            "On deck",
+            "Blocked",
+            "Stuck",
+            "Done",
+            "Needs your approval",
+        ] {
             let bounds = s.bounds(&format!("{prefix} {word}"));
             assert!(bounds.left() > left, "{prefix} {word} is out of order");
             left = bounds.left();
         }
     }
-    for (id, word) in ATLAS_STATES {
-        let prefix = if word == "Building" {
-            "node"
-        } else {
-            "Graph node"
-        };
-        assert!(s.visible(&format!("{prefix} {id} {word}")), "{id}: {word}");
+    for (id, word) in SHARED_STATES {
+        assert!(
+            s.visible(&format!("Graph node {id} {word}")),
+            "{id}: {word}"
+        );
     }
 }
 
@@ -464,6 +490,14 @@ const ATLAS_STATES: [(&str, &str); 5] = [
     ("atlas-1.2", "Ready"),
     ("atlas-1.3", "Building"),
     (CLAIM, "Stalled"),
+    ("atlas-1.5", "Done"),
+];
+
+const SHARED_STATES: [(&str, &str); 5] = [
+    ("atlas-1.3", "Building"),
+    ("atlas-1.2", "On deck"),
+    ("atlas-1.1", "Blocked"),
+    (CLAIM, "Stuck"),
     ("atlas-1.5", "Done"),
 ];
 
@@ -503,16 +537,16 @@ fn status_vocabulary_list_words_and_filter_order() {
     s.hit("List status Done");
     s.draw();
     let mut prev = gpui::px(0.);
-    for (id, word) in ATLAS_STATES {
+    for (id, word) in SHARED_STATES {
         assert!(s.visible(&format!("List {id} {word}")), "{id}: {word}");
         let filter = s.bounds(&format!("List status {word}"));
         assert!(filter.left() > prev, "{word} is out of order");
         prev = filter.left();
     }
-    s.hit("List status Stalled");
+    s.hit("List status Stuck");
     s.draw();
     assert!(!s.visible(CLAIM));
-    s.hit("List status Stalled");
+    s.hit("List status Stuck");
     s.draw();
     assert!(s.visible(CLAIM));
 }
@@ -562,7 +596,7 @@ fn status_vocabulary_reader_words() {
     let mut s = atlas_status_fixture(658.);
     go_action(&mut s, Action::List);
     s.hit("Done");
-    for (id, word) in ATLAS_STATES {
+    for (id, word) in SHARED_STATES {
         go_action(&mut s, Action::Select(id.into()));
         assert!(s.visible(&format!("Reader status {word}")), "{id}: {word}");
         go_action(&mut s, Action::Close);
@@ -575,7 +609,7 @@ fn status_vocabulary_children_column() {
     go_action(&mut s, Action::List);
     go_action(&mut s, Action::Select(ATLAS.into()));
     let mut aligned = None;
-    for (id, word) in ATLAS_STATES {
+    for (id, word) in SHARED_STATES {
         let badge = s.bounds(&format!("Children {id} {word}"));
         assert_eq!(
             *aligned.get_or_insert(badge.left()),
@@ -628,11 +662,9 @@ fn board_and_list_use_shared_borders_selected_wash_and_accent_ids() {
             Theme::default().resolve(Some(Appearance::Dark)).pinned();
     });
     s.draw();
-    // Active tab wears a 2px accent marker.
-    s.assert_ink("Board", |t| t.accent);
-    // Board filter controls use the 3:1 control border.
-    s.assert_ink("Blocked only", Theme::control_border);
-    s.assert_ink("Show Done", Theme::control_border);
+    assert_border_ink(&mut s, "Board", Theme::control_border);
+    assert_border_ink(&mut s, "Blocked only", Theme::control_border);
+    assert_border_ink(&mut s, "Show Done", Theme::control_border);
     // Selecting a Board card paints the accent wash rather than the low-contrast border fill.
     s.hit("test-1.1");
     s.draw();
@@ -640,7 +672,7 @@ fn board_and_list_use_shared_borders_selected_wash_and_accent_ids() {
     // List rows paint accent ticket IDs.
     s.hit("List");
     s.draw();
-    s.assert_ink("List", |t| t.accent);
+    assert_border_ink(&mut s, "List", Theme::control_border);
     s.assert_ink("test-1.1", |t| t.accent);
 }
 
@@ -653,7 +685,7 @@ fn graph_nodes_use_accent_ids_and_shaped_marks() {
     });
     s.graph();
     s.draw();
-    s.assert_ink("Graph", |t| t.accent);
+    assert_border_ink(&mut s, "Graph", Theme::control_border);
     s.assert_ink("node test-1.1 id", |t| t.accent);
 }
 
@@ -743,7 +775,7 @@ fn graph_node_marks_clear_ids_and_pulse_ring_is_concentric() {
 }
 
 #[test]
-fn reader_footer_uses_secondary_buttons_and_status_pill() {
+fn reader_footer_distinguishes_the_key_picker_and_result() {
     let mut s = Session::sized(1198., 920.);
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().theme =
@@ -751,11 +783,10 @@ fn reader_footer_uses_secondary_buttons_and_status_pill() {
     });
     s.hit("test-1.1");
     s.draw();
-    // Closed Approval menu and Chat about this share the Secondary 3:1 control border.
-    s.assert_ink("Approval", Theme::control_border);
-    s.assert_ink("Chat about this", Theme::control_border);
-    // Reader approval status is a rounded tinted Status pill.
-    s.assert_ink("reader Not decided", |t| t.wash(t.needs_you, 15));
+    assert_border_ink(&mut s, "Chat about this", Theme::control_border);
+    s.assert_no_ink("More actions for test-1.1", Theme::control_border);
+    s.assert_ink("reader Not decided", |t| t.needs_you);
+    s.assert_no_ink("reader Not decided", |t| t.wash(t.needs_you, 15));
 }
 
 fn assert_border_ink(session: &mut Session, name: &str, role: impl FnOnce(Theme) -> u32) {
@@ -826,10 +857,9 @@ fn pulls_use_secondary_pictures_button_muted_ticket_id_and_status_pills() {
     // PR ticket hint is non-clickable muted mono (not accent).
     s.assert_no_ink("pull ticket", |t| t.accent);
     s.assert_ink("pull ticket", |t| t.muted);
-    // Sent back receipt renders as a Status pill with red wash and does not trigger navigation.
-    s.assert_ink("sent back", |t| t.wash(t.colors[2], 15));
+    s.assert_ink("send-back receipt", |t| t.colors[2]);
     let before = s.state();
-    s.hit("sent back");
+    s.hit("Already sent back");
     assert_eq!(s.state().decisions, before.decisions);
     // All projects combined Pull requests shows explicit Status word pills beside the colour bar.
     go_action(&mut s, Action::AllProjects);

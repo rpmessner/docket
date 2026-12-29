@@ -79,26 +79,7 @@ impl Repository {
 
     #[must_use]
     pub fn code_link(root: &Path) -> Option<CodeLink> {
-        let main = if root.join(".git").is_file() {
-            let Ok(main) = Self::main_checkout(root) else {
-                return None;
-            };
-            main
-        } else {
-            root.to_path_buf()
-        };
-        let Ok(output) = Self::checkout_git(&main)
-            .args(["cat-file", "blob", "HEAD:docket.toml"])
-            .output()
-        else {
-            return None;
-        };
-        if !output.status.success() {
-            return None;
-        }
-        let Ok(config) = toml::from_slice::<toml::Table>(&output.stdout) else {
-            return None;
-        };
+        let (main, config) = Self::committed_project_config(root)?;
         let configured = config.get("code_repo")?.as_str().unwrap_or_default();
         let branch = config
             .get("work_branch")

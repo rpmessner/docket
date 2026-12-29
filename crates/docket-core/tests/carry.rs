@@ -492,6 +492,7 @@ mod carry {
             FileList::Complete(vec![ChangedFile {
                 filename: "tickets/test-1.md".into(),
                 previous_filename: None,
+                ..Default::default()
             }])
         };
         let mut read = false;

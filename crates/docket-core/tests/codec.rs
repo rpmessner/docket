@@ -35,6 +35,81 @@ mod tests {
         }
     }
 
+    const PROVENANCE: &str = r#"provenance: {"raised_by":"Nora","source_kind":"build_report","source_ref":"builds/relay-1.2/report.md","raised_at":"2026-12-16T15:20:00Z"}"#;
+
+    #[test]
+    fn provenance_round_trips_and_absence_stays_absent() {
+        let ticket = parse(FIXTURE).expect("without");
+        assert!(ticket.provenance.is_none());
+        assert!(!print(&ticket).expect("print").contains("provenance"));
+
+        let text = FIXTURE.replace("---\n\nHello.", &format!("{PROVENANCE}\n---\n\nHello."));
+        let ticket = parse(&text).expect("with");
+        let recorded = ticket.provenance.as_ref().expect("recorded");
+        assert_eq!(recorded.raised_by, "Nora");
+        assert_eq!(recorded.source_kind, docket_core::SourceKind::BuildReport);
+        assert_eq!(
+            recorded.source_ref.as_deref(),
+            Some("builds/relay-1.2/report.md")
+        );
+        assert_eq!(recorded.raised_at, "2026-12-16T15:20:00Z");
+        assert_eq!(print(&ticket).expect("print"), text);
+
+        // The block form an author might write by hand reads the same.
+        let block = FIXTURE.replace(
+            "---\n\nHello.",
+            "provenance:\n  raised_by: Nora\n  source_kind: build_report\n  source_ref: builds/relay-1.2/report.md\n  raised_at: '2026-12-16T15:20:00Z'\n---\n\nHello.",
+        );
+        assert_eq!(parse(&block).expect("block"), ticket);
+    }
+
+    #[test]
+    fn malformed_provenance_names_the_bad_field() {
+        for (value, field) in [
+            (
+                r#"{"raised_by":"","source_kind":"owner_chat","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "raised_by",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"carrier_pigeon","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "source_kind",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"owner_chat","raised_at":"yesterday"}"#,
+                "raised_at",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"owner_chat","raised_at":"2026-12-16T15:20:00+02:00"}"#,
+                "raised_at",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"build_report","source_ref":"/home/sam/report.md","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "source_ref",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"ticket","source_ref":"not an id","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "source_ref",
+            ),
+            (
+                r#"{"source_kind":"owner_chat","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "raised_by",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"owner_chat","raised_at":"2026-12-16T15:20:00Z","mood":"x"}"#,
+                "mood",
+            ),
+        ] {
+            let text = FIXTURE.replace(
+                "---\n\nHello.",
+                &format!("provenance: {value}\n---\n\nHello."),
+            );
+            let error = parse(&text).expect_err(value);
+            assert!(error.to_string().contains(field), "{value}: {error}");
+        }
+        let scalar = FIXTURE.replace("---\n\nHello.", "provenance: Sam\n---\n\nHello.");
+        assert!(parse(&scalar).is_err());
+    }
+
     #[test]
     fn decision_and_chore_keep_their_distinct_types() {
         use docket_core::TicketType;

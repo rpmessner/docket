@@ -369,6 +369,63 @@ fn machine_strip_stays_put_as_timers_tick() {
 }
 
 #[test]
+fn offline_triage_names_the_paused_blocker_without_repeating_the_footer_heading() {
+    use docket_core::ticket_state::{
+        self, Cause, Facts, Wait,
+        blocked::{Target, TicketRef},
+    };
+    let mut s = Session::sized(1600., 1000.);
+    let (repo, _) = seed(&s, "0");
+    let pauses = repo.root.join(".git/docket/pause");
+    fs::create_dir_all(&pauses).unwrap();
+    let blocker_id = "docket-dnc.37.18";
+    fs::File::create_new(pauses.join(blocker_id)).unwrap().write_all(
+        br#"{"ticket":"docket-dnc.37.18","by":"owner","at":"2026-12-27T12:30:00Z","until":null}"#,
+    ).unwrap();
+    let repo = Repository::load(&repo.root).unwrap();
+    let blocker = TicketRef {
+        project: Some(&repo.root),
+        id: blocker_id,
+    };
+    let now = jiff::Timestamp::now();
+    let mut page = docket_core::triage::Page::read(&[&repo], None, now, |_, ticket| {
+        let waits = ticket.id == "docket-dnc.37.17";
+        let facts = Facts {
+            approved: true,
+            blocker: waits.then_some(Wait {
+                cause: Cause::Ticket { id: blocker_id },
+                explanation: "Waiting for another ticket",
+                since: None,
+            }),
+            ..Facts::default()
+        };
+        (
+            ticket_state::decide(&facts, now),
+            None,
+            waits
+                .then_some(Target::Ticket { ticket: blocker })
+                .into_iter()
+                .collect(),
+        )
+    });
+    let first = page.in_turn.remove(0);
+    page.first.push(first);
+    let snapshot =
+        docket_core::remote::TriagePage::read(&page, jiff::civil::Date::ZERO, vec![], |_| None);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.triage_reader_fixture(snapshot);
+    });
+    s.draw();
+    assert!(s.visible(
+        "Triage card note Waits for Show platform changes on the departure board · Paused"
+    ));
+    assert!(s.visible("Triage footer row Show platform changes on the departure board · Paused"));
+    assert!(!s.visible(
+        "Triage footer row Waits for Show platform changes on the departure board · Paused"
+    ));
+}
+
+#[test]
 fn studio_board_uses_the_local_map_and_footer() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 1100.);
@@ -530,7 +587,7 @@ fn studio_layout() {
             if page == "limits" {
                 s.hit("build indicator");
             }
-            assert!(s.visible("Coordinator: docket"));
+            assert!(s.visible("Focus repo coordinator + chat"));
             if width == 1198
                 && matches!(
                     page,
@@ -547,8 +604,8 @@ fn studio_layout() {
 #[test]
 fn studio_views() {
     for (page, width, height, target) in [
-        ("go", 658_u16, 1221., "Remove Go work:docket-dnc.38.20"),
-        ("go", 1198, 1084., "Remove Go work:docket-dnc.38.20"),
+        ("go", 658_u16, 1221., "More actions for docket-dnc.38.20"),
+        ("go", 1198, 1084., "More actions for docket-dnc.38.20"),
         ("limits", 658, 993., "Repo (docket)-+"),
         ("limits", 1198, 930., "Repo (docket)-+"),
         ("triage", 658, 1041., "docket-dnc.42.21 Still wanted"),
@@ -558,11 +615,9 @@ fn studio_views() {
         fixture(&mut s, page);
         s.draw();
         if page == "go" {
-            if width == 1198 {
-                s.scroll_at(960., -460.);
-                s.draw();
-            }
+            s.reveal_work_target("expand docket-dnc.38.20");
             s.hit("expand docket-dnc.38.20");
+            s.reveal_work_target(target);
         }
         if page == "limits" {
             s.hit("build indicator");

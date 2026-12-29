@@ -27,11 +27,11 @@ mod tests {
             attempt_id: attempt_id.into(),
             generation,
             target_sha: NEW.into(),
-            running_sha: if stage == Stage::Current {
+            running_sha: Some(if stage == Stage::Current {
                 NEW.into()
             } else {
                 OLD.into()
-            },
+            }),
             observed_at: observed_at.into(),
             window_open: true,
             stage,
@@ -92,7 +92,7 @@ mod tests {
         assert_eq!(late_outcome, Outcome::DelayedFailureIgnored);
         assert_eq!(kept.stage, Stage::Current);
         assert_eq!(kept.generation, 15);
-        assert_eq!(kept.running_sha, NEW);
+        assert_eq!(kept.running_sha.as_deref(), Some(NEW));
         let now: Timestamp = "2026-12-17T20:02:00Z".parse().expect("ts");
         assert_eq!(kept.effective_status(now), EffectiveStatus::Current);
         assert_eq!(
@@ -277,6 +277,34 @@ mod tests {
     }
 
     #[test]
+    fn unknown_running_revision_is_accepted_and_never_reads_as_still_on_target() {
+        let mut reg = Registry::default();
+        let now: Timestamp = "2026-12-17T20:02:00Z".parse().expect("ts");
+        let mut unknown = report(
+            "birch-mac",
+            "att-unknown",
+            15,
+            Stage::Failed,
+            Some(ErrorCode::Build),
+            "2026-12-17T20:01:00Z",
+        );
+        unknown.running_sha = None;
+        let (_, entry) = reg.apply(&unknown).expect("null running revision is valid");
+        assert_eq!(entry.running_sha, None);
+        assert_eq!(
+            entry.detail_message(now).as_deref(),
+            Some("Update failed: build. Running revision unknown. Retrying.")
+        );
+        let wire = serde_json::to_string(&unknown).expect("json");
+        let older_sender = wire.replace("\"running_sha\":null,", "");
+        let older: CheckinReport = serde_json::from_str(&older_sender).expect("field is optional");
+        assert_eq!(older.running_sha, None);
+        let explicit = wire.replace("\"target_sha\"", "\"running_sha\":null,\"target_sha\"");
+        let explicit: CheckinReport = serde_json::from_str(&explicit).expect("null reads");
+        assert_eq!(explicit.running_sha, None);
+    }
+
+    #[test]
     fn rejects_malformed_payloads() {
         let mut reg = Registry::default();
         let base = report(
@@ -297,7 +325,7 @@ mod tests {
         assert!(reg.apply(&bad_sha).is_err());
 
         let mut zero_sha = base.clone();
-        zero_sha.running_sha = "0".repeat(40);
+        zero_sha.running_sha = Some("0".repeat(40));
         assert!(reg.apply(&zero_sha).is_err());
 
         let mut bad_gen = base.clone();
@@ -361,6 +389,101 @@ mod tests {
         fs::File::create(&target).expect("target");
         std::os::unix::fs::symlink(&target, &path).expect("symlink");
         assert!(Registry::read(&path).is_err());
+    }
+
+    fn now() -> Timestamp {
+        "2026-12-24T12:00:00Z".parse().expect("now")
+    }
+
+    fn seed(dir: &std::path::Path, entries: &[(&str, &str)]) {
+        for (i, (alias, at)) in entries.iter().enumerate() {
+            Registry::record_in(
+                dir,
+                &report(alias, &format!("att-{i}"), 15, Stage::Current, None, at),
+            )
+            .expect("seed");
+        }
+    }
+
+    #[test]
+    fn forget_removes_stale_entry_and_leaves_others_byte_identical() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(
+            dir.path(),
+            &[
+                ("old-mac", "2026-12-24T10:00:00Z"),
+                ("live-mac", "2026-12-24T11:59:00Z"),
+            ],
+        );
+        let before = Registry::read(&dir.path().join(REGISTRY_FILE)).expect("read");
+        let removed = Registry::forget_in(dir.path(), "old-mac", now()).expect("forget");
+        assert_eq!(removed.alias, "old-mac");
+        let after = Registry::read(&dir.path().join(REGISTRY_FILE)).expect("read");
+        assert_eq!(after.machines.len(), 1);
+        assert_eq!(
+            serde_json::to_vec(&after.machines["live-mac"]).expect("json"),
+            serde_json::to_vec(&before.machines["live-mac"]).expect("json")
+        );
+    }
+
+    #[test]
+    fn forget_refuses_a_machine_within_the_stale_limit() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(dir.path(), &[("live-mac", "2026-12-24T11:50:00Z")]);
+        let path = dir.path().join(REGISTRY_FILE);
+        let bytes = fs::read(&path).expect("bytes");
+        let err = Registry::forget_in(dir.path(), "live-mac", now()).expect_err("refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("stale limit"), "{err}");
+        assert_eq!(fs::read(&path).expect("bytes"), bytes);
+    }
+
+    #[test]
+    fn forget_unknown_name_fails_and_case_differs() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(dir.path(), &[("Old-Mac", "2026-12-24T10:00:00Z")]);
+        let err = Registry::forget_in(dir.path(), "old-mac", now()).expect_err("unknown");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert!(err.to_string().contains("old-mac"), "{err}");
+        let err = Registry::forget_in(dir.path(), "bad name", now()).expect_err("invalid");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        Registry::forget_in(dir.path(), "Old-Mac", now()).expect("exact case");
+    }
+
+    #[test]
+    fn forget_does_not_lose_concurrent_checkins() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(dir.path(), &[("old-mac", "2026-12-24T10:00:00Z")]);
+        let path = dir.path().to_path_buf();
+        let handles: Vec<_> = (0_u8..6)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    if i == 3 {
+                        Registry::forget_in(&path, "old-mac", now()).expect("forget");
+                    } else {
+                        Registry::record_in(
+                            &path,
+                            &report(
+                                &format!("mac-{i}"),
+                                &format!("att-c{i}"),
+                                15,
+                                Stage::Current,
+                                None,
+                                "2026-12-24T11:59:00Z",
+                            ),
+                        )
+                        .expect("record");
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("worker");
+        }
+        let reg = Registry::read(&path.join(REGISTRY_FILE)).expect("read");
+        let names: Vec<_> = reg.machines.keys().map(String::as_str).collect();
+        assert_eq!(names, ["mac-0", "mac-1", "mac-2", "mac-4", "mac-5"]);
     }
 
     #[test]

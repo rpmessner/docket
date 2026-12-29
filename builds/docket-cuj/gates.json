@@ -1,0 +1,23 @@
+{
+  "base": "4ec87cbd106159d0ea6c55792b26993bea784f27",
+  "tip": "3b6357dd7ebffda91563dce88f5bc8ad0cdc3a1e",
+  "tree": "e53b9c5922fdc1baf54578d1bfa8050308459525",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-26T00:27:37.469054+00:00",
+      "timing": [
+        "gate: fmt 2s",
+        "gate: clippy 52s",
+        "gate: test 693s",
+        "gate: deny 1s",
+        "gate: lint-floor 0s",
+        "gate: guard-text 3s",
+        "gate: script-tests 31s",
+        "gate: mac-tests 1s",
+        "gate: total 783s (including slot wait)"
+      ]
+    }
+  ]
+}

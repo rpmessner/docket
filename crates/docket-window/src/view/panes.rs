@@ -21,10 +21,7 @@ pub(crate) fn decision_tab(
         })
 }
 pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
-    div()
-        .id(label)
-        .map(crate::hit!(label))
-        .cursor_pointer()
+    let slot = div()
         .flex()
         .items_center()
         .gap(gpui::px(7.))
@@ -33,44 +30,40 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .h(gpui::px(35.))
         .rounded_t(gpui::px(9.))
         .text_size(gpui::px(12.5))
-        .text_color(rgb(if active { t.foreground } else { t.muted }))
-        .when(active, |d| {
+        .text_color(rgb(if active { t.foreground } else { t.muted }));
+    if matches!(label, "›" | "‹") {
+        let arrow = if label == "›" {
+            Icon::Right
+        } else {
+            Icon::Left
+        };
+        return slot
+            .id(label)
+            .map(crate::hit!(label))
+            .cursor_pointer()
+            .h(gpui::px(28.))
+            .px(gpui::px(3.))
+            .gap(gpui::px(3.))
+            .rounded(gpui::px(7.))
+            .when(active, |d| d.bg(rgb(t.border)))
+            .hover(|d| d.bg(rgb(t.surface)))
+            .child(arrow.draw(11., t.muted));
+    }
+    crate::kit::page_tab(
+        t,
+        slot.when(active, |d| {
             d.bg(rgb(t.background))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .when(!matches!(label, "›" | "‹"), |d| {
-                    d.relative().child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(gpui::px(2.))
-                            .bg(rgb(t.accent)),
-                    )
-                })
-        })
-        .when(matches!(label, "›" | "‹"), |d| {
-            d.h(gpui::px(28.))
-                .px(gpui::px(3.))
-                .gap(gpui::px(3.))
-                .rounded(gpui::px(7.))
-                .when(active, |d| d.bg(rgb(t.border)))
-        })
-        .hover(|d| d.bg(rgb(t.surface)))
-        .when(matches!(label, "›" | "‹"), |d| {
-            d.child(
-                (if label == "›" {
-                    Icon::Right
-                } else {
-                    Icon::Left
-                })
-                .draw(11., t.muted),
-            )
-        })
-        .when(!matches!(label, "›" | "‹"), |d| d.child(label))
+        }),
+        label,
+        active,
+    )
+    .map(crate::hit!(label))
+    .aria_label(label)
+    .child(label)
 }
 pub(crate) fn tab_row(t: Theme) -> Div {
-    group(t).pb_0()
+    crate::kit::page_tab_track(t, group(t).pb_0())
 }
 
 pub(crate) fn group(t: Theme) -> Div {
@@ -107,7 +100,7 @@ impl Shell {
     }
     fn decision_badge(&self, t: Theme) -> Option<Div> {
         let n = if self.all_projects() {
-            self.all_counts().into_iter().fold(0, usize::saturating_add)
+            self.all_needs_you()
         } else {
             self.needs_you(self.repo)
         };
@@ -156,22 +149,28 @@ impl Shell {
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
+        let epic = self.home_epic().is_some();
         for (label, event, active) in [
             (
-                "Board",
+                if epic { "Home" } else { "Board" },
                 Event::Home,
-                matches!(
-                    self.screen,
-                    State::Dashboard | State::Reading | State::Document
-                ),
+                (epic == self.home_finder())
+                    && matches!(
+                        self.screen,
+                        State::Dashboard | State::Reading | State::Document
+                    ),
             ),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
             ("Timeline", Event::ShowTimeline, self.screen.timeline()),
+            ("Triage", Event::ShowTriage, self.screen.triage()),
             ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {
             tabs = tabs.child(
                 tab(t, label, active && !self.desk.step_preview.is_open())
+                    .when(self.split_visible() && self.ticket_width() < 600, |tab| {
+                        tab.px(gpui::Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
+                    })
                     .when(!active || self.desk.step_preview.is_open(), |d| {
                         d.child(crate::menu::mark(
                             cx,
@@ -193,7 +192,13 @@ impl Shell {
                             )
                         })
                     })
-                    .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if event == Event::Home && s.home_epic().is_some() {
+                            s.home_epic_tab(cx);
+                        } else {
+                            s.navigate(event, cx);
+                        }
+                    })),
             );
         }
         if !self.desk.layout.narrow() {
@@ -443,12 +448,20 @@ impl Shell {
                 .p_3()
                 .child(
                     row().child(
-                        t.button("question-back", "Back to question".into(), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if s.decision_transition(Event::Back, None).is_ok() {
-                                    cx.notify();
-                                }
-                            })),
+                        crate::kit::navigation_link(
+                            t,
+                            "question-back",
+                            "Back to question".into(),
+                            crate::kit::LinkArrow::Back,
+                            crate::kit::State::Rest,
+                        )
+                        .map(crate::hit!("Back to question"))
+                        .tab_stop(false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if s.decision_transition(Event::Back, None).is_ok() {
+                                cx.notify();
+                            }
+                        })),
                     ),
                 )
                 .child(crate::scroll_cue::wrap(
@@ -575,6 +588,8 @@ impl Shell {
             self.prepare_step_images(cx);
         }
         self.prepare_pull_order(w, cx);
+        self.prepare_triage_page(cx);
+        self.prepare_defect_pictures(cx);
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let right_active = layout.decisions() || layout.reading();
@@ -600,7 +615,9 @@ impl Shell {
                 .when(!(bookends && layout.narrow()), |pane| {
                     pane.child(self.ticket_tabs(t, cx))
                 });
-            if let Some(repo) = self.repo().or_else(|| {
+            if self.home_finder() && self.finder_visible() && !self.desk.step_preview.is_open() {
+                left = left.child(self.home_view(t, w, cx));
+            } else if let Some(repo) = self.repo().or_else(|| {
                 self.ticket_repos()
                     .first()
                     .copied()
@@ -618,6 +635,8 @@ impl Shell {
                         self.ticket_reading(t, repo, cx)
                     },
                 );
+            } else if self.screen.triage() {
+                left = left.child(self.triage_view(t, cx));
             } else {
                 left = left.children(self.outage(t));
             }

@@ -210,7 +210,7 @@ fn seed_zoomed_epic_repo(repo_root: &std::path::Path) -> docket_core::Repository
     docket_core::Repository::load(repo_root).unwrap()
 }
 
-fn open_zoomed_graph(width: f32) -> (Session, tempfile::TempDir) {
+pub(super) fn open_zoomed_graph(width: f32) -> (Session, tempfile::TempDir) {
     let mut s = Session::sized(width, 689.);
     let dir = tempfile::tempdir().unwrap();
     let repo_root = dir.path().join("harbour");
@@ -267,9 +267,9 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
                 id_box.size.width,
                 card.size.width
             );
-            for label in ["Approved via harbour-ep1", "Approved"] {
+            for label in ["Done", "On deck", "Needs your approval"] {
                 assert!(
-                    !s.visible(&format!("node {id} {label}")),
+                    !s.visible(&format!("Graph node {id} {label}")),
                     "at {width}px ({zoom}%), {id} shows {label:?} on a card too narrow for it"
                 );
             }
@@ -280,12 +280,10 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
         });
         s.draw();
         let reference = s.bounds("node harbour-ep1.1 id").size.width;
-        for (id, label) in [
-            ("harbour-ep1.4", "Approved via harbour-ep1"),
-            ("harbour-ep1.5", "Approved"),
-        ] {
+        for id in ["harbour-ep1.4", "harbour-ep1.5"] {
+            let label = "On deck";
             let id_box = s.bounds(&format!("node {id} id"));
-            let go = s.bounds(&format!("node {id} {label}"));
+            let go = s.bounds(&format!("Graph node {id} {label}"));
             assert!(
                 id_box.origin.x + id_box.size.width <= go.origin.x,
                 "at 100%, {id} should lead before {label:?}"

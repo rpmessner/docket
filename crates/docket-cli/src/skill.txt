@@ -22,7 +22,10 @@ Use `docket repo withdraw` to retract a pending request.
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
 for work approved directly, via an epic or from the owner's message. Never start
-`pickup: waiting_for_undo`. Agents must never grant or revoke
+`pickup: waiting_for_undo` or `pickup: paused`. A `pause` names the ticket or
+epic where the owner set it and the ticket or epic it waits for (`until: null`
+means manual Resume). A pause is not a hold; don't release it. Builds that
+already began can continue, including their finishing rounds. Agents must never grant or revoke
 Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
@@ -136,7 +139,8 @@ Run `docket pull show <url> --json`. Require exit zero, version=1, the exact
 pull URL, the full current GitHub commit ID as head, and approved=true. The
 `owner_approved` verdict has exactly six keys, including `approved_at` (UTC
 in RFC 3339). `records_only`, `type_personal` and `type_prototyping` have the
-same keys with null `approved_at`. `approval_carried` adds `approved_head`.
+same keys with null `approved_at`. `settings_allowed` has them too (the human
+`pull show` text names the setting and risks checked). `approval_carried` adds `approved_head`.
 Use a reason only where the merge guards accept it. `blocked` lists open `blockers`
 and never authorizes a merge. Stop on any refusal. Old answers, legacy receipts
 and notices never authorize a merge. Use one literal --match-head-commit pin for
@@ -176,7 +180,10 @@ inspect status:
 ## Ticket design proposals
 
 Upgrade all readers before creating a design: older versions reject the entire
-question list. Design questions require exactly one GitHub URL for `origin`, even in a scratch repo.
+question list. Remote design pictures require exactly one GitHub URL for `origin`,
+even in a scratch repo. Linked projects use local pictures. An unlinked project can
+also use local pictures: commit `local_design_pictures = true` in the main ticket
+checkout's `docket.toml` before the first design question.
 Use question new --ticket ID --kind design with --title, --ask,
 one --option per choice and --design-options JSON, for example:
 
@@ -189,7 +196,9 @@ options as mockups. Legacy URL arrays still work; do not mix the two forms.
 
 Name each change in the ask. Replace URL with a same-origin image:
 https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true
-Use 40 lowercase hex digits. Repeat --evidence URL in option and change order.
+Use 40 lowercase hex digits. For local pictures use a relative PNG path such as
+`builds/ID/evidence/badge.png` instead. Use the same picture references in repeated
+--evidence flags in option and change order.
 To revise, withdraw an unanswered proposal first; pass --supersedes QUESTION
 on the new one. Only a current owner pick of a pictured option counts.
 Check question show QUESTION --json for design_approved, proposal and

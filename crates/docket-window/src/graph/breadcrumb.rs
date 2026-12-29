@@ -9,22 +9,30 @@ mod jump;
 
 pub(super) use jump::Jump;
 
-fn counts(t: Theme, d: &Diagram) -> Div {
-    let mut chips = div().flex().flex_none().items_center().gap_2().text_xs();
-    for state in Status::DISPLAY_ORDER {
+fn counts(t: Theme, d: &Diagram, shell: &Shell) -> Div {
+    let mut chips = div()
+        .flex()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .text_xs();
+    let mut tally = std::collections::BTreeMap::<_, usize>::new();
+    for card in &d.cards {
+        let count = tally.entry(shell.graph_status(card).status).or_default();
+        *count = count.saturating_add(1);
+    }
+    for state in status_order() {
+        let count = tally.get(&state).copied().unwrap_or_default();
+        if count == 0 && state.0.is_none() {
+            continue;
+        }
         let label = state.label();
-        let color = t.color(state);
-        let count = d.cards.iter().filter(|c| c.state == state).count();
-        let bracket = Theme::count_bracket(count);
-        let text = format!("{label} {bracket}");
-        let tinted = count > 0 && state != Status::Closed;
-        let (mark, chip) = if tinted {
-            (t.state_mark_sized(state, 11.), t.pill(color))
+        let text = format!("{label} {}", Theme::count_bracket(count));
+        let chip = if count > 0 {
+            t.pill(state.emphasis(t))
         } else {
-            (
-                Theme::state_mark_colored(state, t.muted, 11.),
-                div().flex().items_center().text_color(rgb(t.muted)),
-            )
+            div().flex().items_center().text_color(rgb(t.muted))
         };
         let chip = chip
             .text_xs()
@@ -32,9 +40,14 @@ fn counts(t: Theme, d: &Diagram) -> Div {
             .gap(px(4.))
             .id(label)
             .aria_label(text.clone())
-            .child(mark)
+            .child(
+                state
+                    .mark(t, 11.)
+                    .when(count == 0, |mark| mark.opacity(0.65)),
+            )
             .child(count.to_string())
-            .map(crate::hit!(format!("Graph count {label}")));
+            .map(crate::hit!(format!("Graph count {label}")))
+            .map(crate::hit!(format!("Graph count {text}")));
         chips = chips.child(chip.tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()));
     }
     chips
@@ -198,7 +211,14 @@ impl Viewport {
             && (event != Nav::ZoomOut || self.camera().percent > Camera::MIN)
     }
 
-    pub(super) fn focus_bar(&self, t: Theme, d: &Diagram, width: u32, cx: &Context<Shell>) -> Div {
+    pub(super) fn focus_bar(
+        &self,
+        t: Theme,
+        d: &Diagram,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let width = shell.ticket_width();
         let map = kit::control(
             t,
             "epic-map-return",
@@ -213,18 +233,11 @@ impl Viewport {
             drop(s.epic_map(None, None));
             cx.notify();
         }));
-        let fit = kit::control(
-            t,
-            "reset-graph",
-            "Fit".into(),
-            Kind::Tool,
-            t.accent,
-            State::Rest,
-        )
-        .w(px(38.))
-        .px_1()
-        .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
-        .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
+        let fit = kit::secondary(t, "reset-graph", "Fit".into(), State::Rest)
+            .w(px(38.))
+            .px_1()
+            .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
+            .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
         let zoom_percent = format!("{}%", self.camera().percent);
         let zoom = kit::group(t)
             .flex_none()
@@ -251,7 +264,7 @@ impl Viewport {
             .child(self.tool(t, Nav::Previous, "Previous epic", Icon::Left, arrow, cx))
             .child(self.trigger(t, d, cx))
             .child(self.tool(t, Nav::Next, "Next epic", Icon::Right, arrow, cx))
-            .children(self.menu(t, d, width, cx));
+            .children(self.menu(t, d, width, shell, cx));
         let selected = d
             .cards
             .iter()
@@ -291,7 +304,7 @@ impl Viewport {
                     .gap_3()
                     .py(px(6.))
                     .when(tight, Styled::px_2)
-                    .child(counts(t, d).map(crate::hit!("Graph counts")))
+                    .child(counts(t, d, shell).map(crate::hit!("Graph counts")))
                     .child(div().w(px(1.)).h(px(18.)).bg(rgb(t.border)))
                     .child(zoom),
             )

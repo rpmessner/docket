@@ -48,6 +48,14 @@ struct Unknown {
     text: String,
 }
 
+/// A stage move as recorded, independent of live terminal status.
+#[derive(Debug)]
+pub struct StageMove<'a> {
+    pub destination: &'a str,
+    pub origin: Option<&'a str>,
+    pub off_graph: bool,
+}
+
 /// A snapshot of the loop file, not the live status of a terminal.
 #[derive(Debug, Default, Serialize)]
 pub struct LoopRecord {
@@ -303,7 +311,8 @@ impl LoopRecord {
     }
 
     /// Retired without a pull request: an abandonment has nothing left to stop.
-    pub(crate) fn abandoned(&self) -> bool {
+    #[must_use]
+    pub fn abandoned(&self) -> bool {
         self.stage_log
             .iter()
             .rev()
@@ -334,18 +343,24 @@ impl LoopRecord {
         self.retiring_design_tip
             .as_deref()
             .is_some_and(crate::pull::valid_head)
-            || self
-                .stage_log
-                .iter()
-                .rfind(|entry| entry.kind == "stage")
-                .is_some_and(|entry| {
-                    entry.to.as_deref() == Some("end")
-                        && entry
-                            .evidence
-                            .as_deref()
-                            .and_then(|evidence| evidence.split_ascii_whitespace().next())
-                            == Some("retire")
-                })
+            || self.retired()
+    }
+
+    /// The last stage move is dispatch's retire (kept or abandoned): that build is over,
+    /// and only a later stage move starts another.
+    #[must_use]
+    pub fn retired(&self) -> bool {
+        self.stage_log
+            .iter()
+            .rfind(|entry| entry.kind == "stage")
+            .is_some_and(|entry| {
+                entry.to.as_deref() == Some("end")
+                    && entry
+                        .evidence
+                        .as_deref()
+                        .and_then(|evidence| evidence.split_ascii_whitespace().next())
+                        == Some("retire")
+            })
     }
 
     /// Dispatch's most recent first-build preparation, not a round or repin.
@@ -362,11 +377,19 @@ impl LoopRecord {
     /// The destination and off-graph flag of the last stage move. Events do not move a build.
     #[must_use]
     pub fn current_stage(&self) -> Option<(&str, bool)> {
+        let stage = self.last_stage_move()?;
+        Some((stage.destination, stage.off_graph))
+    }
+
+    /// The last stage move in file order, ignoring events.
+    #[must_use]
+    pub fn last_stage_move(&self) -> Option<StageMove<'_>> {
         let entry = self.stage_log.iter().rfind(|entry| entry.kind == "stage")?;
-        Some((
-            entry.to.as_deref()?,
-            entry.graph.as_deref() == Some("off-graph"),
-        ))
+        Some(StageMove {
+            destination: entry.to.as_deref()?,
+            origin: entry.from.as_deref(),
+            off_graph: entry.graph.as_deref() == Some("off-graph"),
+        })
     }
 
     pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {
@@ -378,6 +401,84 @@ impl LoopRecord {
 
     pub(crate) fn terminal(&self) -> Option<&str> {
         self.terminal.as_deref()
+    }
+
+    /// The ticket IDs recorded as part of this build, primary first.
+    #[must_use]
+    pub fn tickets(&self) -> &[String] {
+        &self.tickets
+    }
+
+    /// The terminal recorded since the most recent round or restart.
+    #[must_use]
+    pub fn current_build_terminal(&self) -> Option<&str> {
+        self.abandonment_terminal.as_deref()
+    }
+
+    #[must_use]
+    pub const fn round(&self) -> Option<u64> {
+        self.round
+    }
+
+    /// The time of the last stage entry, ignoring non-transition events.
+    #[must_use]
+    pub fn stage_at(&self) -> Option<jiff::Timestamp> {
+        self.stage_log
+            .iter()
+            .rfind(|line| line.kind == "stage" && line.to.is_some())?
+            .at
+            .parse()
+            .into_iter()
+            .next()
+    }
+
+    /// The latest saved timestamp, including events that do not move the stage.
+    #[must_use]
+    pub fn last_activity_at(&self) -> Option<jiff::Timestamp> {
+        self.stage_log
+            .iter()
+            .map(|line| line.at.as_str())
+            .chain(self.takeover.iter().map(|line| line.at.as_str()))
+            .filter_map(|at| at.parse().into_iter().next())
+            .max()
+    }
+
+    /// Dispatch records the claim as its entry into `select`.
+    #[must_use]
+    pub fn claimed_at(&self) -> Option<jiff::Timestamp> {
+        self.stage_log
+            .iter()
+            .rfind(|line| line.kind == "stage" && line.to.as_deref() == Some("select"))?
+            .at
+            .parse()
+            .into_iter()
+            .next()
+    }
+
+    /// Filing time of a current numbered report in this ticket's build directory.
+    /// Dispatch already compares the saved brief and report file stamps to
+    /// distinguish a report from a previous launch using the same folder.
+    #[must_use]
+    pub fn report_at(&self, main: &Path) -> Option<jiff::Timestamp> {
+        let dir = main.join("builds").join(&self.ticket);
+        let stamp = |value: Option<&str>, kind: &str| {
+            let path = Path::new(value?);
+            let (record_kind, _) = super::parse_name(path.file_name()?.to_str()?)?;
+            if record_kind != kind
+                || path.parent()? != dir
+                || path.canonicalize().into_iter().next()? != path
+            {
+                return None;
+            }
+            let meta = path.metadata().into_iter().next()?;
+            meta.is_file().then_some(())?;
+            meta.modified().into_iter().next()
+        };
+        let report = stamp(self.report.as_deref(), "report")?;
+        let brief = stamp(self.brief.as_deref(), "brief")?;
+        (report > brief)
+            .then(|| jiff::Timestamp::try_from(report).into_iter().next())
+            .flatten()
     }
 
     pub(crate) fn self_build_coordinator(&self) -> Option<&str> {

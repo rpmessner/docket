@@ -1,14 +1,15 @@
 //! One scrolling board, with fixed headings aligned to the nonempty state lanes.
 pub(crate) mod sections;
 pub(crate) mod standalone;
+use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
-use crate::{display_state::Display, theme::Icon};
 use docket_core::graph::{
     EpicGroup, State,
     dashboard::{
         BoardWaits, Card, Header, Lane, Scope, Unreadable, display_board, projects_with_waits,
     },
 };
+use docket_core::ticket_state::State as TicketState;
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
 // Not a legal ticket ID. Keep an unassigned focus distinct from the whole board.
@@ -168,9 +169,12 @@ impl Shell {
         repo: &'a docket_core::Repository,
         scope: Scope<'_>,
     ) -> TicketBoard<'a> {
-        let waits = self.board_waits(repo);
-        let mut board = display_board(repo, self.live.as_ref(), scope, &waits);
-        let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
+        let mut waits = self.board_waits(repo);
+        waits.slots.retain(|id, _| !self.open_build.remote(id));
+        let live = self.open_build.card_live(self.live.as_ref());
+        let mut board = display_board(repo, live.as_deref(), scope, &waits);
+        let copy_controls: std::collections::BTreeSet<_> =
+            repo.review_edges().map(|(_, id)| id).collect();
         let mut handoffs = Vec::new();
         for row in &mut board.rows {
             let mut moved = Vec::new();
@@ -181,33 +185,25 @@ impl Shell {
                 }
                 for mut card in std::mem::take(&mut cell.cards) {
                     let display = self.ticket_display(repo, card.ticket);
-                    let next = match display {
-                        Display::Handoff(_) => None,
-                        Display::Ticket(State::Ready) => {
-                            Some(match waits.slots.get(&card.ticket.id) {
-                                Some(docket_core::capacity::SlotWait::LimitUnset) => {
-                                    Lane::Tickets(State::Blocked)
-                                }
-                                Some(_) => Lane::SlotWait,
-                                None => Lane::Tickets(State::Ready),
-                            })
-                        }
-                        Display::Ticket(_) | Display::Unreadable(_) | Display::Stalled(_) => {
-                            Some(Lane::Tickets(display.state()))
-                        }
-                    };
-                    if matches!(display, Display::Stalled(_) | Display::Handoff(_)) {
-                        if let Some(label) = display.reason() {
-                            card.detail = format!("{} · {label}", card.ticket.id);
-                            card.compact = None;
-                        }
-                    } else if review.contains(card.ticket.id.as_str()) && card.unreadable.is_none()
-                    {
-                        card.detail = format!("{} · in review", card.ticket.id);
-                        card.compact = Some("in review".into());
+                    let next = (display.status.0 != Some(TicketState::FinishingUp))
+                        .then(|| Lane::Tickets(display.status.lane()));
+                    card.unreadable = self.unreadable_record(repo, card.ticket);
+                    let detail = display.reason.or_else(|| {
+                        (display.status.0 == Some(TicketState::NeedsApproval))
+                            .then(|| display.status.label().to_owned())
+                    });
+                    if let Some(label) = detail {
+                        card.detail = format!("{} · {label}", card.ticket.id);
                     } else if next != Some(header.lane) && !card.waiting {
                         card.detail.clone_from(&card.ticket.id);
                         card.compact = None;
+                    }
+                    if card.compact.is_none()
+                        && card.unreadable.is_none()
+                        && copy_controls.contains(card.ticket.id.as_str())
+                    {
+                        // Keep the copy affordance even when the closed edge is not status evidence.
+                        card.compact = Some(display.status.label().into());
                     }
                     if next == Some(header.lane) {
                         cell.cards.push(card);
@@ -250,7 +246,7 @@ impl Shell {
         &self,
         repo: &docket_core::Repository,
     ) -> Option<std::collections::BTreeSet<String>> {
-        let mut claims = self.live.clone()?;
+        let mut claims = self.open_build.card_live(self.live.as_ref())?.into_owned();
         for (id, build) in &self.terminals {
             if build.turn != docket_core::herdr::Turn::Building
                 && let Some(ticket) = repo.get(id)
@@ -279,19 +275,22 @@ impl Shell {
         ticket: &docket_core::Ticket,
     ) -> Option<Unreadable> {
         let question = self.model.as_ref().is_some_and(|m| {
-            m.partial_questions(&repo.root)
-                .iter()
-                .any(|row| row.ticket.as_ref() == Some(&ticket.id))
+            m.unreadable_questions.contains(&repo.root)
+                || m.partial_questions(&repo.root)
+                    .iter()
+                    .any(|row| row.ticket.as_ref() == Some(&ticket.id))
         });
         Unreadable::for_ticket(repo, ticket, question)
     }
 
     fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
-        projects_with_waits(
+        let mut projects = projects_with_waits(
             repo,
             self.board_claims(repo).as_ref(),
             &self.board_waits(repo),
-        )
+        );
+        projects.retain(|p| !repo.parked_epics().iter().any(|group| group.id == p.id()));
+        projects
     }
     pub(crate) fn board_view(
         &self,
@@ -310,10 +309,21 @@ impl Shell {
                 .flex_col()
                 .size_full()
                 .child(map.map_bar(t, cx))
+                .children(self.epic_park_feedback(&repo.root, t, cx))
                 .children(self.epic_message(repo, t, cx))
                 .child(self.board_overview(repo, &projects, t, cx))
         } else {
-            t.board(&self.dashboard(repo), repo, self, false, cx)
+            let lanes = t.board(&self.dashboard(repo), repo, self, false, cx);
+            if let Some(feedback) = self.epic_park_feedback(&repo.root, t, cx) {
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(feedback)
+                    .child(lanes)
+            } else {
+                lanes
+            }
         };
         self.graph.map_keys(content, cx)
     }
@@ -346,14 +356,30 @@ impl Shell {
                 list = list.child(
                     section
                         .child(Self::section(&repo.root, tiles.len(), t))
+                        .children(self.epic_park_feedback(&repo.root, t, cx))
                         .children(self.epic_message(repo, t, cx))
                         .child(self.graph.map.group_rows(
                             &tiles,
                             |p, _| {
                                 let body = div()
                                     .child(p.content(t, self.coverage_chip(repo, p.id(), t), false))
+                                    .children(self.epic_park_trigger(repo, p.id(), t, cx))
                                     .children(self.finished_action(repo, p.id(), t, cx));
-                                (body, self.standalone_tiles(repo, p, t, cx))
+                                let inline = self.epic_park_inline(&repo.root, p.id(), t, cx);
+                                let standalone = self.standalone_tiles(repo, p, t, cx);
+                                let below = if inline.is_some() || standalone.is_some() {
+                                    Some(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .children(inline)
+                                            .children(standalone),
+                                    )
+                                } else {
+                                    None
+                                };
+                                (body, below)
                             },
                             crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
@@ -377,6 +403,7 @@ impl Shell {
                 list = list.child(
                     section
                         .child(Self::section(&repo.root, count, t))
+                        .children(self.epic_park_feedback(&repo.root, t, cx))
                         .child(t.board(&board, repo, self, true, cx)),
                 );
             }
@@ -953,6 +980,11 @@ impl Theme {
         cx: &Context<Shell>,
     ) -> Div {
         let approved = crate::go::wording(card.ticket).label.is_some();
+        let id = &card.ticket.id;
+        let show_copy = card
+            .compact
+            .as_ref()
+            .is_some_and(|label| !label.starts_with(id));
         div()
             .flex()
             .items_center()
@@ -966,16 +998,22 @@ impl Theme {
                     d.child(Icon::Approved.draw(15., self.color(State::Ready)))
                 }))
             })
+            .when(compact && show_copy, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .child(crate::number::beside_number(id, self)),
+                )
+            })
             .child(
                 self.ticket_id_style(div().min_w_0(), true, cx)
-                    .child(Board.plain(cx, card.ticket.id.clone())),
+                    .child(Board.plain(cx, id.clone())),
             )
-            .when(
-                card.compact
-                    .as_ref()
-                    .is_some_and(|label| !label.starts_with(&card.ticket.id)),
-                |d| d.child(crate::number::beside_number(&card.ticket.id, self)),
-            )
+            .when(!compact && show_copy, |d| {
+                d.child(crate::number::beside_number(id, self))
+            })
     }
 
     fn card(
@@ -993,9 +1031,25 @@ impl Theme {
         let root = repo.root.clone();
         let key_root = root.clone();
         let key_id = id.clone();
+        let action = (state != Some(State::Closed) && card.unreadable.is_none())
+            .then(|| shell.build_action(&id, crate::open_build::Placement::Board, self, cx))
+            .flatten();
+        let mark = state.filter(|s| *s != State::Building || !shell.open_build.ended(&id));
         let number = self
-            .card_number(card, state, compact, cx)
+            .card_number(card, mark, compact, cx)
             .children(shell.badge(repo, &id, self, cx));
+        let number = if let Some(action) = action {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .justify_between()
+                .child(number)
+                .child(action.into_element())
+        } else {
+            number
+        };
         div()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
@@ -1039,11 +1093,7 @@ impl Theme {
             }))
             .child(number)
             .child(Board.plain(cx, card.ticket.title.clone()))
-            .children(
-                self.card_status(card, lane, compact, cx)
-                    .into_iter()
-                    .flatten(),
-            )
+            .children(self.card_status(card, lane, compact, cx))
     }
 
     fn card_status(
@@ -1052,7 +1102,7 @@ impl Theme {
         lane: Option<Lane>,
         compact: bool,
         cx: &Context<Shell>,
-    ) -> [Option<Div>; 2] {
+    ) -> Option<Div> {
         let state = lane.map(Lane::state);
         let slot = lane == Some(Lane::SlotWait);
         let color = if slot || card.unreadable.is_some() {
@@ -1060,8 +1110,7 @@ impl Theme {
         } else {
             state.map_or(self.muted, |st| self.color(st))
         };
-        let detail = card
-            .detail
+        card.detail
             .split_once(" · ")
             .filter(|_| state != Some(State::Closed))
             .map(|(_, detail)| {
@@ -1077,18 +1126,6 @@ impl Theme {
                             .child(Icon::Layers.draw(11., color))
                     })
                     .child(Board.plain(cx, detail.to_owned()))
-            });
-        let warning = card.unreadable.map(|unreadable| {
-            div().flex().mt_1().child(
-                self.pill(self.needs_you)
-                    .map(crate::hit!(format!(
-                        "{} {}",
-                        unreadable.label(),
-                        card.ticket.id
-                    )))
-                    .child(unreadable.label()),
-            )
-        });
-        [detail, warning]
+            })
     }
 }

@@ -130,7 +130,7 @@ fn board_and_question_signals() {
     let mut s = Session::sized(658., 720.);
     s.ask(None);
     s.draw();
-    s.assert_ink("test-1.1", |t| t.colors[1]);
+    s.assert_ink("test-1.1", |t| t.colors[2]);
     s.hit("question badge");
     s.draw();
     s.assert_desk_count(2);

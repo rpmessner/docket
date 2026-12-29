@@ -1,7 +1,9 @@
 //! Decisions → Work approvals. The finder owns the actual ticket reader, including documents.
 mod approved;
 mod new;
+pub(crate) mod pictures;
 mod reader;
+pub(crate) use new::ProposalSurface;
 use new::Receipt;
 mod pickup;
 pub(crate) mod receipts;
@@ -60,8 +62,12 @@ pub(super) struct Wording {
 
 // Core has already resolved direct marks, nearest epic and Backlog precedence.
 pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
+    decision_wording(ticket.decision())
+}
+
+pub(super) fn decision_wording(decision: &docket_core::Decision) -> Wording {
     use docket_core::{Approval, Decision};
-    match ticket.decision() {
+    match decision {
         Decision::Go(Approval::Own { .. }) => Wording {
             label: Some("Approved".into()),
             action: "Remove Go",
@@ -70,7 +76,10 @@ pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
             label: Some(format!("Approved via {go_from}")),
             action: "Approve separately",
         },
-        Decision::Undecided | Decision::Backlog { .. } => Wording {
+        // A settings start is not a Go: no label, so nothing reads it as approved.
+        Decision::Go(Approval::Settings { .. })
+        | Decision::Undecided
+        | Decision::Backlog { .. } => Wording {
             label: None,
             action: "Approve",
         },
@@ -114,12 +123,12 @@ pub(crate) enum Preview {
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) scroll: gpui::ScrollHandle,
+    pictures: Option<pictures::Local>,
     preview: Preview,
     disclosure: approved::Disclosure,
     proposal: Option<String>,
     receipts: std::collections::VecDeque<receipts::Saved>,
     serial: u64,
-    pub(super) menu: Option<String>,
     reader_feedback: Option<String>,
     undone_request: Option<(std::path::PathBuf, docket_core::owner_request::Request)>,
     error: Option<String>,

@@ -1,0 +1,20 @@
+{
+  "base": "12579cc532342c47ba0bf1d88511fe48c7b8ae18",
+  "base_source": "local_tracking_ref",
+  "tip": "4d851fbee326a69bf603e98ad206530c5cd6e18d",
+  "gates": [
+    {
+      "command": "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-24T02:08:35.675727+00:00"
+    }
+  ],
+  "documents": [
+    "builds/docket-e7x.10/brief.md",
+    "builds/docket-e7x.10/pr.md",
+    "builds/docket-e7x.10/report.md",
+    "builds/docket-e7x.10/review.md",
+    "tickets/docket-e7x.10.md"
+  ],
+  "tested": "a5a0584f3ad5ee0d633f9230ff2fe0bf0226b04d"
+}

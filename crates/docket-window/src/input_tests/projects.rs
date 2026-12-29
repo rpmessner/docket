@@ -2,6 +2,8 @@ use super::*;
 use crate::pulls::tests::{SAMPLE, stub};
 
 mod order;
+mod project_type;
+mod settings;
 
 fn projects(width: f32, total: usize) -> Session {
     let mut s = Session::sized(width, 689.);
@@ -117,6 +119,16 @@ fn ticket_filter_clicks() {
             s.hit(label);
             assert!(!s.visible(&check));
         }
+        let root = s.dir.path().join("alpha");
+        let mut repo = docket_core::Repository::load(&root).unwrap();
+        repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().repos[0] = repo.into();
+            shell.graph.invalidate();
+            cx.notify();
+        });
+        s.draw();
         s.hit("Blocked only");
         s.hit("Clear filters");
         assert!(s.visible("Blocked only"));
@@ -124,13 +136,17 @@ fn ticket_filter_clicks() {
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();
-        for label in ["Blocked", "Building", "Stalled"] {
-            s.hit(label);
+        for label in [
+            "Blocked",
+            "Building",
+            "Stuck",
+            "Finishing up",
+            "On deck",
+            "Needs your approval",
+        ] {
+            s.hit(&format!("List status {label}"));
             s.draw();
         }
-        assert!(s.visible("Status"));
-        s.hit("Ready");
-        s.draw();
         assert!(!s.visible("Section alpha"));
         s.hit("List status Done");
         s.draw();
@@ -231,7 +247,7 @@ fn grouped_board_mixes_lanes_and_epic_tiles() {
     });
     s.draw();
     assert!(s.visible("beta-1.1"));
-    assert!(s.visible("board beta-1.1 · in review"));
+    assert!(s.visible("board beta-1.1 · Needs your approval"));
     assert!(!s.visible("alpha-1.1"));
     s.hit("tile-alpha-1");
     s.draw();
@@ -487,6 +503,7 @@ fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
         s.draw();
         s.hit("Park alpha");
         s.draw();
+        s.hover_row("alpha");
         assert!(s.visible("Parked") && s.visible("Bring back alpha"));
         assert!(
             !s.visible("alpha")

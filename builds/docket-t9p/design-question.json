@@ -1,0 +1,9 @@
+{
+  "title": "Graph card: where should the \"unblocks N\" label go so it is never cut?",
+  "ask": "Today the label is cut behind the ticket ID on docket-n0r.3 and .5 (it reads \"locks 2\"; the real text is \"unblocks N\"). Pictured: before (today: before-card-wide, before-card-narrow, before-header-closeup); A (label stays on the ID line, the ID shortens to \"docket-n…\": a-card-wide, a-card-narrow, a-header-closeup); B (label moves to the right end of the title line, the title shortens, the ID and status word stay whole: b-card-wide, b-card-narrow, b-header-closeup). Which do you want? At 800 wide the label is hidden in every state, as today.",
+  "options": [
+    {"name": "B: label on the title line", "description": "Header is ID + status word only. \"unblocks N\" sits right-aligned on the title line and the title shortens. Card size and positions unchanged."},
+    {"name": "A: label on the ID line, ID shortened", "description": "Label whole on the ID line; IDs truncate to \"docket-n…\" and lose their distinguishing suffix."}
+  ],
+  "recommendation": "B"
+}

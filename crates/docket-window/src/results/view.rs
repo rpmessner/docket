@@ -1,26 +1,15 @@
 //! Rendering for the Results tab. Layout and copy follow the approved pictures
 //! (docket-u0h design round, Results tab option).
-use super::{Shown, State, comments_label, verdict_label};
+use super::{Shown, State, verdict_label};
 use crate::{
     Shell,
     kit::{self, State as Rail},
     markdown::{Block, Kind},
+    menu::row::{Item, desk_footer},
     theme::{Icon, Theme},
 };
 use docket_core::question::review::{self, Comment, Decision, Next};
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px, rgb};
-
-const NEXT_HELP: [(Next, &str); 3] = [
-    (
-        Next::File,
-        "The coordinator proposes tickets, each citing note sections",
-    ),
-    (
-        Next::Discuss,
-        "Open a chat about the results before anything is filed",
-    ),
-    (Next::Park, "Keep the results; nothing is filed now"),
-];
 
 fn small(text: impl Into<SharedString>, color: u32) -> Div {
     div()
@@ -148,7 +137,7 @@ impl Shell {
             (None, Some(at)) => format!("Finished {at}"),
             (None, None) => String::new(),
         };
-        let mut tabs = div().flex().flex_wrap().items_center().gap_1();
+        let mut tabs = kit::page_tab_track(t, div().flex().flex_wrap().items_center().gap_1());
         for (i, (path, text)) in self.review_notes().into_iter().enumerate() {
             let on = i == self.results.note;
             let detail = text.map_or_else(
@@ -404,7 +393,7 @@ fn composer_box(t: Theme, heading: &str, composer: &super::Composer, cx: &Contex
                 .items_center()
                 .gap_2()
                 .child(
-                    kit::primary(t, "results-save", "Save comment".into(), Rail::Rest)
+                    kit::secondary(t, "results-save", "Save comment".into(), Rail::Rest)
                         .map(crate::hit!("Save comment"))
                         .on_click(cx.listener(|s, _, _, cx| s.save_comment(cx))),
                 )
@@ -426,56 +415,66 @@ impl Shell {
         }
         let readable = self.unreadable_notes().is_empty();
         let count = self.review_comments().len();
-        let send = if readable {
-            comments_label("Send back with", count)
+        let (decision, label) = if count > 0 {
+            (Decision::SendBack, "Send back with your comments")
+        } else if !readable {
+            (Decision::SendBack, "Send back")
         } else {
-            "Send back".into()
+            (Decision::Accept, "Accept")
         };
-        let can_send = count > 0 || !readable;
-        let open = self.results.state == State::Choosing;
-        let row = div()
-            .flex()
-            .flex_wrap()
-            .justify_end()
-            .items_center()
-            .gap_2()
-            .child(
-                kit::secondary_with_icon(
-                    t,
-                    "results-send",
+        let primary = kit::primary(t, "results-decision", label.into(), Rail::Rest)
+            .on_click(cx.listener(move |s, _, _, cx| s.finish_review(decision, None, cx)));
+        let mut items = Vec::new();
+        if readable {
+            if decision == Decision::SendBack {
+                items.push(Item::action("Accept", Icon::Check, |s, _, cx| {
+                    s.finish_review(Decision::Accept, None, cx);
+                }));
+            }
+            for (next, label) in [
+                (Next::File, "Accept and file follow-ups"),
+                (Next::Discuss, "Accept and discuss"),
+                (Next::Park, "Accept and park"),
+            ] {
+                items.push(Item::action(label, Icon::Right, move |s, _, cx| {
+                    s.finish_review(Decision::Accept, Some(next), cx);
+                }));
+            }
+            if decision == Decision::Accept {
+                items.push(Item::refused(
+                    "Send back",
                     Icon::Left,
-                    send,
-                    if can_send { Rail::Rest } else { Rail::Disabled },
-                )
-                .map(crate::hit!("Send back"))
-                .when(can_send, |b| {
-                    b.on_click(cx.listener(|s, _, _, cx| {
-                        s.finish_review(Decision::SendBack, None, cx);
-                    }))
-                }),
-            )
-            .child(split_accept(t, readable, open, cx));
-        let hint = if readable {
-            "Accept opens follow-up work from this note."
+                    "Add a comment first.",
+                ));
+            }
+        }
+        let footer = desk_footer(
+            "results",
+            &shown.question.header.id,
+            primary,
+            items,
+            None,
+            t,
+            cx.weak_entity(),
+        );
+        let hint = if !readable {
+            Some(("Accept needs a readable note.", t.needs_you))
+        } else if decision == Decision::Accept {
+            Some(("Accept opens follow-up work from this note.", t.muted))
         } else {
-            "Accept needs a readable note."
+            None
         };
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .relative()
-            .child(row)
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(small(hint, if readable { t.muted } else { t.needs_you })),
-            )
+            .child(footer)
+            .when_some(hint, |d, (hint, color)| {
+                d.child(div().flex().justify_end().child(small(hint, color)))
+            })
             .when_some(self.results.error.clone(), |d, e| {
                 d.child(div().flex().justify_end().child(small(e, t.colors[2])))
             })
-            .when(open, |d| d.child(next_menu(t, cx)))
     }
 
     fn review_receipt(&self, shown: &Shown<'_>, stand: Stand, t: Theme) -> Option<Div> {
@@ -527,7 +526,6 @@ impl Shell {
                 .map(crate::hit!("Review receipt"))
                 .when(!detail.is_empty(), |d| d.child(small(detail, color)))
                 .child(kit::status_receipt(
-                    t,
                     verdict_label(verdict),
                     color,
                     Some(icon),
@@ -612,20 +610,19 @@ fn note_tab(
     } else {
         t.muted
     };
-    div()
-        .id(("results-note-tab", index))
+    let slot = div()
         .flex()
         .items_center()
         .gap_2()
         .h(px(28.))
         .px_2()
-        .rounded(px(6.))
-        .cursor_pointer()
+        .rounded_t(px(6.))
         .text_size(px(12.5))
-        .when(on, |d| d.bg(rgb(t.wash(t.accent, 15))))
         .text_color(rgb(ink))
         .border_1()
-        .border_color(rgb(if on { t.accent } else { t.border }))
+        .border_color(gpui::transparent_black());
+    kit::page_tab(t, slot, ("results-note-tab", index), on)
+        .aria_label(name.clone())
         .child(Icon::Document.draw(13., if on { t.accent } else { t.muted }))
         .child(name)
         .child(small(detail, t.muted))
@@ -656,76 +653,6 @@ fn unreadable(t: Theme, path: &str) -> Div {
                 .text_color(rgb(t.foreground))
                 .child("The build reported this note, but it is not on main. Send it back so the build lands the note, then review it here."),
         )
-}
-
-/// Accept, split: its chevron opens "Accept and next".
-fn split_accept(t: Theme, readable: bool, open: bool, cx: &Context<Shell>) -> Div {
-    let state = if readable { Rail::Rest } else { Rail::Disabled };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .child(
-            kit::primary(t, "results-accept", "Accept".into(), state)
-                .rounded_r(px(0.))
-                .pr_3()
-                .map(crate::hit!("Accept"))
-                .when(readable, |b| {
-                    b.on_click(cx.listener(|s, _, _, cx| {
-                        s.finish_review(Decision::Accept, None, cx);
-                    }))
-                }),
-        )
-        .child(
-            kit::primary(t, "results-next", String::new(), state)
-                .rounded_l(px(0.))
-                .border_l_1()
-                .border_color(rgb(t.on(t.accent)))
-                .px_2()
-                .when(open, |d| d.bg(rgb(t.foreground)))
-                .map(crate::hit!("Accept and next"))
-                .child(Icon::Down.draw(14., t.on(if open { t.foreground } else { t.accent })))
-                .when(readable, |b| {
-                    b.on_click(cx.listener(|s, _, _, cx| s.toggle_next(cx)))
-                }),
-        )
-}
-
-fn next_menu(t: Theme, cx: &Context<Shell>) -> Div {
-    let mut menu = kit::menu_panel(t)
-        .absolute()
-        .bottom(px(58.))
-        .right(px(0.))
-        .w(px(300.))
-        .p_1();
-    for (n, (next, help)) in NEXT_HELP.into_iter().enumerate() {
-        let title = format!("Accept and {}", next.name());
-        menu = menu.child(
-            div()
-                .id(("results-next-item", n))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .px_3()
-                .py_2()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .when(n == 0, |d| d.bg(rgb(t.wash(t.accent, 15))))
-                .hover(|s| s.bg(rgb(t.wash(t.accent, 15))))
-                .map(crate::hit!(title.clone()))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(t.foreground))
-                        .child(title),
-                )
-                .child(small(help, t.muted))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.finish_review(Decision::Accept, Some(next), cx);
-                })),
-        );
-    }
-    menu
 }
 
 #[cfg(test)]

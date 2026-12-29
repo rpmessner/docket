@@ -19,6 +19,7 @@ stores! {
         JEV = "jev",
         KEPT = "kept",
         MIGRATED = "migrated",
+        PAUSE = "pause",
         REVIEW = "review",
         WORK_BRANCH = "work-branch",
     }
@@ -30,6 +31,7 @@ stores! {
         APPROVALS = "approvals",
     }
     DATA_ONLY {
+        FIRST = "first.json",
         PULLS = "pulls",
         REMOTE = "remote",
         REQUESTS = "requests.json",

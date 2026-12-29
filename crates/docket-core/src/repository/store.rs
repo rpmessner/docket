@@ -6,12 +6,14 @@ use std::{fs, io::ErrorKind, path::Path};
 
 mod holds;
 pub mod message;
+mod pauses;
+pub use pauses::{FirstReceipt, PauseBuilds, PauseImpact, PauseReceipt};
 pub(crate) mod records;
 pub mod steps;
 pub(crate) mod work_branch;
 use crate::store_paths as paths;
 
-fn directory(path: &Path) -> Result<bool, RepositoryError> {
+pub(super) fn directory(path: &Path) -> Result<bool, RepositoryError> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => Ok(true),
         Ok(_) => Err(invalid(path, "expected a real directory")),
@@ -117,7 +119,7 @@ impl Repository {
 
     // Receipt writes touch only the common store. They must wait for other
     // writers rather than fail the checkout lock after a successful paste.
-    fn with_common_store_lock<T>(
+    pub(crate) fn with_common_store_lock<T>(
         root: &Path,
         action: impl FnOnce(&Path) -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
@@ -161,6 +163,7 @@ impl Repository {
             );
         }
         self.read_holds(&dir.join(paths::HOLD))?;
+        self.read_pauses(&dir.join(paths::PAUSE))?;
         if !self.holds.records.is_empty() {
             self.holds
                 .approvals

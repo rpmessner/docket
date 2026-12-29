@@ -1,0 +1,22 @@
+{
+  "title": "How should the top bar show that a hidden project has builds running?",
+  "ask": "Which hint should the window show when a project whose tab is hidden has builds running? Pictured changes: topbar-1087, topbar-1198 and topbar-658-light (the bar before and with each option), opens-1198 (the list the click opens), footer-1198 (clicking the footer's running count opens the same list) and both-1087 / both-658-light (a hidden project that needs you and has builds running). Either option costs one to two visible tabs.",
+  "options": [
+    {
+      "id": "A",
+      "label": "A: separate running chip",
+      "description": "A quiet chip next to Projects reading '5 running' (just the count below 900 px). Click or Enter opens the project list with the hidden running projects first. The footer's '6 running' also opens that list. '+N more need you' is unchanged, so a hidden project that needs you and runs builds shows two chips."
+    },
+    {
+      "id": "B",
+      "label": "B: count on the Projects button",
+      "description": "No new control: the button reads 'Projects · 5 running' and opens the same list, running first. Costs one tab instead of two and never duplicates a chip, but the Projects button then carries a status as well as a menu."
+    },
+    {
+      "id": "none",
+      "label": "Neither: leave the bar alone",
+      "description": "Keep the tight bar as it is; running builds by project stay reachable from the footer count only."
+    }
+  ],
+  "recommendation": "A. It keeps each control to one job, which you asked for, and the chip is only drawn when a hidden project is running builds. Accept the cost of one or two tabs moving behind '+N more need you'."
+}

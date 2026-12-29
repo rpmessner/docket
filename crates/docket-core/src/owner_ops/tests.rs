@@ -184,10 +184,28 @@ impl pull::Pictures for NoPictures {
 }
 
 #[cfg(unix)]
+fn install_forge(root: &Path, listing: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir_in(root).unwrap();
+    let staged = dir.path().join("gh");
+    let script = format!("#!/bin/sh\nprintf '%s' '{listing}'\n");
+    // A parallel fork could inherit a writer opened by the test process.
+    let status = Command::new("/bin/sh")
+        .env_clear()
+        .args(["-c", r#"printf '%s' "$1" > "$2""#, "fixture", &script])
+        .arg(&staged)
+        .status()
+        .unwrap();
+    assert!(status.success(), "writing fake gh: {status}");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(staged, root.join("gh")).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn marked_repo_rechecks_the_live_head_before_issuing_the_exact_receipt() {
     use crate::pull::receipt::{Store, Verdict};
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = repo();
     let root = dir.path();
     let ticket = root.join("tickets/app-1.md");
@@ -240,18 +258,13 @@ fn marked_repo_rechecks_the_live_head_before_issuing_the_exact_receipt() {
         displayed.metadata.readiness().decision(),
     )
     .unwrap();
-    let forge = root.join("gh");
-    let serve = |listing: &str| {
-        put(&forge, &format!("#!/bin/sh\nprintf '%s' '{listing}'\n"));
-        fs::set_permissions(&forge, fs::Permissions::from_mode(0o700)).unwrap();
-    };
     let path = std::env::join_paths([root, Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     let store = Store::local(PULL_URL, root, false).unwrap();
     for changed in [
         listing.replace(HEAD, NEXT),
         listing.replace("MERGEABLE", "CONFLICTING"),
     ] {
-        serve(&changed);
+        install_forge(root, &changed);
         assert!(matches!(
             approval.publish(root, false, Some(&path), &NoPictures),
             Err(pull::ApprovalError::Save { refresh: true, .. })
@@ -259,7 +272,7 @@ fn marked_repo_rechecks_the_live_head_before_issuing_the_exact_receipt() {
         assert_eq!(store.check(HEAD), Verdict::Missing);
         assert_eq!(store.check(NEXT), Verdict::Missing);
     }
-    serve(&listing);
+    install_forge(root, &listing);
     let notice = approval
         .publish(root, false, Some(&path), &NoPictures)
         .unwrap();

@@ -18,7 +18,6 @@ pub(crate) struct Work {
 }
 #[derive(Clone, Default)]
 pub(super) struct Tools {
-    menu: Option<String>,
     dismissed: Option<String>,
     groups: std::collections::BTreeMap<String, gpui::FocusHandle>,
     hover: Option<String>,
@@ -89,6 +88,41 @@ impl Work {
             }))
         })
     }
+    pub(crate) fn row_scope(&self, group: &str) -> String {
+        format!("{group}-{:?}-{}", self.target.machine, self.target.project)
+    }
+
+    pub(crate) fn park_item(&self, t: Theme) -> crate::menu::row::Item {
+        self.row_item(
+            "Move to Backlog",
+            crate::theme::Icon::Archive,
+            move |work, s, w, cx| {
+                work.prompt(s, true, t, w, cx);
+            },
+        )
+    }
+
+    pub(crate) fn remove_item(&self) -> crate::menu::row::Item {
+        self.row_item("Remove Go", crate::theme::Icon::Error, |work, s, _, cx| {
+            work.send(s, "clear_go", Args::Empty {}, cx);
+        })
+        .danger()
+    }
+
+    fn row_item(
+        &self,
+        label: &'static str,
+        icon: crate::theme::Icon,
+        run: impl Fn(&Self, &mut Shell, &mut gpui::Window, &mut Context<Shell>) + 'static,
+    ) -> crate::menu::row::Item {
+        use crate::menu::row::Item;
+        if !self.enabled {
+            return Item::refused(label, icon, "Check build state and refresh before acting.");
+        }
+        let work = self.clone();
+        Item::action(label, icon, move |s, w, cx| run(&work, s, w, cx))
+    }
+
     pub(crate) fn send(
         &self,
         shell: &mut Shell,
@@ -133,15 +167,6 @@ impl Machines {
             .as_ref()
             .and_then(|(_, e)| e.as_ref())
             .is_some_and(|e| e.read(cx).focus.is_focused(w))
-    }
-    pub(crate) fn reader_menu(&self, id: &str) -> bool {
-        self.session()
-            .is_some_and(|s| s.tools.menu.as_deref() == Some(id))
-    }
-    pub(crate) fn set_reader_menu(&mut self, id: Option<String>) {
-        if let Some(s) = self.session_mut() {
-            s.tools.menu = id;
-        }
     }
     pub(crate) fn tool_focus(&self, id: &str) -> Option<&gpui::FocusHandle> {
         self.session()?.tools.groups.get(id)
@@ -527,6 +552,6 @@ impl Shell {
             .h_auto()
             .min_h(px(44.))
             .children(status);
-        Some(self.finish_footer(panel, false, ledger, t, cx))
+        Some(self.finish_footer(panel, ledger, t, cx))
     }
 }

@@ -19,7 +19,7 @@ async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["test-support"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
-rustix = { version = "1.1", features = ["fs", "net", "process"], optional = true }
+rustix = { version = "1.1", features = ["event", "fs", "net", "process", "termios"], optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 serde = { version = "1.0", features = ["derive"], optional = true }

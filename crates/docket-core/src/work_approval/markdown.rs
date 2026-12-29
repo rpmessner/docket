@@ -3,7 +3,7 @@
 use super::Part;
 
 #[derive(Default)]
-enum Block {
+pub(crate) enum Block {
     #[default]
     Text,
     Fence(String),
@@ -12,7 +12,7 @@ enum Block {
 }
 
 impl Block {
-    fn visible(&mut self, raw: &str) -> Option<String> {
+    pub(crate) fn visible(&mut self, raw: &str) -> Option<String> {
         let line = raw.trim_start();
         let indented = raw.starts_with("    ") || raw.trim_start_matches(' ').starts_with('\t');
         if let Self::Fence(marker) = self {

@@ -115,6 +115,10 @@ pub(crate) fn parse_stored(
             .transpose()?,
         close_reason: nullable(&fields, "close_reason")?,
         kind,
+        provenance: fields
+            .get("provenance")
+            .map(|value| provenance(value))
+            .transpose()?,
         body: body.trim_start_matches('\n').into(),
     };
     let mark = fields
@@ -156,8 +160,34 @@ const KEYS: &[&str] = &[
     "close_reason",
     "kind",
     "stage",
+    "provenance",
     "go",
 ];
+
+fn provenance(value: &Yaml) -> Result<crate::Provenance, ParseError> {
+    let map = value
+        .as_hash()
+        .ok_or_else(|| ParseError::new("provenance", "expected a map"))?;
+    let mut fields = BTreeMap::new();
+    for (key, value) in map {
+        let key = key
+            .as_str()
+            .ok_or_else(|| ParseError::new("provenance", "expected string keys"))?;
+        let value = match value {
+            Yaml::String(text) => Some(text.clone()),
+            Yaml::Null => None,
+            Yaml::Real(_)
+            | Yaml::Integer(_)
+            | Yaml::Boolean(_)
+            | Yaml::Array(_)
+            | Yaml::Hash(_)
+            | Yaml::Alias(_)
+            | Yaml::BadValue => return Err(ParseError::new(key, "expected a string")),
+        };
+        fields.insert(key.to_owned(), value);
+    }
+    crate::Provenance::from_fields(&fields)
+}
 
 fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseError> {
     if status == Status::Closed {
@@ -345,6 +375,9 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
     }
     if let Some(stage) = &ticket.stage {
         append_field(&mut output, "stage", &serde_json::to_string(stage)?);
+    }
+    if let Some(provenance) = &ticket.provenance {
+        append_field(&mut output, "provenance", &provenance.print()?);
     }
     output.push_str("---\n");
     if !ticket.body.trim().is_empty() {

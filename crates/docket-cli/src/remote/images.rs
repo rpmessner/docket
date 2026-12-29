@@ -1,9 +1,17 @@
 use docket_core::{
-    coordinator, forge,
+    Repository, coordinator, forge,
     remote::{self, ImageDetail, ImageReply, ImageRequest, Kind},
+    ticket_pictures::{self, Attachment},
 };
 use docket_platform::{checkout, expand_home};
-use std::{io, time::Duration};
+use std::{
+    io::{self, Read as _},
+    path::Path,
+    time::Duration,
+};
+
+// Leave room for both the detail and Herdr base64 envelopes.
+const MAX_BYTES: u64 = 4_000_000;
 
 pub(super) fn reply(store: String, req: &ImageRequest) -> io::Result<Vec<u8>> {
     let result = if req.store == store {
@@ -42,6 +50,18 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
         .chain(watch)
         .find(|(p, _)| p.to_str() == Some(&req.project))
         .ok_or("Project unavailable")?;
+    if kind == Kind::Repos
+        && docket_core::valid_id(&req.target)
+        && let Ok(repo) = Repository::load(&root)
+        && let Some(ticket) = repo.get(&req.target)
+    {
+        if remote::work_image_version(ticket).as_deref() != Some(&req.version)
+            || !ticket_pictures::references(ticket).contains(&req.image.as_str())
+        {
+            return Err("Image unavailable");
+        }
+        return ticket_picture(&root, &req.image);
+    }
     let cmd = if req.target.starts_with("https://") {
         let rows = super::pulls(&root, kind)?;
         let pull = rows
@@ -55,12 +75,35 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
         None
     }
     .ok_or("Image unavailable")?;
-    // Leave room for both the detail and Herdr base64 envelopes.
+    fetch(&root, cmd)
+}
+
+fn ticket_picture(root: &Path, url: &str) -> Result<String, &'static str> {
+    match ticket_pictures::attachment(root, url).map_err(|_invalid| "Image unavailable")? {
+        Attachment::PrAssets => fetch(
+            root,
+            forge::approval_image(root, url).ok_or("Image unavailable")?,
+        ),
+        Attachment::Local(file) => {
+            let mut bytes = Vec::new();
+            file.take(MAX_BYTES.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(|_unreadable| "Image unavailable")?;
+            if u64::try_from(bytes.len()).is_ok_and(|len| len <= MAX_BYTES) {
+                Ok(encode(&bytes))
+            } else {
+                Err("Image too large")
+            }
+        }
+    }
+}
+
+fn fetch(root: &Path, cmd: std::process::Command) -> Result<String, &'static str> {
     let data = forge::response(checkout::run(
-        &root,
+        root,
         None,
         Duration::from_secs(5),
-        4_000_000,
+        MAX_BYTES,
         cmd,
     ))?;
     (!data.is_empty())
@@ -68,7 +111,7 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
         .ok_or("Empty image")
 }
 
-fn attached(root: &std::path::Path, req: &ImageRequest) -> bool {
+fn attached(root: &Path, req: &ImageRequest) -> bool {
     if let Ok(rows) = super::Questions::open(root).and_then(|store| store.list())
         && let Some(q) = rows.into_iter().find(|q| q.header.id == req.target)
     {

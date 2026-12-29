@@ -1,0 +1,12 @@
+{
+  "base": "ee9052ddaa91e9a4fefb92d3f67f156688522182",
+  "base_source": "origin",
+  "tip": "c060300ac1e86622a42ddecf40e580e5f71a24c9",
+  "gates": [
+    {
+      "command": "nice -n 19 env -u HC_SOCKET -u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID -u HC_SESSION XDG_RUNTIME_DIR=/tmp/docket-nwi31.dlIAZ2/run PATH=$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh",
+      "exit": 0,
+      "time": "2026-12-21T01:40:09.253738+00:00"
+    }
+  ]
+}

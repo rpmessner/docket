@@ -1,5 +1,5 @@
 //! The Results tab (docket-u0h): a research build's notes, read in place,
-//! commented by section, and finished with Send back or a split Accept.
+//! commented by section, and finished with Send back or Accept.
 //!
 //! Where a research ticket stands lives in docket-core (`question::review`);
 //! this module owns only what the owner is doing in the pane.
@@ -18,32 +18,27 @@ use std::{
 mod view;
 
 docket_fsm::machine! {
-    states { Reading, Composing, Choosing, Finished }
-    events { Comment, Save, Cancel, Remove, Menu, Finish, Leave }
+    states { Reading, Composing, Finished }
+    events { Comment, Save, Cancel, Remove, Finish, Leave }
     effects { OpenComposer, CloseComposer, SaveDraft, RemoveDraft, Publish, ClearReceipt }
     refusals { NothingOpen, Unsaved, Done }
     transitions {
-        Reading | Composing | Choosing + Comment => Composing / [OpenComposer];
+        Reading | Composing + Comment => Composing / [OpenComposer];
         Composing + Save => Reading / [SaveDraft, CloseComposer];
         Composing + Cancel => Reading / [CloseComposer];
-        Choosing + Cancel => Reading;
-        Reading | Choosing + Remove => Reading / [RemoveDraft];
-        Reading + Menu => Choosing;
-        Choosing + Menu => Reading;
-        Reading | Choosing + Finish => Finished / [Publish];
-        Reading | Composing | Choosing + Leave => Reading / [CloseComposer];
+        Reading + Remove => Reading / [RemoveDraft];
+        Reading + Finish => Finished / [Publish];
+        Reading | Composing + Leave => Reading / [CloseComposer];
         Finished + Leave => Reading / [ClearReceipt];
     }
     refuse {
         Finished + Comment => Done;
-        Reading | Choosing + Save => NothingOpen;
+        Reading + Save => NothingOpen;
         Finished + Save => Done;
         Reading + Cancel => NothingOpen;
         Finished + Cancel => Done;
         Composing + Remove => Unsaved;
         Finished + Remove => Done;
-        Composing + Menu => Unsaved;
-        Finished + Menu => Done;
         Composing + Finish => Unsaved;
         Finished + Finish => Done;
     }
@@ -173,10 +168,6 @@ fn comments_label(lead: &str, n: usize) -> String {
     }
 }
 
-pub(crate) fn waiting_for_review(questions: &[Question], ticket: &docket_core::Ticket) -> bool {
-    review::research(ticket) && review::stage(questions, &ticket.id) == review::State::Waiting
-}
-
 pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dashboard<'_>) {
     if !questions
         .iter()
@@ -235,23 +226,30 @@ impl Shell {
             .map_or_default(|r| vec![r.root.as_path()])
     }
 
+    fn waiting_reviews_at(&self, root: &Path) -> impl Iterator<Item = &Question> {
+        self.checkout_questions(root).iter().filter(|q| {
+            q.header.kind == docket_core::question::Kind::Review
+                && matches!(
+                    q.header.status,
+                    Status::Open | Status::SetAside | Status::NeedsEvidence
+                )
+        })
+    }
+
+    pub(crate) fn project_review_count(&self, index: usize) -> usize {
+        self.model
+            .as_ref()
+            .and_then(|m| m.repos.get(index))
+            .filter(|r| r.readable().is_some())
+            .map_or(0, |r| self.waiting_reviews_at(&r.root).count())
+    }
+
     /// Reviews waiting for the owner, oldest first.
     fn waiting_reviews(&self) -> Vec<(&Path, &Question)> {
         let mut rows: Vec<_> = self
             .result_roots()
             .into_iter()
-            .flat_map(|root| {
-                self.checkout_questions(root)
-                    .iter()
-                    .filter(|q| {
-                        q.header.kind == docket_core::question::Kind::Review
-                            && matches!(
-                                q.header.status,
-                                Status::Open | Status::SetAside | Status::NeedsEvidence
-                            )
-                    })
-                    .map(move |q| (root, q))
-            })
+            .flat_map(|root| self.waiting_reviews_at(root).map(move |q| (root, q)))
             .collect();
         rows.sort_by(|a, b| a.1.header.created.cmp(&b.1.header.created));
         rows
@@ -581,11 +579,6 @@ impl Shell {
         } else {
             self.results_step(Event::Remove);
         }
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_next(&mut self, cx: &mut Context<Self>) {
-        self.results_step(Event::Menu);
         cx.notify();
     }
 

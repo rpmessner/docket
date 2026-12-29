@@ -2,7 +2,7 @@
 id: docket-1ph.10
 title: "Project tab shows ! but its tooltip never says why, and the warning points at a Questions tab that is gone"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #554 as 067eeed20c4f2e95be18a7e0c5512af2697582a7"
+stage: "end"
 ---
 
 ## For you

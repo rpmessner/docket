@@ -1,5 +1,5 @@
 //! Private, per-window-process diagnostic snapshot. No window, event or repo identifiers on disk.
-use super::{journal_dir, journal_options};
+use crate::{journal_dir, journal_options};
 use std::io::{self, Read};
 
 const FILE: &str = "swipes.log";
@@ -73,7 +73,7 @@ pub(super) mod record {
         let queue = QUEUE.get_or_init(|| {
             let (tx, rx) = sync_channel(128);
             drop(std::thread::Builder::new().spawn(move || {
-                let Ok(dir) = super::journal_dir() else {
+                let Ok(dir) = journal_dir() else {
                     return;
                 };
                 let mut ring = Ring::default();

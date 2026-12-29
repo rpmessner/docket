@@ -13,20 +13,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn write_ticket(dir: &Path, id: &str, body: &str) {
+pub(super) fn write_ticket(dir: &Path, id: &str, body: &str) {
     fs::File::create(dir.join(format!("{id}.md")))
         .expect("ticket file")
         .write_all(body.as_bytes())
         .expect("write ticket");
 }
 
-fn epic_md(id: &str, title: &str) -> String {
+pub(super) fn epic_md(id: &str, title: &str) -> String {
     format!(
         "---\nid: {id}\ntitle: \"{title}\"\ntype: epic\nstatus: open\npriority: 1\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-01\nclosed: null\nclose_reason: null\n---\n\n## For you\nSample epic for top-bar capture.\n\n## How to check\nAll child tickets complete.\n\n## Visual change\nYes\n"
     )
 }
 
-fn task_md(
+pub(super) fn task_md(
     id: &str,
     parent: &str,
     title: &str,
@@ -171,7 +171,7 @@ fn add_question(
         .push(question);
 }
 
-fn init_git(repo: &Path, name: &str) {
+pub(super) fn init_git(repo: &Path, name: &str) {
     let url = format!("git@github.com:demo/{name}.git");
     for args in [vec!["init", "-q"], vec!["remote", "add", "origin", &url]] {
         assert!(

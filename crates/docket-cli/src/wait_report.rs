@@ -1,19 +1,42 @@
 //! `docket capacity report`: the slot-wait report from the wait history. Read
 //! only the history file; never Go marks, tickets or Herdr, so it works after
 //! close and outside any repository.
-use crate::{CliError, output};
+use crate::{CliError, args::Args, output, usage};
 use docket_core::slots::{
     JobKind,
     history::History,
-    report::{self, Report, Stat},
+    report::{self, Report, Selection, Stat},
 };
+use jiff::Timestamp;
 use std::io::{self, Write};
 
 /// Print the report: JSON with seconds, or a small table in minutes.
-pub(crate) fn read(json: bool) -> Result<(), CliError> {
+pub(crate) fn read(args: &Args<'_>) -> Result<(), CliError> {
+    let bound = |flag: &str| -> io::Result<Option<Timestamp>> {
+        args.options
+            .get(flag)
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_error| usage(&format!("{flag} requires an RFC 3339 timestamp")))
+            })
+            .transpose()
+    };
+    let since = bound("--since")?;
+    let until = bound("--until")?;
+    if let (Some(since), Some(until)) = (since, until)
+        && since >= until
+    {
+        return Err(usage("--since must be earlier than --until").into());
+    }
+    let selection = Selection {
+        since,
+        until,
+        by_project: args.options.contains_key("--by-project"),
+    };
     let dir = docket_platform::data_dir()?;
-    let report = report::report(&History::new(&dir).read()?);
-    if json {
+    let report = report::report_with(&History::new(&dir).read_replay_passive()?, selection);
+    if args.json {
         return output::json(&report).map_err(CliError::Stdout);
     }
     table(&report).map_err(CliError::Stdout)
@@ -49,6 +72,22 @@ fn cells(stat: Option<Stat>) -> (String, String, String) {
     }
 }
 
+fn row(
+    out: &mut impl Write,
+    project: &str,
+    job: &str,
+    wait: Option<Stat>,
+    go_to_start: Option<Stat>,
+) -> io::Result<()> {
+    let (waits, wait_median, wait_p90) = cells(wait);
+    let (starts, start_median, start_p90) = cells(go_to_start);
+    writeln!(
+        out,
+        "{project:<12} {job:<13} {waits:>5} {wait_median:>8} {wait_p90:>8}   \
+         {starts:>6} {start_median:>12} {start_p90:>8}"
+    )
+}
+
 fn table(report: &Report) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if report.rows.is_empty() {
@@ -59,21 +98,36 @@ fn table(report: &Report) -> io::Result<()> {
             "{:<12} {:<13} {:>5} {:>8} {:>8}   {:>6} {:>12} {:>8}",
             "Project", "Job", "Waits", "Wait med", "Wait p90", "Starts", "Go→start med", "p90"
         )?;
-        for row in &report.rows {
-            let (waits, wait_median, wait_p90) = cells(row.slot_wait);
-            let (starts, start_median, start_p90) = cells(row.go_to_start);
+        for entry in &report.rows {
+            row(
+                &mut out,
+                &entry.project,
+                job(entry.job),
+                entry.slot_wait,
+                entry.go_to_start,
+            )?;
+        }
+        if let Some(projects) = &report.projects {
             writeln!(
                 out,
-                "{:<12} {:<13} {:>5} {:>8} {:>8}   {:>6} {:>12} {:>8}",
-                row.project,
-                job(row.job),
-                waits,
-                wait_median,
-                wait_p90,
-                starts,
-                start_median,
-                start_p90
+                "\nProject totals (first start: one per ticket with Go in range)"
             )?;
+            for entry in projects {
+                row(
+                    &mut out,
+                    &entry.project,
+                    "all jobs",
+                    entry.slot_wait,
+                    entry.go_to_start,
+                )?;
+                row(
+                    &mut out,
+                    &entry.project,
+                    "first start",
+                    None,
+                    entry.first_go_to_start,
+                )?;
+            }
         }
     }
     writeln!(

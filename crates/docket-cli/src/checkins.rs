@@ -51,3 +51,21 @@ pub(super) fn list() -> io::Result<()> {
         .next();
     super::output::json(&registry.snapshot_now(desktop))
 }
+
+#[derive(Serialize)]
+struct Forgotten<'a> {
+    version: u8,
+    removed: &'a str,
+    note: &'static str,
+}
+
+/// Remove a machine that no longer checks in. Refuses one still within the stale limit.
+pub(super) fn forget(alias: &str) -> io::Result<()> {
+    let dir = docket_platform::data_dir()?;
+    let removed = Registry::forget_in(&dir, alias, jiff::Timestamp::now())?;
+    super::output::json(&Forgotten {
+        version: 1,
+        removed: &removed.alias,
+        note: "A machine that is still enrolled returns at its next check-in. Revoke it on that machine with scripts/bootstrap --revoke.",
+    })
+}

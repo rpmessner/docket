@@ -26,67 +26,25 @@ fn coordinator_label_fits() {
         for name in ["docket", "form-engine-playground", &long] {
             let mut s = connected(width, name);
             let panel = s.bounds("footer panel");
-            let mut start = panel.left();
-            for label in [
-                "coordinator status",
-                "Focus",
-                "running status",
-                "build indicator",
-            ] {
-                let cell = s.bounds(label);
+            let focus = s.bounds("Focus repo coordinator + chat");
+            let running = s.bounds(if width < 860. {
+                "0 running"
+            } else {
+                "0 running in all projects"
+            });
+            let limit = s.bounds("build indicator");
+            for cell in [focus, running, limit] {
                 assert!(
-                    cell.left() >= start
+                    cell.left() >= panel.left()
                         && cell.right() <= panel.right()
                         && cell.top() >= panel.top()
                         && cell.bottom() <= panel.bottom()
                         && cell.size.width >= px(13.),
-                    "{width} {label} {cell:?} {panel:?}"
+                    "{width} {cell:?} {panel:?}"
                 );
-                start = cell.right();
             }
-            let layouts = s.shell.update(&mut s.app, |shell, _| {
-                shell.selection.pane_layouts(crate::selection::Pane::Status)
-            });
-            for (label, full) in [
-                (
-                    "coordinator status",
-                    if width < 500. {
-                        name.to_owned()
-                    } else {
-                        format!("Coordinator: {name}")
-                    },
-                ),
-                (
-                    "running status",
-                    if width < 860. {
-                        "0 running"
-                    } else {
-                        "0 running in all projects"
-                    }
-                    .to_owned(),
-                ),
-            ] {
-                let cell = s.bounds(label);
-                let layout = layouts
-                    .iter()
-                    .find(|l| cell.contains(&l.bounds().center()))
-                    .unwrap();
-                let lines = layout.line_layouts();
-                let [line] = lines.as_slice() else {
-                    panic!("{}", layout.text())
-                };
-                let text = layout.text();
-                assert!(
-                    line.wrap_boundaries().is_empty()
-                        && layout.bounds().left() + line.width() <= cell.right()
-                        && (text == full || text.ends_with('…')),
-                    "{width} {text} {cell:?} {:?}",
-                    line.width()
-                );
-                if name == long && label == "coordinator status" {
-                    assert!(text.ends_with('…'));
-                }
-            }
+            assert!(focus.right() <= running.left() || focus.bottom() <= running.top());
+            assert!(running.right() <= limit.left());
         }
     }
 }

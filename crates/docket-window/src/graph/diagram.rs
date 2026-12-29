@@ -1,15 +1,18 @@
-use super::{Pos, Status, graph, point, sum};
+use super::{Backlog, DiagramState, Pos, Status, Work, graph, point, sum};
 use std::collections::BTreeMap;
 
 pub(super) const WIDTH: i64 = 210;
 pub(super) const HEIGHT: i64 = 46;
 const TRACK: i64 = 9;
 pub(super) const HEAD: i64 = 7;
+// Up to this many half-steps either side of a row's center, each is three pixels.
+const REACH: i64 = 6;
+const REACH_PX: i64 = 18;
 
 pub(super) struct Card {
     pub id: String,
     pub title: String,
-    pub state: Status,
+    pub state: DiagramState,
     pub go: Option<String>,
     pub finished: bool,
     pub sample: super::motion::Sample,
@@ -28,11 +31,7 @@ impl Card {
         origin: Pos,
     ) -> Self {
         let ticket = node.ticket;
-        let state = if ticket.ticket_type == docket_core::TicketType::Epic {
-            node.state
-        } else {
-            graph::display_state(repo, ticket, live)
-        };
+        let state = graph::diagram_state(repo, ticket, live);
         Self {
             id: ticket.id.clone(),
             title: ticket.title.clone(),
@@ -45,7 +44,7 @@ impl Card {
             sample: super::motion::Sample::default(),
             in_review: review.contains(ticket.id.as_str()),
             stage: stages
-                .filter(|_| state == Status::Building)
+                .filter(|_| state == Work(Status::Building))
                 .and_then(|stages| stages.get(&ticket.id))
                 .cloned(),
             unblocks: node.unblocks,
@@ -78,9 +77,9 @@ pub(super) struct Diagram {
 
 fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
     let priority = |card: &Card| match card.state {
-        Status::Blocked | Status::Building => 3,
-        Status::Ready => 2,
-        Status::Closed | Status::Stalled => u8::from(card.origin.x == first_column),
+        Work(Status::Blocked | Status::Building) => 3,
+        Work(Status::Ready) => 2,
+        Work(Status::Closed | Status::Stalled) | Backlog => u8::from(card.origin.x == first_column),
     };
     let highest = cards.iter().map(priority).max()?;
     cards
@@ -96,6 +95,25 @@ fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
                 )
             }))
         })
+}
+
+// Levels are half-steps from a row's center: three pixels each, closer
+// together when a busy row needs more than six on one side.
+fn reach(epic: &graph::Epic<'_>) -> i64 {
+    epic.edges
+        .iter()
+        .flat_map(|e| &e.levels)
+        .map(|l| i64::from(l.unsigned_abs()))
+        .max()
+        .unwrap_or(0)
+        .max(REACH)
+}
+
+fn offset(level: i32, reach: i64) -> i64 {
+    i64::from(level)
+        .saturating_mul(REACH_PX)
+        .checked_div(reach)
+        .unwrap_or(0)
 }
 
 fn index(i: usize) -> i64 {
@@ -127,7 +145,12 @@ impl Diagram {
                 .saturating_mul(HEIGHT.saturating_add(22))
                 .saturating_add(24)
         };
-        let center = |row| y(row).saturating_add(HEIGHT / 2);
+        let reach = reach(epic);
+        let center = |row, level| {
+            y(row)
+                .saturating_add(HEIGHT / 2)
+                .saturating_add(offset(level, reach))
+        };
         let nodes: BTreeMap<_, _> = epic
             .nodes
             .iter()
@@ -145,8 +168,12 @@ impl Diagram {
             else {
                 continue;
             };
+            let level = |stop: usize| edge.levels.get(stop).copied().unwrap_or(0);
             let mut row = a.row;
-            let mut points = vec![sum(point(x(a.layer), center(row)), point(WIDTH, 0))];
+            let mut points = vec![sum(
+                point(x(a.layer), center(row, level(0))),
+                point(WIDTH, 0),
+            )];
             let stops = edge.waypoints.iter().copied().chain([b.row]);
             for (i, (next, track)) in stops.zip(&edge.tracks).enumerate() {
                 if let Some(lane) = track
@@ -155,11 +182,17 @@ impl Diagram {
                     let bend = x(a.layer.saturating_add(i))
                         .saturating_add(WIDTH + 14)
                         .saturating_add(TRACK.saturating_mul(index(*lane)));
-                    points.extend([point(bend, center(row)), point(bend, center(next))]);
+                    points.extend([
+                        point(bend, center(row, level(i))),
+                        point(bend, center(next, level(i.saturating_add(1)))),
+                    ]);
                 }
                 row = next;
             }
-            points.push(point(x(b.layer).saturating_sub(HEAD), center(b.row)));
+            points.push(point(
+                x(b.layer).saturating_sub(HEAD),
+                center(b.row, level(edge.tracks.len())),
+            ));
             lines.push(Line {
                 from: edge.from.to_owned(),
                 source: *source,
@@ -211,16 +244,16 @@ mod tests {
             origin: point(x, y),
         };
         let mut cards = [
-            card(Status::Closed, 24, 24),
-            card(Status::Stalled, 24, 92),
-            card(Status::Ready, 298, 92),
-            card(Status::Stalled, 298, 160),
+            card(Work(Status::Closed), 24, 24),
+            card(Backlog, 24, 92),
+            card(Work(Status::Ready), 298, 92),
+            card(Work(Status::Stalled), 298, 160),
         ];
         assert_eq!(
             attention_bounds(&cards, 24),
             Some((point(298, 92), point(508, 138)))
         );
-        cards[2].state = Status::Closed;
+        cards[2].state = Work(Status::Closed);
         assert_eq!(
             attention_bounds(&cards, 24),
             Some((point(24, 24), point(234, 138)))

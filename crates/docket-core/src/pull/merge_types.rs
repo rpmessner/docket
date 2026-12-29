@@ -4,47 +4,138 @@ use super::{
     records::FileList,
     valid_head,
 };
-use crate::Repository;
+use crate::{
+    Repository,
+    rules::{self, Allowance, Evidence as Met, Settings, Stage, Ticket, When},
+};
 use serde::Deserialize;
 use std::{fs, io, path::Path, time::Duration};
 use yaml_rust2::YamlLoader;
 
 mod gate_carry;
-pub(super) use gate_carry::gate_carries;
+pub(super) use gate_carry::{carried_gate_head, gate_carries};
 
 pub(super) const SKILLS_ORIGIN: &str = "rpmessner/skills";
 
 #[derive(Debug)]
 pub(super) struct Policy {
-    rule: Rule,
+    settings: Settings,
     protected: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Rule {
-    GateAndReview,
-    GateOnly,
-}
-
-pub(super) struct FactoryPolicy {
-    owner_approve: bool,
+#[derive(Debug)]
+pub(crate) struct FactoryPolicy {
     policy: Policy,
 }
 
-impl FactoryPolicy {
-    pub(super) fn load(skills: &Path, kind: &str, mut protected: Vec<String>) -> Option<Self> {
-        let reference = git(skills, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
-        let reference = reference.trim_end_matches('\n');
-        if !reference.starts_with("refs/remotes/origin/") {
-            return None;
+/// The factory table on the skills checkout's cached default branch.
+fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
+    let reference = git(skills, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
+    let reference = reference.trim_end_matches('\n');
+    if !reference.starts_with("refs/remotes/origin/") {
+        return None;
+    }
+    let Ok(Some(text)) = committed_blob(skills, reference, "factory/factory.yaml") else {
+        return None;
+    };
+    let Ok(mut docs) = YamlLoader::load_from_str(&text) else {
+        return None;
+    };
+    if docs.len() != 1 {
+        return None;
+    }
+    docs.pop()
+}
+
+/// A merge type the factory table defines, with the words a person reads for its rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeType {
+    pub key: String,
+    pub name: String,
+    /// Whether a pull request needs the owner's Approve under this type.
+    pub owner_approve: bool,
+    /// What a pull request needs before it merges, in plain words.
+    pub rule: String,
+    /// The same, completing "A pull request will need ...".
+    pub needs: String,
+}
+
+impl MergeType {
+    /// Production is always offered, even when the table cannot be read: it is the rule
+    /// that applies when nothing else does.
+    pub(crate) fn production() -> Self {
+        Self::new("production", true, true, "full")
+    }
+
+    fn new(key: &str, owner_approve: bool, review: bool, gate: &str) -> Self {
+        let mut name = key.to_owned();
+        if let Some(first) = name.get_mut(..1) {
+            first.make_ascii_uppercase();
         }
-        let text = blob(skills, reference, "factory/factory.yaml")?;
-        let Ok(docs) = YamlLoader::load_from_str(&text) else {
-            return None;
+        let gate_words = if gate == "full" {
+            "the gate"
+        } else {
+            "build and tests"
         };
-        let [doc] = docs.as_slice() else {
-            return None;
+        let (rule, needs) = if owner_approve {
+            (
+                "Needs your Approve before it merges.".to_owned(),
+                "your Approve".to_owned(),
+            )
+        } else if review {
+            (
+                format!(
+                    "Merges once {gate_words} and a review pass at the latest head. No Approve needed."
+                ),
+                format!("{gate_words} and a review passing at the latest head"),
+            )
+        } else {
+            (
+                format!(
+                    "Merges once {gate_words} pass at the latest head. No Approve or review needed."
+                ),
+                format!("{gate_words} passing at the latest head"),
+            )
         };
+        Self {
+            key: key.to_owned(),
+            name,
+            owner_approve,
+            rule,
+            needs,
+        }
+    }
+}
+
+/// Types the factory table defines, in table order. A type docket's verdict could not
+/// evaluate (a field missing or unknown) is left out, so it is never offered.
+pub(crate) fn factory_types(skills: &Path) -> Option<Vec<MergeType>> {
+    let doc = factory_doc(skills)?;
+    let table = doc["x-house"]["merge-types"]["types"].as_hash()?;
+    let mut types = Vec::new();
+    for (key, rule) in table {
+        let (Some(key), Some(owner_approve), Some(review), Some(gate)) = (
+            key.as_str(),
+            rule["owner_approve"].as_bool(),
+            rule["review"].as_bool(),
+            rule["gate"].as_str(),
+        ) else {
+            continue;
+        };
+        let plain =
+            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_');
+        if !matches!(gate, "full" | "builds-and-tests") || key.is_empty() || !key.chars().all(plain)
+        {
+            continue;
+        }
+        types.push(MergeType::new(key, owner_approve, review, gate));
+    }
+    Some(types)
+}
+
+impl FactoryPolicy {
+    pub(crate) fn load(skills: &Path, kind: &str, protected: Vec<String>) -> Option<Self> {
+        let doc = factory_doc(skills)?;
         let config = &doc["x-house"]["merge-types"];
         let rule = &config["types"][kind];
         let owner_approve = rule["owner_approve"].as_bool()?;
@@ -52,35 +143,51 @@ impl FactoryPolicy {
         if !matches!(rule["gate"].as_str()?, "full" | "builds-and-tests") {
             return None;
         }
-        let rule = if rule["review"].as_bool()? {
-            Rule::GateAndReview
-        } else {
-            Rule::GateOnly
-        };
-        for path in config["protectedPaths"].as_vec()? {
-            protected.push(path.as_str()?.to_owned());
-        }
-        protected
-            .iter()
-            .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
-            .then_some(Self {
-                owner_approve,
-                policy: Policy { rule, protected },
-            })
+        let settings = Settings::from_factory_type(owner_approve, rule["review"].as_bool()?);
+        Some(Self {
+            policy: Policy::with_shared_paths(config, settings, protected)?,
+        })
+    }
+
+    pub(crate) const fn settings(&self) -> Settings {
+        self.policy.settings
     }
 
     pub(super) fn into_typed(self) -> Option<Policy> {
-        (!self.owner_approve).then_some(self.policy)
+        (self.policy.settings.approve != When::Always).then_some(self.policy)
     }
 
-    pub(super) const fn needs_review(&self) -> bool {
+    pub(super) fn needs_review(&self) -> bool {
         self.policy.needs_review()
     }
 }
 
 impl Policy {
-    pub(super) const fn needs_review(&self) -> bool {
-        matches!(self.rule, Rule::GateAndReview)
+    pub(super) fn followed(
+        skills: &Path,
+        settings: Settings,
+        protected: Vec<String>,
+    ) -> Option<Self> {
+        let doc = factory_doc(skills)?;
+        Self::with_shared_paths(&doc["x-house"]["merge-types"], settings, protected)
+    }
+
+    fn with_shared_paths(
+        config: &yaml_rust2::Yaml,
+        settings: Settings,
+        mut protected: Vec<String>,
+    ) -> Option<Self> {
+        for path in config["protectedPaths"].as_vec()? {
+            protected.push(path.as_str()?.to_owned());
+        }
+        valid_paths(&protected).then_some(Self {
+            settings,
+            protected,
+        })
+    }
+
+    pub(super) fn needs_review(&self) -> bool {
+        rules::answer(&self.settings, Ticket::default(), None).applies(Stage::Review)
     }
 
     /// Safety requires a readable door and complete files. Check both sides of renames.
@@ -130,6 +237,12 @@ impl Policy {
     }
 }
 
+pub(crate) fn valid_paths(paths: &[String]) -> bool {
+    paths
+        .iter()
+        .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
+}
+
 fn path_valid(path: &str) -> bool {
     path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
@@ -139,7 +252,7 @@ pub(super) struct Evidence<'a> {
     pub(super) policy: &'a Policy,
     pub(super) gate_head: &'a str,
     pub(super) review_clean: bool,
-    pub(super) changes_allowed: bool,
+    pub(super) changes: ChangeCheck,
 }
 
 /// Owner (exact or carried) wins. Otherwise the type may approve the *current* head,
@@ -154,18 +267,30 @@ pub(super) fn verdict(
         Err(reason @ (Verdict::Missing | Verdict::Stale)) => reason,
         Err(reason) => return Err(reason),
     };
-    let Some(evidence) = evidence.filter(|e| e.changes_allowed && e.gate_head == head) else {
+    let Some(evidence) = evidence else {
         return Err(refused);
     };
-    match evidence.policy.rule {
-        Rule::GateAndReview if evidence.review_clean => Ok(Allowed::Personal),
-        Rule::GateOnly => Ok(Allowed::Prototyping),
-        Rule::GateAndReview => Err(refused),
+    let met = |met| if met { Met::Met } else { Met::Unmet };
+    // The new-dependency and size facts are not read yet, so they match no risk.
+    let (one_way, named_folders) = evidence.changes.facts();
+    let pull = rules::Pull {
+        one_way,
+        named_folders,
+        gate: met(evidence.gate_head == head),
+        review: met(evidence.review_clean),
+        ..rules::Pull::default()
+    };
+    // A merge rests on the project's rules only after the owner's Approve is out of the way.
+    let answer = rules::answer(&evidence.policy.settings, Ticket::default(), Some(&pull));
+    match answer.approval.without_owner {
+        Some(Allowance::GateAndReview) => Ok(Allowed::Personal),
+        Some(Allowance::GateOnly) => Ok(Allowed::Prototyping),
+        None => Err(refused),
     }
 }
 
 const STAGE_PREFIX: &str = "- Stage log: ";
-const LIMIT: u64 = 1_048_576;
+pub(super) const LIMIT: u64 = 1_048_576;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -213,6 +338,10 @@ pub(super) struct Stages {
 }
 
 impl Stages {
+    pub(super) const fn has_gate_check(&self) -> bool {
+        self.gate_check.is_some()
+    }
+
     pub(super) fn gate(
         &self,
         head: &str,
@@ -322,7 +451,7 @@ impl Stages {
 }
 
 /// A local loop overrides its cached copies. A symlink or unreadable file is not an absence.
-fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
+pub(super) fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
     let mut path = main.join("builds");
     for part in [id, "loop.md"] {
         match path.symlink_metadata() {
@@ -342,7 +471,18 @@ fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
     }
 }
 
-fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
+pub(super) fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
+    for reference in records_refs(main, id)? {
+        if let Some(text) = committed_blob(main, &reference, path)? {
+            return Ok(Some(text));
+        }
+        // A records ref may have no loop. Keep looking for an older loop because
+        // its review history still matters.
+    }
+    Ok(None)
+}
+
+pub(super) fn records_refs(main: &Path, id: &str) -> io::Result<Vec<String>> {
     let stem = format!("refs/remotes/origin/chore/{id}-records");
     let refs = git(
         main,
@@ -355,31 +495,39 @@ fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>>
         ],
     )
     .ok_or_else(|| io::Error::other("cannot list cached records refs"))?;
-    let reference = refs.lines().find(|name| {
-        *name == stem
-            || name
-                .strip_prefix(&stem)
-                .and_then(|s| s.strip_prefix('-'))
-                .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
-    });
-    reference
-        .map(|reference| {
-            blob(main, reference, path)
-                .ok_or_else(|| io::Error::other("cannot read cached stage log"))
+    Ok(refs
+        .lines()
+        .filter(|name| {
+            *name == stem
+                || name
+                    .strip_prefix(&stem)
+                    .and_then(|s| s.strip_prefix('-'))
+                    .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
         })
-        .transpose()
+        .map(str::to_owned)
+        .collect())
 }
 
 /// Pin the file to the listed regular blob (no symlink or second ref lookup).
-fn blob(repo: &Path, reference: &str, path: &str) -> Option<String> {
-    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])?;
+pub(super) fn committed_blob(
+    repo: &Path,
+    reference: &str,
+    path: &str,
+) -> io::Result<Option<String>> {
+    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])
+        .ok_or_else(|| io::Error::other("cannot list cached tree entry"))?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
     let mut fields = entry.split_whitespace();
     let (Some("100644" | "100755"), Some("blob"), Some(oid)) =
         (fields.next(), fields.next(), fields.next())
     else {
-        return None;
+        return Err(io::Error::other("expected a regular cached blob"));
     };
     git(repo, &["cat-file", "blob", oid])
+        .map(Some)
+        .ok_or_else(|| io::Error::other("cannot read cached blob"))
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {
@@ -399,5 +547,7 @@ fn git(repo: &Path, args: &[&str]) -> Option<String> {
     Some(text)
 }
 
+#[cfg(test)]
+mod baseline;
 #[cfg(test)]
 mod tests;

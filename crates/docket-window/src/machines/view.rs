@@ -44,6 +44,41 @@ fn read_slot(width: f32, pill: Div) -> Div {
         .map(crate::hit!("read slot"))
         .child(pill)
 }
+/// Status directly under the tabs in machine-wide readers. Keep the snapshot age beside its warning.
+fn reader_status(
+    t: Theme,
+    ink: u32,
+    label: String,
+    age: Option<String>,
+    detail: Option<&str>,
+) -> Div {
+    row()
+        .flex_none()
+        .flex_wrap()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(t.border))
+        .bg(rgb(t.wash(ink, 12)))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(13.))
+                .text_color(rgb(ink))
+                .child(label),
+        )
+        .when_some(age, |strip, age| strip.child(t.pill(ink).child(age)))
+        .when_some(detail, |strip, detail| {
+            strip.child(div().flex_1()).child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(rgb(t.muted))
+                    .child(detail.to_owned()),
+            )
+        })
+}
+
 fn age(now: SystemTime, time: Option<SystemTime>) -> String {
     time.map(|t| now.duration_since(t).unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
@@ -319,18 +354,19 @@ impl Shell {
                     InteractiveElement::track_focus,
                 )
                 .max_w(px(240.))
-                .child(Icon::Server.draw(15., if active { t.accent } else { t.muted }))
+                .child(if online {
+                    Icon::Server.draw(15., if active { t.accent } else { t.muted })
+                } else {
+                    Icon::ServerOff.draw(15., t.needs_you)
+                })
                 .map(crate::hit!(label.clone()))
                 .child(div().min_w_0().truncate().child(name.clone()))
                 .map(crate::hit!(name.clone()))
                 .when(!online, |b| {
-                    b.child(
-                        div()
-                            .flex_none()
-                            .text_color(rgb(t.needs_you))
-                            .map(crate::hit!("Unreachable"))
-                            .child("Unreachable"),
-                    )
+                    b.tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip("Unreachable".into(), t))
+                            .into()
+                    })
                 })
                 .when_some(session.filter(|s| online || s.data.is_some()), |b, s| {
                     b.child(t.dot(total(s)))
@@ -681,7 +717,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        use crate::view::{all_projects_divider, fit_tabs, more};
+        use crate::view::{Mark, Marks, all_projects_divider, fit_tabs, more};
         let projects = self.remote_projects(s);
         let current = projects
             .iter()
@@ -689,7 +725,13 @@ impl Shell {
         let tab = |index: Option<usize>, _: &Context<Self>| {
             Some(self.remote_project_tab(&projects, current, index, t))
         };
-        let needs = projects.iter().map(|p| waiting(p) > 0).collect::<Vec<_>>();
+        let needs = projects
+            .iter()
+            .map(|p| Mark {
+                waiting: waiting(p) > 0,
+                running: 0,
+            })
+            .collect::<Vec<_>>();
         let tab_room = self.tab_room_with_all_projects(
             self.project_room(t, window, cx),
             current.is_some(),
@@ -698,7 +740,19 @@ impl Shell {
             window,
             cx,
         );
-        let shown = fit_tabs(tab_room, current, &needs, tab, t, window, cx).shown;
+        let shown = fit_tabs(
+            tab_room,
+            current,
+            Marks {
+                ranked: &needs,
+                untabbed_running: 0,
+            },
+            tab,
+            t,
+            window,
+            cx,
+        )
+        .shown;
         let mut hidden = Vec::new();
         let all_page = s.prefs.page.in_project(None);
         let mut visible = vec![None];
@@ -840,13 +894,14 @@ impl Shell {
                 )),
             ));
         }
+        let triage = session.is_some_and(Session::reading_triage);
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
             .child(self.machine_strip(name, t, cx))
             .children(self.revision_line(name, t, cx));
         let body = self.machine_body(root, name, t, window, cx);
-        if self.machines.menu {
+        if self.machines.menu || triage {
             return body;
         }
         body.when(
@@ -863,7 +918,15 @@ impl Shell {
     fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
         let session = self.machines.session();
         let state = session.map_or(State::Offline, |s| s.state);
-        let retry = if state == State::Connected && !session.is_some_and(Session::ticket_failure) {
+        let triage = session.is_some_and(Session::reading_triage);
+        let failed = session.is_some_and(|s| {
+            if triage {
+                s.triage.failed || !s.triage.missing_projects().is_empty()
+            } else {
+                s.ticket_failure()
+            }
+        });
+        let retry = if state == State::Connected && !failed {
             "Refresh"
         } else {
             "Retry"
@@ -876,6 +939,7 @@ impl Shell {
             .flex_1()
             .text_color(rgb(t.muted));
         let status = match session {
+            _ if triage => div().flex_1(),
             Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
                 let source = tickets::source(s, t, now).flex_1();
                 if state == State::Connected {
@@ -900,10 +964,14 @@ impl Shell {
             .bg(rgb(t.wash(t.identity, 12)))
             .map(crate::hit!("machine strip"))
             .child(
-                line(format!("Actions apply to {name} only."))
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(t.identity)),
+                line(if triage {
+                    format!("Viewing {name}")
+                } else {
+                    format!("Actions apply to {name} only.")
+                })
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
             .child({
@@ -936,6 +1004,7 @@ impl Shell {
         }
         if let Some(s) = self.machines.session_mut() {
             s.retry_document();
+            s.triage.next = None;
         }
         self.machines.visit();
         self.discover(cx);
@@ -1301,6 +1370,25 @@ impl Machines {
         list
     }
 }
+fn question_recovery(phase: Phase, q: &Card) -> Option<(&'static str, Click)> {
+    match phase {
+        Phase::Retryable => Some(("Send again", Click::Retry)),
+        Phase::Changed | Phase::Refused
+            if crate::questions::waiting(&q.question)
+                || q.question.header.status == docket_core::question::State::Answered =>
+        {
+            Some(("Review question", Click::Review))
+        }
+        Phase::Draft
+        | Phase::Sent
+        | Phase::Unknown
+        | Phase::Retiring
+        | Phase::Confirmed
+        | Phase::Changed
+        | Phase::Refused => None,
+    }
+}
+
 impl Shell {
     fn illustrated_question(
         &self,
@@ -1340,6 +1428,7 @@ impl Shell {
         cx: &Context<Shell>,
     ) -> Div {
         let online = s.fresh(&key, &q.version);
+        let repeated = project_counts(s, s.prefs.page.project.as_deref())[0] > 1;
         let d = self.machines.answers.find(&key);
         let interactive = online
             && d.is_none_or(|draft| {
@@ -1377,29 +1466,15 @@ impl Shell {
                     cx,
                 ));
             }
-            let action = match d.phase {
-                Phase::Retryable if online => Some(("Send again", Click::Retry)),
-                Phase::Changed | Phase::Refused
-                    if online
-                        && (crate::questions::waiting(&q.question)
-                            || q.question.header.status
-                                == docket_core::question::State::Answered) =>
-                {
-                    Some(("Review question", Click::Review))
-                }
-                Phase::Draft
-                | Phase::Sent
-                | Phase::Unknown
-                | Phase::Retiring
-                | Phase::Confirmed
-                | Phase::Retryable
-                | Phase::Changed
-                | Phase::Refused => None,
-            };
-            if let Some((label, action)) = action {
+            if online && let Some((label, action)) = question_recovery(d.phase, q) {
                 let q = Reviewed::Question(Box::new(q.clone()));
-                return card.child(row().child(
-                    kit::primary(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
+                let button = if repeated {
+                    kit::secondary
+                } else {
+                    kit::primary
+                };
+                return card.child(row().justify_end().child(
+                    button(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
                         move |shell, _, _, cx| {
                             shell.far_click(&key, &q, action.clone(), cx);
                         },
@@ -1421,18 +1496,22 @@ impl Shell {
             marked: d.map(|d| &d.marked),
             always: None,
             resend,
+            dismiss: false,
             online,
+            remote_repeated: Some(repeated),
         };
         let reviewed = Reviewed::Question(Box::new(q.clone()));
-        card.child(Shell::answer_controls(
+        let (fields, footer) = Shell::desk_answer_sections(
             &q.question,
             t,
             cx,
             inputs,
             self.machines
-                .far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+                .desk_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+            None,
             move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
-        ))
+        );
+        card.child(fields).child(footer)
     }
 }
 

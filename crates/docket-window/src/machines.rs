@@ -12,6 +12,7 @@ mod signed_approval;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod triage;
 mod view;
 mod visual;
 pub(crate) use visual::{Gallery, Source};
@@ -83,6 +84,7 @@ enum Finder {
     List,
     Graph,
     Timeline,
+    Triage,
     Backlog,
 }
 
@@ -172,6 +174,7 @@ struct Session {
     received: Option<SystemTime>,
     data: Option<Overview>,
     allocation: Option<docket_core::slots::reading::Allocation>,
+    triage: triage::Reader,
     ages: BTreeMap<(String, &'static str), SystemTime>,
     revision: revision::Track,
 }
@@ -217,6 +220,7 @@ impl Session {
             received: None,
             data: None,
             allocation: None,
+            triage: triage::Reader::default(),
             ages: BTreeMap::new(),
             revision: revision::Track::default(),
         }
@@ -237,6 +241,7 @@ impl Session {
                     self.outcomes = outcomes::Track::default();
                     self.invalidate_document();
                     self.generation = self.generation.wrapping_add(1);
+                    self.triage.next = None;
                     self.lost.get_or_insert_with(SystemTime::now);
                     self.next = Instant::now();
                 }
@@ -289,6 +294,9 @@ impl Session {
     fn showing_tickets(&self) -> bool {
         !self.layout.narrow() || self.prefs.page.tickets.active().is_some()
     }
+    fn reading_triage(&self) -> bool {
+        self.prefs.page.tickets.active() == Some(Finder::Triage)
+    }
     fn needs_tickets(&self) -> bool {
         self.showing_tickets()
             && self.data.as_ref().is_some_and(|data| {
@@ -304,6 +312,13 @@ impl Session {
             || self.data.as_ref().is_none_or(|old| old.store != data.store)
         {
             self.allocation = None;
+        }
+        if self
+            .data
+            .as_ref()
+            .is_none_or(|old| old.store != data.store || old.triage_version != data.triage_version)
+        {
+            self.triage = triage::Reader::default();
         }
         let now = SystemTime::now();
         if let Some(key) = &self.prefs.page.project {
@@ -442,6 +457,34 @@ impl Machines {
             store: data.store.clone(),
             courier: std::sync::Arc::new(transport::PairRoute(route.clone())),
         })
+    }
+
+    pub(super) fn send_back_candidates(&self, url: &str) -> BTreeSet<String> {
+        use docket_core::remote::{Kind, Presence, terminal_id};
+        let mut candidates = BTreeSet::new();
+        for machine in self.routes.iter().filter(|m| m.state == "connected") {
+            let Some(overview) = self
+                .sessions
+                .get(&machine.key)
+                .filter(|s| s.state == State::Connected)
+                .and_then(|s| s.data.as_ref())
+            else {
+                continue;
+            };
+            for project in &overview.projects {
+                let pulls = &project.sections.pulls;
+                if project.kind == Kind::Repos
+                    && pulls.error.is_none()
+                    && pulls.rows.iter().flatten().any(|pull| pull.url == url)
+                    && let Some(coordinator) = &project.coordinator
+                    && let Presence::Live { address } = &coordinator.presence
+                    && terminal_id(address)
+                {
+                    candidates.insert(format!("{}/{address}", machine.name));
+                }
+            }
+        }
+        candidates
     }
 
     /// Repository project names on the far machine being viewed, for the pairing sheet.
@@ -641,6 +684,7 @@ impl Shell {
         }
         self.discover(cx);
         Self::poll_far_allocation(cx);
+        Self::poll_far_triage(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;

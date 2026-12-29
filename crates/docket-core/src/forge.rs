@@ -1,4 +1,5 @@
 //! Pure checkout identity, links and request descriptions. Callers run the commands.
+pub mod refusal;
 use std::{
     io,
     process::{Command, Output},
@@ -50,6 +51,12 @@ pub fn approval_image(root: &std::path::Path, image: &str) -> Option<Command> {
     Some(image_command(&format!(
         "repos/{repo}/contents/{file}?ref={sha}"
     )))
+}
+
+/// Build a read-only command for an image accepted by the forge picture viewer.
+#[must_use]
+pub fn picture_command(url: &str) -> Option<Command> {
+    endpoint(url).map(|endpoint| image_command(&endpoint))
 }
 
 fn image_command(endpoint: &str) -> Command {
@@ -511,9 +518,9 @@ pub fn compare_command(slug: &str, branch: &str, head: &str) -> Option<Command> 
     ]))
 }
 
-const FILES_JQ: &str = "[.[] | {filename, previous_filename}]";
+const FILES_JQ: &str = "[.[] | {filename, previous_filename, additions, deletions}]";
 
-/// One page of a pull request's REST file listing, keeping only both sides of each path.
+/// One page of a pull request's REST file listing, keeping both sides of each path and its line counts.
 #[must_use]
 pub fn pull_files_command(slug: &str, number: u64, page: u64) -> Option<Command> {
     if !valid_slug(slug) || number == 0 || page == 0 {

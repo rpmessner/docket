@@ -148,6 +148,13 @@ impl Repository {
         ids: &[String],
         sources: &BTreeMap<PathBuf, String>,
     ) -> Result<Parking, RepositoryError> {
+        Self::save_edits(self.parking_edits(ids)?, sources)
+    }
+
+    pub(super) fn parking_edits(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<PathBuf, String>, RepositoryError> {
         let mut edits = BTreeMap::new();
         for id in ids {
             let path = self.root.join("tickets").join(format!("{id}.md"));
@@ -157,7 +164,7 @@ impl Repository {
             let text = Self::checked_text(&path, ticket)?;
             edits.insert(path, text);
         }
-        Self::save_edits(edits, sources)
+        Ok(edits)
     }
 
     pub(super) fn save_edits(

@@ -21,7 +21,7 @@ pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::P
     let root = Repository::discover(&std::env::current_dir()?)?;
     let owner = args.options.contains_key("--owner");
     let needs_main = match args.cmd.path {
-        "go" | "triage" => owner,
+        "go" | "triage" | "pause" | "resume" | "first" => owner,
         "check" => owner && args.options.contains_key("--clean-go"),
         "park-unmarked" | "instruction abandon" | "instruction list" | "instruction outcome" => {
             true
@@ -58,14 +58,41 @@ fn shell_word(arg: &str) -> String {
     }
 }
 
+#[derive(serde::Serialize)]
+struct TypeChange<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    changed: bool,
+}
+
+fn set_project_type(root: &Path, kind: &str, args: &Args<'_>) -> Result<(), CliError> {
+    if !args.options.contains_key("--owner") {
+        return Err(usage("Only the owner may change a project's type. Use --owner.").into());
+    }
+    let main = Repository::main_checkout(root)?.canonicalize()?;
+    let repos = docket_core::coordinator::Config::read()?.repos;
+    let offered = docket_core::project_type::types(&repos);
+    let dir = docket_platform::registry_dir()
+        .ok_or_else(|| usage("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
+    let changed = docket_core::project_type::set(&main, kind, &offered, &dir)?;
+    if args.json {
+        output::json(&TypeChange { kind, changed })
+    } else if changed {
+        writeln!(io::stdout().lock(), "Project type is now {kind}")
+    } else {
+        writeln!(io::stdout().lock(), "Project type was already {kind}")
+    }
+    .map_err(CliError::Stdout)
+}
+
 pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
     if args.cmd.path == "new"
         && let Some(quote) = args.options.remove("--owner-request")
     {
         let ticket = Repository::file_request(root, quote, |repo| {
-            new::create(repo, &args.words, args.options)
+            new::create(repo, &args.words, args.options, &args.pictures)
         })?;
-        return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
+        return filed(&ticket, args.json);
     }
     if matches!(args.cmd.path, "park" | "unpark") {
         use docket_core::coordinator::parking::{self, Event};
@@ -92,6 +119,9 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
             writeln!(io::stdout().lock(), "Project active")
         }
         .map_err(CliError::Stdout);
+    }
+    if let ("project-type", [kind]) = (args.cmd.path, args.words.as_slice()) {
+        return set_project_type(root, kind, &args);
     }
     if let ("score", [id]) = (args.cmd.path, args.words.as_slice()) {
         return score(root, id, &args.options, args.json);
@@ -190,6 +220,40 @@ fn list_holds(
         .collect();
     output::json(&rows).map_err(CliError::Stdout)
 }
+fn pause_or_resume(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    if !args.options.contains_key("--owner") {
+        return Err(crate::refusal(
+            docket_core::consumer_contract::RefusalCode::OwnerOnly,
+            "Only the owner may pause or resume work. Use --owner.",
+        )
+        .into());
+    }
+    let [id] = args.words.as_slice() else {
+        return Err(usage("give one ticket or epic ID").into());
+    };
+    let role = Some(docket_core::Role::Owner);
+    if args.cmd.path == "resume" {
+        Repository::resume(root, id, role)?;
+        return if args.json {
+            output::json(id)
+        } else {
+            writeln!(io::stdout().lock(), "Resumed {id}.")
+        }
+        .map_err(CliError::Stdout);
+    }
+    let config = docket_core::coordinator::Config::read()?;
+    let until = args.options.get("--until").copied();
+    let receipt = Repository::pause(root, id, until, &config.repos, role)?;
+    if args.json {
+        output::json(&receipt.record())
+    } else if let Some(target) = until {
+        writeln!(io::stdout().lock(), "Paused {id} until {target} is done.")
+    } else {
+        writeln!(io::stdout().lock(), "Paused {id} until you resume it.")
+    }
+    .map_err(CliError::Stdout)
+}
+
 fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     let options = &args.options;
     let repo = Repository::load(root)?;
@@ -232,7 +296,67 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     output::json(&hold).map_err(CliError::Stdout)
 }
 
+fn first(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    use docket_core::first::Move;
+    if !args.options.contains_key("--owner") {
+        return Err(crate::refusal(
+            docket_core::consumer_contract::RefusalCode::OwnerOnly,
+            "Only the owner may change First. Use --owner.",
+        )
+        .into());
+    }
+    let [id, movement] = args.words.as_slice() else {
+        return Err(usage("use first <id> (add|earlier|later|remove) --owner").into());
+    };
+    let movement = match *movement {
+        "add" => Move::Add,
+        "earlier" => Move::Earlier,
+        "later" => Move::Later,
+        "remove" => Move::Remove,
+        _ => return Err(usage("choose add, earlier, later or remove").into()),
+    };
+    let config = docket_core::coordinator::Config::read()?;
+    let receipt = Repository::move_first(
+        root,
+        id,
+        movement,
+        &config.repos,
+        Some(docket_core::Role::Owner),
+    )?;
+    if args.json {
+        #[derive(serde::Serialize)]
+        struct Receipt<'a> {
+            ticket: &'a str,
+            place: Option<usize>,
+            total: Option<usize>,
+            resumed: bool,
+        }
+        let position = receipt.position();
+        output::json(&Receipt {
+            ticket: id,
+            place: position.map(|p| p.0),
+            total: position.map(|p| p.1),
+            resumed: receipt.resumed(),
+        })
+    } else if let Some((place, total)) = receipt.position() {
+        let prefix = if receipt.resumed() { "Resumed. " } else { "" };
+        writeln!(
+            io::stdout().lock(),
+            "{prefix}{id}: First: {place} of {total}."
+        )
+    } else {
+        writeln!(io::stdout().lock(), "Removed {id} from First.")
+    }
+    .map_err(CliError::Stdout)
+}
+
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "first" {
+        return first(root, &args);
+    }
+    if matches!(args.cmd.path, "pause" | "resume") {
+        return pause_or_resume(root, &args);
+    }
     let options = args.options;
     if matches!(args.cmd.path, "hold" | "release") {
         return hold_or_release(root, &Args { options, ..args });
@@ -276,8 +400,20 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),
-        ("new", args) => new::create(repo, args, options),
-        ("update", [id]) => update::apply(existing(repo, id)?, options),
+        ("new", words) => new::create(repo, words, options, &args.pictures),
+        ("attach", [id]) => {
+            let mut ticket = existing(repo, id)?;
+            docket_core::ticket_pictures::append(root, &mut ticket, &args.pictures)?;
+            Ok(ticket)
+        }
+        ("update", [id]) => {
+            let starts = options.get("--status").is_some_and(|v| *v == "in_progress");
+            let mut ticket = update::apply(existing(repo, id)?, options)?;
+            if starts && repo.record_started_alone(id)? {
+                ticket.add_note("docket", "Started by settings, not by the owner's Go");
+            }
+            Ok(ticket)
+        }
         _ => Err(usage("invalid write arguments")),
     })?;
     if args.json
@@ -298,7 +434,25 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     if let Some(notice) = finished {
         writeln!(io::stderr().lock(), "{notice}")?;
     }
-    output::ticket(&ticket, args.json).map_err(CliError::Stdout)
+    if args.cmd.path == "new" {
+        filed(&ticket, args.json)
+    } else {
+        output::ticket(&ticket, args.json).map_err(CliError::Stdout)
+    }
+}
+
+fn filed(ticket: &Ticket, json: bool) -> Result<(), CliError> {
+    use docket_core::{ticket_pictures, work_approval};
+    if ticket_pictures::is_visual_bug(ticket, work_approval::check(ticket).visual.as_ref())
+        && ticket_pictures::references(ticket).is_empty()
+    {
+        writeln!(
+            io::stderr().lock(),
+            "warning: This visual bug has no picture attached. Run docket attach {} --picture REF",
+            ticket.id
+        )?;
+    }
+    output::ticket(ticket, json).map_err(CliError::Stdout)
 }
 
 /// Show a ticket's stored Jev record, or set or clear its override.
@@ -379,5 +533,5 @@ fn print_score(
 fn existing(repo: &Repository, id: &str) -> io::Result<Ticket> {
     repo.get(id)
         .cloned()
-        .ok_or_else(|| usage("ticket not found"))
+        .ok_or_else(|| crate::refusal(crate::RefusalCode::NotFound, "ticket not found"))
 }

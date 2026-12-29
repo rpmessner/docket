@@ -16,6 +16,7 @@ struct Facts {
     owner_flags: [&'static str; 2],
     owner_commands: Vec<String>,
     owner_ui_send: &'static [&'static str],
+    settings: Vec<PathBuf>,
 }
 
 pub(super) fn paths() -> io::Result<()> {
@@ -52,5 +53,6 @@ pub(super) fn paths() -> io::Result<()> {
         owner_flags: [args::OWNER, args::OWNER_ALIAS],
         owner_commands,
         owner_ui_send: ui::OWNER_ACTIONS,
+        settings: docket_core::settings::guarded_paths()?,
     })
 }

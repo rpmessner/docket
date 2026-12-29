@@ -1,0 +1,11 @@
+{
+  "title": "How should a timed-out answer notice read and be cleared?",
+  "ask": "Pictured at 1198 dark and 658 light, each against today's version: (1) warning: the footer names the question by title and the terminal the notice went to, instead of 'Answers waiting for <repo>: 1. Choose Resend in Questions'; (2) history: in Review desk -> History -> Answered questions the timed-out answer's row gains a second line with Resend and Dismiss; (3) dismissed: the same row after Dismiss, with the '!' and the warning gone. Do you want this? Anything to change in the wording or placement?",
+  "options": [
+    {
+      "name": "title-and-target",
+      "summary": "Warning names the question and target terminal; the History row offers Resend and Dismiss; Dismiss clears the '!'. Applies only to a timed-out (uncertain) send."
+    }
+  ],
+  "recommendation": "title-and-target"
+}

@@ -2,7 +2,9 @@
 mod tests {
     use docket_core::{
         Repository,
-        stalled::{Accounted, Evidence, account},
+        question::{Draft, Kind, Question, Questions},
+        stalled::{Accounted, Evidence, ForeignAsk, account},
+        steps::{OwnerStep, Steps},
     };
     use std::{fs, io::Write};
 
@@ -59,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_wait_requires_a_resolved_go_blocker() {
+    fn foreign_wait_distinguishes_failed_reads_from_backlog_and_cycles() {
         let local = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let base = include_str!("fixtures/canonical.ticket");
@@ -90,7 +92,11 @@ mod tests {
             let repo = Repository::load_with(local.path(), Some(roots)).unwrap();
             account(&repo, &Evidence::default())
         };
-        assert!(matches!(read(&[])["test-1"], Accounted::Stalled { .. }));
+        assert!(matches!(
+            &read(&[])["test-1"],
+            Accounted::BlockedBy { ticket, error: Some(error), .. }
+            if ticket == "other-1" && error.contains("not configured")
+        ));
         let roots = [other.path().to_owned()];
         assert!(
             matches!(&read(&roots)["test-1"], Accounted::Stalled { root, why }
@@ -116,6 +122,223 @@ mod tests {
         assert!(
             matches!(&read(&roots)["test-1"], Accounted::Stalled { why, .. }
             if why.contains("cycle"))
+        );
+    }
+
+    /// `test-1` has Go and waits on Backlog `other-1`, a child of epic `other-2`.
+    fn backlog_root() -> (tempfile::TempDir, tempfile::TempDir, Repository) {
+        let local = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let base = include_str!("fixtures/canonical.ticket");
+        let child = base
+            .replace("test-1", "other-1")
+            .replace("parent: null", "parent: other-2")
+            .replace("status: open", "status: deferred");
+        let epic = base
+            .replace("test-1", "other-2")
+            .replace("type: task", "type: epic");
+        let waiting = base
+            .replace("blocked_by: []", "blocked_by: [other-1]")
+            .replace(
+                "close_reason: null",
+                "close_reason: null\ngo: {by: owner, at: '2026-12-13T01:02:03Z'}",
+            );
+        for (dir, id, text) in [
+            (local.path(), "test-1", waiting),
+            (other.path(), "other-1", child),
+            (other.path(), "other-2", epic),
+        ] {
+            fs::create_dir_all(dir.join("tickets")).unwrap();
+            fs::File::create_new(dir.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let roots = [other.path().to_owned()];
+        let repo = Repository::load_with(local.path(), Some(&roots)).unwrap();
+        (local, other, repo)
+    }
+
+    fn ask(repo: &Repository, id: &str, ticket: Option<&str>, evidence: &[&str]) -> ForeignAsk {
+        ForeignAsk {
+            repo: repo.get("test-1").unwrap().foreign_blockers["other-1"]
+                .repo
+                .clone()
+                .unwrap(),
+            id: id.into(),
+            ticket: ticket.map(Into::into),
+            evidence: evidence.iter().map(|&e| e.into()).collect(),
+        }
+    }
+
+    fn accounted(repo: &Repository, asks: &[ForeignAsk]) -> Accounted {
+        let evidence = Evidence {
+            foreign_asks: asks.into(),
+            ..Evidence::default()
+        };
+        account(repo, &evidence).remove("test-1").unwrap()
+    }
+
+    #[test]
+    fn an_open_ask_naming_a_backlog_root_or_its_epic_is_a_wait_not_a_stall() {
+        let (_local, _other, repo) = backlog_root();
+        assert!(matches!(accounted(&repo, &[]), Accounted::Stalled { .. }));
+        for named in [
+            ask(&repo, "other-s-1", Some("other-1"), &[]),
+            ask(&repo, "other-s-1", None, &["other-1"]),
+            ask(&repo, "other-s-1", Some("other-2"), &[]),
+            ask(&repo, "other-q-1", None, &["x", "other-2"]),
+        ] {
+            let got = accounted(&repo, &[named]);
+            assert!(
+                matches!(&got, Accounted::BlockedBy { ticket, reason, .. }
+                    if ticket == "other-1" && reason.contains("other-")),
+                "{got:?}"
+            );
+            assert!(got.problem("test-1").is_none());
+        }
+    }
+
+    #[test]
+    fn an_ask_that_names_something_else_or_lives_elsewhere_stays_stalled() {
+        let (_local, _other, repo) = backlog_root();
+        let unrelated = ask(&repo, "other-s-1", Some("other-9"), &["other-8"]);
+        let mut elsewhere = ask(&repo, "other-s-2", Some("other-1"), &[]);
+        elsewhere.repo = std::path::PathBuf::from("/nonexistent/repo");
+        for asks in [vec![unrelated], vec![elsewhere]] {
+            assert!(matches!(
+                accounted(&repo, &asks),
+                Accounted::Stalled { root, .. } if root == "other-1"
+            ));
+        }
+    }
+
+    /// `test-1` has Go and waits on Backlog `test-2`, a child of epic `test-3`; all in one repo.
+    fn same_repo() -> (tempfile::TempDir, Repository) {
+        let dir = tempfile::tempdir().unwrap();
+        let git = std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(git.status.success());
+        fs::create_dir(dir.path().join("tickets")).unwrap();
+        fs::File::create_new(dir.path().join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = 'test'\n")
+            .unwrap();
+        let base = include_str!("fixtures/canonical.ticket");
+        let go = "close_reason: null\ngo: {by: owner, at: '2026-12-13T01:02:03Z'}";
+        for (id, text) in [
+            (
+                "test-1",
+                base.replace("blocked_by: []", "blocked_by: [test-2]")
+                    .replace("close_reason: null", go),
+            ),
+            (
+                "test-2",
+                base.replace("test-1", "test-2")
+                    .replace("parent: null", "parent: test-3")
+                    .replace("status: open", "status: deferred"),
+            ),
+            (
+                "test-3",
+                base.replace("test-1", "test-3")
+                    .replace("type: task", "type: epic"),
+            ),
+            ("test-4", base.replace("test-1", "test-4")),
+        ] {
+            fs::File::create_new(dir.path().join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        (dir, repo)
+    }
+
+    fn local_question(dir: &std::path::Path, ticket: Option<&str>, evidence: &[&str]) -> Question {
+        Questions::open(dir)
+            .unwrap()
+            .create(Draft {
+                ticket: ticket.map(Into::into),
+                pull: None,
+                title: "Pick".into(),
+                kind: Kind::Confirm,
+                options: vec![],
+                recommendation: None,
+                asked_by: None,
+                ask: "Which?".into(),
+                evidence: evidence.iter().map(|&e| e.into()).collect(),
+            })
+            .unwrap()
+    }
+
+    fn local_step(dir: &std::path::Path, ticket: &str, evidence: &[&str]) -> OwnerStep {
+        Steps::open(dir)
+            .unwrap()
+            .create_with_evidence(
+                Some(ticket),
+                "Check it",
+                "Tell the coordinator",
+                None,
+                "t1",
+                evidence.iter().map(|&e| e.into()).collect(),
+            )
+            .unwrap()
+    }
+
+    fn local(repo: &Repository, questions: &[Question], steps: &[OwnerStep]) -> Accounted {
+        let evidence = Evidence {
+            questions,
+            steps,
+            ..Evidence::default()
+        };
+        account(repo, &evidence).remove("test-1").unwrap()
+    }
+
+    #[test]
+    fn a_same_repo_backlog_blocker_with_an_open_ask_naming_it_or_its_epic_is_a_wait() {
+        let (dir, repo) = same_repo();
+        assert!(matches!(local(&repo, &[], &[]), Accounted::Stalled { .. }));
+        let by_ticket = [
+            (Some("test-2"), vec![]),
+            (Some("test-4"), vec!["test-2"]),
+            (Some("test-3"), vec![]),
+            (Some("test-4"), vec!["x", "test-3"]),
+        ];
+        for (ticket, evidence) in &by_ticket {
+            let q = local_question(dir.path(), *ticket, evidence);
+            let got = local(&repo, std::slice::from_ref(&q), &[]);
+            assert!(
+                matches!(&got, Accounted::BlockedBy { ticket, reason, .. }
+                    if ticket == "test-2" && reason == &format!("waiting for {}", q.header.id)),
+                "{got:?}"
+            );
+            assert!(got.problem("test-1").is_none());
+        }
+        // A step names its blocker the same way; a step needs an existing ticket to attach to.
+        let s = local_step(dir.path(), "test-3", &[]);
+        let got = local(&repo, &[], &[s]);
+        assert!(matches!(got, Accounted::BlockedBy { ticket, .. } if ticket == "test-2"));
+        let s = local_step(dir.path(), "test-4", &["test-2"]);
+        let got = local(&repo, &[], &[s]);
+        assert!(matches!(got, Accounted::BlockedBy { ticket, .. } if ticket == "test-2"));
+    }
+
+    #[test]
+    fn a_same_repo_ask_that_is_closed_or_names_something_else_stays_stalled() {
+        let (dir, repo) = same_repo();
+        let mut closed_q = local_question(dir.path(), Some("test-2"), &[]);
+        closed_q.header.status = docket_core::question::State::Answered;
+        let mut closed_s = local_step(dir.path(), "test-2", &[]);
+        closed_s.state = docket_core::steps::State::Done;
+        let unrelated_q = local_question(dir.path(), Some("test-4"), &["other-9"]);
+        let unrelated_s = local_step(dir.path(), "test-4", &[]);
+        let got = local(&repo, &[closed_q, unrelated_q], &[closed_s, unrelated_s]);
+        assert!(
+            matches!(&got, Accounted::Stalled { root, .. } if root == "test-2"),
+            "{got:?}"
         );
     }
 
@@ -303,7 +526,7 @@ mod tests {
         }
         assert!(matches!(
             &rows["test-2"],
-            Accounted::BlockedBy { ticket, reason } if ticket == "test-1" && reason.contains("stalled")
+            Accounted::BlockedBy { ticket, reason, .. } if ticket == "test-1" && reason.contains("stalled")
         ));
         assert_eq!(
             evidence.ledger_row(

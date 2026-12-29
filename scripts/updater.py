@@ -9,20 +9,22 @@ points) and must raise on failure. A click
 handler owns preservation and exclusive access to its managed window throughout
 click(). Call launched() on the first launch following an on-disk activation.
 """
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
 
-from enrollment import consent_lock, grant, identity, locked_install, read, validate, write
+from enrollment import consent_lock, toolchain_path, grant, identity, locked_install, read, registration, validate, write
 from mac.install import installed_cli, stage_bundle
-from managed import bind, check_bindings, inventory, manifest, prepare, register, rollback_bindings
+from managed import bind, check_bindings, inventory, legacy, manifest, prepare, register, rollback_bindings
 
 
 @dataclass(frozen=True)
@@ -45,28 +47,56 @@ class Waiting(Exception):
         self.consumer, self.detail = consumer, detail
 
 
+class InstallLockBusy(Exception):
+    pass
+
+
 class RollbackFailed(Exception):
     pass
 
 
-def build(source, folder, target, components, preflight):
+def log_build_failure(args, detail, env, token):
+    message = f'Build command failed: {shlex.join(map(str, args))}\n{detail}'
+    secrets = {value for key, value in env.items() if value and re.search(
+        r'TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|PRIVATE_KEY|AUTHORIZATION', key, re.I)}
+    if token:
+        secrets.add(token)
+    for secret in sorted(secrets, key=len, reverse=True):
+        message = message.replace(secret, '<redacted>')
+    # Cargo and Git errors can include registry URLs or HTTP credentials.
+    message = re.sub(r'(https?://)[^/\s]*@', r'\1<redacted>@', message, flags=re.I)
+    message = re.sub(r'(https?://[^\s?#]+)[?#][^\s]*', r'\1?<redacted>', message, flags=re.I)
+    message = re.sub(r'(\bauthorization\s*:[ \t]*)[^\r\n]*', r'\1<redacted>', message, flags=re.I)
+    print(message.rstrip(), file=sys.stderr)
+
+
+def build(source, folder, target, components, preflight, *, cargo, token):
     with tempfile.TemporaryDirectory(dir=folder.parent) as scratch:
         checkout = Path(scratch) / 'source'
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env.update(DOCKET_SOURCE_SHA=target.revision, DOCKET_UPDATE_BUILD=folder.name,
-                   CARGO_TARGET_DIR=str(Path(scratch) / 'target'))
-        subprocess.check_call(['git', 'clone', '-qn', '--no-hardlinks', '--', source, checkout], env=env)
+                   CARGO_TARGET_DIR=str(Path(scratch) / 'target'),
+                   PATH=toolchain_path(cargo, os.environ.get('PATH', '')))
 
-        def run(*args):
-            return subprocess.check_output(args, cwd=checkout, env=env, text=True).strip()
+        def run(*args, cwd=checkout):
+            try:
+                return subprocess.run(args, cwd=cwd, env=env, text=True, errors='replace',
+                                      capture_output=True, check=True).stdout.strip()
+            except subprocess.CalledProcessError as error:
+                log_build_failure(args, f'exit {error.returncode}\n{error.stderr}', os.environ, token)
+                raise
+            except OSError as error:
+                log_build_failure(args, str(error), os.environ, token)
+                raise
 
+        run('git', 'clone', '-qn', '--no-hardlinks', '--', source, checkout, cwd=scratch)
         run('git', 'checkout', '-q', '--detach', target.revision)
         if run('git', 'rev-parse', 'HEAD') != target.revision:
             raise ValueError('wrong checkout')
         if preflight is not None:
             preflight.check_source(checkout)
         if sys.platform == 'darwin':
-            stage_bundle(folder / 'Docket.app', folder, run, checkout / 'scripts/mac/Docket.icns')
+            stage_bundle(folder / 'Docket.app', folder, run, checkout / 'scripts/mac/Docket.icns', cargo=cargo)
         else:
             with installed_cli(folder / 'bin/docket', run):
                 pass  # Linux uses this same executable for `docket ui`.
@@ -87,7 +117,9 @@ class Updater:
         self.preflight = preflight
         if not root.is_absolute() or not source.is_absolute():
             raise ValueError('absolute local paths required')
-        self.token = grant(root)
+        record = registration(root) or {}
+        self.token = record.get('token')
+        self.cargo = record.get('cargo', 'cargo')
         self.current = root / 'current'
         self.pending = root / 'pending.json'
         self.state = 'NotEnrolled'
@@ -282,7 +314,15 @@ class Updater:
         if target is None:
             self.step('Revoke')
             return self.state
-        with locked_install():
+        with ExitStack() as locks:
+            try:
+                locks.enter_context(locked_install())
+            except BlockingIOError:
+                self.failure = (self.state, InstallLockBusy('waiting for the install lock'))
+                # Ready + Failed would discard the staged build without the lock.
+                if self.candidate is None:
+                    self.step('Failed')
+                return 'Retry'
             try:
                 if not self.authorized():
                     self.step('Revoke')
@@ -332,6 +372,8 @@ class Updater:
                     return
             elif target.generation <= installed.generation:
                 raise ValueError('stale or conflicting target')
+        elif sys.platform == 'darwin':
+            legacy(self.root, self.source, target.revision)
         if self.candidate is not None:
             staged = Target(**read(self.candidate / 'receipt.json')['target'])
             if target != staged and target.generation <= staged.generation:
@@ -345,7 +387,8 @@ class Updater:
         if 'Stage' in effects:
             self.candidate = self.root / ('build-' + uuid.uuid4().hex)
             self.candidate.mkdir(mode=0o700)
-            build(self.source, self.candidate, target, self.components, self.preflight)
+            build(self.source, self.candidate, target, self.components, self.preflight,
+                  cargo=self.cargo, token=self.token)
             register(self.candidate)
             self.finish(target, False)
 
@@ -359,6 +402,8 @@ class Updater:
         if latest != target:
             if latest.generation <= target.generation:
                 raise ValueError('conflicting or stale recheck')
+            if sys.platform == 'darwin' and self.active() is None:
+                legacy(self.root, self.source, latest.revision)
             self.stage(latest, self.step('Newer'))
             return
         if self.preflight is not None:
@@ -370,7 +415,7 @@ class Updater:
             return
         migration = None
         if self.active() is None and (observed == 'Closed' or (click and observed == 'Open')):
-            migration = prepare(self.root, self.candidate)
+            migration = prepare(self.root, self.candidate, self.source, target.revision)
             if observed == 'Open' and not migration[0]['previous']:
                 raise ValueError('no managed running generation')
         with consent_lock(self.root):

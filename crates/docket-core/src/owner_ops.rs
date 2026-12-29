@@ -168,17 +168,11 @@ impl QuestionNotice {
         self.deliver_using(config, delivery::answer)
     }
 
-    pub fn deliver_using(
+    pub fn deliver_using<E>(
         &self,
         config: Option<&Config>,
-        send: impl FnOnce(
-            Option<&Asker>,
-            Option<&Route>,
-            &str,
-            State,
-            &str,
-        ) -> (String, Result<(), String>),
-    ) -> (String, Result<(), String>) {
+        send: impl FnOnce(Option<&Asker>, Option<&Route>, &str, State, &str) -> (String, Result<(), E>),
+    ) -> (String, Result<(), E>) {
         let routes = config.map(|c| c.notices(&self.root, &crate::herdr::snapshot()));
         send(
             self.asker.as_ref(),

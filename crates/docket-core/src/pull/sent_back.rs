@@ -35,6 +35,95 @@ pub struct Record {
     pub delivery: Delivery,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Receipt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    automatic: Option<String>,
+}
+
+impl Receipt {
+    #[must_use]
+    pub fn owner(sender: &str, reason: &str) -> Self {
+        let sender = sender.trim();
+        let reason = reason.trim();
+        Self {
+            sender: Some(
+                if sender.is_empty() {
+                    "the owner"
+                } else {
+                    sender
+                }
+                .into(),
+            ),
+            reason: (!reason.is_empty()).then(|| reason.into()),
+            automatic: None,
+        }
+    }
+
+    #[must_use]
+    pub fn heading(&self) -> String {
+        match (&self.sender, &self.automatic) {
+            (Some(sender), None) if !sender.trim().is_empty() => format!("Sent back by {sender}"),
+            (None, Some(rule)) if self.reason.is_none() && !rule.trim().is_empty() => {
+                "Sent back automatically".into()
+            }
+            _ => "Sent back".into(),
+        }
+    }
+
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match (&self.sender, &self.automatic) {
+            (Some(sender), None) if !sender.trim().is_empty() => self.reason.as_deref(),
+            (None, Some(rule)) if self.reason.is_none() && !rule.trim().is_empty() => Some(rule),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn automatic_rule(&self) -> Option<&str> {
+        self.automatic.as_ref()?;
+        self.detail()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Companion {
+    pull: String,
+    head: String,
+    at: String,
+    #[serde(flatten)]
+    receipt: Receipt,
+}
+
+fn receipt_path(file: &Path) -> PathBuf {
+    file.with_extension("receipt-v1")
+}
+
+fn read_receipt_at(file: &Path, record: &Record) -> Option<Receipt> {
+    let Ok(bytes) = fs::read(receipt_path(file)) else {
+        return None;
+    };
+    let Ok(saved) = serde_json::from_slice::<Companion>(&bytes) else {
+        return None;
+    };
+    (saved.pull == record.pull && saved.head == record.head && saved.at == record.at)
+        .then_some(saved.receipt)
+}
+
+/// Older, stale or unreadable companions do not alter the send-back record.
+#[must_use]
+pub fn read_receipt(record: &Record) -> Option<Receipt> {
+    let Ok(file) = path(&record.pull, &record.head) else {
+        return None;
+    };
+    read_receipt_at(&file, record)
+}
+
 fn directory(url: &str) -> io::Result<PathBuf> {
     let (slug, number) = pull_identity(url)
         .ok_or_else(|| io::Error::other("Expected a canonical pull request URL"))?;
@@ -114,19 +203,50 @@ pub struct Attempt {
     _lock: fs::File,
     file: PathBuf,
 }
+#[cfg(test)]
+mod tests;
+
 impl Attempt {
     /// # Errors
     /// Refuse stale clicks, concurrent delivery and repeating a successful notice.
     pub fn publish(root: &Path, record: &Record, previous: Option<&Record>) -> io::Result<Self> {
         let file = path(&record.pull, &record.head)?;
         prepare(root, &file)?;
+        Self::publish_at(file, record, previous, None)
+    }
+
+    /// Save metadata with a new request. Retries use `publish` and leave the companion alone.
+    ///
+    /// # Errors
+    /// Refuses stale clicks or an incomplete write; no notice should be sent on failure.
+    pub fn publish_with_receipt(
+        root: &Path,
+        record: &Record,
+        receipt: &Receipt,
+    ) -> io::Result<Self> {
+        let file = path(&record.pull, &record.head)?;
+        prepare(root, &file)?;
+        Self::publish_at(file, record, None, Some(receipt))
+    }
+
+    fn publish_at(
+        file: PathBuf,
+        record: &Record,
+        previous: Option<&Record>,
+        receipt: Option<&Receipt>,
+    ) -> io::Result<Self> {
         let lock = fs::File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(file.with_extension("lock"))?;
         crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
-        if read(&record.pull, &record.head)?.as_ref() != previous
+        let current = match load(&file) {
+            Ok(record) => Some(record),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if current.as_ref() != previous
             || previous.is_some_and(|r| matches!(r.delivery, Delivery::Sent(_)))
         {
             return Err(io::Error::other(
@@ -134,20 +254,35 @@ impl Attempt {
             ));
         }
         let attempt = Self { _lock: lock, file };
+        if let Some(receipt) = receipt {
+            // Publish the companion first. An orphan can never show without a matching record.
+            save_json(
+                &receipt_path(&attempt.file),
+                &Companion {
+                    pull: record.pull.clone(),
+                    head: record.head.clone(),
+                    at: record.at.clone(),
+                    receipt: receipt.clone(),
+                },
+            )?;
+        }
         attempt.save(record)?;
         Ok(attempt)
     }
     /// # Errors
     /// Report a failure to persist the receipt separately from delivery.
     pub fn save(&self, record: &Record) -> io::Result<()> {
-        let dir = self
-            .file
-            .parent()
-            .ok_or_else(|| io::Error::other("No record directory"))?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer_pretty(&mut temp, record)?;
-        temp.as_file().sync_all()?;
-        drop(temp.persist(&self.file).map_err(|e| e.error)?);
-        fs::File::open(dir)?.sync_all()
+        save_json(&self.file, record)
     }
+}
+
+fn save_json(file: &Path, data: &impl Serialize) -> io::Result<()> {
+    let dir = file
+        .parent()
+        .ok_or_else(|| io::Error::other("No record directory"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(&mut temp, data)?;
+    temp.as_file().sync_all()?;
+    drop(temp.persist(file).map_err(|e| e.error)?);
+    fs::File::open(dir)?.sync_all()
 }

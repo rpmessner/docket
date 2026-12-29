@@ -94,6 +94,9 @@ pub enum Accounted {
     BuildError {
         terminal: String,
     },
+    AgentDead {
+        terminal: String,
+    },
     UsageLimit {
         terminal: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,9 +135,13 @@ pub enum Accounted {
         map: Option<String>,
     },
     WaitingForUndo,
+    Paused,
     BlockedBy {
         ticket: String,
         reason: String,
+        /// The foreign lookup failed, so the blocker could not be confirmed closed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     Stalled {
         root: String,
@@ -182,6 +189,9 @@ impl Accounted {
             Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
             Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
             Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::AgentDead { terminal } => {
+                format!("agent in {terminal} died; the terminal is a bare shell")
+            }
             Self::UsageLimit {
                 terminal,
                 harness,
@@ -215,6 +225,7 @@ impl Accounted {
             | Self::WaitingForSlot { .. }
             | Self::Map { .. }
             | Self::WaitingForUndo
+            | Self::Paused
             | Self::BlockedBy { .. } => return None,
         };
         Some((id, why))
@@ -246,6 +257,106 @@ pub struct Evidence<'a> {
     pub steps: &'a [steps::OwnerStep],
     pub holds: Option<&'a BTreeMap<String, Hold>>,
     pub pulls: BTreeMap<String, u64>,
+    /// The pull request read failed, so `pulls` is unknown rather than empty.
+    pub pulls_unknown: bool,
+    /// Open owner steps and questions in the repos that Backlog blockers live in.
+    pub foreign_asks: std::borrow::Cow<'a, [ForeignAsk]>,
+}
+
+/// An open owner ask read from the repo of a blocker, not this one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ForeignAsk {
+    /// The checkout the ask was read from, as a blocker's `repo` names it.
+    pub repo: std::path::PathBuf,
+    pub id: String,
+    pub ticket: Option<String>,
+    pub evidence: Vec<String>,
+}
+
+/// The repos that hold an unclosed blocker of an approved ticket here.
+#[must_use]
+pub fn foreign_ask_roots(repo: &Repository) -> BTreeSet<std::path::PathBuf> {
+    repo.approved_work()
+        .flat_map(|t| t.foreign_blockers.values())
+        .filter(|edge| edge.status.is_some_and(|s| s != Status::Closed))
+        .filter_map(|edge| edge.repo.clone())
+        .collect()
+}
+
+/// Read the open asks of every repo that holds a Backlog blocker of an approved
+/// ticket here. An unreadable repo adds none, so its blocker stays stalled.
+#[must_use]
+pub fn foreign_asks(repo: &Repository) -> Vec<ForeignAsk> {
+    let mut asks = Vec::new();
+    for root in foreign_ask_roots(repo) {
+        let Ok(main) = Repository::main_checkout(&root) else {
+            continue;
+        };
+        if let Ok(questions) = crate::question::Questions::open(&root).and_then(|q| q.list()) {
+            asks.extend(
+                questions
+                    .into_iter()
+                    .filter(|q| q.header.status == crate::question::State::Open)
+                    .map(|q| ForeignAsk {
+                        repo: root.clone(),
+                        id: q.header.id,
+                        ticket: q.header.ticket,
+                        evidence: q.evidence,
+                    }),
+            );
+        }
+        if let Ok(steps) = steps::Steps::open(&main).and_then(|s| s.list()) {
+            asks.extend(
+                steps
+                    .into_iter()
+                    .filter(|s| s.state == steps::State::Open)
+                    .map(|s| ForeignAsk {
+                        repo: root.clone(),
+                        id: s.id,
+                        ticket: s.ticket,
+                        evidence: s.evidence,
+                    }),
+            );
+        }
+    }
+    asks
+}
+
+impl ForeignAsk {
+    /// The ask names the root or one of its ancestor epics.
+    fn names(&self, root: &str, edge: &crate::ForeignBlocker) -> bool {
+        edge.repo.as_deref() == Some(self.repo.as_path())
+            && self.names_any(std::iter::once(root).chain(edge.lineage.iter().map(String::as_str)))
+    }
+
+    fn names_any<'i>(&self, mut ids: impl Iterator<Item = &'i str>) -> bool {
+        ids.any(|id| self.ticket.as_deref() == Some(id) || self.evidence.iter().any(|e| e == id))
+    }
+}
+
+/// The open asks already read for this repo, as the same kind of ask.
+fn local_asks(repo: &Repository, evidence: &Evidence<'_>) -> Vec<ForeignAsk> {
+    let questions = evidence
+        .questions
+        .iter()
+        .filter(|q| q.header.status == crate::question::State::Open)
+        .map(|q| ForeignAsk {
+            repo: repo.root.clone(),
+            id: q.header.id.clone(),
+            ticket: q.header.ticket.clone(),
+            evidence: q.evidence.clone(),
+        });
+    let steps = evidence
+        .steps
+        .iter()
+        .filter(|s| s.state == steps::State::Open)
+        .map(|s| ForeignAsk {
+            repo: repo.root.clone(),
+            id: s.id.clone(),
+            ticket: s.ticket.clone(),
+            evidence: s.evidence.clone(),
+        });
+    questions.chain(steps).collect()
 }
 
 // Only a rescope has no wait target.
@@ -378,7 +489,7 @@ impl Evidence<'_> {
                         .as_ref()
                         .and_then(|gate| gate.stalled(terminal.clone(), now.as_second()))
                         .unwrap_or(Accounted::Building { terminal }),
-                    Turn::Ended | Turn::Blocked | Turn::Error
+                    Turn::Ended | Turn::Blocked | Turn::Error | Turn::Dead
                         if let Some(limit) = &b.usage_limit =>
                     {
                         Accounted::UsageLimit {
@@ -391,6 +502,7 @@ impl Evidence<'_> {
                     Turn::Ended => Accounted::TurnEnded { terminal },
                     Turn::Blocked => Accounted::BuildBlocked { terminal },
                     Turn::Error => Accounted::BuildError { terminal },
+                    Turn::Dead => Accounted::AgentDead { terminal },
                 }
             });
         if matches!(
@@ -439,11 +551,24 @@ impl Evidence<'_> {
     }
 }
 
+fn unreadable_blocker(ticket: &Ticket) -> Option<Accounted> {
+    ticket.blocked_by.iter().find_map(|id| {
+        let error = ticket.foreign_blockers.get(id)?.error.as_ref()?;
+        Some(Accounted::BlockedBy {
+            ticket: id.clone(),
+            reason: format!("could not read blocker {id}"),
+            error: Some(error.clone()),
+        })
+    })
+}
+
 fn waiting(
     repo: &Repository,
     ticket: &Ticket,
     known: &BTreeMap<String, Accounted>,
     terminals_unknown: bool,
+    foreign_asks: &[ForeignAsk],
+    local_asks: &[ForeignAsk],
 ) -> Accounted {
     use Accounted::{Asked, BlockedBy, Building, Held, InReview, Stalled};
     let mut first = None;
@@ -461,6 +586,7 @@ fn waiting(
                 | Accounted::TurnEnded { .. }
                 | Accounted::BuildBlocked { .. }
                 | Accounted::BuildError { .. }
+                | Accounted::AgentDead { .. }
                 | Accounted::UsageLimit { .. }
                 | Accounted::GateStalled { .. },
             ) => {
@@ -480,6 +606,7 @@ fn waiting(
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
             Some(Accounted::Map { .. }) => "waiting for map work".into(),
             Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),
+            Some(Accounted::Paused) => "paused by the owner".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
             None => match repo
                 .get(id)
@@ -487,7 +614,21 @@ fn waiting(
                 .or_else(|| ticket.foreign_blockers.get(id)?.decision.as_ref())
             {
                 Some(Decision::Backlog { .. }) => {
-                    return stalled(format!("blocked by {id}, which is in Backlog"));
+                    let ask = if let Some(edge) = ticket.foreign_blockers.get(id) {
+                        foreign_asks.iter().find(|a| a.names(id, edge))
+                    } else {
+                        let lineage = repo.lineage(id);
+                        local_asks.iter().find(|a| {
+                            a.names_any(
+                                std::iter::once(id.as_str())
+                                    .chain(lineage.iter().map(String::as_str)),
+                            )
+                        })
+                    };
+                    match ask {
+                        Some(ask) => format!("waiting for {}", ask.id),
+                        None => return stalled(format!("blocked by {id}, which is in Backlog")),
+                    }
                 }
                 Some(Decision::Undecided) => {
                     return stalled(format!("blocked by {id}, which has no Go"));
@@ -507,6 +648,7 @@ fn waiting(
         first.get_or_insert_with(|| BlockedBy {
             ticket: id.clone(),
             reason,
+            error: None,
         });
     }
     // Local cycles fail loading; cross-repository cycles are diagnostics on the snapshot.
@@ -529,26 +671,6 @@ fn waiting(
             IDLE.into()
         },
     })
-}
-
-/// The nearest map at or above the ticket: the ticket itself when it is labelled `wayfinder:map`.
-fn map_epic(repo: &Repository, ticket: &Ticket) -> Option<String> {
-    if ticket.labels.iter().any(|label| label == "wayfinder:map") {
-        return Some(ticket.id.clone());
-    }
-    let mut seen = BTreeSet::new();
-    let mut parent = ticket.parent.as_deref();
-    while let Some(id) = parent {
-        if !seen.insert(id) {
-            return None;
-        }
-        let ancestor = repo.get(id)?;
-        if ancestor.labels.iter().any(|label| label == "wayfinder:map") {
-            return Some(ancestor.id.clone());
-        }
-        parent = ancestor.parent.as_deref();
-    }
-    None
 }
 
 /// Resolve each blocker once, before its dependants. Direct evidence wins over
@@ -591,6 +713,7 @@ fn in_line(
             Accounted::TurnEnded { .. }
             | Accounted::BuildBlocked { .. }
             | Accounted::BuildError { .. }
+            | Accounted::AgentDead { .. }
             | Accounted::UsageLimit { .. },
         ) => true,
         Some(Accounted::InReview { .. }) => job.finishing(),
@@ -600,6 +723,24 @@ fn in_line(
         why: known.unwrap_or(crate::capacity::SlotWait::InLine),
         place: *place,
     })
+}
+
+fn while_paused(direct: Option<Accounted>) -> Accounted {
+    direct
+        .filter(|state| {
+            matches!(
+                state,
+                Accounted::Building { .. }
+                    | Accounted::InReview { .. }
+                    | Accounted::TurnEnded { .. }
+                    | Accounted::BuildBlocked { .. }
+                    | Accounted::BuildError { .. }
+                    | Accounted::AgentDead { .. }
+                    | Accounted::UsageLimit { .. }
+                    | Accounted::GateStalled { .. }
+            )
+        })
+        .unwrap_or(Accounted::Paused)
 }
 
 /// [`account_at`] with where jobs stand in the wait history.
@@ -637,6 +778,9 @@ pub fn account_slotted(
     // Evidence that settles a ticket before its blockers are read: direct, then slot, then map.
     let early = |ticket: &Ticket| {
         let found = direct(ticket);
+        if repo.pause_for(&ticket.id).is_some() {
+            return Some(while_paused(found));
+        }
         let known = waits.as_ref().and_then(|w| w.get(&ticket.id).copied());
         in_line(slots, ticket, found.as_ref(), known)
             .or(found)
@@ -648,11 +792,19 @@ pub fn account_slotted(
             })
             .or_else(|| {
                 crate::pickup::map_work(ticket).then(|| Accounted::Map {
-                    map: map_epic(repo, ticket),
+                    map: crate::pickup::map_epic(repo, ticket).map(str::to_owned),
                 })
             })
     };
-    let mut known = BTreeMap::new();
+    let local_asks = local_asks(repo, evidence);
+    let mut known: BTreeMap<_, _> = repo
+        .paused_ids()
+        .into_iter()
+        .filter_map(|id| {
+            let account = early(repo.get(&id)?)?;
+            Some((id, account))
+        })
+        .collect();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
     while let Some((ticket, returning)) = stack.pop() {
@@ -666,7 +818,16 @@ pub fn account_slotted(
         if returning {
             known.insert(
                 id.clone(),
-                waiting(repo, ticket, &known, evidence.terminals.is_none()),
+                unreadable_blocker(ticket).unwrap_or_else(|| {
+                    waiting(
+                        repo,
+                        ticket,
+                        &known,
+                        evidence.terminals.is_none(),
+                        &evidence.foreign_asks,
+                        &local_asks,
+                    )
+                }),
             );
         } else if let Some(value) = early(ticket) {
             known.insert(id.clone(), value);
@@ -684,6 +845,7 @@ pub fn account_slotted(
     known.retain(|id, _| {
         repo.get(id)
             .is_some_and(|t| t.ticket_type != TicketType::Epic)
+            || repo.pause_for(id).is_some()
     });
     known
 }

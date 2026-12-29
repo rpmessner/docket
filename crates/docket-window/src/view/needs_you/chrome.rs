@@ -138,7 +138,13 @@ impl Shell {
             )
             .child("Find earlier decisions or set-aside questions in History.")
             .child(activate(
-                kit::secondary(t, "empty-history", "Open History".into(), kit::State::Rest),
+                kit::navigation_link(
+                    t,
+                    "empty-history",
+                    "Open History".into(),
+                    kit::LinkArrow::Forward,
+                    kit::State::Rest,
+                ),
                 cx,
                 |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
             ))
@@ -154,7 +160,7 @@ impl Shell {
         };
         let total = [questions, steps, pulls, go]
             .into_iter()
-            .fold(0usize, usize::saturating_add);
+            .fold(self.delivery_count(), usize::saturating_add);
         let unread = self.unread_messages();
         let counts = [questions, steps, pulls, go];
         let heading = stack()
@@ -175,8 +181,15 @@ impl Shell {
             );
         let queue = if history {
             row().child(activate(
-                kit::secondary(t, "desk-open", "Open decisions".into(), kit::State::Rest)
-                    .map(crate::hit!("Open")),
+                kit::navigation_link(
+                    t,
+                    "desk-open",
+                    "Open decisions".into(),
+                    kit::LinkArrow::Forward,
+                    kit::State::Rest,
+                )
+                .px_2()
+                .map(crate::hit!("Open")),
                 cx,
                 |s, w, cx| s.open_decision_list(s.desk.needs_you.open_kind, w, cx),
             ))
@@ -201,11 +214,20 @@ impl Shell {
                     .flex_wrap()
                     .justify_between()
                     .child(heading)
-                    .child(row().gap_1().child(queue).child(activate(
-                        kit::secondary(t, "desk-history", "History".into(), history.into()),
-                        cx,
-                        |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
-                    ))),
+                    .child(
+                        row().gap_1().child(queue).child(activate(
+                            kit::navigation_link(
+                                t,
+                                "desk-history",
+                                "History".into(),
+                                kit::LinkArrow::Forward,
+                                history.into(),
+                            )
+                            .px_2(),
+                            cx,
+                            |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
+                        )),
+                    ),
             )
             .when(history, |bar| {
                 bar.child(
@@ -228,7 +250,7 @@ impl Shell {
             .border_color(rgb(t.border))
     }
 
-    fn desk_pulls_incomplete(&self) -> bool {
+    pub(super) fn desk_pulls_incomplete(&self) -> bool {
         self.model.as_ref().is_some_and(|model| {
             self.ledger_checkouts().any(|(_, repo)| {
                 model
@@ -294,16 +316,15 @@ impl Shell {
             .children(choices.map(|(kind, n)| {
                 let name = kind.map_or("All decisions", Kind::label);
                 activate(
-                    kit::control(
+                    kit::navigation_link(
                         t,
                         name,
                         caption(kind, n),
-                        kit::Kind::Sort,
-                        t.accent,
+                        kit::LinkArrow::Forward,
                         (active == kind).into(),
                     )
                     .w_full()
-                    .h(px(32.))
+                    .px_2()
                     .justify_start()
                     .aria_selected(active == kind)
                     .map(crate::hit!(format!("desk queue {name}"))),
@@ -325,7 +346,12 @@ impl Shell {
         }
     }
 
-    fn review_desk_history(&mut self, filter: Filter, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn review_desk_history(
+        &mut self,
+        filter: Filter,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.begin_visit();
         let panel = &mut self.desk.needs_you;
         let kind = (filter == Filter::SetAside).then_some(Kind::Question);
@@ -354,9 +380,7 @@ impl Shell {
             Menu::Order => "Queue order",
         };
         let trigger = activate(
-            kit::control(t, id, label, kit::Kind::Menu, t.accent, open.into())
-                .aria_expanded(open)
-                .map(crate::hit!(id)),
+            kit::dropdown(t, id, None, label, open.into()).map(crate::hit!(id)),
             cx,
             move |s, w, cx| {
                 s.desk.needs_you.menu.toggle(menu, w.focused(cx));
@@ -403,7 +427,12 @@ impl Shell {
             })
     }
 
-    pub(super) fn review_desk_queue_tools(&self, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn review_desk_queue_tools(
+        &self,
+        pull_summary: Option<String>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let panel = &self.desk.needs_you;
         let mut tools = row()
             .px_3()
@@ -413,10 +442,24 @@ impl Shell {
             .flex_wrap()
             .justify_between()
             .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_sm()
-                    .child(panel.queue_label()),
+                stack()
+                    .gap_0()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_sm()
+                            .map(crate::hit!("Desk queue heading"))
+                            .child(panel.queue_label()),
+                    )
+                    .when_some(pull_summary, |heading, summary| {
+                        heading.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .map(crate::hit!(summary.clone()))
+                                .child(summary),
+                        )
+                    }),
             );
         if panel.filter == Filter::Open && panel.kind.is_none() {
             let items = stack()

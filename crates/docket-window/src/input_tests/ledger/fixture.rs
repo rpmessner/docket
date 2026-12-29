@@ -261,7 +261,7 @@ fn install(s: &mut Session, model: Model, share: u32, width: f32) {
     s.draw();
     s.hit("Backlog");
     s.hit("Approve docket-dnc.38.4");
-    s.hit("Keep in Backlog docket-dnc.42.7");
+    s.row_action("docket-dnc.42.7", "Keep in Backlog");
     if width < 800. {
         super::capture(s, "backlog");
     }

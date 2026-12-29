@@ -1,0 +1,11 @@
+{
+  "title": "Withdrawn row in a narrow Answered panel",
+  "ask": "In a side panel about 290 px wide, a withdrawn question would show its title on the first line, cut with an ellipsis, with the chevron at the right, and the ticket, Withdrawn pill and date on a second line. Pictured: narrow-long-1198-dark (long title), narrow-short-1198-dark (short title), narrow-long-1198-light (light), narrow-expanded-1198-dark (expanded detail) and wide-658-light (wide row, unchanged). Each folder also has before.png. Is the stacked row right to build?",
+  "options": [
+    {
+      "name": "stacked",
+      "summary": "Two-line row below 500 px: title with ellipsis and chevron, then ticket, pill and date. Wide layout and expanded detail unchanged."
+    }
+  ],
+  "recommendation": "stacked"
+}
