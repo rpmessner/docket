@@ -9,10 +9,11 @@ pub(crate) use view::{lane_heading, panel};
 
 use crate::{Event, Shell, State};
 use docket_core::{
+    Repository, TicketType,
     coordinator::Config,
     ticket_state::{Deck, State as TicketState, blocked::Category},
 };
-use gpui::{AppContext as _, Context, ScrollHandle};
+use gpui::{AppContext as _, Context, KeyDownEvent, ScrollHandle, Window};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -118,6 +119,15 @@ pub(super) struct Home {
     retry: bool,
     folds: BTreeSet<Fold>,
     scroll: ScrollHandle,
+    pub(super) epic: Option<EpicFilter>,
+}
+
+pub(super) struct EpicFilter {
+    root: PathBuf,
+    id: String,
+    // The shorter filtered page must not clamp Home's scroll offset.
+    scroll: ScrollHandle,
+    folds: BTreeSet<Fold>,
 }
 
 impl Home {
@@ -160,11 +170,79 @@ impl Shell {
         if !self.home.enabled || self.machines.selected.is_some() {
             return Err("Home is available on this machine only.".into());
         }
-        self.transition(Event::Home, None)?;
+        let epic = self.home.epic.take();
+        let result = self.transition(Event::Home, None);
+        self.home.epic = epic;
+        result?;
         self.pane(crate::desk::Event::Tickets)?;
         self.home.selected = true;
         self.home.retry = true;
         Ok(())
+    }
+
+    fn open_home_epic(&mut self, root: PathBuf, id: String, cx: &mut Context<Self>) {
+        self.flush_wheel();
+        if self.uncover().is_err() {
+            return;
+        }
+        self.home.epic = Some(EpicFilter {
+            root,
+            id,
+            scroll: ScrollHandle::new(),
+            folds: BTreeSet::new(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn home_epic(&self) -> Option<(&Repository, &docket_core::Ticket)> {
+        let epic = self.home.epic.as_ref()?;
+        if self.machines.selected.is_some()
+            || (!self.all_projects() && self.checkout_root() != Some(&epic.root))
+        {
+            return None;
+        }
+        let repo = self
+            .home_status_repos()
+            .find(|repo| repo.root == epic.root)?;
+        let ticket = repo.get(&epic.id)?;
+        (ticket.ticket_type == TicketType::Epic).then_some((repo, ticket))
+    }
+
+    fn return_home_epic(&mut self, cx: &mut Context<Self>) {
+        if self.uncover().is_err() {
+            return;
+        }
+        self.home.epic = None;
+        cx.notify();
+    }
+
+    pub(super) fn home_epic_tab(&mut self, cx: &mut Context<Self>) {
+        if self.home_finder() {
+            self.return_home_epic(cx);
+        } else if self.select_home().is_ok() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn home_epic_escape(
+        &mut self,
+        event: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape"
+            && !event.is_held
+            && !event.keystroke.modifiers.modified()
+            && !self.divider.dragging()
+            && !self.desk.layout.reading()
+            && self.home_finder()
+            && self.finder_visible()
+            && self.home_epic().is_some()
+        {
+            self.return_home_epic(cx);
+            cx.stop_propagation();
+            w.prevent_default();
+        }
     }
 
     fn home_scope(&self) -> Vec<PathBuf> {

@@ -364,6 +364,13 @@ impl Shell {
         ) {
             return self.decision_transition(event, target);
         }
+        let target = if event == Event::ShowGraph && target.is_none() && self.home_finder() {
+            self.home_epic()
+                .map(|(repo, epic)| (repo.root.clone(), epic.id.clone()))
+                .and_then(|(root, id)| self.target_project(&root).then_some(id))
+        } else {
+            target
+        };
         if event == Event::Pick
             && let Some(id) = target.as_deref()
             && self.drawer.links(id)
@@ -414,6 +421,19 @@ impl Shell {
             )
         {
             self.home.selected = false;
+        }
+        if result.is_ok()
+            && matches!(
+                event,
+                Event::Home
+                    | Event::Switch
+                    | Event::ShowList
+                    | Event::ShowTimeline
+                    | Event::ShowBacklog
+                    | Event::ShowTriage
+            )
+        {
+            self.home.epic = None;
         }
         self.log_transition(
             from,

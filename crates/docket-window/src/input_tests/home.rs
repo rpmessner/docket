@@ -10,9 +10,13 @@ use std::{collections::BTreeSet, fs::File, io::Write as _, path::Path};
 
 fn write_ticket(root: &Path, id: &str, title: &str) {
     let ticket = COMPLETE.replace("test-1", id).replace("Read me", title);
+    write_fixture(root, id, &ticket);
+}
+
+fn write_fixture(root: &Path, id: &str, text: &str) {
     File::create(root.join(format!("tickets/{id}.md")))
         .unwrap()
-        .write_all(ticket.as_bytes())
+        .write_all(text.as_bytes())
         .unwrap();
 }
 
@@ -115,10 +119,7 @@ fn home_agrees_on_the_epic_ticket_and_counts_distinct_blocked_work() {
             .replace("parent: null", &format!("parent: {parent}"))
             .replace("type: task", &format!("type: {kind}"))
             .replace("blocked_by: []", &format!("blocked_by: [{blocked_by}]"));
-        File::create(root.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(text.as_bytes())
-            .unwrap();
+        write_fixture(&root, id, &text);
     };
     write("test-2", "Pier checks", "test-1", "epic", "");
     write("test-9", "Approve dock access", "null", "task", "");
@@ -158,6 +159,76 @@ fn home_agrees_on_the_epic_ticket_and_counts_distinct_blocked_work() {
     }
     assert!(!s.visible("Home held ticket test-1"));
     assert!(!s.visible("Home held ticket test-2"));
+
+    s.hit("Read me");
+    assert!(s.visible("Back to Home"));
+    assert!(s.visible("Home Blocked 4"));
+    assert!(s.visible("Home epic child work test-2 Held · 2 waiting for: Approve dock access"));
+    s.hit("▸ 4 held");
+    for id in ["test-1.1", "test-1.2", "test-2.1", "test-2.2"] {
+        assert!(s.visible(&format!("Home held ticket {id}")));
+    }
+    assert!(!s.visible("Home held ticket test-3"));
+
+    s.hit("More actions for test-2");
+    assert!(s.visible("Move to Backlog test-2"));
+    super::kit::key(&mut s, "escape");
+    assert!(s.visible("Home filtered to test-1"));
+    s.hit("Pier checks");
+    assert!(s.visible("Home filtered to test-2"));
+    assert!(s.visible("Home Blocked 2"));
+}
+
+#[test]
+fn all_projects_epic_round_trip_keeps_its_project_and_unfiltered_scroll() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let alpha = dir.path().join("alpha");
+    let beta = dir.path().join("beta");
+    let mut model = crate::model::Model::default();
+    let epic = COMPLETE
+        .replace("type: task", "type: epic")
+        .replace("Read me", "Winter crossings");
+    write_fixture(&beta, "test-1", &epic);
+    for n in 2..=27 {
+        write_ticket(&alpha, &format!("test-{n}"), &format!("Unrelated work {n}"));
+    }
+    let beta_child = COMPLETE
+        .replace("test-1", "test-1.1")
+        .replace("parent: null", "parent: test-1")
+        .replace("Read me", "Chart the route");
+    write_fixture(&beta, "test-1.1", &beta_child);
+    let beta_repo = Repository::load(&beta).unwrap();
+    for mut repo in [Repository::load(&alpha).unwrap(), beta_repo] {
+        repo.edit_go("test-1.1", true, Some(Role::Owner)).unwrap();
+        model.add_repo(Repository::load(&repo.root).unwrap());
+    }
+    shell.model = Some(model);
+    shell.home.fixture(vec![alpha, beta], Page::default());
+    let mut s = Session::with_shell(shell, dir, 1600., 900.);
+    send(&mut s, Action::AllProjects);
+    send(&mut s, Action::Home);
+    let top = s.bounds("Winter crossings").top();
+    s.scroll_at(600., -2000.);
+    s.draw();
+    let scrolled = s.bounds("Winter crossings").top();
+    assert!(
+        scrolled < top && scrolled < gpui::px(840.),
+        "{top:?} -> {scrolled:?}"
+    );
+    s.hit("Winter crossings");
+    assert!(s.visible("Home filtered to test-1"));
+    assert!(s.visible("Home On deck 1"));
+    s.hit("Graph");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    assert!(s.visible("Graph text Winter crossings"));
+    s.hit("Home");
+    assert!(s.visible("Home filtered to test-1"));
+    assert!(s.state().all_projects);
+    super::kit::key(&mut s, "escape");
+    assert_eq!(s.bounds("Winter crossings").top(), scrolled);
+    s.hit("Winter crossings");
+    s.hit("Back to Home");
+    assert_eq!(s.bounds("Winter crossings").top(), scrolled);
 }
 
 #[test]
