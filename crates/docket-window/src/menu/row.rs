@@ -110,21 +110,25 @@ pub(crate) fn desk_footer(
                 placement: Placement::Desk,
             })
         });
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .on_key_down(kit::tab_key)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(tools)
-                .child(primary),
-        )
-        .children(error)
+    // Paired lists can show several cards at once. Scope each tool's keyed focus here.
+    div().child(
+        div()
+            .id(SharedString::from(format!("desk-footer-{scope}-{id}")))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .on_key_down(kit::tab_key)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(tools)
+                    .child(primary),
+            )
+            .children(error),
+    )
 }
 
 pub(crate) fn rail(
