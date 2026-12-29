@@ -226,7 +226,7 @@ pub(super) struct StageFeed {
 }
 
 type StagesByRoot = BTreeMap<PathBuf, crate::graph::stages::Stages>;
-type HandoffsByRoot = BTreeMap<PathBuf, BTreeMap<String, crate::display_state::QueueEvidence>>;
+type StatusRecords = BTreeMap<PathBuf, BTreeMap<String, crate::display_state::BuildRecord>>;
 
 impl StageFeed {
     fn new(notices: &mut Vec<String>) -> Self {
@@ -249,12 +249,13 @@ impl StageFeed {
         }
     }
 
-    pub(super) fn read(&self) -> (StagesByRoot, HandoffsByRoot) {
+    pub(super) fn read(&self) -> (StagesByRoot, StatusRecords) {
         let mut stages_by_root = BTreeMap::new();
-        let mut handoffs_by_root = BTreeMap::new();
+        let mut records_by_root = BTreeMap::new();
         for (root, (main, ids)) in &self.targets {
             let mut stages = BTreeMap::new();
-            let mut handoffs = BTreeMap::new();
+            let mut records = BTreeMap::new();
+            let mut other_members = BTreeMap::<_, Option<_>>::new();
             for id in ids {
                 let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
                     continue;
@@ -270,18 +271,26 @@ impl StageFeed {
                         ),
                     );
                 }
-                if let Some(evidence) = crate::display_state::QueueEvidence::read(
-                    main,
-                    id,
-                    observed.map(|stage| stage.destination),
-                ) {
-                    handoffs.insert(id.clone(), evidence);
+                if !record.abandoned() {
+                    let facts = crate::display_state::BuildRecord::read(&record, main, id);
+                    for member in record.tickets().iter().filter(|member| *member != id) {
+                        other_members
+                            .entry(member.clone())
+                            .and_modify(|entry| *entry = None)
+                            .or_insert_with(|| Some(facts.clone()));
+                    }
+                    records.insert(id.clone(), facts);
+                }
+            }
+            for (id, record) in other_members {
+                if let Some(record) = record {
+                    records.entry(id).or_insert(record);
                 }
             }
             stages_by_root.insert(root.clone(), stages);
-            handoffs_by_root.insert(root.clone(), handoffs);
+            records_by_root.insert(root.clone(), records);
         }
-        (stages_by_root, handoffs_by_root)
+        (stages_by_root, records_by_root)
     }
 }
 
@@ -291,6 +300,7 @@ pub(super) struct Model {
     pub owner_name: Option<String>,
     pub unclaimed_minutes: Option<u64>,
     pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
+    pub status_holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
@@ -318,7 +328,7 @@ pub(super) struct Model {
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub stages: StagesByRoot,
     pub factory: Option<docket_core::factory::Blueprint>,
-    pub handoffs: HandoffsByRoot,
+    pub status_records: StatusRecords,
     pub stage_feed: StageFeed,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -425,6 +435,8 @@ impl Model {
                 name(&repo.root)
             )),
         }
+        self.status_holds
+            .insert(repo.root.clone(), repo.observed_holds(&self.routing.repos));
         match repo.active_holds(&self.routing.repos) {
             Ok(holds) => {
                 self.holds.insert(repo.root.clone(), holds);
@@ -765,10 +777,17 @@ impl Model {
         }
         model.refresh_parking();
         model.read_factory();
-        (model.stages, model.handoffs) = model.stage_feed.read();
+        (model.stages, model.status_records) = model.stage_feed.read();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
         model
+    }
+    pub(super) fn status_terminals(&self) -> Vec<(String, String)> {
+        self.status_records
+            .values()
+            .flat_map(|records| records.iter())
+            .filter_map(|(id, record)| Some((id.clone(), record.terminal.clone()?)))
+            .collect()
     }
     pub(super) fn partial_questions(&self, root: &Path) -> &[UnreadableQuestion] {
         self.unreadable_question_records

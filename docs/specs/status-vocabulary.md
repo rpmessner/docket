@@ -1,5 +1,7 @@
 # One status vocabulary (docket-xg4.16, docket-xg4.24)
 
+The [Home spec](home.md) replaces this vocabulary. The rules below describe the previous window.
+
 ## Goal
 
 Use the same five words, order and marks in ticket views: Blocked, Ready, Building, Stalled, Done. Do not show raw ticket-file status. Pull request words stay separate. Backlog is a place, not a sixth state. Epics show progress and are Blocked only when all open children are blocked.

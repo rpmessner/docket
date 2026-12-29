@@ -173,10 +173,6 @@ fn comments_label(lead: &str, n: usize) -> String {
     }
 }
 
-pub(crate) fn waiting_for_review(questions: &[Question], ticket: &docket_core::Ticket) -> bool {
-    review::research(ticket) && review::stage(questions, &ticket.id) == review::State::Waiting
-}
-
 pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dashboard<'_>) {
     if !questions
         .iter()

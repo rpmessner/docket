@@ -1,6 +1,5 @@
 mod blocked;
 mod pulls;
-mod slot_line;
 
 use crate::{CliError, output, slots::preview};
 use docket_core::{
@@ -16,11 +15,10 @@ use docket_core::{
         history::{Event, History, WaitLine},
         reading::{Reading, collision_waits},
     },
-    stalled::GateStallKind,
     steps::{OwnerStep, Steps},
     ticket_state::{
-        self as state, Answer, Build, Cause, Check, Facts, Herdr, Slot, Stage, State, TicketRecord,
-        Turn, Unreadable, Wait,
+        self as state, Answer, Build, Cause, Facts, Herdr, Slot, Stage, State, TicketRecord, Turn,
+        Unreadable, Wait, slot_line,
     },
 };
 use jiff::Timestamp;
@@ -456,32 +454,10 @@ fn observe(
     let mut builds: BTreeMap<_, _> = seen
         .ticket_terminals()
         .into_iter()
-        .map(|(id, build)| {
-            let turn = if build.usage_limit.is_some() {
-                Turn::UsageLimit
-            } else {
-                match build.turn {
-                    herdr::Turn::Building => Turn::Working,
-                    herdr::Turn::Ended => Turn::Ended,
-                    herdr::Turn::Blocked => Turn::Prompt,
-                    herdr::Turn::Error => Turn::Failed,
-                    herdr::Turn::Dead => Turn::Died,
-                }
-            };
-            let check = build.gate.and_then(|check| {
-                let at = Timestamp::from_second(check.started_at_secs)
-                    .into_iter()
-                    .next()?;
-                Some(match check.kind {
-                    GateStallKind::BlockedOnLock => Check::Waiting(at),
-                    GateStallKind::RunningGate => Check::Running(at),
-                })
-            });
-            (id, Build { turn, check })
-        })
+        .map(|(id, build)| (id, Build::from(&build)))
         .collect();
     for (id, turn) in stopped {
-        builds.entry(id).or_insert(Build { turn, check: None });
+        builds.entry(id).or_insert_with(|| Build::from(turn));
     }
     Ok((seen, builds))
 }
@@ -489,7 +465,7 @@ fn observe(
 fn recorded_stops(
     seen: &Snapshot,
     records: &[Result<Records, CliError>],
-) -> BTreeMap<String, Turn> {
+) -> BTreeMap<String, herdr::RecordedStop> {
     let candidates = records
         .iter()
         .flatten()
@@ -506,17 +482,6 @@ fn recorded_stops(
             Some((ticket.id.as_str(), record.current_build_terminal()?))
         });
     seen.recorded_stops(candidates)
-        .into_iter()
-        .map(|(id, stop)| {
-            let turn = match stop {
-                herdr::RecordedStop::Ended => Turn::Ended,
-                herdr::RecordedStop::Failed => Turn::Failed,
-                herdr::RecordedStop::Died => Turn::Died,
-                herdr::RecordedStop::UsageLimit => Turn::UsageLimit,
-            };
-            (id, turn)
-        })
-        .collect()
 }
 
 fn roots(config: &Config) -> Vec<PathBuf> {

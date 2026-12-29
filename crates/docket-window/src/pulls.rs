@@ -316,6 +316,58 @@ impl Feed {
         }
         reviews
     }
+    pub(super) fn ticket_status_pull<'a>(
+        &'a self,
+        repo: &Repository,
+        id: &str,
+        hold: Option<&str>,
+    ) -> (docket_core::ticket_state::Pull<'a>, Option<jiff::Timestamp>) {
+        use docket_core::ticket_state::{MergeClock, Pull as Evidence};
+        use forge::merge_info::TicketDecision;
+        let Some(cache) = self.listings.get(&repo.root) else {
+            return (Evidence::None, None);
+        };
+        let Some(rows) = cache.rows.as_deref() else {
+            return (Evidence::None, None);
+        };
+        let Some(row) = hold
+            .and_then(|url| rows.iter().find(|row| row.url == url))
+            .or_else(|| {
+                rows.iter().find(|row| {
+                    let [branch, title, _, files] = &row.sources.ordered;
+                    branch
+                        .iter()
+                        .chain(title)
+                        .chain(files)
+                        .any(|ticket| ticket == id)
+                })
+            })
+        else {
+            return (Evidence::None, None);
+        };
+        let evidence = match row.current_merge_info().map(|info| &info.status) {
+            Some(TicketDecision::Waiting) => Evidence::Waiting { url: &row.url },
+            Some(TicketDecision::Blocked(ticket)) => Evidence::Blocked { ticket },
+            Some(TicketDecision::Approved(at)) => Evidence::Ready {
+                clock: MergeClock::Owner(*at),
+                conflict: row.readiness()
+                    == docket_core::owner_ops::pull_listing::Readiness::Conflicts,
+            },
+            Some(TicketDecision::Exempt) => Evidence::Ready {
+                clock: MergeClock::Exempt(row.created_at.parse().into_iter().next()),
+                conflict: row.readiness()
+                    == docket_core::owner_ops::pull_listing::Readiness::Conflicts,
+            },
+            None | Some(TicketDecision::Other) => Evidence::None,
+        };
+        let as_of = cache.error.as_ref().and_then(|_| {
+            let age = jiff::SignedDuration::try_from(cache.last_read()?.elapsed())
+                .into_iter()
+                .next()?;
+            jiff::Timestamp::now().checked_sub(age).into_iter().next()
+        });
+        (evidence, as_of)
+    }
     pub(super) fn branch_pull(&self, root: &Path, id: &str) -> Option<u64> {
         let rows = self.listings.get(root)?.rows.as_ref()?;
         rows.iter()

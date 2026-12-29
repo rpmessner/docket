@@ -76,7 +76,7 @@ fn work_approvals_ledger_is_broader_than_the_stalled_chip() {
     let state = s.state();
     let stalled = &state.stalled[&root];
     assert_eq!(stalled.len(), 7);
-    s.bounds("3 stalled");
+    s.bounds("2 stuck");
     s.bounds(&format!("Stuck · nobody on it {}", stalled.len()));
     for id in [IDLE, WORK[3].0, STUCK[0].0, STUCK[1].0]
         .into_iter()
@@ -145,6 +145,11 @@ fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
         let model = shell.model.as_mut().unwrap();
         model.limits.global = Some(4);
         model.holds.get_mut(&root).unwrap().remove(stalled_id);
+        model
+            .status_holds
+            .get_mut(&root)
+            .unwrap()
+            .remove(stalled_id);
         model.holds.get_mut(&root).unwrap().remove(fresh_id);
         cx.notify();
     });
@@ -163,7 +168,7 @@ fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
         !stalled.iter().any(|row| row.id == fresh_id),
         "fresh lock wait under the limit must stay building"
     );
-    s.bounds("1 stalled");
+    s.bounds("1 stuck");
     s.bounds(&format!("reason {stalled_id}"));
     s.bounds(&format!("Building {fresh_id}"));
 }

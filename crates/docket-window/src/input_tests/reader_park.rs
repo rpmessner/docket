@@ -349,7 +349,8 @@ fn reader_keyboard_at_scroll_extremes() {
                     s.hit("List");
                     s.type_search(ID);
                 }
-                s.hit(ID);
+                let card = s.bounds(ID);
+                s.click(card.center().x.into(), (card.top() + gpui::px(10.)).into());
                 s.bounds("reader panel");
                 if at_end {
                     s.shell.update(&mut s.app, |shell, _| {

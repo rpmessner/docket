@@ -80,7 +80,7 @@ macro_rules! icons {
 icons! {
     ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
-    Approved => "circle-check", Files => "files", Document => "file-text",
+    Approved => "circle-check", Files => "files", Document => "file-text", Clock => "clock",
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",

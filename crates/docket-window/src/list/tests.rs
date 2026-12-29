@@ -36,7 +36,7 @@ fn words_and_presets_include_closed_and_clear_independently() {
     view.query = "  MAP  TEST-2 ".into();
     assert_eq!(view.select(&rows), Vec::<usize>::new());
     assert_eq!(view.empty(rows.len()), "No tickets match these filters.");
-    view.status.insert(Closed);
+    view.status.insert(TicketState::Done);
     assert_eq!(view.select(&rows), [1]);
     view.query.push_str(" missing");
     assert_eq!(view.select(&rows), Vec::<usize>::new());
@@ -71,12 +71,18 @@ fn row(id: &str, state: State, priority: u8, age: i32, changed: i32) -> Row {
     Row {
         id: id.into(),
         title: "Offline Map".into(),
-        state,
         priority,
         age,
         changed,
         epic: None,
         progress: None,
-        display: Display::Ticket(state),
+        display: Display {
+            status: StatusLabel(
+                ORDER
+                    .into_iter()
+                    .find(|&item| StatusLabel(Some(item)).lane() == state),
+            ),
+            reason: None,
+        },
     }
 }
