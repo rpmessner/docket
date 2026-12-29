@@ -81,8 +81,9 @@ struct Trigger {
 
 #[derive(Clone, Copy)]
 enum Placement {
-    Rail,
-    Desk,
+    Below,
+    Above,
+    AboveLeft,
 }
 
 pub(crate) fn desk_footer(
@@ -100,16 +101,7 @@ pub(crate) fn desk_footer(
         .items_center()
         .gap_1()
         .children(chat)
-        .when(!items.is_empty(), |d| {
-            d.child(Trigger {
-                key: format!("desk-menu-{scope}-{id}").into(),
-                ticket: id.into(),
-                items,
-                theme: t,
-                shell,
-                placement: Placement::Desk,
-            })
-        });
+        .children(trigger(scope, id, items, t, Placement::AboveLeft, shell));
     // Paired lists can show several cards at once. Scope each tool's keyed focus here.
     div().child(
         div()
@@ -145,16 +137,41 @@ pub(crate) fn rail(
         .justify_end()
         .gap_1()
         .child(primary);
-    if items.is_empty() {
-        return line;
-    }
-    line.child(Trigger {
+    line.children(trigger(
+        scope,
+        ticket,
+        items,
+        t,
+        Placement::Below,
+        cx.weak_entity(),
+    ))
+}
+
+pub(crate) fn footer_menu(
+    scope: &str,
+    ticket: &str,
+    items: Vec<Item>,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> Option<impl IntoElement> {
+    trigger(scope, ticket, items, t, Placement::Above, cx.weak_entity())
+}
+
+fn trigger(
+    scope: &str,
+    ticket: &str,
+    items: Vec<Item>,
+    t: Theme,
+    placement: Placement,
+    shell: WeakEntity<Shell>,
+) -> Option<Trigger> {
+    (!items.is_empty()).then(|| Trigger {
         key: format!("row-menu-{scope}-{ticket}").into(),
         ticket: ticket.into(),
         items,
         theme: t,
-        shell: cx.weak_entity(),
-        placement: Placement::Rail,
+        shell,
+        placement,
     })
 }
 
@@ -208,6 +225,8 @@ impl RenderOnce for Trigger {
             .collect();
         let expanded = focus.is_focused(w)
             && matches!(&state.read(cx).menu, Menu::Open { rows: shown, .. } if *shown == rows);
+        let close_preview = matches!(self.placement, Placement::Above).then(|| self.shell.clone());
+        let mouse_preview = close_preview.clone();
         let actions = expanded.then(|| Actions {
             state: state.clone(),
             items: cx.new(|_| self.items),
@@ -229,6 +248,7 @@ impl RenderOnce for Trigger {
             let event = if expanded {
                 Input::Dismiss
             } else {
+                close_first_preview(mouse_preview.as_ref(), cx);
                 Input::Open((), click_rows.clone())
             };
             change(&mouse, event, w, cx);
@@ -242,7 +262,10 @@ impl RenderOnce for Trigger {
                 return;
             }
             let event = match (expanded, key) {
-                (false, "enter" | "space" | "down") => Input::Open((), rows.clone()),
+                (false, "enter" | "space" | "down") => {
+                    close_first_preview(close_preview.as_ref(), cx);
+                    Input::Open((), rows.clone())
+                }
                 (true, "escape") => Input::Dismiss,
                 (true, "down") => Input::Next,
                 (true, "up") => Input::Previous,
@@ -269,6 +292,15 @@ impl RenderOnce for Trigger {
     }
 }
 
+fn close_first_preview(shell: Option<&WeakEntity<Shell>>, cx: &mut App) {
+    if let Some(shell) = shell {
+        drop(shell.update(cx, |shell, cx| {
+            shell.close_first_preview();
+            cx.notify();
+        }));
+    }
+}
+
 fn overlay(
     anchor: Stateful<Div>,
     actions: &Actions,
@@ -277,12 +309,13 @@ fn overlay(
     placement: Placement,
     cx: &App,
 ) -> Stateful<Div> {
-    let (menu_edge, trigger_edge, offset, width) = match placement {
-        Placement::Rail => (Anchor::TopRight, Anchor::BottomRight, 2., 202.),
-        Placement::Desk => (Anchor::BottomLeft, Anchor::TopLeft, -2., 246.),
+    let (edge, attach, offset, width) = match placement {
+        Placement::Below => (Anchor::TopRight, Anchor::BottomRight, px(2.), px(202.)),
+        Placement::Above => (Anchor::BottomRight, Anchor::TopRight, px(-2.), px(202.)),
+        Placement::AboveLeft => (Anchor::BottomLeft, Anchor::TopLeft, px(-2.), px(246.)),
     };
     let measure = actions.state.clone();
-    let panel = panel(actions, ticket, t, cx).w(px(width));
+    let panel = panel(actions, ticket, t, cx).w(width);
     anchor
         .child(
             canvas(
@@ -306,13 +339,13 @@ fn overlay(
             div().absolute().top_0().left_0().w_0().h_0().child(
                 deferred(
                     anchored()
-                        .anchor(menu_edge)
+                        .anchor(edge)
                         .position_mode(AnchoredPositionMode::Local)
                         .attach(
                             Bounds::new(point(px(0.), px(0.)), size(px(32.), px(32.))),
-                            trigger_edge,
+                            attach,
                         )
-                        .offset(point(px(0.), px(offset)))
+                        .offset(point(px(0.), offset))
                         .child(panel),
                 )
                 .with_priority(2),

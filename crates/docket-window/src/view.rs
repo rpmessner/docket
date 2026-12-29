@@ -450,7 +450,7 @@ impl Shell {
                 }
             });
         }
-        root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+        root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
             if s.backlog
                 .editor
                 .as_ref()
@@ -471,11 +471,7 @@ impl Shell {
                     s.pairing_cancel(cx);
                     cx.notify();
                 } else if !s.first_escape(window, cx) {
-                    if s.go.menu.take().is_some() {
-                        cx.notify();
-                    } else {
-                        s.navigate(Event::Close, cx);
-                    }
+                    s.navigate(Event::Close, cx);
                 }
             } else if e.keystroke.key == "tab" {
                 if e.keystroke.modifiers.shift {

@@ -549,30 +549,6 @@ pub(crate) fn menu_panel(t: Theme) -> Div {
         .text_size(px(12.8))
 }
 
-pub(crate) fn text_menu_item(
-    t: Theme,
-    id: impl Into<ElementId>,
-    label: &'static str,
-    enabled: bool,
-) -> Button {
-    let row = div()
-        .id(id)
-        .px_3()
-        .py_2()
-        .text_color(rgb(t.foreground))
-        .map(crate::hit!(label))
-        .child(label);
-    if enabled {
-        row.focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .hover(|row| row.bg(rgb(t.border)))
-            .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
-    } else {
-        row.text_color(rgb(t.muted)).opacity(0.6).cursor_default()
-    }
-}
-
 fn menu_row_view(
     t: Theme,
     icon: Icon,

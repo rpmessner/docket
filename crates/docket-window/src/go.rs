@@ -129,7 +129,6 @@ pub(super) struct Panel {
     proposal: Option<String>,
     receipts: std::collections::VecDeque<receipts::Saved>,
     serial: u64,
-    pub(super) menu: Option<String>,
     reader_feedback: Option<String>,
     undone_request: Option<(std::path::PathBuf, docket_core::owner_request::Request)>,
     error: Option<String>,

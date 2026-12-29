@@ -222,8 +222,7 @@ fn far_reader_approval() {
         }
         s.hit("List");
         s.hit("Open project-a test-1.1");
-        s.hit("Approval");
-        s.hit("Approve separately");
+        s.row_action("test-1.1", "Approve separately");
         let req = s
             .shell
             .update(&mut s.app, |shell, _| shell.machines.intent());

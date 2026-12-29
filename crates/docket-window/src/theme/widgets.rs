@@ -89,7 +89,7 @@ icons! {
     ServerOff => "server-off",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
-    Plus => "plus", Minus => "minus",
+    Plus => "plus", Minus => "minus", Pause => "pause",
     Clipboard => "clipboard", Scissors => "scissors", Info => "info",
 }
 

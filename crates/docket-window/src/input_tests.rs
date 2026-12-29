@@ -871,9 +871,12 @@ impl Session {
             s.live = Some(std::collections::BTreeSet::new());
         });
         self.draw();
-        self.hit("Approval");
-        self.draw();
-        self.hit(label);
+        if label == "Approve" {
+            self.hit(label);
+        } else {
+            let id = self.state().selection.expect("ticket reader");
+            self.row_action(&id, label);
+        }
         self.draw();
     }
     fn row_action(&mut self, id: &str, label: &str) {
@@ -2281,7 +2284,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
     session.reader_action("Approve");
     assert_eq!(ready(), 1);
     session.draw();
-    session.reader_action("Remove Go");
+    session.reader_action("Remove approval");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -2961,9 +2964,9 @@ fn drawer_document_and_back_from_both_screens() {
         test.hit("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
-        assert!(test.visible("Approval"));
+        assert!(test.visible("reader footer"));
         test.hit("brief.md");
-        assert!(!test.visible("Approval"));
+        assert!(!test.visible("reader footer"));
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }

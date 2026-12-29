@@ -784,7 +784,7 @@ fn reader_footer_distinguishes_the_key_picker_and_result() {
     s.hit("test-1.1");
     s.draw();
     assert_border_ink(&mut s, "Chat about this", Theme::control_border);
-    s.assert_no_ink("Approval", Theme::control_border);
+    s.assert_no_ink("More actions for test-1.1", Theme::control_border);
     s.assert_ink("reader Not decided", |t| t.needs_you);
     s.assert_no_ink("reader Not decided", |t| t.wash(t.needs_you, 15));
 }
