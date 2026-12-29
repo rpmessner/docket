@@ -155,13 +155,12 @@ fn reader_names_the_missing_answer_without_opening_more_actions() {
     let root = s.dir.path().join("alpha");
     let ticket = root.join("tickets/test-1.1.md");
     let complete = fs::read_to_string(&ticket).unwrap();
-    let start = complete.find("## How to check").unwrap();
-    let end = complete.find("## Risk or cost").unwrap();
-    fs::write(
-        &ticket,
-        format!("{}{}", &complete[..start], &complete[end..]),
-    )
-    .unwrap();
+    let (before, rest) = complete.split_once("## How to check").unwrap();
+    let (_, after) = rest.split_once("## Risk or cost").unwrap();
+    fs::File::create(&ticket)
+        .unwrap()
+        .write_all(format!("{before}## Risk or cost{after}").as_bytes())
+        .unwrap();
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     s.shell.update(&mut s.app, |shell, _| {
