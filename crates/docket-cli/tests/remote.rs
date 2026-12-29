@@ -748,9 +748,9 @@ mod tests {
         let root = tmp.path();
         let harbor = root.join("sample project");
         let missing = root.join("unavailable");
-        fs::write(
-            root.join("docket/config.toml"),
-            format!("repos = [{harbor:?}, {missing:?}]\n"),
+        writeln!(
+            File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = [{harbor:?}, {missing:?}]",
         )
         .unwrap();
         let triage: remote::TriageSnapshot =
