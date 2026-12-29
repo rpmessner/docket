@@ -87,7 +87,10 @@ impl Viewport {
                 {
                     drop(s.transition(event, None));
                     cx.notify();
-                } else if e.keystroke.key == "escape" && !s.divider.dragging() {
+                } else if e.keystroke.key == "escape"
+                    && !s.desk.layout.reading()
+                    && !s.divider.dragging()
+                {
                     if s.screen.graph() {
                         drop(s.graph_back());
                     } else if s.cancel_epic_park(cx) {
@@ -97,7 +100,7 @@ impl Viewport {
                         drop(s.epic_map(None, None));
                     }
                     cx.notify();
-                } else if e.keystroke.key == "tab" {
+                } else if e.keystroke.key == "tab" && !s.desk.layout.reading() {
                     if e.keystroke.modifiers.shift {
                         window.focus_prev(cx);
                     } else {

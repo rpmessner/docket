@@ -183,7 +183,7 @@ fn links_and_results() {
         for target in ["backup.md", "summary.md", "test-2"] {
             s.hit(&format!("{} link {target}", step.id));
             if target == "test-2" {
-                s.bounds("Approval");
+                s.bounds("reader footer");
                 assert_eq!(s.state().selection.as_deref(), Some(target));
                 s.hit("Close");
                 continue;
@@ -215,7 +215,7 @@ fn links_and_results() {
                 && ticket == "test-6"
             {
                 s.hit(&format!("{} link test-6", row.id));
-                s.bounds("Approval");
+                s.bounds("reader footer");
                 assert_eq!(s.state().selection.as_deref(), Some("test-6"));
                 s.hit("Close");
             }
