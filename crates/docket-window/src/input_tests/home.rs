@@ -117,6 +117,51 @@ fn graph_menu_keeps_focus_and_the_home_epic_survives_the_handoff() {
 }
 
 #[test]
+fn all_projects_read_details_keep_keyboard_focus_when_toggled() {
+    let (mut shell, dir) = Session::fixture_shell();
+    shell.live = None;
+    let reason = "Can't see which builds are running. Herdr isn't answering, so Building and On deck may be wrong.";
+    let mut s = Session::with_shell(shell, dir, 1276., 692.);
+    send(&mut s, Action::AllProjects);
+    send(&mut s, Action::Home);
+    assert!(!s.visible(reason));
+
+    s.hit("Details");
+    assert!(s.visible(reason));
+    super::kit::key(&mut s, "enter");
+    assert!(!s.visible(reason));
+    super::kit::key(&mut s, "tab");
+    super::kit::key(&mut s, "shift-tab");
+    super::kit::key(&mut s, "space");
+    assert!(s.visible(reason));
+}
+
+#[test]
+fn all_projects_try_again_recovers_pull_warnings_without_herdr() {
+    use crate::pulls::tests::stub;
+
+    let (mut shell, dir) = Session::fixture_shell();
+    shell.live = None;
+    stub(dir.path(), "exit 4");
+    let mut s = Session::with_shell(shell, dir, 1276., 692.);
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.app.run_until_parked();
+    send(&mut s, Action::AllProjects);
+    send(&mut s, Action::Home);
+    s.hit("Details");
+    let pulls = "Can't read pull requests. Approvals and merges may be out of date.";
+    let herdr = "Can't see which builds are running. Herdr isn't answering, so Building and On deck may be wrong.";
+    assert!(s.visible(pulls));
+
+    stub(s.dir.path(), "echo '[]'");
+    s.hit("Try again");
+    s.app.run_until_parked();
+    s.draw();
+    assert!(!s.visible(pulls));
+    assert!(s.visible(herdr));
+}
+
+#[test]
 fn home_names_standalone_work_that_is_not_in_a_lane() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
