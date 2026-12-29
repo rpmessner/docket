@@ -63,17 +63,23 @@ impl View<'_> {
         } else {
             (self.t.identity, format!("{name} · Read only"), None, None)
         };
-        let strip = super::super::reader_status(self.t, ink, label, age, detail.as_deref());
+        let strip = super::super::reader_status(self.t, ink, label, age, detail.as_deref(), false);
         let width = if self.shell.split_visible() {
             self.shell.ticket_frame_width()
         } else {
             self.shell.single_width()
         };
-        let mut body = stack().w_full().p(px(18.)).gap(px(13.)).child(
-            row()
-                .child(heading("Home", 23.))
-                .children(saved.map(|(page, _)| muted(self.t, page.scope.clone()))),
-        );
+        let mut body = stack()
+            .w_full()
+            .px(px(18.))
+            .pt_3()
+            .pb(px(18.))
+            .gap(px(10.))
+            .child(
+                row()
+                    .child(heading("Home", 23.).line_height(px(28.)))
+                    .children(saved.map(|(page, _)| muted(self.t, page.scope.clone()))),
+            );
         if let Some((page, _)) = saved {
             body = body
                 .children(page.problems.iter().map(|text| {

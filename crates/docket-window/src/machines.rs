@@ -742,9 +742,13 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let Ok(query) = this.update(cx, |s, _| {
+                    let session = s.machines.session()?;
+                    let split = s.split_visible();
+                    if session.home_visible(split) && !split {
+                        return None;
+                    }
                     s.machines.far_approvals()?.capacity.as_ref()?.limit?;
                     let identity = s.machines.current()?;
-                    let session = s.machines.session()?;
                     let data = session.data.as_ref()?;
                     let route = s
                         .machines

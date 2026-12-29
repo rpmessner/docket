@@ -51,31 +51,38 @@ fn reader_status(
     label: String,
     age: Option<String>,
     detail: Option<&str>,
+    trailing_detail: bool,
 ) -> Div {
     row()
         .flex_none()
         .flex_wrap()
-        .px_4()
-        .py_2()
+        .gap_x(px(12.))
+        .gap_y_0()
+        .px(px(18.))
+        .py(px(6.))
         .border_b_1()
         .border_color(rgb(t.border))
-        .bg(rgb(t.wash(ink, 12)))
+        .bg(rgb(t.wash(ink, 10)))
         .child(
             div()
+                .max_w_full()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(13.))
-                .text_color(rgb(ink))
+                .text_size(px(12.5))
+                .text_color(rgb(if ink == t.identity { t.foreground } else { ink }))
                 .child(label),
         )
         .when_some(age, |strip, age| strip.child(t.pill(ink).child(age)))
         .when_some(detail, |strip, detail| {
-            strip.child(div().flex_1()).child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(rgb(t.muted))
-                    .child(detail.to_owned()),
-            )
+            strip
+                .when(trailing_detail, |strip| strip.child(div().flex_1()))
+                .child(
+                    div()
+                        .max_w_full()
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(rgb(t.muted))
+                        .child(detail.to_owned()),
+                )
         })
 }
 
