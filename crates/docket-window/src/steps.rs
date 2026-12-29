@@ -737,7 +737,10 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> (Vec<Div>, Div) {
-        use crate::kit::{self, State::Rest};
+        use crate::{
+            kit::{self, State::Rest},
+            menu::row::desk_footer,
+        };
         let mut fields = Vec::new();
         let id = record.id.clone();
         let mut actions = div().flex().flex_wrap().items_center().gap_2().pt_1();
@@ -781,6 +784,8 @@ impl Shell {
                         },
                     )),
                 );
+        } else if desk {
+            return (fields, self.desk_step_actions(record, t, cx));
         } else {
             actions = actions.child(Self::done_button(id.clone(), t, cx));
             for (kind, label) in [(Field::Result, "Add result"), (Field::Reason, "Cannot do")] {
@@ -799,16 +804,58 @@ impl Shell {
                 );
             }
         }
-        (
-            fields,
-            actions.children(
-                record
-                    .ticket
-                    .as_deref()
-                    .and_then(|id| self.local_chat(id, t, cx)),
-            ),
+        let ticket = record.ticket.as_deref();
+        if desk {
+            let chat = ticket.and_then(|id| self.desk_chat(id, t, cx));
+            (
+                fields,
+                desk_footer(
+                    "step",
+                    &record.id,
+                    actions,
+                    Vec::new(),
+                    chat,
+                    t,
+                    cx.weak_entity(),
+                ),
+            )
+        } else {
+            (
+                fields,
+                actions.children(ticket.and_then(|id| self.local_chat(id, t, cx))),
+            )
+        }
+    }
+    fn desk_step_actions(&self, record: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
+        use crate::menu::row::{Item, desk_footer};
+        let items = [
+            (Field::Result, "Done with a result", Icon::Pen),
+            (Field::Reason, "Cannot do", Icon::Error),
+        ]
+        .into_iter()
+        .map(|(kind, label, icon)| {
+            let id = record.id.clone();
+            Item::action(label, icon, move |s, w, cx| {
+                s.edit_step(id.clone(), kind, t, w, cx);
+            })
+        })
+        .collect();
+        let chat = record
+            .ticket
+            .as_deref()
+            .and_then(|id| self.desk_chat(id, t, cx));
+        let primary = Self::done_button(record.id.clone(), t, cx);
+        desk_footer(
+            "step",
+            &record.id,
+            primary,
+            items,
+            chat,
+            t,
+            cx.weak_entity(),
         )
     }
+
     fn step_heading(&self, step: &OwnerStep, text: Div, t: Theme, cx: &Context<Self>) -> Div {
         div()
             .flex()

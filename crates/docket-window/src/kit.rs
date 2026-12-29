@@ -321,26 +321,6 @@ pub(crate) fn status_receipt(label: String, color: u32, icon: Option<Icon>) -> D
         .when_some(icon, |d, glyph| d.child(glyph.draw(14., color)))
         .child(label)
 }
-pub(crate) fn secondary_with_icon(
-    t: Theme,
-    id: impl Into<ElementId>,
-    icon: Icon,
-    label: String,
-    state: State,
-) -> Button {
-    control_body(
-        t,
-        id,
-        label,
-        Kind::Secondary,
-        t.accent,
-        state,
-        |d, label| {
-            d.child(icon.draw(13., t.muted))
-                .child(div().min_w_0().truncate().child(label))
-        },
-    )
-}
 pub(crate) fn named_link(t: Theme, id: impl Into<ElementId>, label: String, icon: Icon) -> Button {
     div()
         .flex()
@@ -596,11 +576,7 @@ fn menu_row_view(
         .px(px(8.))
         .gap(px(9.))
         .rounded(px(5.))
-        .when(disabled, |d| {
-            d.cursor_default()
-                .opacity(0.45)
-                .text_color(rgb(t.foreground))
-        })
+        .when(disabled, |d| d.cursor_default().text_color(rgb(t.muted)))
         .when(!disabled, |d| {
             d.cursor_pointer().when(selected, |d| {
                 d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))

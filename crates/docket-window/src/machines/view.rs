@@ -1444,15 +1444,17 @@ impl Shell {
             online,
         };
         let reviewed = Reviewed::Question(Box::new(q.clone()));
-        card.child(Shell::answer_controls(
+        let (fields, footer) = Shell::desk_answer_sections(
             &q.question,
             t,
             cx,
             inputs,
             self.machines
-                .far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+                .desk_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+            None,
             move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
-        ))
+        );
+        card.child(fields).child(footer)
     }
 }
 

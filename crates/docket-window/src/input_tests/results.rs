@@ -413,7 +413,7 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
             s.hit("Show decisions");
             s.draw();
         }
-        s.hit("Accept");
+        s.row_action(&c.review, "Accept");
         s.draw();
         assert!(s.visible("Review receipt"));
         s.click_target("Back to list");
@@ -459,6 +459,11 @@ fn comment_then_send_back_records_the_verdict_for_the_build() {
     put(&c.root.join(NOTE), NOTE_TEXT);
     c.s.draw();
     c.s.draw();
+    assert!(c.s.visible("Accept"));
+    assert!(!c.s.visible("Send back"));
+    c.s.hit(&format!("More actions for {}", c.review));
+    c.s.bounds("Add a comment first.");
+    c.s.list_key("escape");
     c.s.hit(&format!("Comment {}", heading_index("Summary")));
     c.s.draw();
     assert!(c.s.visible("Comment composer"));
@@ -466,12 +471,13 @@ fn comment_then_send_back_records_the_verdict_for_the_build() {
     c.s.save_results_comment();
     c.s.draw();
     assert!(!c.s.visible("Comment composer"));
+    assert!(!c.s.visible("Accept"));
     let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
     assert_eq!(
         saved,
         [comment("Summary", "Split ferries out of this table")]
     );
-    c.s.hit("Send back");
+    c.s.hit("Send back with your comments");
     c.s.draw();
     let q = review_question(&c.root, &c.review);
     assert_eq!(q.header.status, Status::Answered);
@@ -491,9 +497,7 @@ fn comment_then_send_back_records_the_verdict_for_the_build() {
 #[test]
 fn accept_and_file_tickets_closes_the_research_ticket() {
     let mut c = scene(1198., Dark, View::Review);
-    c.s.hit("Accept and next");
-    c.s.draw();
-    c.s.hit("Accept and file tickets");
+    c.s.row_action(&c.review, "Accept and file follow-ups");
     c.s.draw();
     let q = review_question(&c.root, &c.review);
     let Some(Action::Review(verdict)) = q.header.answer else {
@@ -517,8 +521,7 @@ fn accept_and_file_tickets_closes_the_research_ticket() {
 fn an_unreadable_note_stops_accept_and_send_back_names_it() {
     let mut c = scene(1198., Light, View::Unreadable);
     assert!(c.s.visible("Unreadable note"));
-    c.s.hit("Accept");
-    c.s.draw();
+    assert!(!c.s.visible("Accept"));
     assert_eq!(stage(&c.root), Stage::Waiting);
     c.s.hit("Send back");
     c.s.draw();
@@ -584,7 +587,7 @@ fn review_comment_plain_enter_still_adds_a_line() {
 #[test]
 fn a_finished_review_cannot_be_commented() {
     let mut c = scene(1198., Dark, View::Review);
-    c.s.hit("Accept");
+    c.s.row_action(&c.review, "Accept");
     c.s.draw();
     assert!(c.s.visible("Review receipt"));
     assert!(!c.s.visible(&format!("Comment {}", heading_index("Summary"))));
@@ -639,11 +642,11 @@ fn capture_results_tab() {
                 );
             }
             View::Next => {
-                c.s.hit("Accept and next");
+                c.s.hit(&format!("More actions for {}", c.review));
                 c.s.draw();
             }
             View::SentBack => {
-                c.s.hit("Send back");
+                c.s.hit("Send back with your comments");
                 c.s.draw();
                 let id = c.review.clone();
                 c.s.shell.update(&mut c.s.app, |shell, _| {
@@ -652,9 +655,7 @@ fn capture_results_tab() {
                 c.s.draw();
             }
             View::Accepted => {
-                c.s.hit("Accept and next");
-                c.s.draw();
-                c.s.hit("Accept and file tickets");
+                c.s.row_action(&c.review, "Accept and file follow-ups");
                 c.s.draw();
                 c.s.shell.update(&mut c.s.app, |shell, _| {
                     shell.receipt_coordinator("t2j6");

@@ -681,7 +681,7 @@ fn far_steps() {
         });
         s.draw();
         assert!(s.visible("Done"));
-        s.hit("Cannot do");
+        s.row_action(&step.id, "Cannot do");
         assert!(!s.visible("Send reason"));
         let reason = "No access to the export";
         s.shell.update(&mut s.app, |shell, cx| {
@@ -746,7 +746,7 @@ fn far_steps() {
         capture(&mut s, width, "step-changed");
         s.hit("Review step");
         s.hit("Cancel");
-        s.hit("Add result");
+        s.row_action(&step.id, "Done with a result");
         finish_step(s, width, step);
     }
 }
@@ -917,16 +917,17 @@ fn finish_answer(
         );
     });
     s.draw();
-    assert!(
-        s.visible(&format!(
+    assert!(s.visible(&format!(
             "Confirmed · {} · Notice not delivered",
             "2026-12-14T15:00:03Z"
                 .parse::<jiff::Timestamp>()
                 .unwrap()
                 .to_zoned(jiff::tz::TimeZone::system())
                 .strftime("%F %H:%M")
-        )) && s.visible("Resend")
-    );
+        )));
+    s.hit(&format!("More actions for {}", q.header.id));
+    assert!(s.visible("menu Resend"));
+    s.list_key("escape");
     capture(&mut s, width, "confirmed");
 }
 
@@ -1093,7 +1094,7 @@ fn far_pull_card() {
         s.hit("Pull requests");
         assert!(s.visible("Pair both windows to approve here. You can still approve on work_mac."));
         assert!(s.visible("src/selection.rs   +18 −4"));
-        assert!(!s.visible("Approve on work_mac") && !s.visible("Send back for a fix"));
+        assert!(!s.visible("Approve on work_mac") && !s.visible("Send back"));
         capture(&mut s, width, "pull-details");
         assert!(!s.visible("Load image"));
         s.hit("Chart preview");
@@ -1104,9 +1105,9 @@ fn far_pull_card() {
             .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
         s.draw();
         capture(&mut s, width, "pull-conflict");
-        s.hit("Send back for a fix");
+        s.hit("Send back");
         assert!(s.visible("Sent"));
-        assert!(!s.visible("Send back for a fix"));
+        assert!(!s.visible("Send back"));
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.fixture("offline", vec![]);
         });

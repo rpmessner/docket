@@ -2,7 +2,11 @@ use super::super::signed_approval::{CardFace, format_utc_hhmm};
 use super::{
     Click, Pane, Phase, Project, Reviewed, Shell, Target, Theme, row, stack, status, text_line,
 };
-use crate::kit::{self, State as Face};
+use crate::{
+    kit::{self, State as Face},
+    menu::row::{Item, desk_footer},
+    theme::Icon,
+};
 use docket_core::{
     pull::sent_back::{self, Delivery},
     remote::Pull,
@@ -176,16 +180,11 @@ impl Shell {
         cx: &Context<Shell>,
     ) -> Div {
         let source = format!("{name} · {}", project.name);
-        let (mut details, mut fix) = self.pull_details(project, p, t, cx);
+        let (details, fix) = self.pull_details(project, p, t, cx);
         let chat = self
             .machines
-            .far_chat(&project.key, p.details.issue_ticket.as_deref(), t, cx);
-        // Leave the original far layout alone on pulls without a linked ticket.
-        if chat.is_none()
-            && let Some(button) = fix.take()
-        {
-            details = details.child(row().child(button));
-        }
+            .desk_chat(&project.key, p.details.issue_ticket.as_deref(), t, cx);
+        let id = format!("PR #{}", p.number);
         let card_face = match (
             self.machines.current(),
             self.machines.session(),
@@ -208,21 +207,94 @@ impl Shell {
         let display_pull = pull_for_header(p, &card_face);
         let card = Shell::read_only_pull(t, &source, name, &display_pull, cx).child(details);
 
-        if matches!(card_face, CardFace::Receipt { .. }) {
-            let has_aux = chat.is_some() || fix.is_some();
+        if let Some(fix) = fix {
+            let why = if p.details.mergeable.as_deref() == Some("CONFLICTING") {
+                "Resolve conflicts with the base branch first."
+            } else {
+                "Checks must pass before approval."
+            };
+            let mut items = vec![Item::refused("Approve", Icon::Approved, why)];
+            if matches!(card_face, CardFace::Setup | CardFace::Unpaired) {
+                let recording = name.to_owned();
+                items.push(Item::action(
+                    "Pair windows",
+                    Icon::Monitor,
+                    move |shell, _, cx| {
+                        shell.pairing_open(&recording);
+                        cx.notify();
+                    },
+                ));
+            }
+            if card_face == CardFace::Unknown {
+                items.push(Item::action("Refresh", Icon::Refresh, |shell, _, cx| {
+                    shell.refresh_machine_view(cx);
+                }));
+            }
             return card
-                .when(has_aux, |c| {
-                    c.child(row().flex_wrap().children(chat).children(fix))
+                .child(desk_footer(
+                    "far-pull",
+                    &id,
+                    fix,
+                    items,
+                    chat,
+                    t,
+                    cx.weak_entity(),
+                ))
+                .child(note);
+        }
+        if matches!(card_face, CardFace::Receipt { .. }) {
+            return card
+                .when_some(chat, |c, chat| {
+                    c.child(desk_footer(
+                        "far-pull",
+                        &id,
+                        stack(),
+                        Vec::new(),
+                        Some(chat),
+                        t,
+                        cx.weak_entity(),
+                    ))
                 })
                 .child(note);
         }
 
+        let items = if inline {
+            vec![Item::refused(
+                "Send back",
+                Icon::Left,
+                "Send back is available when there are blockers.",
+            )]
+        } else {
+            Vec::new()
+        };
+        let primary = Self::far_approval_controls(project, p, name, &card_face, button_face, t, cx);
+        card.child(desk_footer(
+            "far-pull",
+            &id,
+            primary,
+            items,
+            chat,
+            t,
+            cx.weak_entity(),
+        ))
+        .child(note)
+    }
+
+    fn far_approval_controls(
+        project: &Project,
+        p: &Pull,
+        name: &str,
+        card_face: &CardFace,
+        button_face: Face,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let button_id = SharedString::from(format!("far-approve-{}-{}", project.key, p.number));
         let button_label = format!("Approve on {name}");
         let mut button = kit::primary(t, button_id, button_label, button_face)
             .min_w(px(206.))
             .flex_none();
-        if card_face == CardFace::Ready {
+        if *card_face == CardFace::Ready {
             let project_key = project.key.clone();
             let pull_url = p.url.clone();
             button =
@@ -243,7 +315,7 @@ impl Shell {
                     cx.notify();
                 }))
         });
-        let unknown_refresh = (card_face == CardFace::Unknown).then(|| {
+        let unknown_refresh = (*card_face == CardFace::Unknown).then(|| {
             let refresh_id =
                 SharedString::from(format!("far-approve-refresh-{}-{}", project.key, p.number));
             kit::secondary(t, refresh_id, "Refresh".into(), Face::Rest).on_click(cx.listener(
@@ -253,30 +325,11 @@ impl Shell {
             ))
         });
 
-        if inline {
-            card.child(
-                row()
-                    .flex_wrap()
-                    .children(chat)
-                    .children(fix)
-                    .child(button)
-                    .child(note),
-            )
-        } else {
-            card.child(
-                stack()
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .children(chat)
-                            .children(fix)
-                            .child(button)
-                            .children(pair_windows)
-                            .children(unknown_refresh),
-                    )
-                    .child(note),
-            )
-        }
+        row()
+            .flex_wrap()
+            .child(button)
+            .children(pair_windows)
+            .children(unknown_refresh)
     }
     fn pull_details(
         &self,
@@ -343,10 +396,10 @@ impl Shell {
                 // Keep the kit busy button in place as on the local pull card (docket-4kb.13).
                 return (
                     card,
-                    Some(kit::secondary(
+                    Some(kit::primary(
                         t,
                         id,
-                        "Send back for a fix".into(),
+                        "Send back".into(),
                         Face::Busy("Sending…"),
                     )),
                 );
@@ -361,11 +414,11 @@ impl Shell {
         let (label, click) = if retry {
             ("Send again", Click::Retry)
         } else if op == "send_back" {
-            ("Send back for a fix", Click::Fix(op))
+            ("Send back", Click::Fix(op))
         } else {
             ("Retry notice", Click::Fix(op))
         };
-        let fix = kit::secondary(t, id, label.into(), Face::Rest).on_click(cx.listener(
+        let fix = kit::primary(t, id, label.into(), Face::Rest).on_click(cx.listener(
             move |shell, _, _, cx| {
                 shell.far_click(&key, &reviewed, click.clone(), cx);
             },
