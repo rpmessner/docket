@@ -3,7 +3,7 @@ use crate::{Event, Shell, kit, model, theme::Theme};
 use docket_core::{
     Repository,
     graph::State,
-    ticket_state::{Deck, blocked::Category, building_status},
+    ticket_state::{Deck, TESTS_RUNNING, blocked::Category, building_status, timed_status},
 };
 use gpui::{
     Div, ElementId, FontWeight, KeyDownEvent, SharedString, Stateful, Window, div, prelude::*, px,
@@ -208,6 +208,7 @@ fn fact(card: &Card) -> String {
     let reason = card.reason.as_deref().unwrap_or_default();
     let mut label = match (card.state, reason, card.age) {
         (TicketState::Building, _, age) => building_status(reason, card.round, age),
+        (TicketState::FinishingUp, TESTS_RUNNING, age) => timed_status(reason, age),
         (_, "Approved", Some(seconds)) => format!("Approved {} ago", age(seconds)),
         (_, "Waiting for a slot", _) => String::new(),
         _ => reason.into(),
@@ -701,12 +702,23 @@ impl View<'_> {
                 .child(title)
         })
         .when(!fact.is_empty(), |d| {
-            d.child(
-                muted(t, fact.clone())
-                    .map(crate::hit!(format!("Home fact {} {fact}", ticket.id)))
-                    .text_size(px(11.5))
-                    .truncate(),
-            )
+            let line = muted(t, fact.clone())
+                .map(crate::hit!(format!("Home fact {} {fact}", ticket.id)))
+                .text_size(px(11.5))
+                .truncate();
+            if card.state == TicketState::FinishingUp
+                && card.reason.as_deref() == Some(TESTS_RUNNING)
+            {
+                d.child(
+                    row()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(Theme::spot(t.accent).size(px(6.)))
+                        .child(line),
+                )
+            } else {
+                d.child(line)
+            }
         })
     }
 

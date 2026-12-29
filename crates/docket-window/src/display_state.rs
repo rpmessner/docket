@@ -183,6 +183,7 @@ pub(super) struct BuildRecord {
     pub claimed_at: Option<Timestamp>,
     pub last_activity_at: Option<Timestamp>,
     pub report_at: Option<Timestamp>,
+    pub pending_gate_at: Option<Timestamp>,
 }
 
 impl BuildRecord {
@@ -205,6 +206,7 @@ impl BuildRecord {
             claimed_at: record.claimed_at(),
             last_activity_at: record.last_activity_at(),
             report_at: record.report_at(main),
+            pending_gate_at: record.pending_gate_at(),
         }
     }
 
@@ -315,6 +317,7 @@ impl Shell {
             facts.round = record.round;
             facts.last_activity_at = record.last_activity_at;
             facts.report_at = record.report_at;
+            facts.pending_gate_at = record.pending_gate_at;
         }
         facts.released_at = repo
             .prefix()

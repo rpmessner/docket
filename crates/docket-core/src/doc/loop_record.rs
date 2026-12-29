@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     io::Read as _,
     path::{Path, PathBuf},
@@ -40,6 +41,14 @@ struct StageEntry {
     reason: Option<String>,
     evidence: Option<String>,
     foreman: Option<String>,
+    #[serde(skip_serializing)]
+    event: Option<String>,
+    #[serde(skip_serializing)]
+    check: Option<String>,
+    #[serde(skip_serializing)]
+    head: Option<String>,
+    #[serde(skip_serializing)]
+    result: Option<String>,
     #[serde(skip_deserializing)]
     raw: String,
 }
@@ -505,6 +514,39 @@ impl LoopRecord {
             return None;
         };
         Some(modified)
+    }
+
+    /// The newest gate start that has no subsequent pass or fail for its head.
+    #[must_use]
+    pub fn pending_gate_at(&self) -> Option<jiff::Timestamp> {
+        if self.retired() {
+            return None;
+        }
+        let mut finished = BTreeSet::new();
+        for line in self.stage_log.iter().rev() {
+            let Some(head) = line
+                .head
+                .as_deref()
+                .filter(|head| crate::pull::valid_head(head))
+            else {
+                continue;
+            };
+            if line.check.as_deref() != Some("gate") {
+                continue;
+            }
+            match line.kind.as_str() {
+                "check" if matches!(line.result.as_deref(), Some("pass" | "fail")) => {
+                    finished.insert(head);
+                }
+                "event"
+                    if line.event.as_deref() == Some("check-start") && !finished.contains(head) =>
+                {
+                    return line.at.parse().into_iter().next();
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The latest saved timestamp, including events that do not move the stage.

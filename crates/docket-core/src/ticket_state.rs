@@ -212,7 +212,7 @@ pub struct Facts<'a> {
     pub last_activity_at: Option<Timestamp>,
     pub report_at: Option<Timestamp>,
     pub released_at: Option<Timestamp>,
-    pub test_running: bool,
+    pub pending_gate_at: Option<Timestamp>,
     pub approved: bool,
     pub planning: bool,
     pub blocker: Option<Wait<'a>>,
@@ -445,10 +445,19 @@ impl Answer<'_> {
     }
 }
 
+pub const TESTS_RUNNING: &str = "Tests running";
+
 /// The Building status line shared by Home and the ticket-state command.
 #[must_use]
 pub fn building_status(reason: &str, round: Option<u64>, age: Option<i64>) -> String {
-    let mut label = round.map_or_else(|| reason.to_owned(), |n| format!("Fix round {n}"));
+    let label = round.map_or_else(|| reason.to_owned(), |n| format!("Fix round {n}"));
+    timed_status(label, age)
+}
+
+/// A status line with the elapsed time since it started, if known.
+#[must_use]
+pub fn timed_status(label: impl Into<String>, age: Option<i64>) -> String {
+    let mut label = label.into();
     if let Some(seconds) = age {
         let time = if seconds < 60 {
             format!("{seconds} s")
@@ -526,12 +535,21 @@ fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
 }
 
 fn failed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let limit = jiff::SignedDuration::from_secs(crate::stalled::GATE_STALL_LIMIT_SECS);
+    if let Some(start) = r.facts.pending_gate_at
+        && r.now.duration_since(start) >= limit
+    {
+        return Some(Match::new(
+            Event::Stalled,
+            Some("No test result after 45 min"),
+            Some(start),
+        ));
+    }
     if let Some(check) = r.check {
         let (since, reason) = match check {
             Check::Waiting(since) => (since, "Check waiting for over 45 minutes"),
             Check::Running(since) => (since, "Check running for over 45 minutes"),
         };
-        let limit = jiff::SignedDuration::from_secs(crate::stalled::GATE_STALL_LIMIT_SECS);
         if elapsed(r.as_of, Some(since)).is_some_and(|age| age > limit) {
             return Some(Match::new(Event::Stalled, Some(reason), Some(since)));
         }
@@ -624,16 +642,13 @@ fn ended<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
 
 fn finishing<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
     let f = r.facts;
-    let label = f.stage?.finishing_reason()?;
+    let reason = f.stage?.finishing_reason()?;
+    if let Some(start) = f.pending_gate_at {
+        return Some(Match::new(Event::Handoff, Some(TESTS_RUNNING), Some(start)));
+    }
     let since = f.last_activity_at.or(f.stage_at);
     let stale = r.turn != Some(Turn::Working)
-        && !f.test_running
         && elapsed(r.as_of, since).is_some_and(|age| age >= jiff::SignedDuration::from_hours(2));
-    let reason = if f.test_running {
-        "Tests running"
-    } else {
-        label
-    };
     Some(Match::new(
         if stale {
             Event::Stalled
