@@ -1507,6 +1507,7 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
             projects: &BTreeMap::new(),
             history,
             attempts: &BuildAttempts::new(),
+            priority: None,
         },
     );
     reading.collect_grant_lapses(history);
@@ -1559,6 +1560,31 @@ pub struct ManagedRuns<'a> {
     pub consumed: Option<&'a BTreeMap<String, usize>>,
     /// This foreman reads on behalf of every configured project.
     pub coordinator: bool,
+    /// Leave new grants for the connected foreman to rank and offer together.
+    pub priority: Option<ForemanPriority<'a>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ForemanPriority<'a> {
+    pub projects: &'a BTreeSet<String>,
+    pub resumes: &'a BTreeSet<String>,
+}
+
+/// Which jobs foreman can offer, before checking live build terminals.
+#[must_use]
+pub const fn foreman_start(job: JobKind, foreman_resume: bool) -> bool {
+    matches!(
+        job,
+        JobKind::New | JobKind::DesignRound | JobKind::AfterPick
+    ) || matches!(job, JobKind::Resume) && foreman_resume
+}
+
+impl ForemanPriority<'_> {
+    fn defers(self, job: &Job, seen: &Seen<'_>) -> bool {
+        self.projects.contains(&job.project)
+            && !seen.live_builds.contains_key(&job.ticket)
+            && foreman_start(job.kind, self.resumes.contains(&job.ticket))
+    }
 }
 
 impl ManagedRuns<'_> {
@@ -1612,6 +1638,7 @@ fn read_prepared(
         projects,
         history,
         attempts,
+        priority: managed.priority,
     };
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
@@ -2035,6 +2062,7 @@ struct CollisionRead<'a> {
     projects: &'a BTreeMap<String, CollisionProject>,
     history: &'a [WaitLine],
     attempts: &'a BuildAttempts<'a>,
+    priority: Option<ForemanPriority<'a>>,
 }
 
 #[derive(Default)]
@@ -2426,11 +2454,19 @@ fn select(
         ..Ranked::default()
     };
     let paused = paused(&replayed.pauses);
-    let skip: BTreeSet<_> = lines
+    let mut skip: BTreeSet<_> = lines
         .iter()
         .filter(|line| matches!(line.event, Line::Revoked | Line::LaunchFailed))
         .map(|line| line.ticket.as_str())
         .collect();
+    if let Some(priority) = read.priority {
+        skip.extend(
+            waiting
+                .iter()
+                .filter(|job| priority.defers(job, seen))
+                .map(|job| job.ticket.as_str()),
+        );
+    }
     let candidates: Vec<_> = waiting
         .iter()
         .filter(|job| !skip.contains(job.ticket.as_str()))

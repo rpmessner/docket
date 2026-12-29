@@ -113,6 +113,12 @@ fn send(
     {
         return Ok(Resend::Stale);
     }
+    if docket_core::foreman::owns_pull(root, url, Some(&live.head_ref_name))
+        .map_err(|err| DeliveryError::Refused(format!("Cannot check foreman's runs: {err}")))?
+    {
+        settle_approval_resend(root, record).map_err(store_error)?;
+        return Ok(Resend::Unavailable);
+    }
     let snapshot = docket_core::herdr::snapshot();
     let route = if *watched {
         config.resolve_pull(root, &snapshot)

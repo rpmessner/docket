@@ -284,6 +284,16 @@ impl Feed {
             self.requested = Some(Trigger::Switch);
         }
     }
+    pub(super) fn head_branch(&self, root: &Path, url: &str, head: &str) -> Option<&str> {
+        self.listings
+            .get(root)?
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|row| row.url == url && row.head_ref_oid == head)
+            .map(|row| row.head_ref_name.as_str())
+    }
+
     pub(super) fn checked(&self, root: &Path) -> bool {
         self.listings
             .get(root)
@@ -1196,13 +1206,11 @@ impl Shell {
             }) => (None, None),
         };
         let outcome = approval.deliver(config, root, route);
-        let receipt = name.map_or(Receipt::Local, |name| {
-            if outcome.sent {
-                Receipt::Sent(name)
-            } else {
-                Receipt::Failed(name)
-            }
-        });
+        let receipt = match (name, outcome.sent, outcome.failure.is_some()) {
+            (Some(name), true, _) => Receipt::Sent(name),
+            (Some(name), false, true) => Receipt::Failed(name),
+            _ => Receipt::Local,
+        };
         PullNoticeOutcome {
             receipt,
             fix: None,
