@@ -283,7 +283,18 @@ impl Shell {
             self.graph.invalidate();
         }
         self.search = None;
-        let desk = take(&mut self.desk);
+        let mut desk = take(&mut self.desk);
+        if desk.layout.reading() {
+            // The reader itself isn't saved. Remember the side it would close to.
+            let event = if take(&mut desk.return_to_decisions) {
+                Event::Decisions
+            } else {
+                Event::Return
+            };
+            if let Ok(next) = step(desk.layout, event) {
+                desk.layout = next.to;
+            }
+        }
         let mut scroll = take(&mut self.scroll);
         self.scroll.notices = take(&mut scroll.notices);
         self.inboxes.insert(root.clone(), take(&mut self.inbox));
@@ -308,7 +319,6 @@ impl Shell {
             .and_then(|r| self.inboxes.remove(r))
             .unwrap_or_default();
         if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
-            view.desk.layout = self.desk.layout;
             view.scroll.notices = std::mem::take(&mut self.scroll.notices);
             self.screen = view.finder;
             self.selected = view.epic;
@@ -316,6 +326,7 @@ impl Shell {
             self.list_scroll = view.list;
             self.scroll = view.scroll;
             self.desk = view.desk;
+            self.resize_desk();
             self.refresh_evidence();
         } else {
             self.desk.decision = navigation::step(self.desk.decision, event)
