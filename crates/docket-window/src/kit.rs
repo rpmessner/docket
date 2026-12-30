@@ -8,7 +8,8 @@ mod navigation;
 #[cfg(test)]
 pub(crate) use navigation::list_disclosure;
 pub(crate) use navigation::{
-    LinkArrow, flat_button, heading_disclosure, inline_link, navigation_link, scroll_pane,
+    LinkArrow, button_face, flat_button, heading_disclosure, inline_link, navigation_link,
+    scroll_pane,
 };
 
 type Button = Stateful<Div>;
@@ -757,6 +758,28 @@ pub(crate) fn page_tab(t: Theme, slot: Div, id: impl Into<ElementId>, selected: 
         .hover(|s| s.bg(rgb(t.surface)))
         .active(|s| s.bg(rgb(t.wash(t.accent, 14))))
         .focus_visible(|s| ring(s, t))
+}
+
+pub(crate) fn underline_tab(t: Theme, label: &'static str, selected: bool, ink: u32) -> Button {
+    div()
+        .id(label)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(28.))
+        .px_2()
+        .border_b_2()
+        .border_color(rgb(if selected { ink } else { t.chrome }))
+        .text_color(rgb(if selected { t.foreground } else { t.muted }))
+        .role(Role::Tab)
+        .aria_selected(selected)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .focus_visible(move |d| ring(d, t))
+        .hover(|d| d.text_color(rgb(t.foreground)))
+        .map(crate::hit!(label))
+        .child(label)
 }
 
 /// A composite tab can contain marks, counts and status text. Only the

@@ -69,13 +69,20 @@ If foreman disconnects before its first `progress`, docket warns the coordinator
 | working | `ask` | waiting |
 | waiting | `answer` delivered | working |
 | offered, working or waiting | owner stops it | stopping |
+| offered, working, waiting or stopping | owner or coordinator ends the disconnected run | finished (`stopped`) |
 | working, waiting or stopping | `finish` | finished |
 | offered | foreman refuses `start` | finished (`failed`) |
 | working, waiting or stopping | foreman refuses a duplicate `start` | unchanged |
 | waiting | foreman refuses `answer` | waiting |
 | stopping | foreman refuses `stop` | stopping |
 
-Any other pair is refused with `out_of_date` and changes nothing. A finished run frees its slot. `merged` and `done` close the ticket. `failed` and `stopped` leave it open and off the start list until the owner starts it again.
+Any other wire event is refused with `out_of_date` and changes nothing. A finished run frees its slot. `merged` and `done` close the ticket. `failed` and `stopped` leave it open and off the start list until the owner starts it again.
+
+### Taking over a disconnected run
+
+If foreman is gone for good and its workers have stopped, run `docket connect end <ticket> --reason <text>` from the ticket checkout in the owner or a coordinator's Herdr terminal. Docket refuses while foreman is connected. This ends the ledger run, not its workers. The ledger records the terminal, role, reason and time, and drops any messages still owed for that run. It doesn't change the ticket or its Go.
+
+The coordinator can now run `docket slot ask <ticket> fix_round`. On reconnect, foreman doesn't see the ended run or get a new start for that ticket under the same Go.
 
 ### When foreman can't read a line
 
@@ -108,7 +115,7 @@ Agents don't speak this protocol or call docket for their run. Foreman gives the
 ## How we'll know it works
 
 1. Approve a small ticket with no coordinator open. It starts, asks one question, gets the answer, waits for Approve, merges and closes.
-2. Kill foreman in the middle of each state and restart it. Nothing starts twice, and no question or answer is lost.
+2. Kill foreman in the middle of each state and restart it. Nothing starts twice, and no question or answer is lost. If the run is ended for manual takeover instead, the slot ask is accepted and reconnect doesn't restart it.
 3. Do the same to `docket connect`.
 4. Push a new commit after Approve. Foreman can't merge it until the approval covers it.
 5. Foreman's code calls no docket command except `docket connect`.

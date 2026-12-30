@@ -1,4 +1,5 @@
 //! Home. Supplemental reads are passive and run only while Home is open.
+mod board;
 mod landed;
 mod status;
 #[cfg(test)]
@@ -6,6 +7,7 @@ mod tests;
 mod view;
 mod work;
 
+pub(crate) use board::{COLUMNS as BOARD_COLUMNS, board_control, column_ink};
 pub(crate) use view::{lane_heading, panel};
 
 use crate::{Event, Shell, State};
@@ -99,6 +101,7 @@ enum Fold {
 
 #[derive(Default)]
 pub(super) struct Home {
+    board: board::Board,
     landed: BTreeMap<PathBuf, landed::Reading>,
     scope: Vec<PathBuf>,
     pub(super) clock: Option<jiff::Timestamp>,
@@ -111,9 +114,32 @@ pub(super) struct Home {
     pub(super) epic: Option<EpicFilter>,
 }
 
+impl Home {
+    pub(super) fn board_snapshot(&self) -> Self {
+        Self {
+            board: self.board.snapshot(),
+            epic: self.epic.as_ref().map(|epic| EpicFilter {
+                root: epic.root.clone(),
+                id: epic.id.clone(),
+                scroll: ScrollHandle::new(),
+                board_scroll: epic.board_scroll.each_ref().map(snapshot_scroll),
+                folds: BTreeSet::new(),
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+fn snapshot_scroll(handle: &ScrollHandle) -> ScrollHandle {
+    let snapshot = ScrollHandle::new();
+    snapshot.set_offset(handle.offset());
+    snapshot
+}
+
 pub(super) struct EpicFilter {
     root: PathBuf,
     id: String,
+    board_scroll: [ScrollHandle; 6],
     // The shorter filtered page must not clamp Home's scroll offset.
     scroll: ScrollHandle,
     folds: BTreeSet<Fold>,
@@ -194,6 +220,7 @@ impl Shell {
         self.home.epic = epic.map(|(root, id)| EpicFilter {
             root: root.clone(),
             id: id.clone(),
+            board_scroll: Default::default(),
             scroll: ScrollHandle::new(),
             folds: BTreeSet::new(),
         });
@@ -278,7 +305,7 @@ impl Shell {
                 self.home.read_details = false;
                 self.home.scroll = ScrollHandle::new();
             }
-            if self.model.is_some() && !self.desk.step_preview.is_open() {
+            if !self.board_page() && self.model.is_some() && !self.desk.step_preview.is_open() {
                 if self.home.read_details && self.home_problems(&self.home.scope).is_empty() {
                     self.home.read_details = false;
                 }
