@@ -763,8 +763,8 @@ mod tests {
     }
 
     #[test]
-    fn parked_precedes_missing_herdr_and_suppresses_notices() {
-        use crate::question::delivery::{Wake, answer};
+    fn historical_parking_does_not_mask_an_offline_coordinator() {
+        use crate::question::delivery::answer;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         assert!(
@@ -777,11 +777,11 @@ mod tests {
         );
         let config: Config =
             toml::from_str(&format!("repos=['{0}']\nparked=['{0}']", root.display())).unwrap();
-        let route = config.resolve(&root, &Err(io::Error::other("offline")));
-        assert_eq!(route.to_string(), "Project parked");
-        assert!(route.warning("demo", 1, 1).is_none());
-        assert!(Wake::Ready(vec!["app-1".into()]).attempt(&route).is_err());
-        assert!(Wake::Unparked("app".into()).attempt(&route).is_err());
+        let offline = Err(io::Error::other("offline"));
+        let route = config.resolve(&root, &offline);
+        let plain: Config = toml::from_str(&format!("repos=['{0}']", root.display())).unwrap();
+        assert_eq!(route, plain.resolve(&root, &offline));
+        assert!(matches!(route, Route::Unreachable { .. }));
         assert!(
             answer(
                 None,

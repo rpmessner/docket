@@ -95,7 +95,7 @@ fn foreign_blocker_must_close_before_the_diagram_shows_backlog() {
 }
 
 #[test]
-fn unreadable_hold_stays_blocked_in_the_diagram() {
+fn an_unreadable_legacy_hold_does_not_schedule_a_card_or_change_graph() {
     let (dir, _repo) = fixture();
     assert!(
         std::process::Command::new("git")
@@ -113,21 +113,47 @@ fn unreadable_hold_stays_blocked_in_the_diagram() {
         .write_all(b"unreadable hold")
         .unwrap();
     let repo = Repository::load(dir.path()).unwrap();
-    assert!(repo.unreadable_hold("test-1.1"));
+    let ticket = repo.get("test-1.1").unwrap();
+    assert_eq!(ticket.column(), crate::column::Column::Backlog);
+    assert_eq!(diagram_state(&repo, ticket, None), DiagramState::Backlog);
     assert_eq!(
-        diagram_state(&repo, repo.get("test-1.1").unwrap(), None),
-        DiagramState::Work(State::Blocked)
+        fs::read(holds.join("test-1.1")).unwrap(),
+        b"unreadable hold"
     );
 }
 
 #[test]
 fn the_diagram_does_not_change_shared_or_serialized_state() {
+    use crate::column::{Actor, Change, Event, Run};
     #[derive(serde::Deserialize)]
     struct CliNode {
         state: String,
     }
 
-    let (_dir, repo) = fixture();
+    let (dir, _) = fixture();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    Repository::load(dir.path()).unwrap();
+    Repository::move_column(
+        dir.path(),
+        "test-1.3",
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap();
+    let repo = Repository::load(dir.path()).unwrap();
     let ticket = repo.get("test-1.1").unwrap();
     assert_eq!(diagram_state(&repo, ticket, None), DiagramState::Backlog);
     assert_eq!(display_state(&repo, ticket, None), State::Blocked);

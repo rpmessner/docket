@@ -4,6 +4,10 @@ mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
+    use docket_core::{
+        Repository,
+        column::{Actor, Change, Column, Event, Run},
+    };
     use std::{
         fs,
         io::Write,
@@ -58,11 +62,39 @@ mod tests {
             fs::create_dir(root.join("calls")).expect("calls");
             // Existing fixture tests must neither read nor write the real keyring.
             executable(&root.join("bin/keyctl"), "exit 1");
-            Self(dir)
+            let fixture = Self(dir);
+            fixture.move_card(Actor::Owner, Event::Schedule, Run::Idle);
+            fixture
         }
 
         fn root(&self) -> &Path {
             self.0.path()
+        }
+
+        fn move_card(&self, actor: Actor, cause: Event, run: Run) {
+            let repo = Repository::load(self.root()).expect("repo");
+            let card = repo.get("test-1").expect("ticket");
+            Repository::move_column(
+                self.root(),
+                &card.id,
+                card.column_move(),
+                Change {
+                    actor,
+                    cause,
+                    run,
+                    public_reason: None,
+                    at: jiff::Timestamp::now(),
+                },
+            )
+            .expect("save card move");
+        }
+
+        fn column(&self) -> Column {
+            Repository::load(self.root())
+                .unwrap()
+                .get("test-1")
+                .unwrap()
+                .column()
         }
 
         fn command(&self, args: &[&str]) -> Command {
@@ -136,11 +168,6 @@ mod tests {
         scores: std::collections::BTreeMap<String, Shown>,
     }
 
-    #[derive(serde::Deserialize)]
-    struct Ticket {
-        go: Option<serde::de::IgnoredAny>,
-    }
-
     const OPTED_IN: &str = "[jev]\nprojects = [\"test\"]\nkey_file = \"KEY_FILE\"\n";
 
     fn replying() -> String {
@@ -148,9 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn go_scores_once_and_a_body_edit_before_start_scores_again() {
+    fn ready_scores_once_and_a_body_edit_before_start_scores_again() {
         let repo = Repo::new(OPTED_IN, &replying());
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         assert_eq!(repo.calls().len(), 1);
         let score = repo.score();
         assert_eq!(score.size, "large");
@@ -170,7 +197,7 @@ mod tests {
             .replace("Hello.", "Hello again.");
         repo.ok(&["update", "test-1", "--body", &body]);
         assert_eq!(repo.calls().len(), 2, "a body edit rescores once");
-        repo.ok(&["update", "test-1", "--status", "in_progress"]);
+        repo.move_card(Actor::Coordinator, Event::PickUp, Run::Running);
         repo.ok(&[
             "update",
             "test-1",
@@ -183,7 +210,7 @@ mod tests {
     #[test]
     fn the_key_travels_on_stdin_and_is_never_stored() {
         let repo = Repo::new(OPTED_IN, &replying());
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         let [config] = repo.calls().try_into().expect("one call");
         let argv = fs::read_to_string(config.with_extension("argv")).expect("argv");
         assert!(!argv.contains(KEY), "{argv}");
@@ -206,7 +233,7 @@ mod tests {
             "[jev]\nprojects = [\"test\"]\nkey_file = \"/nonexistent/key\"\n",
         ] {
             let repo = Repo::new(settings, &replying());
-            repo.ok(&["go", "test-1", "--owner"]);
+            repo.ok(&["check"]);
             assert!(repo.calls().is_empty(), "{settings}");
             let score = repo.score();
             assert_eq!(score.size, "medium");
@@ -216,14 +243,12 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_jev_cannot_hold_go_past_the_deadline() {
+    fn a_slow_jev_check_is_bounded_and_leaves_the_card_ready() {
         let repo = Repo::new(OPTED_IN, "exec sleep 30");
         let started = Instant::now();
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         assert!(started.elapsed() < Duration::from_secs(10));
-        let shown: Ticket =
-            serde_json::from_str(&repo.ok(&["show", "test-1", "--json"])).expect("json");
-        assert!(shown.go.is_some(), "Go still succeeds");
+        assert_eq!(repo.column(), Column::Ready);
         let score = repo.score();
         assert!(score.score.is_none());
         assert_eq!(score.size, "medium");
@@ -232,7 +257,7 @@ mod tests {
     #[test]
     fn an_override_with_a_reason_wins() {
         let repo = Repo::new(OPTED_IN, &replying());
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         let refused = repo.run(&["score", "test-1", "--size", "small"]);
         assert!(!refused.status.success(), "a reason is required");
         repo.ok(&[
@@ -327,7 +352,7 @@ mod tests {
         let curl = repo.root().join("bin/curl");
         executable(&curl, "cat >/dev/null; exit 7");
         fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
-        let out = repo.run(&["go", "test-1", "--owner"]);
+        let out = repo.run(&["check"]);
         assert!(out.status.success());
         assert!(op_called(&repo));
         assert!(!leaks(&out.stdout) && !leaks(&out.stderr));
@@ -374,7 +399,7 @@ mod tests {
         use_scratch_keyring(&repo, &ring);
         executable(&repo.root().join("bin/curl"), "cat >/dev/null; exit 7");
         fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         assert!(op_called(&repo));
 
         // Compress eight hours to one second using the same real kernel timer.
@@ -427,7 +452,7 @@ mod tests {
                 &format!("cat >/dev/null; {}", replying()),
             );
         }
-        let args = ["go", "test-1", "--owner"];
+        let args = ["check"];
         let first = left.command(&args).spawn().expect("start first");
         let second = right.command(&args).spawn().expect("start second");
         for child in [first, second] {
@@ -455,7 +480,7 @@ mod tests {
         let curl = repo.root().join("bin/curl");
         executable(&curl, "cat >/dev/null; exit 7");
         fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         fs::remove_file(repo.root().join("opcalls/argv")).expect("reset call marker");
 
         executable(&curl, "cat >/dev/null; printf 401 >&2; exit 22");
@@ -494,7 +519,7 @@ mod tests {
         let curl = repo.root().join("bin/curl");
         executable(&curl, "cat >/dev/null; exit 7");
         fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         fs::remove_file(repo.root().join("opcalls/argv")).expect("reset call marker");
         fake_op(&repo, "exit 1");
         let pinned = Command::new("sh")
@@ -564,7 +589,7 @@ mod tests {
     fn a_1password_reference_supplies_the_key_without_a_key_file() {
         let repo = Repo::new(&op_settings("test"), &replying());
         fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
-        let out = repo.run(&["go", "test-1", "--owner"]);
+        let out = repo.run(&["check"]);
         assert!(out.status.success());
         assert!(!leaks(&out.stderr));
         let argv = fs::read_to_string(repo.root().join("opcalls/argv")).expect("argv");
@@ -580,28 +605,26 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_1password_read_sends_nothing_and_go_still_succeeds() {
+    fn a_failing_1password_read_sends_nothing_and_leaves_the_card_ready() {
         let repo = Repo::new(&op_settings("test"), &replying());
         fake_op(&repo, &format!("printf '{OP_KEY}' >&2\nexit 1"));
-        let out = repo.run(&["go", "test-1", "--owner"]);
+        let out = repo.run(&["check"]);
         assert!(out.status.success(), "{out:?}");
         assert!(!leaks(&out.stdout));
         assert!(!leaks(&out.stderr));
         assert_eq!(repo.calls().len(), 0);
-        let shown: Ticket =
-            serde_json::from_str(&repo.ok(&["show", "test-1", "--json"])).expect("json");
-        assert!(shown.go.is_some(), "Go is saved");
+        assert_eq!(repo.column(), Column::Ready);
         let score = repo.score();
         assert!(score.score.is_none());
         assert_eq!(score.size, "medium");
     }
 
     #[test]
-    fn a_slow_1password_read_cannot_hold_go_past_the_deadline() {
+    fn a_slow_1password_read_is_bounded() {
         let repo = Repo::new(&op_settings("test"), &replying());
         fake_op(&repo, "exec sleep 30");
         let started = Instant::now();
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(repo.calls().len(), 0);
         assert_eq!(repo.score().size, "medium");
@@ -612,7 +635,7 @@ mod tests {
         let settings = format!("{}key_file = \"KEY_FILE\"\n", op_settings("test"));
         let repo = Repo::new(&settings, &replying());
         fake_op(&repo, &format!("printf '{OP_KEY}'"));
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         assert!(!op_called(&repo), "op must not run");
         assert_eq!(repo.calls().len(), 0);
         assert_eq!(repo.score().size, "medium");
@@ -622,7 +645,7 @@ mod tests {
     fn op_is_not_run_without_the_opt_in() {
         let repo = Repo::new(&op_settings("other"), &replying());
         fake_op(&repo, &format!("printf '{OP_KEY}'"));
-        repo.ok(&["go", "test-1", "--owner"]);
+        repo.ok(&["check"]);
         assert!(!op_called(&repo));
         assert_eq!(repo.calls().len(), 0);
     }
@@ -630,9 +653,9 @@ mod tests {
     #[test]
     fn a_failed_read_is_asked_again_by_a_later_action_and_scores_once() {
         let repo = Repo::new(&op_settings("test"), &replying());
-        // Locked: the Go action asks once, gets nothing, and sends nothing.
+        // Locked: check asks once, gets nothing, and sends nothing.
         fake_op(&repo, "exit 1");
-        let out = repo.run(&["go", "test-1", "--owner"]);
+        let out = repo.run(&["check"]);
         assert!(out.status.success(), "{out:?}");
         assert_eq!(repo.calls().len(), 0);
         // Unlocked: a later action reads the key and scores the ticket once.

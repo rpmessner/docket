@@ -296,8 +296,8 @@ fn command_error(cmd: &catalog::Command, needs_setup: bool, error: CliError) -> 
     }
 }
 
-/// After a command that can give Go or change ticket text, score what is due
-/// for an opted-in project. Go has already succeeded; scoring never fails it.
+/// After ticket writes or checks, score Ready work for opted-in projects.
+/// The command has already completed; scoring does not change its result.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);

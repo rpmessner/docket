@@ -443,14 +443,6 @@ impl Repository {
         self.ready_cards(status, ticket_type)
     }
 
-    pub(crate) fn approved_work(&self) -> impl Iterator<Item = &Ticket> {
-        self.tickets.values().filter(|t| {
-            t.ticket_type != TicketType::Epic
-                && t.status() != Status::Closed
-                && matches!(t.decision(), Decision::Go(_))
-        })
-    }
-
     /// Closed dependants and their known, still-open blockers (including foreign edges).
     pub fn review_edges(&self) -> impl Iterator<Item = (&str, &str)> {
         self.tickets

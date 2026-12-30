@@ -1958,17 +1958,62 @@ cat listing.json"#,
         })
         .unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\nls)\n  for a in \"$@\"; do\n    if [ \"$a\" = \"--all\" ]; then\n      printf '%s\\n' '{all_list}'\n      exit 0\n    fi\n  done\n  printf '%s\\n' '{live_list}'\n  ;;\nget)\n  printf '%s\\n' '{get_json}'\n  ;;\nread)\n  printf '%s\\n' '{read_json}'\n  ;;\n*) exit 1 ;;\nesac\n"
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> usage-calls\ncase \"$1\" in\nls)\n  for a in \"$@\"; do\n    if [ \"$a\" = \"--all\" ]; then\n      printf '%s\\n' '{all_list}'\n      exit 0\n    fi\n  done\n  printf '%s\\n' '{live_list}'\n  ;;\nget)\n  printf '%s\\n' '{get_json}'\n  ;;\nread)\n  printf '%s\\n' '{read_json}'\n  ;;\n*) exit 1 ;;\nesac\n"
         );
         crate::executable::install(&root.join("hc"), &script, 0o700);
     }
 
-    #[test]
-    fn stalled_reports_usage_limit_stops_for_pi_agy_and_codex() {
+    fn started_card_fixture() -> tempfile::TempDir {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fixture(root);
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        run(root, &["init", "--prefix", "docket"]);
+        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+            .replace("test-1", ROOT);
+        fs::File::create_new(root.join(format!("tickets/{ROOT}.md")))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+        run(root, &["ready", "--json"]);
+        let change = |actor, cause, run| Change {
+            actor,
+            cause,
+            run,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        };
+        let ready = Repository::move_column(
+            root,
+            ROOT,
+            None,
+            change(Actor::Owner, Event::Schedule, Run::Idle),
+        )
+        .unwrap();
+        Repository::move_column(
+            root,
+            ROOT,
+            Some(&ready),
+            change(Actor::Coordinator, Event::PickUp, Run::Running),
+        )
+        .unwrap();
+        dir
+    }
 
+    #[test]
+    fn stalled_reports_usage_limit_stops_for_pi_agy_and_codex() {
+        let dir = started_card_fixture();
+        let root = dir.path();
         for (live_list, all_list, get_json, screen, terminal, harness, needle, reset_at) in [
             (
                 r#"{"terminals":[{"address":"t8","state":"live"}]}"#,
@@ -2012,7 +2057,12 @@ cat listing.json"#,
                 serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
             assert_eq!(parsed.board, "work");
             let row = parsed.tickets.iter().find(|r| r.id == ROOT).unwrap();
-            assert_eq!(row.accounted.kind, "usage_limit");
+            assert_eq!(
+                row.accounted.kind,
+                "usage_limit",
+                "{harness}: {}",
+                fs::read_to_string(root.join("usage-calls")).unwrap()
+            );
             assert_eq!(row.accounted.terminal.as_deref(), Some(terminal));
             assert_eq!(row.accounted.harness.as_deref(), Some(harness));
             assert!(row.accounted.detail.as_deref().unwrap().contains(needle));

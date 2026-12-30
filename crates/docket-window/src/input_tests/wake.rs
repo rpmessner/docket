@@ -2789,15 +2789,9 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
     assert!(!s.visible("Start repo coordinator + chat"));
     assert!(!s.visible("global-focus"));
     assert!(!s.visible("global-start"));
-    s.shell.update(&mut s.app, |shell, cx| {
+    s.shell.update(&mut s.app, |shell, _| {
         assert!(shell.connection_text(&root, false).is_none());
         assert!(shell.coordinator_warning(&root).is_none());
-        crate::Shell::wake(
-            &root,
-            Some("t99"),
-            docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()]),
-            cx,
-        );
     });
     s.hit("Questions");
     s.hit("Accept");
@@ -2825,11 +2819,8 @@ fn unlisted_repo_has_no_wake_target() {
         model.routes = model.routing.links(&snapshot);
         assert!(!model.routes.contains_key(&root));
         for wake in [
-            Wake::Ready(vec!["test-1".into()]),
             Wake::Merged("alpha".into(), 7),
             Wake::Closed("alpha".into(), 7),
-            Wake::Triage("test-1".into(), None),
-            Wake::Unparked("alpha".into()),
         ] {
             crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
         }

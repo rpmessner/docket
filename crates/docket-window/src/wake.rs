@@ -42,11 +42,7 @@ fn subjects(notice: &Wake) -> String {
     match notice {
         Wake::Advisory { pull, .. } | Wake::Approved(pull) => pull.clone(),
         Wake::SentBack(record) => record.pull.clone(),
-        Wake::Triage(id, _) | Wake::RemovedGo(id) => id.clone(),
-        Wake::Proposal(problem) => problem.id.clone(),
-        Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
         Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
-        Wake::Unparked(project) => project.clone(),
         Wake::Granted { ticket, .. } | Wake::ResultsAccepted { ticket, .. } => ticket.clone(),
     }
 }
@@ -304,14 +300,7 @@ impl Shell {
             Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) => routes.ticket(ticket),
             Wake::ResultsAccepted { ticket: id, .. } => routes.ticket(Some(id)),
             // Approvals are replayed from the store; grants are sent by the slot read.
-            Wake::Approved(_)
-            | Wake::Granted { .. }
-            | Wake::NewTickets(_)
-            | Wake::Ready(_)
-            | Wake::Triage(..)
-            | Wake::RemovedGo(_)
-            | Wake::Proposal(_)
-            | Wake::Unparked(_) => return None,
+            Wake::Approved(_) | Wake::Granted { .. } => return None,
         };
         deferred::attempt(checkout, notice, address, live, ticket)
     }

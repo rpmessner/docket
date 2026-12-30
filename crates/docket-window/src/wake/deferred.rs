@@ -72,14 +72,8 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
         ),
         // A replacement merger is never owed a copy. An accepted review is
         // recorded in its question. Grants are sent by the slot read.
-        Wake::Ready(_)
-        | Wake::NewTickets(_)
-        | Wake::Triage(..)
-        | Wake::RemovedGo(_)
-        | Wake::Proposal(_)
-        | Wake::Granted { .. }
+        Wake::Granted { .. }
         | Wake::Merged(..)
-        | Wake::Unparked(_)
         | Wake::Approved(_)
         | Wake::ResultsAccepted { .. } => {
             return Vec::new();

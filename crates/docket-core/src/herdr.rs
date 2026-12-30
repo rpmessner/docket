@@ -491,20 +491,25 @@ impl Snapshot {
         let Ok(deadline) = scan_deadline(Duration::from_secs(3)) else {
             return;
         };
-        let approved: BTreeSet<&str> = repo
-            .approved_work()
+        let cards: BTreeSet<&str> = repo
+            .list(None, None)
+            .into_iter()
             .filter(|t| {
-                t.status() != crate::Status::Closed && t.ticket_type != crate::TicketType::Epic
+                t.schedulable()
+                    && !matches!(
+                        t.column(),
+                        crate::column::Column::Backlog | crate::column::Column::Done
+                    )
             })
             .map(|t| t.id.as_str())
             .collect();
-        if approved.is_empty() {
+        if cards.is_empty() {
             return;
         }
         let live = self.ticket_terminals();
-        self.scan_live_usage_limits(&hc, deadline, &approved, &live);
+        self.scan_live_usage_limits(&hc, deadline, &cards, &live);
         let main = loop_root(&repo.root);
-        for id in approved {
+        for id in cards {
             if live.contains_key(id) || Instant::now() >= deadline {
                 continue;
             }
@@ -518,7 +523,7 @@ impl Snapshot {
             let has_loop = main
                 .as_deref()
                 .is_some_and(|root| root.join("builds").join(id).join("loop.md").is_file());
-            if ticket.status() != crate::Status::InProgress && !unblocked && !has_loop {
+            if ticket.column() != crate::column::Column::InProgress && !unblocked && !has_loop {
                 continue;
             }
             if let Some((addr, app)) = latest_finished_build(&hc, main.as_deref(), id, deadline)

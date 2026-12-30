@@ -159,24 +159,24 @@ esac
         assert_eq!(fs::read_to_string(&calls).unwrap(), "ls --all --json\n");
 
         scenario(root, "slow 0.30", 0);
-        docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()])
+        docket_core::question::delivery::Wake::Closed("alpha".into(), 7)
             .send("t12".into())
             .unwrap();
 
         scenario(root, "slow 0", 0);
-        docket_core::question::delivery::Wake::Unparked("alpha".into())
+        docket_core::question::delivery::Wake::Closed("alpha".into(), 7)
             .attempt(&docket_core::coordinator::Route::Label {
                 address: "t12".into(),
             })
             .unwrap();
         let log = fs::read_to_string(&calls).unwrap();
         assert!(
-            log.contains("send --json --if working t12 [docket] unparked: alpha\n"),
+            log.contains("send --json --if working t12 [docket] alpha #7 closed without merge\n"),
             "{log}"
         );
 
         scenario(root, "slow 0", 0);
-        docket_core::question::delivery::Wake::Unparked("alpha".into())
+        docket_core::question::delivery::Wake::Closed("alpha".into(), 7)
             .attempt(&docket_core::coordinator::Route::Covered {
                 global_address: "t12".into(),
                 warning: None,
@@ -185,7 +185,7 @@ esac
         let log = fs::read_to_string(&calls).unwrap();
         assert!(
             log.contains(
-                "send --json --if working t12 [docket] unparked: alpha This repo has no coordinator.\n"
+                "send --json --if working t12 [docket] alpha #7 closed without merge This repo has no coordinator.\n"
             ),
             "{log}"
         );
