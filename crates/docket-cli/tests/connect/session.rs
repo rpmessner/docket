@@ -901,8 +901,9 @@ fn first_progress_cannot_claim_an_offer_after_go_is_withdrawn() {
 }
 
 #[test]
-fn a_missing_checkout_pin_is_reported_to_foreman() {
+fn a_missing_checkout_pin_is_reported_only_to_foreman() {
     let machine = Machine::new();
+    machine.coordinator();
     let ticket = machine.ticket("Missing base ref");
     git(
         &machine.root,
@@ -924,6 +925,7 @@ fn a_missing_checkout_pin_is_reported_to_foreman() {
     assert!(message.contains("branch"), "{message}");
     peer.send(&progress("no-offer"));
     peer.refused(RefusalCode::UnknownRun);
+    assert_eq!(machine.messages(), "");
     peer.disconnect();
 }
 
@@ -1503,6 +1505,213 @@ fn asking_for_more_evidence_signals_the_run_instead_of_leaving_it_waiting() {
     peer.ack(&id);
     peer.apply(&progress_with_id(run, "p2"), "p2");
     peer.disconnect();
+}
+
+#[test]
+fn a_written_answer_has_no_coordinator_notice_while_the_run_is_disconnected() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Settle wording");
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    machine.exec(&["go", &ticket, "--owner"]);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    peer.apply(
+        &FromForeman::Ask {
+            id: "q1".into(),
+            run: run.into(),
+            ask: "words".into(),
+            request: Request::Question(Question {
+                title: "Wording".into(),
+                text: "What should the button say?".into(),
+                options: vec![],
+                evidence: vec![],
+                recommendation: None,
+            }),
+        },
+        "q1",
+    );
+    let [question]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    drop(peer);
+    machine.exec(&[
+        "question",
+        "answer",
+        &question.id,
+        "--owner",
+        "Show one count.",
+    ]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    let answer = peer.next();
+    let FromDocket::Answer {
+        id, outcome, text, ..
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(
+        (outcome, text.as_deref()),
+        (AnswerOutcome::Answered, Some("Show one count."))
+    );
+    peer.ack(&id);
+    peer.apply(&progress_with_id(run, "p2"), "p2");
+    assert_eq!(machine.messages(), "");
+}
+
+#[test]
+fn setting_a_question_aside_survives_reconnect_without_authorizing_merge() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Set a question aside");
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    machine.exec(&["go", &ticket, "--owner"]);
+    machine.exec(&["capacity", "--json"]);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    peer.apply(
+        &FromForeman::Ask {
+            id: "q1".into(),
+            run: run.into(),
+            ask: "words".into(),
+            request: Request::Question(Question {
+                title: "Wording".into(),
+                text: "What should the button say?".into(),
+                options: vec![],
+                evidence: vec![],
+                recommendation: None,
+            }),
+        },
+        "q1",
+    );
+    let [question]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    drop(peer);
+    machine.exec(&["question", "answer", &question.id, "--owner", "--not-now"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    let answer = peer.next();
+    let FromDocket::Answer { id, .. } = &answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(
+        answer,
+        FromDocket::Answer {
+            id: id.clone(),
+            run: run.into(),
+            ask: "words".into(),
+            outcome: AnswerOutcome::Unanswered,
+            text: Some("The owner set the question aside.".into()),
+            option: None,
+            commit: None,
+        }
+    );
+    drop(peer);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    assert_eq!(peer.next(), answer);
+    peer.ack(id);
+    machine.forge();
+    machine.pull(&ticket, OLD_HEAD, "MERGED");
+    peer.send(&finish(run, "f1", FinishOutcome::Merged, Some(OLD_HEAD)));
+    peer.refused(RefusalCode::NotAllowed);
+    peer.apply(&progress_with_id(run, "p2"), "p2");
+    drop(peer);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Working));
+    peer.apply(&progress_with_id(run, "p3"), "p3");
+    assert_eq!(machine.messages(), "");
+}
+
+#[test]
+fn a_sent_back_reply_replays_with_the_owner_comment_and_failed_check() {
+    sent_back_reply(
+        r#""sender":"the owner","reason":"Please fix the smoke test.""#,
+        "Sent back by the owner: Please fix the smoke test.\nChecks failed: smoke",
+        false,
+    );
+}
+
+#[test]
+fn an_automatic_send_back_reports_its_rule_even_after_the_head_moves() {
+    sent_back_reply(
+        r#""automatic":"Before picture exceeds the size limit.""#,
+        "Sent back automatically: Before picture exceeds the size limit.\nChecks failed: smoke",
+        true,
+    );
+}
+
+fn sent_back_reply(metadata: &str, expected: &str, move_head: bool) {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Fix a sent-back pull");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offered = peer.next();
+    let (id, run, _, _) = start(&offered);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    machine.forge();
+    machine.pull(&ticket, OLD_HEAD, "OPEN");
+    peer.apply(&merge(run, "merge-old", OLD_HEAD), "merge-old");
+    let connected = (!move_head).then_some(peer);
+    let dir = machine
+        .home
+        .join(".local/share/docket/sent-back/demo/app/42");
+    let at = "2026-12-29T15:00:00Z";
+    put(
+        &dir.join(format!("{OLD_HEAD}.receipt-v1")),
+        &format!(r#"{{"pull":"{PULL}","head":"{OLD_HEAD}","at":"{at}",{metadata}}}"#),
+    );
+    put(
+        &dir.join(format!("{OLD_HEAD}.json")),
+        &format!(
+            r#"{{"pull":"{PULL}","head":"{OLD_HEAD}","at":"{at}","conflicts_with":null,"checks":[{{"name":"smoke","conclusion":"FAILURE","link":null}}],"delivery":"unknown"}}"#
+        ),
+    );
+    let peer = connected.unwrap_or_else(|| {
+        machine.pull(&ticket, NEW_HEAD, "OPEN");
+        let mut peer = machine.session();
+        assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+        peer
+    });
+    let answer = peer.next();
+    let FromDocket::Answer { id, .. } = &answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(
+        answer,
+        FromDocket::Answer {
+            id: id.clone(),
+            run: run.into(),
+            ask: "merge-old".into(),
+            outcome: AnswerOutcome::Unanswered,
+            text: Some(expected.into()),
+            option: None,
+            commit: Some(OLD_HEAD.into()),
+        }
+    );
+    drop(peer);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Waiting));
+    assert_eq!(peer.next(), answer);
+    peer.ack(id);
+    machine.pull(&ticket, OLD_HEAD, "MERGED");
+    peer.send(&finish(run, "f1", FinishOutcome::Merged, Some(OLD_HEAD)));
+    peer.refused(RefusalCode::NotAllowed);
+    drop(peer);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ticket, RunState::Working));
+    machine.pull(&ticket, NEW_HEAD, "OPEN");
+    machine.approve(NEW_HEAD);
+    peer.apply(&merge(run, "merge-fix", NEW_HEAD), "merge-fix");
+    assert!(
+        matches!(peer.next(), FromDocket::Answer { ask, outcome: AnswerOutcome::Approved, commit: Some(head), .. } if ask == "merge-fix" && head == NEW_HEAD)
+    );
 }
 
 #[test]

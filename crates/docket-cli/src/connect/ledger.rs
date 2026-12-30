@@ -550,10 +550,7 @@ impl Ledger {
             let Some(filed) = run.asks.get(&ask) else {
                 continue;
             };
-            if !refresh && matches!(filed, Filed::Merge { .. }) {
-                continue;
-            }
-            if let Some(answer) = actions::answer(run, filed) {
+            if let Some(answer) = actions::answer(run, filed, refresh) {
                 if answer.covers_pin()
                     && let Some(Filed::Merge { approved, .. }) = run.asks.get_mut(&ask)
                 {

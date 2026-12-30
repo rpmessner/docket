@@ -5,7 +5,7 @@ mod tests;
 mod verify;
 use crate::{
     Repository, RepositoryError, evidence, forge,
-    question::{Kind, Questions},
+    question::{Action, Kind, Questions, State},
 };
 use body::Body;
 use std::{
@@ -29,6 +29,7 @@ struct Pick {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Designs {
     marked: BTreeMap<String, Option<Pick>>,
+    wording: BTreeMap<String, (String, Option<String>)>,
     known: BTreeSet<String>,
     specified: BTreeMap<String, String>,
     origin: Option<forge::Repo>,
@@ -146,8 +147,25 @@ impl Designs {
             .iter()
             .filter_map(|q| q.header.supersedes.as_ref())
             .collect();
+        let pictured: BTreeSet<_> = rows
+            .iter()
+            .filter(|q| q.header.kind == Kind::Design)
+            .filter_map(|q| q.header.ticket.as_ref())
+            .collect();
         for q in &rows {
             let h = &q.header;
+            // Text answers are owner-only transitions; legacy text history has no role field.
+            if let Some(id) = &h.ticket
+                && self.marked.contains_key(id)
+                && !pictured.contains(id)
+                && !previous.contains(&h.id)
+                && h.kind == Kind::Text
+                && h.status == State::Answered
+                && let Some(Action::Write(text)) = &h.answer
+            {
+                self.wording
+                    .insert(id.clone(), (format!("{} {text}", h.id), h.answered.clone()));
+            }
             if h.kind != Kind::Design || previous.contains(&h.id) {
                 continue;
             }
@@ -256,6 +274,7 @@ impl Designs {
         let tickets_ok = matches!(body.tickets.as_slice(), [line]
             if line.len() == listed.len() && line.iter().all(|id| crate::valid_id(id)));
         let mut seen = BTreeSet::new();
+        let needs_captures = marked.iter().any(|id| !self.wording.contains_key(*id));
         for id in marked {
             result.tickets.push(id.clone());
             if !listed.contains(id) {
@@ -279,23 +298,7 @@ impl Designs {
                 result.specified_changes(body, id, slug, &mut seen);
                 continue;
             }
-            let Some(Some(pick)) = self.marked.get(id) else {
-                result.gap(id, "Design", "missing current approval for");
-                continue;
-            };
-            result
-                .identities
-                .push((pick.identity.clone(), pick.answered.clone()));
-            if let Some(entries) = body.designs.get(id) {
-                if !matches!(entries.as_slice(), [v] if v == &pick.identity) {
-                    result.gap(id, "Design", "stale or duplicate");
-                }
-            } else {
-                result.gap(id, "Design", "missing");
-            }
-            for name in &pick.changes {
-                result.change(body, id, name, slug, Some(pick), &mut seen);
-            }
+            self.check_approval(&mut result, body, id, slug, &mut seen);
         }
         if body
             .changes
@@ -304,8 +307,44 @@ impl Designs {
         {
             result.gap("", "Visual change", "unapproved name in");
         }
-        result.check_captures(body, base, head);
+        if needs_captures {
+            result.check_captures(body, base, head);
+        }
         result
+    }
+
+    fn check_approval(
+        &self,
+        result: &mut Review,
+        body: &Body,
+        id: &str,
+        slug: &str,
+        seen: &mut BTreeSet<String>,
+    ) {
+        if let Some(answer) = self.wording.get(id) {
+            result.identities.push(answer.clone());
+            if body.designs.contains_key(id) {
+                result.gap(id, "Design", "unexpected");
+            }
+            return;
+        }
+        let Some(Some(pick)) = self.marked.get(id) else {
+            result.gap(id, "Design", "missing current approval for");
+            return;
+        };
+        result
+            .identities
+            .push((pick.identity.clone(), pick.answered.clone()));
+        if let Some(entries) = body.designs.get(id) {
+            if !matches!(entries.as_slice(), [v] if v == &pick.identity) {
+                result.gap(id, "Design", "stale or duplicate");
+            }
+        } else {
+            result.gap(id, "Design", "missing");
+        }
+        for name in &pick.changes {
+            result.change(body, id, name, slug, Some(pick), seen);
+        }
     }
 }
 impl Review {

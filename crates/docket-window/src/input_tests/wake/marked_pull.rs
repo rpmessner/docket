@@ -248,6 +248,58 @@ fn send_back() {
     assert!(s.visible("Already sent back") && !s.visible("Approve"));
     assert!(s.visible(MISSING));
 }
+fn wording(store: &Questions) -> (String, String) {
+    let question = store
+        .create(Draft {
+            ticket: Some("test-1.1".into()),
+            pull: None,
+            kind: Kind::Text,
+            title: "Button wording".into(),
+            ask: "What should the button say?".into(),
+            recommendation: None,
+            options: vec![],
+            evidence: vec![],
+            asked_by: None,
+        })
+        .unwrap();
+    let answer = store
+        .respond(&question, Action::Write("Show one count.".into()))
+        .unwrap();
+    (answer.question.header.id, String::new())
+}
+
+#[test]
+fn wording_answers_clear_the_design_gate_but_do_not_approve_the_pull() {
+    if !isolated("marked_pull::wording_answers_clear_the_design_gate_but_do_not_approve_the_pull") {
+        return;
+    }
+    let (mut s, store, id, text) = fixture(658, false, 900., wording, |_, _| {
+        "## Summary\nTickets: test-1.1\nShow one count.".into()
+    });
+    let receipts = Store::local(URL, store.root(), false).unwrap();
+    refresh(&mut s, &text);
+    assert!(s.visible("Approve"));
+    assert!(!s.visible(FIX));
+    assert_eq!(receipts.check(HEAD), Verdict::Missing);
+    let question = store.show(&id).unwrap();
+    store.respond(&question, Action::Reopen).unwrap();
+    refresh(&mut s, &text);
+    assert!(s.visible(FIX));
+    assert!(!s.visible("Approve"));
+    let question = store.show(&id).unwrap();
+    store
+        .respond(&question, Action::Write("Show one count.".into()))
+        .unwrap();
+    refresh(&mut s, &text);
+    let _picture_proposal = proposal(&store);
+    refresh(&mut s, &text);
+    assert!(
+        s.visible(FIX),
+        "a pictured proposal still requires evidence"
+    );
+    assert_eq!(receipts.check(HEAD), Verdict::Missing);
+}
+
 #[test]
 fn two_marked_tickets_and_a_late_label() {
     if !isolated("marked_pull::two_marked_tickets_and_a_late_label") {

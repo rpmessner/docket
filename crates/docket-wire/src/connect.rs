@@ -23,8 +23,10 @@
 //! head moved: ask for the new full head with a new ask ID. Merge only with an
 //! `approved` answer for the exact head you pass to the forge. For `answered`,
 //! `text` is free text and `option` is a single choice or picture pick.
-//! `withdrawn` means no option was picked. `unanswered` reports that the owner
-//! action did not supply text or a pick. `merged` reports a merge that already
+//! `withdrawn` means no option was picked. `unanswered` can report a question
+//! set aside (no commit) or a pull sent back (`text` gives the reason and any
+//! owner comment; `commit` is the rejected pin). It never grants permission to
+//! merge. After a fix, use a new merge ask ID. `merged` reports a merge that already
 //! happened at the approved pin; it does not authorize a merge. A run leaves
 //! waiting when foreman acknowledges the answer. Use `finish` with `stopped`
 //! or `failed` to decline an offer before sending progress.
@@ -221,7 +223,12 @@ pub fn schema() -> impl Serialize {
     Node::contract(
         VERSION,
         BTreeMap::from([
-            ("AnswerOutcome", AnswerOutcome::definition()),
+            (
+                "AnswerOutcome",
+                AnswerOutcome::definition().described(
+                    "Only approved authorizes merging the exact commit. Unanswered includes questions set aside (no commit) and pulls sent back (reason and any owner comment in text, rejected head in commit).",
+                ),
+            ),
             ("DeliveryRefusalReason", DeliveryRefusalReason::definition()),
             ("FinishOutcome", FinishOutcome::definition()),
             ("FromDocket", FromDocket::definition()),

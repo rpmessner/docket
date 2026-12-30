@@ -99,6 +99,14 @@ impl Contact {
                 subject,
             });
         }
+        if let Notice::Fix { record, branch, .. } = notice
+            && !matches!(
+                docket_core::foreman::owns_pull(root, &record.pull, Some(branch)),
+                Ok(false)
+            )
+        {
+            return ContactChoice::Missing;
+        }
         let (route, name) = config.resolve_send_back(root, ticket.as_deref(), notice.watched());
         match route {
             Route::Ambiguous { addresses, .. } => ContactChoice::Conflict(addresses),
@@ -1236,43 +1244,56 @@ impl Shell {
                 record,
                 attempt,
                 watched,
+                branch,
             } => {
                 let mut defer_ticket = None;
                 let mut failure = None;
                 let mut conflict = None;
                 let mut record = *record;
-                let receipt = match target {
-                    ContactChoice::Ready(Contact {
-                        route: NoticeRoute::Fix(route),
-                        name,
-                        subject,
-                    }) => match delivery::sent_back_result(&route, &record) {
-                        Ok(()) => Receipt::Sent(name),
-                        Err(err) => {
-                            if !watched && matches!(err, delivery::DeliveryError::Refused(_)) {
-                                defer_ticket = Some(subject.ticket.or(ticket));
+                let receipt = match docket_core::foreman::owns_pull(
+                    defer_root,
+                    &record.pull,
+                    Some(&branch),
+                ) {
+                    // The saved send-back is Foreman's durable inbox, not a terminal paste.
+                    Ok(true) => Receipt::Sent("Foreman".into()),
+                    Err(error) => {
+                        failure = Some(format!("Cannot check foreman's runs: {error}"));
+                        Receipt::Local
+                    }
+                    Ok(false) => match target {
+                        ContactChoice::Ready(Contact {
+                            route: NoticeRoute::Fix(route),
+                            name,
+                            subject,
+                        }) => match delivery::sent_back_result(&route, &record) {
+                            Ok(()) => Receipt::Sent(name),
+                            Err(err) => {
+                                if !watched && matches!(err, delivery::DeliveryError::Refused(_)) {
+                                    defer_ticket = Some(subject.ticket.or(ticket));
+                                }
+                                failure = Some(err.reason());
+                                Receipt::Failed(name)
                             }
-                            failure = Some(err.reason());
-                            Receipt::Failed(name)
+                        },
+                        ContactChoice::Conflict(addresses) => {
+                            conflict = Some(addresses);
+                            Receipt::Local
+                        }
+                        ContactChoice::Missing
+                        | ContactChoice::Ready(Contact {
+                            route: NoticeRoute::Approval(_),
+                            ..
+                        }) => {
+                            if !watched {
+                                let snapshot = docket_core::herdr::snapshot();
+                                if config.notices(defer_root, &snapshot).repo != Route::Parked {
+                                    defer_ticket = Some(ticket);
+                                }
+                            }
+                            Receipt::Local
                         }
                     },
-                    ContactChoice::Conflict(addresses) => {
-                        conflict = Some(addresses);
-                        Receipt::Local
-                    }
-                    ContactChoice::Missing
-                    | ContactChoice::Ready(Contact {
-                        route: NoticeRoute::Approval(_),
-                        ..
-                    }) => {
-                        if !watched {
-                            let snapshot = docket_core::herdr::snapshot();
-                            if config.notices(defer_root, &snapshot).repo != Route::Parked {
-                                defer_ticket = Some(ticket);
-                            }
-                        }
-                        Receipt::Local
-                    }
                 };
                 record.delivery = match &receipt {
                     Receipt::Sent(target) => {

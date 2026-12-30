@@ -9,6 +9,8 @@ pub(super) struct Node {
     dialect: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'static str>,
     #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
     reference: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -151,6 +153,11 @@ impl Node {
             alternatives,
             ..Self::default()
         }
+    }
+
+    pub(super) const fn described(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
     }
 
     pub(super) fn variants(&mut self, variants: Vec<Self>) {
