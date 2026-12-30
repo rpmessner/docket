@@ -59,6 +59,14 @@ fn saved_wait<'a>(ticket: &'a Record, facts: &Facts<'a>) -> Option<Wait<'a>> {
         Cause::Ticket { id }
     } else if moved.cause() == Event::ScheduleBlocked {
         return facts.blocker;
+    } else if let Some(wait) = facts.wait
+        && let Cause::Question { id } = wait.cause
+        && explanation
+            .strip_prefix("Waiting for the owner to answer ")
+            .and_then(|reason| reason.strip_suffix('.'))
+            == Some(id)
+    {
+        return Some(wait);
     } else {
         Cause::Other
     };

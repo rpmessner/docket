@@ -1021,7 +1021,6 @@ fn classify(
 
 fn classify_card(project: &Project<'_>, ticket: &docket_core::Ticket) -> Option<(Bucket, JobKind)> {
     if !ticket.on_board()
-        || ticket.status() == Status::Closed
         || ticket
             .blocked_by
             .iter()

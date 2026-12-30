@@ -890,6 +890,13 @@ esac
         assert!(clear.status.success(), "{clear:?}");
         let ready: Vec<TicketRef> = read_json(home, root, &["ready", "--json"]);
         assert_eq!(ready.first().unwrap().id, "alpha-7");
+        reopen_on_board(root);
+        let capacity: Capacity = read_json(home, root, &["capacity", "--json"]);
+        assert_eq!(
+            capacity.next,
+            ["alpha-3"],
+            "a reopened card can start despite the old closed status"
+        );
         for verb in ["go", "pause", "hold", "first"] {
             let out = docket(home, root).args([verb, "alpha-7"]).output().unwrap();
             assert!(!out.status.success(), "{verb}");
@@ -902,6 +909,30 @@ esac
             Repository::load(&other).unwrap().ready_go(None, None).len(),
             1
         );
+    }
+
+    fn reopen_on_board(root: &Path) {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        let repo = Repository::load(root).unwrap();
+        let id = "alpha-3";
+        let change = |cause| Change {
+            cause,
+            actor: Actor::Owner,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        };
+        let reopened = Repository::move_column(
+            root,
+            id,
+            repo.get(id).unwrap().column_move(),
+            change(Event::Reopen),
+        )
+        .unwrap();
+        Repository::move_column(root, id, Some(&reopened), change(Event::Schedule)).unwrap();
     }
 
     #[test]
