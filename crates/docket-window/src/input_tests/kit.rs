@@ -329,13 +329,14 @@ fn rail_keyboard() {
     let mut s = sample(658, 760., LONG);
     open(&mut s, "list");
     s.type_search("docket-dnc.37");
-    s.hit("List status Done");
-    key(&mut s, "right");
-    key(&mut s, "enter");
+    s.click_target("List status Backlog");
     assert!(!s.visible("docket-dnc.37"));
     assert!(s.visible(ID));
-    key(&mut s, "space");
+    key(&mut s, "enter");
     assert!(s.visible("docket-dnc.37"));
+    key(&mut s, "space");
+    assert!(!s.visible("docket-dnc.37"));
+    s.click_target("List status Backlog");
     let before = s.bounds(ID).top();
     s.hit("Priority");
     key(&mut s, "right");

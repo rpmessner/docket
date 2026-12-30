@@ -78,7 +78,6 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
         s.shell
             .update(&mut s.app, |shell, _| shell.set_split(Some(47)).unwrap());
         s.draw();
-        s.hit("Home");
         if page == "step-1198" {
             s.hit("Your steps");
         }

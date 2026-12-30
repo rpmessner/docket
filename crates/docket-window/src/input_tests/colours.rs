@@ -80,7 +80,7 @@ fn empty_board_column_has_a_neutral_body() {
                 Theme::default().resolve(Some(appearance)).pinned();
         });
         s.draw();
-        s.assert_ink("Column Blocked (0)", |t| t.background);
+        s.assert_ink("Column Blocked (0)", |t| t.surface);
     }
 }
 

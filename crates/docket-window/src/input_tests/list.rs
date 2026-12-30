@@ -44,16 +44,19 @@ fn list_closed_filter_survives_install_and_is_saved_per_project() {
             .write_all(ticket.as_bytes())
             .expect("write");
     }
+    s.click_target("List");
+    for column in ["Backlog", "Ready", "In progress", "Review", "Blocked"] {
+        s.click_target(&format!("List status {column}"));
+    }
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.view_all(docket_core::graph::State::Closed, cx);
         let mut model = Model::default();
         for path in [s.dir.path().join("beta"), root] {
             model.add_repo(docket_core::Repository::load(&path).expect("repo"));
         }
         assert!(shell.install(model, std::time::Instant::now(), cx));
-        assert!(shell.filters().includes_closed());
+        assert!(!shell.list_contains("test-1.1"));
         shell.repo = 0;
-        assert!(!shell.filters().includes_closed());
+        assert!(shell.list_contains("test-1.1"));
         shell.repo = 1;
     });
     s.draw();

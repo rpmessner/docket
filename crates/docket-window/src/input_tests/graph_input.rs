@@ -8,9 +8,9 @@ fn graph_pan_never_reaches_the_page_tracker() {
     s.swipe(Back);
     assert_ne!(s.state().pan, before.pan);
     assert_eq!(s.state().history_position, before.history_position);
-    s.hit("Triage");
-    let triage = s.state().history_position;
-    assert_ne!(triage, before.history_position);
+    s.click_target("List");
+    let list = s.state().history_position;
+    assert_ne!(list, before.history_position);
     s.swipe(Back);
     assert_eq!(s.state().history_position, before.history_position);
     assert_eq!(s.state().screen, "Graph");
