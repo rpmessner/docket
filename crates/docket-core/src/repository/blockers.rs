@@ -203,25 +203,6 @@ impl Repository {
         };
         Some((repo.root.clone(), repo.get(id)?.status()))
     }
-    pub(super) fn configured_statuses<'a>(
-        &self,
-        ids: BTreeSet<&'a str>,
-        roots: &[PathBuf],
-    ) -> BTreeMap<&'a str, Status> {
-        if ids.is_empty() {
-            return BTreeMap::new();
-        }
-        let catalog = Catalog::load(&self.root, roots);
-        ids.into_iter()
-            .filter_map(|id| {
-                let Ok(repo) = catalog.target(id) else {
-                    return None;
-                };
-                Some((id, repo.get(id)?.status()))
-            })
-            .collect()
-    }
-
     pub(super) fn foreign(&self, id: &str) -> bool {
         let Some((prefix, _)) = id.split_once('-') else {
             return false;
@@ -287,9 +268,7 @@ impl Repository {
     }
     #[must_use]
     pub fn blocker_closed(&self, ticket: &Ticket, id: &str) -> bool {
-        if self.board_active()
-            && let Some(blocker) = self.get(id)
-        {
+        if let Some(blocker) = self.get(id) {
             return blocker.column() == crate::column::Column::Done
                 || (!blocker.on_board() && blocker.status() == Status::Closed);
         }

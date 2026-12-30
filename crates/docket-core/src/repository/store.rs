@@ -131,11 +131,7 @@ impl Repository {
         action(&dir)
     }
 
-    pub(super) fn join_store(
-        &mut self,
-        dir: &Path,
-        marks: &mut std::collections::BTreeMap<String, GoMark>,
-    ) -> Result<(), RepositoryError> {
+    pub(super) fn read_build_limit(&mut self, dir: &Path) -> Result<(), RepositoryError> {
         directory(dir)?;
         let limit = dir.join(paths::BUILD_LIMIT);
         if limit.is_symlink() || limit.try_exists().map_err(|e| io(&limit, e))? {
@@ -146,9 +142,14 @@ impl Repository {
                     .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
             );
         }
-        if self.board_active() {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    pub(super) fn read_legacy_admission(
+        &mut self,
+        dir: &Path,
+        marks: &mut std::collections::BTreeMap<String, GoMark>,
+    ) -> Result<(), RepositoryError> {
         let migrated = dir.join(paths::MIGRATED);
         let has_migrations = directory(&migrated)?;
         for (id, mark) in &self.legacy {
@@ -166,7 +167,6 @@ impl Repository {
             }
         }
         self.read_holds(&dir.join(paths::HOLD))?;
-        self.read_pauses(&dir.join(paths::PAUSE))?;
         if !self.holds.records.is_empty() {
             self.holds
                 .approvals
@@ -247,13 +247,6 @@ impl Repository {
 
     pub(crate) fn has_missing_steering(&self) -> bool {
         !self.unknown.is_empty()
-    }
-
-    pub(crate) fn unknown_go(&self) -> &[String] {
-        &self.unknown
-    }
-    pub(crate) fn stale_go(&self) -> &[String] {
-        &self.stale
     }
 
     /// Finish a linked close after the closed ticket file reaches main.

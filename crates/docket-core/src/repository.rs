@@ -182,19 +182,10 @@ impl Repository {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            let mut repo =
-                Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?;
-            repo.read_parked_epics();
-            repo
+            Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?
         } else {
             Self::local_snapshot(root, None, None)?
         };
-        if !repo.board_active() {
-            repo.first = docket_platform::data_dir()
-                .and_then(|data| crate::first::List::read(&data))
-                .unwrap_or_else(|_| crate::first::List::default());
-            repo.settle_pauses(roots, true)?;
-        }
         repo.resolve_with(roots);
         Ok(repo)
     }
@@ -226,36 +217,6 @@ impl Repository {
         true
     }
 
-    /// Record that the project's settings started `id`, so its type is fixed from here on
-    /// (a later relabel neither starts nor stops it). A project that does not follow its
-    /// settings, or a ticket they did not start, records nothing.
-    /// # Errors
-    /// A failed write.
-    pub fn record_started_alone(&self, id: &str) -> std::io::Result<bool> {
-        let Some(follows) = &self.follows else {
-            return Ok(false);
-        };
-        if !matches!(
-            self.get(id).map(Ticket::decision),
-            Some(Decision::Go(Approval::Settings { .. }))
-        ) {
-            return Ok(false);
-        }
-        fs::create_dir_all(&follows.started)?;
-        let mut file = tempfile::NamedTempFile::new_in(&follows.started)?;
-        // Line one is the type that made it start alone; a marker that names anything else
-        // keeps nothing going.
-        let ticket_type = self.get(id).map_or("", |t| t.ticket_type.as_str());
-        std::io::Write::write_all(
-            &mut file,
-            format!("{ticket_type}\n{}\n", jiff::Timestamp::now()).as_bytes(),
-        )?;
-        file.as_file().sync_all()?;
-        file.persist(follows.started.join(id))
-            .map_err(|e| e.error)?;
-        Ok(true)
-    }
-
     fn source_hash(path: &Path, text: &str) -> Result<String, RepositoryError> {
         use sha2::{Digest as _, Sha256};
         Sha256::digest(text.as_bytes()).iter().try_fold(
@@ -274,11 +235,6 @@ impl Repository {
         store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
         let mut repo = Self::local_snapshot(root, sources, store)?;
-        if !repo.board_active()
-            && let Some(store) = store
-        {
-            repo.settle_local_pauses_locked(store)?;
-        }
         repo.resolve_blockers();
         Ok(repo)
     }
@@ -400,18 +356,15 @@ impl Repository {
         };
         repository.load_board()?;
         repository.validate()?;
-        repository.load_admission(root, store)?;
+        if let Some(store) = store {
+            repository.read_build_limit(store)?;
+        }
         Ok(repository)
     }
 
-    fn load_admission(&mut self, root: &Path, store: Option<&Path>) -> Result<(), RepositoryError> {
+    fn load_legacy_admission(&mut self, root: &Path, store: &Path) -> Result<(), RepositoryError> {
         let mut marks = self.legacy.clone();
-        if let Some(dir) = store {
-            self.join_store(dir, &mut marks)?;
-        }
-        if self.board_active() {
-            return Ok(());
-        }
+        self.read_legacy_admission(store, &mut marks)?;
         for (id, go) in marks {
             if let Some(ticket) = self.tickets.get_mut(&id) {
                 if ticket.is_backlogged() {
@@ -489,26 +442,9 @@ impl Repository {
         &self,
         status: Option<&str>,
         ticket_type: Option<&str>,
-        live: Option<&BTreeSet<String>>,
+        _live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
-        if self.board_active() {
-            return self.ready_cards(status, ticket_type);
-        }
-        let mut tickets = self.list(status, ticket_type);
-        tickets.retain(|ticket| {
-            ticket.ticket_type != TicketType::Epic
-                && matches!(
-                    crate::graph::state(self, ticket, live),
-                    crate::graph::State::Ready
-                )
-        });
-        tickets.sort_by(|a, b| {
-            a.priority
-                .cmp(&b.priority)
-                .then_with(|| a.created.cmp(&b.created))
-                .then_with(|| natural_cmp(&a.id, &b.id))
-        });
-        tickets
+        self.ready_cards(status, ticket_type)
     }
 
     pub(crate) fn approved_work(&self) -> impl Iterator<Item = &Ticket> {

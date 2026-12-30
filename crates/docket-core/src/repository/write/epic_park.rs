@@ -260,40 +260,6 @@ impl Repository {
         &self.parked_epics
     }
 
-    pub(in crate::repository) fn read_parked_epics(&mut self) {
-        let mut epics = self
-            .tickets
-            .values()
-            .filter(|t| t.ticket_type == TicketType::Epic && t.is_backlogged())
-            .peekable();
-        if epics.peek().is_none() {
-            return;
-        }
-        let Ok(dir) = record_dir(&self.root) else {
-            return;
-        };
-        self.parked_epics = epics
-            .filter_map(|t| {
-                let Ok(record) = read(&dir.join(&t.id)) else {
-                    // Parks from older versions have no group record.
-                    return None;
-                };
-                let members = record
-                    .members
-                    .iter()
-                    .filter(|(id, row)| self.matches_parked(id, row))
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                Some(ParkedEpic {
-                    id: t.id.clone(),
-                    members,
-                    was_approved: record.approval.is_some(),
-                    stamp: record.stamp,
-                })
-            })
-            .collect();
-    }
-
     fn matches_parked(&self, id: &str, row: &Row) -> bool {
         self.get(id).is_some_and(Ticket::is_backlogged)
             && !self.conflicts.contains(id)

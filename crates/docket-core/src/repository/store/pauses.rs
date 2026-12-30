@@ -1,6 +1,4 @@
-use super::{
-    Repository, RepositoryError, Status, directory, invalid, io, owner, read, remove, valid_id,
-};
+use super::{Repository, RepositoryError, Status, directory, invalid, io, owner, remove, valid_id};
 use crate::{
     Role, Ticket, TicketType,
     first::{self, List, Move},
@@ -118,54 +116,11 @@ impl PauseReceipt {
     }
 }
 
-fn load(path: &Path, id: &str) -> Result<Pause, RepositoryError> {
-    let pause: Pause =
-        serde_json::from_str(&read(path)?).map_err(|e| invalid(path, e.to_string()))?;
-    if pause.ticket != id
-        || pause
-            .until
-            .as_deref()
-            .is_some_and(|until| !valid_id(until) || until == id)
-    {
-        return Err(invalid(path, "invalid pause record"));
-    }
-    Ok(pause)
-}
-
-fn current(path: &Path, id: &str) -> Result<Option<Pause>, RepositoryError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => load(path, id).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(io(path, e)),
-    }
-}
-
 fn eligible(ticket: &Ticket) -> bool {
     first::active(ticket)
 }
 
 impl Repository {
-    pub(in crate::repository) fn read_pauses(&mut self, dir: &Path) -> Result<(), RepositoryError> {
-        if !directory(dir)? {
-            return Ok(());
-        }
-        for entry in fs::read_dir(dir).map_err(|e| io(dir, e))? {
-            let path = entry.map_err(|e| io(dir, e))?.path();
-            let id = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            if id.starts_with(".tmp") {
-                continue;
-            }
-            if !valid_id(id) {
-                return Err(invalid(&path, "invalid pause ticket id"));
-            }
-            self.pauses.insert(id.to_owned(), load(&path, id)?);
-        }
-        Ok(())
-    }
-
     #[must_use]
     pub fn first_list(&self) -> &List {
         &self.first
@@ -279,64 +234,6 @@ impl Repository {
         for id in ended {
             remove(&store.join(PAUSE).join(&id))?;
             self.pauses.remove(&id);
-        }
-        Ok(())
-    }
-
-    /// Apply confirmed completion after the shared snapshot lock has been released.
-    /// Unreadable or missing conditions are not evidence of closure.
-    pub(in crate::repository) fn settle_pauses(
-        &mut self,
-        roots: Option<&[PathBuf]>,
-        cleanup: bool,
-    ) -> Result<(), RepositoryError> {
-        if self.pauses.is_empty() {
-            return Ok(());
-        }
-        let configured;
-        let roots = if let Some(roots) = roots {
-            roots
-        } else {
-            configured = crate::coordinator::Config::read()
-                .map_or_else(|_| Vec::new(), |config| config.repos);
-            &configured
-        };
-        let targets = self
-            .pauses
-            .values()
-            .filter_map(|record| record.until.as_deref())
-            .filter(|id| self.get(id).is_none() && self.foreign(id))
-            .collect();
-        let foreign = self.configured_statuses(targets, roots);
-        let ended: Vec<_> = self
-            .pauses
-            .values()
-            .filter(|record| {
-                let status = record.until.as_deref().and_then(|id| {
-                    self.get(id)
-                        .map(Ticket::status)
-                        .or_else(|| foreign.get(id).copied())
-                });
-                self.ending(record, status == Some(Status::Closed))
-            })
-            .cloned()
-            .collect();
-        if ended.is_empty() {
-            return Ok(());
-        }
-        if cleanup && Self::is_main_checkout(&self.root)? {
-            Self::with_common_store_lock(&self.root, |dir| {
-                for record in &ended {
-                    let path = dir.join(PAUSE).join(&record.ticket);
-                    if current(&path, &record.ticket)?.as_ref() == Some(record) {
-                        remove(&path)?;
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        for record in ended {
-            self.pauses.remove(&record.ticket);
         }
         Ok(())
     }

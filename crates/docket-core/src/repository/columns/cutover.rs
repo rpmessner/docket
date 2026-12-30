@@ -130,7 +130,7 @@ impl Repository {
             return Ok(());
         }
         let before = Self::local_snapshot(&main, None, None)?;
-        if before.board_active() {
+        if before.board_at.is_some() {
             return Ok(());
         }
         let observations = evidence::read(&before);
@@ -138,7 +138,7 @@ impl Repository {
             if seed(&main)?.is_some() {
                 return Ok(());
             }
-            let current = Self::local_snapshot(&main, None, Some(store))?;
+            let mut current = Self::local_snapshot(&main, None, Some(store))?;
             if before.hashes != current.hashes
                 || current.tickets.values().any(|ticket| {
                     before.get(&ticket.id).and_then(crate::Ticket::column_move)
@@ -150,6 +150,7 @@ impl Repository {
                     "tickets changed during the board migration; retry",
                 ));
             }
+            current.load_legacy_admission(&main, store)?;
             let at = Timestamp::now();
             let owner_asks = crate::steps::Steps::import_owner_asks(&current, store)?;
             let previous_waits: BTreeMap<_, _> = current

@@ -29,14 +29,18 @@ pub fn unblock_count(waiters: &Waiters, counts: impl Fn(&str) -> bool, ticket: &
 /// Rank a card by priority and filing day within its job tier.
 #[must_use]
 pub fn card_job(repo: &Repository, ticket: &Ticket, kind: JobKind, zone: &TimeZone) -> Option<Job> {
-    let created: Date = ticket.created.parse().ok()?;
+    let created: Date = ticket.created.parse().into_iter().next()?;
     Some(Job {
         ticket: ticket.id.clone(),
         project: repo.prefix()?.to_owned(),
         kind,
         priority: ticket.priority,
         size: super::Size::default(),
-        go_at: created.to_zoned(zone.clone()).ok()?.timestamp(),
+        go_at: created
+            .to_zoned(zone.clone())
+            .into_iter()
+            .next()?
+            .timestamp(),
         unblocks: 0,
         first: None,
     })

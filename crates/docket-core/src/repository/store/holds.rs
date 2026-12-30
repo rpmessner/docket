@@ -169,13 +169,6 @@ impl Repository {
         self.holds.unreadable.iter()
     }
 
-    pub(crate) fn unknown_holds(&self) -> impl Iterator<Item = &String> {
-        self.holds
-            .records
-            .keys()
-            .filter(|id| self.get(id).is_none())
-    }
-
     /// The same approval and hold snapshot used to project an owner step.
     /// A live build temporarily hides the request on ticket surfaces.
     #[must_use]
