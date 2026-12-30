@@ -41,6 +41,27 @@ impl Connection {
         }
     }
 
+    /// Verify that the process named by a Linux window socket actually owns it.
+    /// # Errors
+    /// The socket credentials do not match the PID or current user.
+    #[cfg(target_os = "linux")]
+    pub fn verify_peer(&self, pid: u32) -> io::Result<()> {
+        let cred = rustix::net::sockopt::socket_peercred(&self.socket)?;
+        if cred.pid.as_raw_nonzero().get().cast_unsigned() != pid
+            || cred.uid != rustix::process::getuid()
+        {
+            return Err(io::Error::other("window socket PID or user does not match"));
+        }
+        Ok(())
+    }
+
+    /// # Errors
+    /// This platform does not support Linux window relaunch.
+    #[cfg(not(target_os = "linux"))]
+    pub fn verify_peer(&self, _pid: u32) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     fn bound_read(&self) -> io::Result<()> {
         let start = self.reading.get_or_init(Instant::now);
         let cap = self.cap.get().copied().unwrap_or(Duration::from_secs(10));
@@ -214,7 +235,14 @@ pub fn connect(pid: Option<u32>) -> io::Result<(u32, Connection)> {
 /// # Errors
 /// Fails on ambiguous selection or discovery errors, not on absence.
 pub fn discover(pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
-    discover_in(runtime()?, pid, ".sock")
+    discover_at(runtime()?, pid)
+}
+
+/// Discover in a known window runtime directory, including across login environments.
+/// # Errors
+/// Fails on ambiguous selection or discovery errors, not on absence.
+pub fn discover_at(dir: PathBuf, pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
+    discover_in(dir, pid, ".sock")
 }
 
 fn discover_in(

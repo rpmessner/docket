@@ -203,6 +203,11 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
         install_receipt::run(args)?;
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(feature = "window")]
+    if input == ["ui", "--relaunch-candidate"] {
+        ui::start_replacement()?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if agy_session_hook(&input)? {
         return Ok(ExitCode::SUCCESS);
     }

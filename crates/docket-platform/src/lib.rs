@@ -42,6 +42,8 @@ pub mod launcher;
 mod protected_reads;
 #[cfg(all(feature = "window", test, target_os = "linux"))]
 pub mod protected_reads;
+#[cfg(feature = "client")]
+pub mod window_process;
 #[cfg(feature = "window")]
 pub mod window_relaunch;
 #[cfg(feature = "client")]

@@ -1716,12 +1716,7 @@ fn sent_back_reply(metadata: &str, expected: &str, move_head: bool) {
 
 #[test]
 fn a_push_after_approval_needs_a_new_pinned_answer_before_finish() {
-    merge_and_finish(false);
-}
-
-#[test]
-fn foreman_hands_off_a_required_install_without_closing_or_holding_the_slot() {
-    merge_and_finish(true);
+    merge_and_finish();
 }
 
 fn configure_project_type(machine: &Machine, kind: &str) {
@@ -1739,7 +1734,7 @@ fn configure_project_type(machine: &Machine, kind: &str) {
     );
     put(
         &skills.join("factory/factory.yaml"),
-        "x-house:\n  merge-types:\n    protectedPaths: [factory/]\n    types:\n      personal: {owner_approve: false, review: true, gate: full}\n      prototyping: {owner_approve: false, review: false, gate: builds-and-tests}\n",
+        "x-house:\n  merge-types:\n    protectedPaths: [factory/, .agents/closeout.toml]\n    types:\n      personal: {owner_approve: false, review: true, gate: full}\n      prototyping: {owner_approve: false, review: false, gate: builds-and-tests}\n",
     );
     git(&skills, &["add", "factory/factory.yaml"]);
     git(&skills, &["commit", "-m", "Factory"]);
@@ -1984,6 +1979,40 @@ fn check_attestations_keep_gate_and_owner_refusals() {
         peer.refused(RefusalCode::NotAllowed);
         peer.disconnect();
     }
+}
+
+#[test]
+fn pull_show_requires_owner_approval_for_the_closeout_declaration() {
+    let machine = Machine::new();
+    configure_project_type(&machine, "prototyping");
+    let ticket = machine.ticket("Change install");
+    machine.forge();
+    typed_pull(&machine, &ticket, "**Door:** two-way", "src/app.rs");
+    machine.exec(&["pull", "record-gate", PULL, NEW_HEAD, "pass", "test"]);
+    let draft = format!("builds/{ticket}/gate-results.json");
+    git(&machine.root, &["add", &draft]);
+    git(&machine.root, &["commit", "-m", "Record passing check"]);
+    git(
+        &machine.root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let unprotected: PullVerdict = machine.read(&["pull", "show", PULL, "--json"]);
+    assert_eq!(unprotected.reason, "type_prototyping");
+    assert!(unprotected.approved);
+
+    typed_pull(
+        &machine,
+        &ticket,
+        "**Door:** two-way",
+        ".agents/closeout.toml",
+    );
+    let protected: PullVerdict = machine.read(&["pull", "show", PULL, "--json"]);
+    assert_eq!(protected.reason, "missing");
+    assert!(!protected.approved);
+    machine.approve(NEW_HEAD);
+    let approved: PullVerdict = machine.read(&["pull", "show", PULL, "--json"]);
+    assert_eq!(approved.reason, "owner_approved");
+    assert!(approved.approved);
 }
 
 #[test]
@@ -2386,18 +2415,36 @@ fn a_required_install_can_finish_at_the_approved_merged_head() {
     assert_eq!(card(&machine, &ticket).column(), Column::Review);
     peer.send(&report("blank", " "));
     peer.refused(RefusalCode::Invalid);
-    peer.send(&report("wrong", "true"));
-    let FromDocket::Refusal {
-        code: RefusalCode::NotAllowed,
-        message,
-        ..
-    } = peer.next()
-    else {
-        panic!("an unrelated command cannot close the ticket");
-    };
-    assert!(message.contains("\"task install\""), "{message}");
-    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
-    assert_eq!(shown.status, "in_progress");
+    let mut absent = serde_json::to_value(finish(
+        &run,
+        "absent",
+        FinishOutcome::Merged,
+        Some(NEW_HEAD),
+    ))
+    .unwrap();
+    absent.as_object_mut().unwrap().remove("after_merge");
+    let mut empty = absent.clone();
+    empty["id"] = "empty".into();
+    empty["after_merge"] = serde_json::json!([]);
+    for frame in [
+        absent,
+        empty,
+        serde_json::to_value(report("wrong", "true")).unwrap(),
+    ] {
+        peer.send_raw(&frame.to_string());
+        let reply = peer.next();
+        let FromDocket::Refusal {
+            code: RefusalCode::NotAllowed,
+            message,
+            ..
+        } = reply
+        else {
+            panic!("a missing install must refuse finish: {reply:?}");
+        };
+        assert_eq!(message.lines().last(), Some(r#"missing: "task install""#));
+        let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+        assert_eq!(shown.status, "in_progress");
+    }
     peer.apply(&report("f1", "  task install\t"), "f1");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
     assert_eq!(shown.status, "closed");
@@ -2407,16 +2454,8 @@ fn a_required_install_can_finish_at_the_approved_merged_head() {
     peer.disconnect();
 }
 
-fn merge_and_finish(install_required: bool) {
+fn merge_and_finish() {
     let machine = Machine::new();
-    if install_required {
-        put(
-            &machine.root.join(".agents/closeout.toml"),
-            "target = 'local'\ninstall = 'true'\n",
-        );
-        git(&machine.root, &["add", ".agents/closeout.toml"]);
-        git(&machine.root, &["commit", "-m", "Declare install"]);
-    }
     let ticket = machine.ticket("Change code");
     schedule_card(&machine, &ticket);
     machine.exec(&["go", &ticket, "--owner"]);
@@ -2475,36 +2514,7 @@ fn merge_and_finish(install_required: bool) {
     let finished = finish(run, "f2", FinishOutcome::Merged, Some(NEW_HEAD));
     peer.apply(&finished, "f2");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
-    if install_required {
-        assert_eq!(shown.status, "in_progress");
-        let review = card(&machine, &ticket);
-        assert_eq!(review.column(), Column::Review);
-        peer.apply(&finished, "f2");
-        assert_eq!(card(&machine, &ticket), review);
-        let capacity: Capacity = machine.read(&["capacity", "--json"]);
-        assert_eq!(capacity.running, 0);
-        for _ in 0..2 {
-            let holds: BTreeMap<String, docket_core::pickup::Hold> =
-                machine.read(&["hold", "--list"]);
-            let close_out = holds.get(&ticket).expect("pending close-out hold");
-            assert_eq!(close_out.kind(), Some(docket_core::pickup::HoldKind::Pull));
-            assert_eq!(close_out.waits_on, PULL);
-            machine.exec(&["pull", "show", PULL]);
-            assert_eq!(card(&machine, &ticket), review);
-        }
-        let hold = ["hold", &ticket, "--reason", "Install failed"];
-        machine.exec(&hold);
-        let blocked = card(&machine, &ticket);
-        assert_eq!(blocked.column(), Column::Blocked);
-        machine.exec(&["pull", "show", PULL]);
-        assert_eq!(card(&machine, &ticket), blocked);
-        machine.exec(&["release", &ticket]);
-        assert_eq!(card(&machine, &ticket).column(), Column::Review);
-        machine.exec(&hold);
-        machine.exec(&["close", &ticket, "--reason", "Install verified"]);
-    } else {
-        assert_eq!(shown.status, "closed");
-    }
+    assert_eq!(shown.status, "closed");
     assert_eq!(card(&machine, &ticket).column(), Column::Done);
     peer.disconnect();
 }
