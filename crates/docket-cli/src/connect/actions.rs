@@ -64,75 +64,18 @@ pub(super) fn checkout(repo: &Repository, grant: &Live) -> io::Result<(PathBuf, 
 }
 
 pub(super) fn claim(run: &Run) -> Result<(), Refused> {
-    let config = Config::read()
-        .map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
-    let repo = Repository::load(&run.root).map_err(repo_refusal)?;
-    if repo.board_active() {
-        let mut card = crate::board_events::Card::load(&run.root, &run.ticket)
-            .map_err(board_refusal)?
-            .filter(|card| card.last().column() == docket_core::column::Column::Ready)
-            .ok_or_else(|| {
-                Refused::new(
-                    RefusalCode::OutOfDate,
-                    "The offered card is no longer Ready.",
-                )
-            })?;
-        return card
-            .pickup(Actor::Foreman, Timestamp::now())
-            .map_err(board_refusal);
-    }
-    edit(run, |repo, ticket| {
-        claimable(&config, repo, &run.ticket)?;
-        match ticket.status() {
-            Status::Open => {
-                let by_settings = repo.record_started_alone(&run.ticket)?;
-                ticket.transition(Event::Start, &today());
-                if by_settings {
-                    ticket.add_note("docket", "Started by settings, not by the owner's Go");
-                }
-            }
-            Status::InProgress => {}
-            Status::Closed | Status::Deferred => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "The offered ticket is no longer open.",
-                ));
-            }
-        }
-        Ok(())
-    })
-    .map_err(|mut refusal| {
-        if refusal.code == RefusalCode::Invalid {
-            refusal.code = RefusalCode::OutOfDate;
-        }
-        refusal
-    })?;
-    if let Some(mut card) =
-        crate::board_events::Card::load(&run.root, &run.ticket).map_err(board_refusal)?
-    {
-        card.pickup(Actor::Foreman, Timestamp::now())
-            .map_err(board_refusal)?;
-    }
-    Ok(())
-}
-
-fn claimable(config: &Config, repo: &Repository, ticket: &str) -> io::Result<()> {
-    let live = std::collections::BTreeSet::new();
-    let refused = |reason| io::Error::new(io::ErrorKind::InvalidInput, reason);
-    if repo.board_active() || repo.go_source(ticket).is_none() {
-        return Err(refused("Go no longer covers the offered ticket."));
-    }
-    if config.is_parked(&repo.root)
-        || repo.unreadable_hold(ticket)
-        || repo.observed_holds(&config.repos).contains_key(ticket)
-        || !repo
-            .ready_go_with_live(None, None, Some(&live))
-            .iter()
-            .any(|ready| ready.id == ticket)
-    {
-        return Err(refused("The offered ticket is no longer startable."));
-    }
-    Ok(())
+    Repository::load(&run.root).map_err(repo_refusal)?;
+    let mut card = crate::board_events::Card::load(&run.root, &run.ticket)
+        .map_err(board_refusal)?
+        .filter(|card| card.last().column() == docket_core::column::Column::Ready)
+        .ok_or_else(|| {
+            Refused::new(
+                RefusalCode::OutOfDate,
+                "The offered card is no longer Ready.",
+            )
+        })?;
+    card.pickup(Actor::Foreman, Timestamp::now())
+        .map_err(board_refusal)
 }
 
 pub(super) fn notify_offer(run: &Run, problem: ForemanOfferProblem) {
@@ -150,17 +93,14 @@ pub(super) fn stop_reason(run: &Run) -> Option<String> {
     let Ok(repo) = Repository::load(&run.root) else {
         return None;
     };
-    let card = repo.get(&run.ticket)?.column_move()?;
-    let target = card.wait_target()?.strip_prefix("instruction:")?;
     let ticket = repo.get(&run.ticket)?;
-    let Ok(items) = docket_core::instruction::read(&ticket.id, &ticket.body) else {
-        return None;
-    };
-    docket_core::instruction::binding_stops(&items)
-        .iter()
-        .any(|item| item.id == target)
-        .then(|| card.public_reason().map(str::to_owned))
-        .flatten()
+    let card = ticket.column_move()?;
+    let target = card.wait_target()?;
+    if docket_core::instruction::binding_stop_target(ticket, target) == Ok(true) {
+        card.public_reason().map(str::to_owned)
+    } else {
+        None
+    }
 }
 
 pub(super) fn file(
