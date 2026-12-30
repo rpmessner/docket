@@ -126,6 +126,50 @@ fn menu_requests_one_fix() {
     assert!(messages().contains("alpha #7 sent back"));
 }
 
+fn foreman_owns_sample_pull(s: &Session) {
+    let path = docket_platform::data_dir()
+        .unwrap()
+        .join(docket_core::foreman::LEDGER_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let root = serde_json::to_string(&s.dir.path().join("alpha")).unwrap();
+    write!(
+        std::fs::File::create_new(path).unwrap(),
+        r#"{{"runs":{{"run-1":{{"ticket":"test-1.1","project":"test","root":{root},"state":"waiting","asks":{{}}}}}}}}"#
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_foreman_pull_saves_send_back_without_notifying_the_coordinator() {
+    if !isolated("send_back::a_foreman_pull_saves_send_back_without_notifying_the_coordinator") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    foreman_owns_sample_pull(&s);
+    s.hit(BUTTON);
+    s.draw();
+    assert_eq!(list(Some(URL)).unwrap().len(), 1);
+    assert_eq!(messages(), "");
+}
+
+#[test]
+fn a_foreman_pull_saves_approval_without_notifying_the_coordinator() {
+    if !isolated("send_back::a_foreman_pull_saves_approval_without_notifying_the_coordinator") {
+        return;
+    }
+    let mut s = open(658., SAMPLE);
+    foreman_owns_sample_pull(&s);
+    s.hit("Approve");
+    s.draw();
+    let store =
+        docket_core::pull::receipt::Store::local(URL, &s.dir.path().join("alpha"), false).unwrap();
+    assert_eq!(
+        store.check(crate::pulls::tests::HEAD),
+        docket_core::pull::receipt::Verdict::OwnerApproved
+    );
+    assert_eq!(messages(), "");
+}
+
 #[test]
 fn failing() {
     if !isolated("send_back::failing") {

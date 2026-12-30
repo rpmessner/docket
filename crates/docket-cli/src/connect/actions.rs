@@ -6,6 +6,7 @@ use docket_core::{
     capacity::{BuildSettings, Limits},
     column::{Actor, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
+    pull::sent_back,
     question::{
         self, Action, DesignOptions, Draft, Kind, Questions,
         delivery::{self, ForemanOfferProblem},
@@ -185,7 +186,9 @@ pub(super) fn file(
                 Some(&merge.commit),
             )
             .map_err(pull_refusal)?;
-            let answer = merge_answer(&live, &merge.commit, false);
+            let answer = sent_back_answer(&merge.pull, &merge.commit)
+                .map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?
+                .or_else(|| merge_answer(&live, &merge.commit, false));
             let approved = answer.as_ref().is_some_and(Answer::covers_pin);
             Ok((
                 Filed::Merge {
@@ -329,7 +332,7 @@ impl Answer {
     }
 }
 
-pub(super) fn answer(run: &Run, filed: &Filed) -> Option<Answer> {
+pub(super) fn answer(run: &Run, filed: &Filed, refresh: bool) -> Option<Answer> {
     match filed {
         Filed::Question(id) => {
             let Ok(q) = Questions::open(&run.root).and_then(|store| store.show(id)) else {
@@ -345,6 +348,12 @@ pub(super) fn answer(run: &Run, filed: &Filed) -> Option<Answer> {
             commit,
             approved,
         } => {
+            // The saved request belongs to the ask's pin, even if the live pull has moved.
+            match sent_back_answer(pull, commit) {
+                Ok(None) if refresh => {}
+                Ok(answer) => return answer,
+                Err(_unreadable) => return None,
+            }
             let Ok(live) = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, None)
             else {
                 return None;
@@ -357,7 +366,12 @@ pub(super) fn answer(run: &Run, filed: &Filed) -> Option<Answer> {
 fn question_answer(status: question::State, action: Option<&Action>) -> Option<Answer> {
     use question::State;
     let (outcome, text, option) = match status {
-        State::Absent | State::Open | State::SetAside => return None,
+        State::Absent | State::Open => return None,
+        State::SetAside => (
+            AnswerOutcome::Unanswered,
+            Some("The owner set the question aside.".into()),
+            None,
+        ),
         State::NeedsEvidence => (
             AnswerOutcome::Unanswered,
             Some("The owner asked for more evidence.".into()),
@@ -392,6 +406,15 @@ fn question_answer(status: question::State, action: Option<&Action>) -> Option<A
         option,
         commit: None,
     })
+}
+
+fn sent_back_answer(pull: &str, commit: &str) -> io::Result<Option<Answer>> {
+    Ok(sent_back::read(pull, commit)?.map(|record| Answer {
+        outcome: AnswerOutcome::Unanswered,
+        text: Some(record.answer_text()),
+        option: None,
+        commit: Some(commit.to_owned()),
+    }))
 }
 
 fn merge_answer(
