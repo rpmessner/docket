@@ -8,6 +8,7 @@ use docket_core::coordinator::{
     Config, Route,
     link::{Effect, Event, Link, State, step},
 };
+use docket_core::herdr::owner_chat::{self, Mode};
 use gpui::{AppContext, Context};
 use std::{
     path::Path,
@@ -110,7 +111,7 @@ pub(super) fn invoke(
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Single,
-    Pair,
+    Pair { after_agy: bool },
     Initiative(&'a str),
 }
 
@@ -155,8 +156,11 @@ fn launcher_output(
     if let Some(repo) = root {
         match target {
             Target::Single => (),
-            Target::Pair => {
+            Target::Pair { after_agy } => {
                 launcher.arg("--pair");
+                if after_agy {
+                    launcher.args(["--chat-agent", "claude"]);
+                }
             }
             Target::Initiative(id) => {
                 launcher.arg(repo).args(["--scope", id]);
@@ -203,8 +207,10 @@ fn invoke_pair(
     root: &Path,
     expected: Option<&str>,
     fresh: bool,
+    after_agy: bool,
 ) -> Result<PairAttempt, String> {
-    let output = launcher_output(command, Some(root), expected, fresh, Target::Pair)?;
+    let target = Target::Pair { after_agy };
+    let output = launcher_output(command, Some(root), expected, fresh, target)?;
     // Usage can mention supported options. Only retry an explicit rejection.
     if output.status.code() == Some(2)
         && let Ok(stderr) = std::str::from_utf8(&output.stderr)
@@ -217,7 +223,7 @@ fn invoke_pair(
     {
         return Ok(PairAttempt::Unsupported);
     }
-    let reply = checked_reply(command, output, Some(root), expected, fresh, Target::Pair)?;
+    let reply = checked_reply(command, output, Some(root), expected, fresh, target)?;
     let (address, chat) = pair_reply(&reply).ok_or(UPDATE)?;
     Ok(PairAttempt::Confirmed(address.into(), chat.into()))
 }
@@ -308,6 +314,81 @@ pub(super) enum Outcome {
     CoordinatorOnly,
 }
 
+struct Launched {
+    coordinator: String,
+    chat: Option<String>,
+    outcome: Outcome,
+}
+
+enum PairError {
+    Report(String),
+    FocusCoordinator(String),
+}
+
+fn launch_pair(
+    command: &Path,
+    root: &Path,
+    before: &Link,
+    expected: Option<&str>,
+    fresh: bool,
+) -> Result<Launched, PairError> {
+    let mode = owner_chat::mode(&before.main, before.chat.as_deref())
+        .map_err(|error| PairError::Report(error.to_string()))?;
+    match mode {
+        Mode::Agy { model } => {
+            let coordinator = if let Some(address) = expected {
+                address.to_owned()
+            } else {
+                let reply = run_launcher(command, Some(root), None, fresh, Target::Single)
+                    .map_err(PairError::Report)?;
+                let mut lines = reply.lines();
+                confirmation(&mut lines)
+                    .filter(|_| lines.next().is_none())
+                    .map(|(_, address)| address.to_owned())
+                    .ok_or_else(|| {
+                        PairError::Report("Launcher did not confirm the coordinator.".into())
+                    })?
+            };
+            let chat = owner_chat::ensure(
+                &before.main,
+                &coordinator,
+                model.as_deref(),
+                expected.is_none(),
+            )
+            .map_err(|error| {
+                PairError::Report(format!("Antigravity chat did not start: {error}"))
+            })?;
+            owner_chat::focus(&chat).map_err(|error| PairError::Report(error.to_string()))?;
+            Ok(Launched {
+                coordinator,
+                chat: Some(chat),
+                outcome: Outcome::Connected,
+            })
+        }
+        Mode::Legacy { after_agy } => {
+            match invoke_pair(command, root, expected, fresh, after_agy)
+                .map_err(PairError::FocusCoordinator)?
+            {
+                PairAttempt::Confirmed(coordinator, chat) => Ok(Launched {
+                    coordinator,
+                    chat: Some(chat),
+                    outcome: Outcome::Connected,
+                }),
+                // The plain invocation retains --fresh/--expect and cannot retry again.
+                PairAttempt::Unsupported => {
+                    let coordinator =
+                        invoke(command, Some(root), expected, fresh).map_err(PairError::Report)?;
+                    Ok(Launched {
+                        coordinator,
+                        chat: None,
+                        outcome: Outcome::CoordinatorOnly,
+                    })
+                }
+            }
+        }
+    }
+}
+
 fn changed_route(
     before: &Link,
     original: &Link,
@@ -365,19 +446,15 @@ pub(super) fn launch(
         let result = changed_route(&before, original, expected);
         return (Some(before), result);
     }
-    let Ok(confirmed) = step(before.window_state(false), event) else {
-        return (
-            Some(before),
-            Err("Sessions changed. No start command ran.".into()),
-        );
+    let fresh = match step(before.window_state(false), event) {
+        Ok(step) if before.ended == original.ended => step.effects.contains(&Effect::LaunchFresh),
+        Ok(_) | Err(_) => {
+            return (
+                Some(before),
+                Err("Sessions changed. No start command ran.".into()),
+            );
+        }
     };
-    if before.ended != original.ended {
-        return (
-            Some(before),
-            Err("Sessions changed. No start command ran.".into()),
-        );
-    }
-    let fresh = confirmed.effects.contains(&Effect::LaunchFresh);
     // A partial launch may have left a usable coordinator. Never start a
     // second one or follow a replacement for the one the owner selected.
     let fallback = |reason: String| {
@@ -393,25 +470,29 @@ pub(super) fn launch(
         }
         (observed, Err(reason))
     };
-    let (address, chat, outcome) = if let Some(id) = initiative {
-        let result = run_launcher(command, Some(root), expected, fresh, Target::Initiative(id))
-            .and_then(|reply| initiative_reply(&reply, expected).map(str::to_owned));
-        match result {
-            Ok(address) => (address, None, Outcome::Connected),
-            Err(reason) => return (read(), Err(reason)),
-        }
+    let result = if let Some(id) = initiative {
+        run_launcher(command, Some(root), expected, fresh, Target::Initiative(id))
+            .and_then(|reply| {
+                initiative_reply(&reply, expected).map(|address| Launched {
+                    coordinator: address.to_owned(),
+                    chat: None,
+                    outcome: Outcome::Connected,
+                })
+            })
+            .map_err(PairError::Report)
     } else {
-        match invoke_pair(command, root, expected, fresh) {
-            Err(reason) => return fallback(reason),
-            Ok(PairAttempt::Confirmed(address, chat)) => (address, Some(chat), Outcome::Connected),
-            // The plain invocation retains --fresh/--expect and cannot retry again.
-            Ok(PairAttempt::Unsupported) => match invoke(command, Some(root), expected, fresh) {
-                Ok(address) => (address, None, Outcome::CoordinatorOnly),
-                Err(reason) => return (read(), Err(reason)),
-            },
-        }
+        launch_pair(command, root, &before, expected, fresh)
     };
-    let (address, chat) = (address.as_str(), chat.as_deref());
+    let Launched {
+        coordinator,
+        chat,
+        outcome,
+    } = match result {
+        Ok(launched) => launched,
+        Err(PairError::Report(reason)) => return (read(), Err(reason)),
+        Err(PairError::FocusCoordinator(reason)) => return fallback(reason),
+    };
+    let (address, chat) = (coordinator.as_str(), chat.as_deref());
     if expected.is_some_and(|target| target != address) {
         return (read(), Err("Coordinator changed. Check Herdr.".into()));
     }

@@ -153,7 +153,9 @@ impl Shell {
     pub(in crate::view) fn review_desk_header(&self, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.needs_you;
         let history = panel.filter != Filter::Open && !self.desk.results;
-        let [questions, steps, pulls, go] = if self.all_projects() {
+        let [questions, steps, pulls, go] = if self.saved_columns_view() {
+            self.board_decision_counts()
+        } else if self.all_projects() {
             self.all_counts()
         } else {
             self.project_counts(self.repo)
@@ -214,20 +216,7 @@ impl Shell {
                     .flex_wrap()
                     .justify_between()
                     .child(heading)
-                    .child(
-                        row().gap_1().child(queue).child(activate(
-                            kit::navigation_link(
-                                t,
-                                "desk-history",
-                                "History".into(),
-                                kit::LinkArrow::Forward,
-                                history.into(),
-                            )
-                            .px_2(),
-                            cx,
-                            |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
-                        )),
-                    ),
+                    .child(self.desk_header_actions(queue, history, t, cx)),
             )
             .when(history, |bar| {
                 bar.child(
@@ -248,6 +237,34 @@ impl Shell {
             .children(self.desk_item_navigation(counts, (total, unread), t, cx))
             .border_b_1()
             .border_color(rgb(t.border))
+    }
+
+    fn desk_header_actions(&self, queue: Div, history: bool, t: Theme, cx: &Context<Self>) -> Div {
+        row()
+            .gap_1()
+            .child(queue)
+            .child(activate(
+                kit::navigation_link(
+                    t,
+                    "desk-history",
+                    "History".into(),
+                    kit::LinkArrow::Forward,
+                    history.into(),
+                )
+                .px_2(),
+                cx,
+                |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
+            ))
+            .when(self.board_page(), |actions| {
+                actions.child(
+                    t.button("close-board-desk", "Close".into(), false)
+                        .tab_stop(true)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            drop(s.pane(crate::desk::Event::Tickets));
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
     pub(super) fn desk_pulls_incomplete(&self) -> bool {
@@ -313,26 +330,37 @@ impl Shell {
                     .text_color(rgb(t.muted))
                     .child("Switch queue"),
             )
-            .children(choices.map(|(kind, n)| {
-                let name = kind.map_or("All decisions", Kind::label);
-                activate(
-                    kit::navigation_link(
-                        t,
-                        name,
-                        caption(kind, n),
-                        kit::LinkArrow::Forward,
-                        (active == kind).into(),
-                    )
-                    .w_full()
-                    .px_2()
-                    .justify_start()
-                    .aria_selected(active == kind)
-                    .map(crate::hit!(format!("desk queue {name}"))),
-                    cx,
-                    move |s, w, cx| s.open_decision_list(kind, w, cx),
-                )
-            }));
+            .children(
+                choices
+                    .into_iter()
+                    .filter(|(kind, _)| !self.saved_columns_view() || *kind != Some(Kind::Go))
+                    .map(|(kind, n)| {
+                        let name = kind.map_or("All decisions", Kind::label);
+                        activate(
+                            kit::navigation_link(
+                                t,
+                                name,
+                                caption(kind, n),
+                                kit::LinkArrow::Forward,
+                                (active == kind).into(),
+                            )
+                            .w_full()
+                            .px_2()
+                            .justify_start()
+                            .aria_selected(active == kind)
+                            .map(crate::hit!(format!("desk queue {name}"))),
+                            cx,
+                            move |s, w, cx| s.open_decision_list(kind, w, cx),
+                        )
+                    }),
+            );
         self.review_desk_menu(Menu::Queue, trigger, items, t, cx)
+    }
+
+    pub(crate) fn open_all_local_decisions(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.show_all().is_ok() {
+            self.open_decision_list(None, w, cx);
+        }
     }
 
     fn open_decision_list(&mut self, kind: Option<Kind>, w: &mut Window, cx: &mut Context<Self>) {

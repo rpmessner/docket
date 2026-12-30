@@ -309,7 +309,7 @@ fn merge_clock_uses_approval_or_opening_not_ongoing_tests() {
             },
             stage: Some(Stage::Integrate),
             herdr: build(Turn::Working, None),
-            test_running: true,
+            pending_gate_at: Some(at(9_000)),
             ..ready()
         };
         let before = decide(&facts, at(9199));
@@ -570,28 +570,52 @@ fn saved_clocks_and_missing_times() {
         assert_ne!(answer.state, Some(State::Stuck));
         assert_eq!(answer.started_at, None);
     }
-    for facts in [
-        Facts {
-            stage: Some(Stage::Review),
-            last_activity_at: Some(at(100)),
-            test_running: true,
-            ..ready
-        },
-        Facts {
-            stage: Some(Stage::Review),
-            last_activity_at: Some(at(100)),
-            herdr: build(Turn::Working, None),
-            ..ready
-        },
-    ] {
-        assert_eq!(decide(&facts, at(10_000)).state, Some(State::FinishingUp));
-    }
+    let working = Facts {
+        stage: Some(Stage::Review),
+        last_activity_at: Some(at(100)),
+        herdr: build(Turn::Working, None),
+        ..ready
+    };
+    assert_eq!(decide(&working, at(10_000)).state, Some(State::FinishingUp));
     let checking = Facts {
         herdr: build(Turn::Working, Some(Check::Running(at(100)))),
         ..ready
     };
     assert_eq!(decide(&checking, at(2800)).state, Some(State::Building));
     assert_eq!(decide(&checking, at(2801)).started_at, Some(at(100)));
+}
+
+#[test]
+fn recorded_gate_pass_times_out_at_45_minutes_even_without_herdr() {
+    let start = at(10_000);
+    let review = Facts {
+        stage: Some(Stage::Review),
+        stage_at: Some(at(100)),
+        last_activity_at: Some(at(100)),
+        herdr: Herdr::Fresh(None),
+        ..ready()
+    };
+    assert_eq!(decide(&review, at(7299)).state, Some(State::FinishingUp));
+    assert_eq!(decide(&review, at(7300)).state, Some(State::Stuck));
+
+    let testing = Facts {
+        pending_gate_at: Some(start),
+        last_activity_at: Some(at(12_000)),
+        ..review
+    };
+    let running = decide(&testing, at(12_699));
+    assert_eq!(running.state, Some(State::FinishingUp));
+    assert_eq!(running.reason, Some("Tests running"));
+    assert_eq!(running.started_at, Some(start));
+
+    let disconnected = Facts {
+        herdr: Herdr::Unavailable,
+        ..testing
+    };
+    let overdue = decide(&disconnected, at(12_700));
+    assert_eq!(overdue.state, Some(State::Stuck));
+    assert_eq!(overdue.reason, Some("No test result after 45 min"));
+    assert_eq!(overdue.started_at, Some(start));
 }
 
 #[test]

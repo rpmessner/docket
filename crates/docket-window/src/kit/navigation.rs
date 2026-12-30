@@ -5,8 +5,11 @@ use gpui::{
 };
 
 pub(crate) fn flat_button(t: Theme, id: impl Into<ElementId>, label: &str, face: Div) -> Button {
-    face.id(id)
-        .map(crate::hit!(label.to_owned()))
+    button_face(t, label, face.id(id))
+}
+
+pub(crate) fn button_face(t: Theme, label: &str, face: Button) -> Button {
+    face.map(crate::hit!(label.to_owned()))
         .role(Role::Button)
         .aria_label(label.to_owned())
         .focusable()

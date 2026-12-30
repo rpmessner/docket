@@ -1989,6 +1989,7 @@ mod tests {
         let root = home.join("repo");
         let history = CollisionHistory::new(&home.join(".local/share/docket"));
         let reason = "expected an unclaimed ticket";
+        schedule_card(&root, &ticket);
         ok(
             &home,
             &root,
@@ -2006,6 +2007,9 @@ mod tests {
                 "late refusal",
             ],
         );
+        let card = saved_card(&root, &ticket);
+        assert_eq!(card.column(), docket_core::column::Column::Blocked);
+        assert_eq!(card.public_reason(), Some(reason));
         let entries = history.read().unwrap();
         let mut failures = entries
             .iter()
@@ -4131,6 +4135,33 @@ esac
         assert_eq!(report.idle.idle_secs, 60);
     }
 
+    fn saved_card(root: &Path, ticket: &str) -> docket_core::column::Move {
+        let text =
+            std::fs::read_to_string(root.join(format!("tickets/{ticket}.column.json"))).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn schedule_card(root: &Path, id: &str) -> docket_core::column::Move {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        Repository::move_column(
+            root,
+            id,
+            None,
+            Change {
+                cause: Event::Schedule,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+        saved_card(root, id)
+    }
+
     #[test]
     fn a_plain_redeemed_slot_survives_replay_until_returned_or_started() {
         #[derive(Deserialize)]
@@ -4146,6 +4177,7 @@ esac
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
         let ticket = go(&home, &root, &[]);
+        let scheduled = schedule_card(&root, &ticket);
         let first = read(&home, &root).granted.remove(0);
         let id = first.id.to_string();
         let redeem = ["slot", "redeem", &ticket, &first.job, &id, "--json"];
@@ -4164,9 +4196,11 @@ esac
         assert_eq!(in_flight.free, Some(0));
         assert!(in_flight.granted.is_empty());
         assert!(refused(&home, &root, &redeem).contains("no matching unused grant"));
+        assert_eq!(saved_card(&root, &ticket), scheduled);
 
         ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
         let replacement = read(&home, &root);
+        assert_eq!(saved_card(&root, &ticket), scheduled);
         assert_eq!(replacement.launching, []);
         let next = &replacement.granted[0];
         assert_ne!(next.id, first.id);
@@ -4183,10 +4217,13 @@ esac
         assert_eq!(running.free, Some(0));
         assert_eq!(running.launching, []);
         assert!(running.ungranted.is_empty());
+        let picked_up = saved_card(&root, &ticket);
+        assert_eq!(picked_up.column(), docket_core::column::Column::InProgress);
         assert!(
             refused(&home, &root, &["slot", "launch-failed", &ticket, &next_id])
                 .contains("no matching launch")
         );
+        assert_eq!(saved_card(&root, &ticket), picked_up);
     }
 
     // Counting everything (docket-nwi.13): finishing asks, design rounds,

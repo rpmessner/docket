@@ -254,6 +254,7 @@ impl Shell {
         }
         self.begin_visit();
         let decision = self.desk.decision;
+        let board_without_desk = self.board_page() && !self.desk.layout.decisions();
         let ledger = self.ledger_listing();
         let answered = matches!(decision, nav::State::Questions | nav::State::Evidence)
             && self.desk.answers != crate::answered::State::Waiting;
@@ -261,6 +262,9 @@ impl Shell {
         self.viewer = None;
         self.scope_event(Event::Combine);
         self.home.epic = None;
+        if board_without_desk {
+            return Ok(());
+        }
         if ledger {
             self.layout(crate::desk::Event::Decisions);
             return Ok(());

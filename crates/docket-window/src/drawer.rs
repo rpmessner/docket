@@ -447,12 +447,30 @@ impl Shell {
             .children(
                 ticket
                     .filter(|ticket| {
-                        !document
+                        !self.saved_columns_view()
+                            && !document
                             && ticket.status() != Status::Closed
                             && self.unreadable_record(repo, ticket).is_none()
                     })
                     .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
             )
+            .when(self.saved_columns_view() && !document, |body| {
+                body.children(
+                    ticket
+                        .and_then(|ticket| self.reader_chat(&ticket.id, t, cx))
+                        .map(|(button, error)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .children(error)
+                                .child(button)
+                        }),
+                )
+            })
     }
     fn question_link(
         &self,
@@ -492,7 +510,13 @@ impl Shell {
         repo: &Repository,
         ticket: &Ticket,
     ) -> Option<crate::display_state::Display> {
-        (ticket.ticket_type != TicketType::Epic).then(|| self.ticket_display(repo, ticket))
+        (ticket.ticket_type != TicketType::Epic).then(|| {
+            if self.saved_columns_view() {
+                self.saved_ticket_display(repo, ticket)
+            } else {
+                self.ticket_display(repo, ticket)
+            }
+        })
     }
 
     #[cfg(test)]
@@ -529,7 +553,7 @@ impl Shell {
                 .child(progress.render(t, &ticket.id, text))
                 .child(text(metadata));
         };
-        let label = reading.status.label();
+        let label = reading.label();
         div()
             .flex()
             .flex_wrap()
@@ -560,7 +584,8 @@ impl Shell {
                 },
             )
             .when(
-                repo.pause_for(&ticket.id).is_some()
+                !self.saved_columns_view()
+                    && repo.pause_for(&ticket.id).is_some()
                     && self.build_reading(&ticket.id) != Some(true),
                 |row| row.child(crate::pause::badge(t).map(crate::hit!("Reader status Paused"))),
             )

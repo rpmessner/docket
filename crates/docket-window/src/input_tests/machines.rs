@@ -1147,6 +1147,35 @@ fn far_pull_card() {
 }
 
 #[test]
+fn local_count_rule_also_applies_to_remote_badges() {
+    let mut s = Session::sized(1198., 786.);
+    let (store, id) = s.ask(None);
+    let open = store.show(&id).unwrap();
+    let deferred = store
+        .respond(&open, docket_core::question::Action::SetAside)
+        .unwrap()
+        .question;
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![open]);
+    });
+    s.draw();
+    s.bounds("work_mac  2");
+    s.bounds("alpha badge 2");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![deferred]);
+    });
+    s.draw();
+    s.bounds("work_mac  1");
+    s.bounds("alpha badge 1");
+    assert!(!s.visible("Questions badge 1"));
+}
+
+#[test]
 fn machine_switch() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 920.);

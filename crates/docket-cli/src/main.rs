@@ -1,9 +1,11 @@
 mod ages;
 mod args;
+mod board_events;
 mod capacity;
 mod catalog;
 mod check;
 mod checkins;
+mod column_preview;
 mod connect;
 mod consumer_contract;
 mod doc;
@@ -152,7 +154,13 @@ fn require_config() -> io::Result<()> {
 fn warns_about_window(path: &str) -> bool {
     !matches!(
         path,
-        "ui" | "inbox" | "repo review-routing" | "contract" | "ticket-state" | "connect"
+        "ui" | "inbox"
+            | "repo review-routing"
+            | "contract"
+            | "ticket-state"
+            | "column preview"
+            | "connect"
+            | "connect end"
     ) && !path.starts_with("ui ")
 }
 
@@ -180,6 +188,11 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
         && group == "install-receipt"
     {
         install_receipt::run(args)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if input == [docket_core::herdr::owner_chat::SESSION_HOOK] {
+        docket_core::herdr::owner_chat::record_session(io::stdin().lock())?;
+        io::stdout().lock().write_all(b"{}\n")?;
         return Ok(ExitCode::SUCCESS);
     }
     if updater_command(&input)? {
@@ -317,6 +330,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Inbox if json => return Err(usage("docket inbox does not support --json").into()),
         Job::Inbox => inbox::run()?,
         Job::Connect => connect::command(&args).map_err(CliError::Stdout)?,
+        Job::Write if args.cmd.path == "connect end" => connect::end(&args)?,
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;
@@ -397,6 +411,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "capacity report" => {
             return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
+        Job::Read if args.cmd.path == "column preview" => column_preview::run(&checkout()?, json)?,
         Job::Read if args.cmd.path == "ticket-state" => {
             ticket_state::run(args.options.contains_key("--all-projects"), json)?;
         }

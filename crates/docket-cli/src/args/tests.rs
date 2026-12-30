@@ -174,6 +174,7 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
 const TICKET_STATE: &[(Job, &str)] = &[
     (Job::Read, "ticket-state"),
     (Job::Read, "ticket-state --all-projects --json"),
+    (Job::Read, "column preview --json"),
 ];
 
 #[test]
@@ -198,6 +199,7 @@ fn capacity_report_accepts_bounds_and_project_totals() {
 const CONNECTION: &[(Job, &str)] = &[
     (Job::Connect, "connect"),
     (Job::Connect, "connect --schema"),
+    (Job::Write, "connect end app-1 --reason retired"),
 ];
 
 #[test]
@@ -233,6 +235,7 @@ fn catalog_routes_keep_their_jobs() {
         if !matches!(
             cmd.path,
             "pull"
+                | "column"
                 | "repo"
                 | "dep"
                 | "doc"

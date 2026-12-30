@@ -150,6 +150,12 @@ impl Shell {
             *card = question;
         }
     }
+    pub(super) fn open_decision_count(&self, index: usize) -> usize {
+        self.repo_questions(index)
+            .iter()
+            .filter(|q| open_decision(q))
+            .count()
+    }
     pub(super) fn waiting_count(&self, index: usize) -> usize {
         let questions = self.repo_questions(index);
         let waiting_now = questions.iter().filter(|q| waiting(q));

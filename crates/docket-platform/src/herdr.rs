@@ -43,6 +43,35 @@ pub fn client_path() -> io::Result<Option<OsString>> {
     .map(Some)
 }
 
+/// Arguments for `env` in a new Herdr terminal. The machine running the core
+/// can have different defaults, so preserve the launching Docket's paths.
+/// # Errors
+/// Returns an error if the running binary or search path cannot be determined.
+pub fn terminal_docket_environment() -> io::Result<Vec<OsString>> {
+    let docket = env::current_exe()?;
+    let path = client_path()?.unwrap_or_default();
+    let search = env::join_paths(
+        docket
+            .parent()
+            .into_iter()
+            .map(Path::to_owned)
+            .chain(env::split_paths(&path)),
+    )
+    .map_err(io::Error::other)?;
+    let mut path_arg = OsString::from("PATH=");
+    path_arg.push(search);
+    let mut args = vec![path_arg];
+    // Do not forward runtime or state: Herdr owns its endpoint and its terminal state.
+    for key in ["XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+        if let Some(value) = env::var_os(key) {
+            let mut assignment = OsString::from(format!("{key}="));
+            assignment.push(value);
+            args.push(assignment);
+        }
+    }
+    Ok(args)
+}
+
 /// Legacy issue-chat declaration. The path is fixed even when `XDG_CONFIG_HOME` is set.
 #[must_use]
 pub fn issue_chat_declaration_path(home: &Path) -> PathBuf {

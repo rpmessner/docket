@@ -38,6 +38,7 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     backlog: bool,
+    column: docket_core::column::Column,
     #[serde(flatten)]
     answer: Answer<'a>,
     age_seconds: Option<i64>,
@@ -378,7 +379,7 @@ impl Records {
                     blocker: self
                         .blockers(ticket, slots, (herdr.status == "fresh").then_some(live))
                         .next(),
-                    test_running: false,
+                    pending_gate_at: record.and_then(LoopRecord::pending_gate_at),
                     pull,
                     pull_as_of,
                     slot: slots.line.get(&ticket.id).copied().unwrap_or_default(),
@@ -388,6 +389,7 @@ impl Records {
                     id: &ticket.id,
                     title: &ticket.title,
                     backlog: ticket.is_backlogged(),
+                    column: ticket.column(),
                     age_seconds: answer.age_seconds(now),
                     answer,
                 }
@@ -813,7 +815,15 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
             write!(out, "  {} {} — {label}", row.id, row.title)?;
             if row.answer.reason.is_some_and(|reason| reason != label) {
                 write!(out, ": ")?;
-                write_reason(&mut out, &row.answer, report.observed_at)?;
+                if row.answer.reason == Some(state::TESTS_RUNNING) {
+                    write!(
+                        out,
+                        "{}",
+                        state::timed_status(state::TESTS_RUNNING, row.age_seconds)
+                    )?;
+                } else {
+                    write_reason(&mut out, &row.answer, report.observed_at)?;
+                }
             }
             if let Some(Cause::Ticket { id }) = row.answer.cause {
                 write!(out, " ({id})")?;
@@ -823,7 +833,7 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
             }
             if let Some(age) = row
                 .age_seconds
-                .filter(|_| row.answer.reason != Some("Approved"))
+                .filter(|_| !matches!(row.answer.reason, Some("Approved" | state::TESTS_RUNNING)))
             {
                 write!(out, " — ")?;
                 write_age(&mut out, age)?;

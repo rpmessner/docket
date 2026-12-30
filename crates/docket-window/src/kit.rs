@@ -8,7 +8,8 @@ mod navigation;
 #[cfg(test)]
 pub(crate) use navigation::list_disclosure;
 pub(crate) use navigation::{
-    LinkArrow, flat_button, heading_disclosure, inline_link, navigation_link, scroll_pane,
+    LinkArrow, button_face, flat_button, heading_disclosure, inline_link, navigation_link,
+    scroll_pane,
 };
 
 type Button = Stateful<Div>;
@@ -759,6 +760,28 @@ pub(crate) fn page_tab(t: Theme, slot: Div, id: impl Into<ElementId>, selected: 
         .focus_visible(|s| ring(s, t))
 }
 
+pub(crate) fn underline_tab(t: Theme, label: &'static str, selected: bool, ink: u32) -> Button {
+    div()
+        .id(label)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(28.))
+        .px_2()
+        .border_b_2()
+        .border_color(rgb(if selected { ink } else { t.chrome }))
+        .text_color(rgb(if selected { t.foreground } else { t.muted }))
+        .role(Role::Tab)
+        .aria_selected(selected)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .focus_visible(move |d| ring(d, t))
+        .hover(|d| d.text_color(rgb(t.foreground)))
+        .map(crate::hit!(label))
+        .child(label)
+}
+
 /// A composite tab can contain marks, counts and status text. Only the
 /// selected tab participates in Tab traversal; its list handles arrows.
 pub(crate) fn rail_tab(
@@ -838,9 +861,25 @@ fn link(button: Button, t: Theme, state: State) -> Button {
     })
 }
 
+pub(crate) fn standalone_rail_button(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    enabled: bool,
+    compact: bool,
+) -> Button {
+    let button = rail_tab(t, id, label, false, enabled, compact);
+    if enabled {
+        button.role(Role::Button).tab_stop(true)
+    } else {
+        button.role(Role::Label)
+    }
+}
+
 enum TipAnchor {
     Below,
     Offset(f32, f32),
+    AboveEnd,
 }
 
 #[derive(IntoElement)]
@@ -858,6 +897,10 @@ impl Tool {
     /// Pin both pointer and keyboard tips relative to the button, clear of adjacent content.
     pub(crate) fn tip_at(mut self, left: f32, top: f32) -> Self {
         self.tip_anchor = Some(TipAnchor::Offset(left, top));
+        self
+    }
+    pub(crate) fn tip_above_end(mut self) -> Self {
+        self.tip_anchor = Some(TipAnchor::AboveEnd);
         self
     }
     pub(crate) fn tip_below(mut self) -> Self {
@@ -945,6 +988,7 @@ impl RenderOnce for Tool {
                             Some(TipAnchor::Offset(left, top)) => {
                                 tip.left(px(left)).top(px(top)).w(px(144.))
                             }
+                            Some(TipAnchor::AboveEnd) => tip.right_0().top(px(-42.)).w(px(108.)),
                             Some(TipAnchor::Below) | None => tip.right_0().top(px(34.)),
                         })
                         .child(cx.new(|_| crate::connection::Tip(name.into(), t))),

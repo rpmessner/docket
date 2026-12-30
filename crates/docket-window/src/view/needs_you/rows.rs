@@ -263,7 +263,7 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
                 steps(shell, index, root, done).map(|row| if done { row } else { row.dated(now) }),
             );
         }
-        if include(Kind::Go) {
+        if !shell.saved_columns_view() && include(Kind::Go) {
             entries.extend(
                 go(shell, repo, done)
                     .into_iter()

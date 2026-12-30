@@ -22,12 +22,12 @@ fn counts(t: Theme, d: &Diagram, shell: &Shell) -> Div {
         let count = tally.entry(shell.graph_status(card).status).or_default();
         *count = count.saturating_add(1);
     }
-    for state in status_order() {
+    let saved = shell.saved_columns_view();
+    for (state, label) in status_order(saved) {
         let count = tally.get(&state).copied().unwrap_or_default();
-        if count == 0 && state.0.is_none() {
+        if !saved && count == 0 && state.0.is_none() {
             continue;
         }
-        let label = state.label();
         let text = format!("{label} {}", Theme::count_bracket(count));
         let chip = if count > 0 {
             t.pill(state.emphasis(t))
