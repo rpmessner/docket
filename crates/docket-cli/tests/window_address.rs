@@ -53,13 +53,21 @@ mod tests {
         let dir = runtime();
         let help = ui(&dir).arg("--help").output().expect("help");
         assert!(help.status.success());
-        assert!(!String::from_utf8_lossy(&help.stdout).contains("--machine"));
+        assert!(
+            !std::str::from_utf8(&help.stdout)
+                .expect("help is UTF-8")
+                .contains("--machine")
+        );
         let launch = ui(&dir)
             .args(["--machine", "other"])
             .output()
             .expect("launch");
         assert!(!launch.status.success());
-        assert!(String::from_utf8_lossy(&launch.stderr).contains("--machine"));
+        assert!(
+            std::str::from_utf8(&launch.stderr)
+                .expect("error output is UTF-8")
+                .contains("--machine")
+        );
     }
 
     #[cfg(feature = "window")]

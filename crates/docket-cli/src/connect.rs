@@ -8,7 +8,7 @@ use docket_wire::connect::{DeliveryRefusalReason, FromDocket, FromForeman, Refus
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{self, BufRead as _, BufReader, Read as _, Write},
+    io::{self, BufRead as _, Read as _, Write},
     path::Path,
     sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
@@ -53,7 +53,7 @@ pub(super) fn command(args: &crate::Args<'_>) -> io::Result<()> {
     // Detached: if stdout closes or hello is refused, the process can exit
     // without waiting for the peer to close its end of stdin.
     std::thread::spawn(move || {
-        let mut stdin = BufReader::new(io::stdin().lock());
+        let mut stdin = io::stdin().lock();
         loop {
             let mut bytes = Vec::new();
             let frame = stdin

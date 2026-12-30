@@ -237,55 +237,6 @@ pub(crate) fn read_project_merge_settings(
     })
 }
 
-#[cfg(test)]
-mod merge_settings_tests {
-    use super::*;
-    use std::io::Write as _;
-
-    #[test]
-    fn only_shared_registry_keys_can_send_settings() {
-        let temp = tempfile::tempdir().unwrap();
-        let shared = temp.path().join("shared");
-        let local = temp.path().join("local");
-        fs::create_dir(&shared).unwrap();
-        fs::create_dir(&local).unwrap();
-        let mut file = fs::File::create(temp.path().join("projects.toml")).unwrap();
-        writeln!(file, "[[repos]]\nkey = 'shared'").unwrap();
-        let mut file = fs::File::create(temp.path().join("projects.local.toml")).unwrap();
-        writeln!(file, "[[repos]]\nkey = 'shared'\npath = {shared:?}\n[[repos]]\nkey = 'local'\npath = {local:?}").unwrap();
-        assert!(shared_settings_project(&shared, temp.path(), "shared"));
-        assert!(!shared_settings_project(&local, temp.path(), "local"));
-        assert!(!shared_settings_project(&local, temp.path(), "shared"));
-    }
-
-    #[test]
-    fn readable_type_is_independent_of_the_protected_paths_setting() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        let registry = root.join("projects.toml");
-        let entry = format!("[[repos]]\nkey = 'demo'\npath = {root:?}\n");
-        let read = || read_project_merge_settings(&root, Some(&root));
-        let write = |text: &str| {
-            fs::File::create(&registry)
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
-        };
-
-        assert!(read().is_none());
-        write(&entry);
-        assert_eq!(read().unwrap().kind.as_deref(), Some("production"));
-        write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
-        let settings = read().unwrap();
-        assert_eq!(settings.kind.as_deref(), Some("personal"));
-        assert!(settings.protected.is_none());
-        write(&format!("{entry}type = 1\n"));
-        assert!(read().unwrap().kind.is_none());
-        write("not valid TOML");
-        assert!(read().is_none());
-    }
-}
-
 impl Repository {
     /// Set up a new ticket repository without replacing existing data.
     /// # Errors
@@ -668,4 +619,53 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
         .find(|r| r.code_path.as_ref() == Some(&main))
         .and_then(|r| r.path)
         .unwrap_or(main))
+}
+
+#[cfg(test)]
+mod merge_settings_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn only_shared_registry_keys_can_send_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let shared = temp.path().join("shared");
+        let local = temp.path().join("local");
+        fs::create_dir(&shared).unwrap();
+        fs::create_dir(&local).unwrap();
+        let mut file = fs::File::create(temp.path().join("projects.toml")).unwrap();
+        writeln!(file, "[[repos]]\nkey = 'shared'").unwrap();
+        let mut file = fs::File::create(temp.path().join("projects.local.toml")).unwrap();
+        writeln!(file, "[[repos]]\nkey = 'shared'\npath = {shared:?}\n[[repos]]\nkey = 'local'\npath = {local:?}").unwrap();
+        assert!(shared_settings_project(&shared, temp.path(), "shared"));
+        assert!(!shared_settings_project(&local, temp.path(), "local"));
+        assert!(!shared_settings_project(&local, temp.path(), "shared"));
+    }
+
+    #[test]
+    fn readable_type_is_independent_of_the_protected_paths_setting() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let registry = root.join("projects.toml");
+        let entry = format!("[[repos]]\nkey = 'demo'\npath = {root:?}\n");
+        let read = || read_project_merge_settings(&root, Some(&root));
+        let write = |text: &str| {
+            fs::File::create(&registry)
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        };
+
+        assert!(read().is_none());
+        write(&entry);
+        assert_eq!(read().unwrap().kind.as_deref(), Some("production"));
+        write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
+        let settings = read().unwrap();
+        assert_eq!(settings.kind.as_deref(), Some("personal"));
+        assert!(settings.protected.is_none());
+        write(&format!("{entry}type = 1\n"));
+        assert!(read().unwrap().kind.is_none());
+        write("not valid TOML");
+        assert!(read().is_none());
+    }
 }

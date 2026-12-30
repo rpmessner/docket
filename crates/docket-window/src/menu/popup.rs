@@ -91,61 +91,6 @@ impl Action {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::menu::Fix;
-
-    #[test]
-    fn every_menu_builds_kit_rows_and_activates_the_original_action() {
-        let targets = [
-            Target::Project {
-                current: false,
-                pinned: false,
-            },
-            Target::Project {
-                current: true,
-                pinned: true,
-            },
-            Target::Tab,
-            Target::Ticket { question: true },
-            Target::Question { evidence: 2 },
-            Target::Step {
-                command: true,
-                ticket: true,
-            },
-            Target::Pull {
-                screenshots: true,
-                fix: Some(Fix::Request),
-            },
-            Target::Pull {
-                screenshots: false,
-                fix: Some(Fix::Retry),
-            },
-            Target::Selection,
-            Target::Editor {
-                has_selection: true,
-                has_clipboard: true,
-                has_text: true,
-            },
-        ];
-        let mut menu = Menu::default();
-        for (key, target) in targets.into_iter().enumerate() {
-            for (index, item) in items(target).into_iter().enumerate() {
-                assert_eq!(menu.handle(Input::context(key, target)), None);
-                assert_eq!(menu.handle(Input::Hover(index)), None);
-                assert_eq!(menu.highlight(), Some(item.action));
-                let mut row =
-                    item.action
-                        .row(Theme::default(), format!("{:?}", item.action), true, None);
-                assert_eq!(row.style().size.height, Some(px(32.).into()));
-                assert_eq!(menu.handle(Input::Activate), Some((key, item.action)));
-                assert_eq!(menu.handle(Input::Activate), None);
-            }
-        }
-    }
-}
-
 impl Binding {
     fn label(&self, action: Action) -> String {
         match action {
@@ -691,5 +636,60 @@ impl Shell {
                 .snap_to_window_with_margin(px(8.))
                 .child(panel),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu::Fix;
+
+    #[test]
+    fn every_menu_builds_kit_rows_and_activates_the_original_action() {
+        let targets = [
+            Target::Project {
+                current: false,
+                pinned: false,
+            },
+            Target::Project {
+                current: true,
+                pinned: true,
+            },
+            Target::Tab,
+            Target::Ticket { question: true },
+            Target::Question { evidence: 2 },
+            Target::Step {
+                command: true,
+                ticket: true,
+            },
+            Target::Pull {
+                screenshots: true,
+                fix: Some(Fix::Request),
+            },
+            Target::Pull {
+                screenshots: false,
+                fix: Some(Fix::Retry),
+            },
+            Target::Selection,
+            Target::Editor {
+                has_selection: true,
+                has_clipboard: true,
+                has_text: true,
+            },
+        ];
+        let mut menu = Menu::default();
+        for (key, target) in targets.into_iter().enumerate() {
+            for (index, item) in items(target).into_iter().enumerate() {
+                assert_eq!(menu.handle(Input::context(key, target)), None);
+                assert_eq!(menu.handle(Input::Hover(index)), None);
+                assert_eq!(menu.highlight(), Some(item.action));
+                let mut row =
+                    item.action
+                        .row(Theme::default(), format!("{:?}", item.action), true, None);
+                assert_eq!(row.style().size.height, Some(px(32.).into()));
+                assert_eq!(menu.handle(Input::Activate), Some((key, item.action)));
+                assert_eq!(menu.handle(Input::Activate), None);
+            }
+        }
     }
 }
