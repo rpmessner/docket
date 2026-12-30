@@ -159,6 +159,15 @@ fn summary_label(
     }
 }
 
+fn chooser_text(text: String, measuring: bool, cx: &Context<Shell>) -> gpui::AnyElement {
+    // The intrinsic width probe runs inside Shell::render, before selectable text can update Shell.
+    if measuring {
+        gpui::StyledText::new(text).into_any_element()
+    } else {
+        CoordinatorText.plain(cx, text)
+    }
+}
+
 fn whole_words(text: &str, shell: gpui::Entity<Shell>) -> Div {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let reserve = div().opacity(0.).child(text.clone());
@@ -550,22 +559,31 @@ impl Shell {
                 .children(error())
                 .child(status())
         };
+        let chooser = || {
+            if fit.measuring {
+                self.coordinator_chooser(root, true, t, cx)
+            } else {
+                self.connection_panel(root, t, cx)
+            }
+        };
         let Some((id, label, event)) = action else {
-            return Some(fallback().children(self.connection_panel(root, t, cx)));
+            return Some(fallback().children(chooser()));
         };
         let Some(launcher) = launcher else {
             return Some(
-                fallback().child(
-                    message(
-                        "launcher-needed",
-                        "Launcher needed. Set coordinator_start.".into(),
+                fallback()
+                    .child(
+                        message(
+                            "launcher-needed",
+                            "Launcher needed. Set coordinator_start.".into(),
+                        )
+                        .text_color(rgb(t.colors[0])),
                     )
-                    .text_color(rgb(t.colors[0])),
-                ),
+                    .children(chooser()),
             );
         };
         if checking_start && self.connections.checking.is_some() {
-            return Some(fallback());
+            return Some(fallback().children(chooser()));
         }
         let runs = launcher
             .file_name()
@@ -585,7 +603,8 @@ impl Shell {
                 .when_some(runs, |row, program| {
                     row.child(message("launcher", format!("Runs {program}")).text_xs())
                 })
-                .children(error()),
+                .children(error())
+                .children(chooser()),
         )
     }
 
@@ -654,19 +673,27 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
+        self.coordinator_chooser(root, false, t, cx)
+    }
+
+    fn coordinator_chooser(
+        &self,
+        root: &Path,
+        measuring: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let link = self.link(root)?;
+        let text = |text: String| chooser_text(text, measuring, cx);
         let mut panel = div().flex().flex_col().flex_none().px_3().py_2().gap_1();
         if self.progress(link).is_some() {
             return None;
         }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {
-                Ok(()) => return Some(panel.child(CoordinatorText.plain(cx, "Updating Herdr…"))),
+                Ok(()) => return Some(panel.child(text("Updating Herdr…".into()))),
                 Err(reason) => {
-                    panel = panel.child(
-                        CoordinatorText
-                            .plain(cx, format!("Could not change coordinator: {reason}")),
-                    );
+                    panel = panel.child(text(format!("Could not change coordinator: {reason}")));
                 }
             }
         }
@@ -677,14 +704,15 @@ impl Shell {
         }
         Some(
             panel
-                .child(CoordinatorText.plain(cx, "Choose a coordinator"))
-                .child(Self::candidate_rows(root, link, t, cx)),
+                .child(text("Choose a coordinator".into()))
+                .child(Self::candidate_rows(root, link, measuring, t, cx)),
         )
     }
 
     fn candidate_rows(
         root: &Path,
         link: &Link,
+        measuring: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -713,7 +741,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(CoordinatorText.plain(cx, label)),
+                            .child(chooser_text(label, measuring, cx)),
                     )
                     .child(
                         t.button(("choose", i), "Use this one".into(), false)
