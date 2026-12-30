@@ -92,11 +92,11 @@ impl Repository {
             return Ok(());
         }
         let observations = evidence::read(&before);
-        Self::with_common_store_lock(&main, |_| {
+        Self::with_common_store_lock(&main, |store| {
             if seed(&main)?.is_some() {
                 return Ok(());
             }
-            let current = Self::local_snapshot(&main, None, None)?;
+            let current = Self::local_snapshot(&main, None, Some(store))?;
             if before.hashes != current.hashes
                 || current.tickets.values().any(|ticket| {
                     before.get(&ticket.id).and_then(crate::Ticket::column_move)
@@ -109,14 +109,27 @@ impl Repository {
                 ));
             }
             let at = Timestamp::now();
+            let owner_asks = crate::steps::Steps::import_owner_asks(&current, store)?;
             let mut moves = BTreeMap::new();
             let mut uncertain = BTreeMap::new();
             for ticket in current.tickets.values().filter(|ticket| ticket.on_board()) {
-                let placement = observations.placement(ticket, &main);
+                let target = owner_asks.get(&ticket.id).map(String::as_str);
+                let placement = target.map_or_else(
+                    || observations.placement(ticket, &main),
+                    |_| evidence::Placement {
+                        column: Column::Blocked,
+                        reason: "Waiting for the owner step",
+                        pull: None,
+                        uncertain: None,
+                    },
+                );
                 if let Some(reason) = placement.uncertain {
                     uncertain.insert(ticket.id.clone(), reason.to_owned());
                 }
-                if ticket.column_move().map_or(Column::Backlog, Move::column) == placement.column {
+                let last = ticket.column_move();
+                if last.map_or(Column::Backlog, Move::column) == placement.column
+                    && (target.is_none() || last.and_then(Move::wait_target) == target)
+                {
                     continue;
                 }
                 if ticket.column_move().is_some_and(|saved| saved.at() >= at) {
@@ -129,7 +142,7 @@ impl Repository {
                     placement.column,
                     at,
                     placement.reason,
-                    None,
+                    target,
                     placement.pull,
                     false,
                 )

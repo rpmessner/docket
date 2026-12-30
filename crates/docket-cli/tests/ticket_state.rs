@@ -852,6 +852,95 @@ esac
     }
 
     #[test]
+    fn migration_keeps_an_open_owner_step_at_its_existing_id() {
+        use docket_core::{
+            Repository, Role,
+            ask::{Outcome, Reuse, Scope},
+            question::{Draft, Kind, Questions},
+            steps::{Action, Extras, State, Steps},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        extra_ticket(&root, "alpha-4", "task", "null", "", "");
+        let holds = root.join(".git/docket/hold");
+        fs::create_dir(&holds).unwrap();
+        write(
+            &holds.join("alpha-4"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"t7","reason":"Pull a boss on three different classes and note the class and spec","waits_on":"owner"}"#,
+        );
+        let stamp: jiff::Timestamp = "2026-12-26T00:00:00Z".parse().unwrap();
+        let id = format!("alpha-s-hold-alpha-4-{}", stamp.as_nanosecond());
+        assert_eq!(
+            ticket(state(home, &root, false), "alpha-4").column,
+            "blocked"
+        );
+        let steps = Steps::open(&root).unwrap();
+        let copied = steps.show(&id).unwrap();
+        assert_eq!(copied.state, State::Open);
+        assert_eq!(
+            copied.instruction,
+            "Pull a boss on three different classes and note the class and spec"
+        );
+        assert_eq!(copied.then, "Resume alpha-4");
+        assert_eq!(copied.asked_by, "t7");
+        assert_eq!(copied.created, "2026-12-26T00:00:00Z");
+        assert_eq!(copied.ticket.as_deref(), Some("alpha-4"));
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(
+            repo.get("alpha-4")
+                .unwrap()
+                .column_move()
+                .unwrap()
+                .wait_target(),
+            Some(id.as_str())
+        );
+        let saved = root.join(format!(".git/docket/steps/{id}.json"));
+        assert!(saved.is_file());
+        assert_eq!(
+            steps.list().unwrap().as_slice(),
+            std::slice::from_ref(&copied)
+        );
+        let no_forge = || -> Result<Option<String>, String> { panic!("the saved step is the ask") };
+        let scope = Scope::One(&no_forge);
+        assert!(matches!(steps.file_or_reuse(
+            Reuse { ticket: "alpha-4", scope },
+            "Open the map", "Check the map", None, "t7", Extras::default(),
+        ).unwrap(), Outcome::Conflict { kind: "step", id: waiting } if waiting == id));
+        let question = Questions::open(&root)
+            .unwrap()
+            .file_or_reuse(
+                Draft {
+                    ticket: Some("alpha-4".into()),
+                    pull: None,
+                    title: "What did you see?".into(),
+                    kind: Kind::Confirm,
+                    options: Vec::new(),
+                    recommendation: None,
+                    asked_by: None,
+                    ask: "Describe the starting screen.".into(),
+                    evidence: Vec::new(),
+                },
+                None,
+                scope,
+            )
+            .unwrap();
+        assert!(
+            matches!(question, Outcome::Conflict { kind: "step", id: waiting } if waiting == id)
+        );
+        let (answered, _) = steps
+            .respond(
+                &copied,
+                Action::Done(Some("Recorded the results")),
+                Role::Owner,
+            )
+            .unwrap();
+        assert_eq!(answered.id, id);
+        assert_eq!(steps.show(&id).unwrap().state, State::Done);
+    }
+
+    #[test]
     fn decision_bookmarks_cannot_enter_ready_or_get_slots() {
         use docket_core::{
             Repository,

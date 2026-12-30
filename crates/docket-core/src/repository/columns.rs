@@ -33,6 +33,15 @@ pub(super) fn read(path: &Path) -> Result<Option<Move>, RepositoryError> {
 }
 
 impl Repository {
+    pub(crate) fn recorded_ask_target(&self, id: &str) -> Option<&str> {
+        let card = self.get(id)?.column_move()?;
+        if card.cause() == Event::PullWait {
+            card.pull()
+        } else {
+            card.wait_target()
+        }
+    }
+
     /// Save one move without editing the Markdown ticket or any legacy work control.
     ///
     /// `expected` is the last move the caller read (none for an untouched Backlog card).
