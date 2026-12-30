@@ -122,20 +122,6 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
         "Graph"
     );
     assert_eq!(s.state().selection, None);
-    let batch = s.bounds("This epic · Approve 1").center();
-    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position: batch,
-        ..Default::default()
-    }));
-    s.draw();
-    assert!(!s.visible(ACTION), "preview must not expose a focus action");
-    let surface = s.bounds("Graph surface").center();
-    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position: surface,
-        ..Default::default()
-    }));
-    s.draw();
-    assert!(s.visible(ACTION));
     for _ in 0..5 {
         s.hit("Zoom out");
     }
@@ -221,11 +207,11 @@ fn build_shortcut_enter_focuses_herdr_once() {
 }
 
 #[test]
-fn graph_tabs_through_the_toolbar_after_dismissing_batch_preview() {
+fn graph_tabs_through_the_toolbar() {
     if env::var_os("DOCKET_WAKE_TEST").is_none() {
         wake::run_isolated(
             "open_build_graph_order",
-            "input_tests::open_build::graph_tabs_through_the_toolbar_after_dismissing_batch_preview",
+            "input_tests::open_build::graph_tabs_through_the_toolbar",
             &recording_build(),
         );
         return;
@@ -238,15 +224,11 @@ fn graph_tabs_through_the_toolbar_after_dismissing_batch_preview() {
         let next = focus_target(&mut s, following);
         let toolbar = ["Epic map", "1 of 1", "Zoom out", "Zoom in", "Fit"]
             .map(|label| (label, focus_target(&mut s, label)));
-        focus_target(&mut s, "This epic · Approve 1");
-        assert!(
-            !s.visible(ACTION),
-            "{width}: batch preview hides the shortcut"
-        );
-        for (label, stop) in toolbar {
+        focus_target(&mut s, "Epic map");
+        for (label, stop) in toolbar.into_iter().skip(1) {
             s.list_key("tab");
             assert_eq!(focused(&mut s), stop, "{width}: {label}");
-            assert!(s.visible(ACTION), "{width}: batch preview should be gone");
+            assert!(s.visible(ACTION), "{width}: open-build shortcut");
             assert!(!s.visible(TIP), "{width}: still in toolbar");
         }
         s.list_key("tab");

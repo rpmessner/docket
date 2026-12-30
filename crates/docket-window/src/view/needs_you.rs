@@ -502,7 +502,7 @@ impl Shell {
             Kind::Question | Kind::Mail => Nav::ShowQuestions,
             Kind::Step => Nav::ShowSteps,
             Kind::Pull => Nav::ShowPulls,
-            Kind::Go => Nav::ShowGo,
+            Kind::Go => return,
         };
         if self.pointer_transition(nav, None).is_err() {
             return;
@@ -725,15 +725,12 @@ impl Shell {
 
     fn ledger_options(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let ledger = &self.desk.needs_you;
-        let (label, nav) = if ledger.filter == Filter::Done {
-            ("Review work approvals", Nav::ShowGo)
-        } else if ledger.filter == Filter::Open {
+        let (label, nav) = if ledger.filter == Filter::Open {
             match ledger.kind? {
                 Kind::Pull => ("Review pull requests", Nav::ShowPulls),
                 Kind::Question => ("Review questions", Nav::ShowQuestions),
                 Kind::Step => ("Review steps", Nav::ShowSteps),
-                Kind::Go => ("Review work approvals", Nav::ShowGo),
-                Kind::Mail => return None,
+                Kind::Go | Kind::Mail => return None,
             }
         } else {
             return None;

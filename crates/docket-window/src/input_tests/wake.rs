@@ -1243,40 +1243,6 @@ fn epic() {
     );
 }
 
-fn batch_records(s: &mut Session) -> Vec<String> {
-    s.records()
-        .into_iter()
-        .filter_map(|r| {
-            use docket_wire::{BatchScope, Detail};
-            if let Detail::BatchGo {
-                scope: BatchScope::Epic,
-                ..
-            } = &r.detail
-            {
-                assert_eq!(r.epic.as_deref(), Some("test-1"));
-            }
-            matches!(r.detail, Detail::BatchGo { .. } | Detail::BatchUndo { .. })
-                .then(|| serde_json::to_string(&r.detail).expect("detail"))
-        })
-        .collect()
-}
-
-fn preview_all(s: &mut Session) {
-    let position = s.shell.update(&mut s.app, |shell, _| {
-        *shell
-            .graph
-            .graph_targets
-            .get("All epics · Approve 2")
-            .expect("batch button")
-    });
-    s.dispatch(super::PlatformInput::MouseMove(super::MouseMoveEvent {
-        position,
-        ..Default::default()
-    }));
-    s.draw();
-    assert_eq!(batch_records(s), Vec::<String>::new());
-}
-
 #[test]
 fn history_restores_map_scroll_and_graph_camera() {
     use gpui::NavigationDirection::{Back, Forward};
@@ -1550,12 +1516,7 @@ fn epic_map() {
             assert_reset(&mut small);
         }
         let mut s = map_fixture(width, 20);
-        let root = s.dir.path().join("alpha");
         check_map(&mut s);
-        s.click_graph("Approve 17");
-        verify_map_batch(&root, &mut s);
-        // Undo parks the 17 tasks, so the Active map no longer scrolls.
-        assert_eq!(s.state().backlog_by_repo[&root], 18);
         let mut active = map_fixture(width, 20);
         active.filter_fixture_graph("Active");
         scroll_map(&mut active);
@@ -1910,27 +1871,6 @@ fn check_map(s: &mut Session) {
         );
     }
 }
-fn verify_map_batch(root: &Path, s: &mut Session) {
-    assert_eq!(
-        docket_core::Repository::load(root)
-            .expect("marked")
-            .ready_go(None, None)
-            .len(),
-        17
-    );
-    let receipt = s.bounds("Approved 17");
-    assert!(
-        receipt.size.width > gpui::px(50.) && receipt.right() < s.bounds("Undo Approved 17").left()
-    );
-    s.hit("Undo Approved 17");
-    assert_eq!(
-        docket_core::Repository::load(root)
-            .expect("undone")
-            .ready_go(None, None)
-            .len(),
-        0
-    );
-}
 fn wheel_map(s: &mut Session) -> f32 {
     use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
     let position = point(px(150.), px(400.));
@@ -1995,125 +1935,6 @@ fn scroll_map(s: &mut Session) {
     s.graph();
     assert_eq!(s.state().epic, epic);
     assert_eq!(s.state().graph_filter.as_deref(), Some("idle"));
-}
-
-#[test]
-fn graph_batch() {
-    if !isolated("graph_batch") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    for (id, source) in [("test-2", "test-1"), ("test-2.1", "test-1.1")] {
-        let template = fs::read_to_string(root.join(format!("tickets/{source}.md"))).unwrap();
-        fs::File::create_new(root.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(template.replace("test-1", "test-2").as_bytes())
-            .unwrap();
-    }
-    reload_override(&mut s);
-    s.hit("Pull requests");
-    s.graph();
-    assert_eq!(s.state().decisions, "Pulls");
-    preview_all(&mut s);
-    let lock = root.join(".git/.docket-write-lock");
-    fs::create_dir(&lock).expect("lock");
-    s.list_key("tab");
-    s.list_key("enter");
-    assert!(s.shell.update(&mut s.app, |shell, _| {
-        shell
-            .graph
-            .batch_error()
-            .is_some_and(|e| e.contains("locked"))
-    }));
-    fs::remove_dir(lock).expect("unlock");
-    let tickets = || {
-        ["test-1", "test-1.1", "test-2", "test-2.1"]
-            .map(|id| fs::read(root.join(format!("tickets/{id}.md"))).expect("ticket"))
-    };
-    let before = tickets();
-    s.click_graph("All epics · Approve 2");
-    assert_eq!(tickets(), before);
-    assert_eq!(
-        s.shell.update(&mut s.app, |shell, _| shell
-            .repo()
-            .expect("repo")
-            .ready_go(None, None)
-            .len()),
-        2
-    );
-    reload_override(&mut s);
-    reload_override(&mut s);
-    assert_eq!(
-        messages(),
-        "send --json --if working t99 [docket] ready: test-1.1 test-2.1\n"
-    );
-    let lock = root.join(".git/.docket-write-lock");
-    fs::create_dir(&lock).expect("lock");
-    s.hit("Undo Approved 2");
-    fs::remove_dir(lock).expect("unlock");
-    s.hit("Undo Approved 2");
-    reload_override(&mut s);
-    assert_eq!(
-        docket_core::Repository::load(&root)
-            .expect("repo")
-            .ready_go(None, None)
-            .len(),
-        0
-    );
-    assert_eq!(
-        docket_core::Repository::load(&root)
-            .unwrap()
-            .backlog()
-            .len(),
-        2
-    );
-    // The remaining batch checks need pre-migration rows again.
-    for (id, bytes) in ["test-1", "test-1.1", "test-2", "test-2.1"]
-        .into_iter()
-        .zip(before)
-    {
-        fs::File::create(root.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(&bytes)
-            .unwrap();
-    }
-    reload_override(&mut s);
-    s.click_graph("This epic · Approve 1");
-    assert_eq!(
-        batch_records(&mut s),
-        [
-            r#"{"kind":"batch_go","scope":"epic","count":0,"ids":[],"reason":"Another write has locked this repo"}"#,
-            r#"{"kind":"batch_go","scope":"all","count":2,"ids":["test-1.1","test-2.1"]}"#,
-            r#"{"kind":"batch_undo","count":0,"ids":[],"reason":"Another write has locked this repo"}"#,
-            r#"{"kind":"batch_undo","count":2,"ids":["test-1.1","test-2.1"]}"#,
-            r#"{"kind":"batch_go","scope":"epic","count":1,"ids":["test-1.1"]}"#,
-        ]
-    );
-    check_graph_undo_expiry(s, &root);
-}
-
-fn check_graph_undo_expiry(mut s: Session, root: &Path) {
-    let can_undo = |s: &mut Session| s.visible("Undo Approved 1");
-    assert!(can_undo(&mut s));
-    let lock = root.join(".git/.docket-write-lock");
-    fs::create_dir(&lock).expect("lock");
-    s.click_graph("All epics · Approve 1");
-    assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
-    fs::remove_dir(lock).expect("unlock");
-    assert_eq!(
-        docket_core::Repository::load(root)
-            .expect("repo")
-            .ready_go(None, None)
-            .len(),
-        1
-    );
-    s.click_graph("All epics · Approve 1");
-    assert!(can_undo(&mut s));
-    s.wait(8100);
-    s.draw();
-    assert!(!can_undo(&mut s));
 }
 
 fn coordinator_at(root: &Path) {

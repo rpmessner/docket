@@ -143,8 +143,11 @@ impl Shell {
                 let ids = r
                     .readable()
                     .into_iter()
-                    .flat_map(Repository::backlog)
-                    .map(|row| row.ticket.id.clone())
+                    .flat_map(|repo| repo.list(None, None))
+                    .filter(|ticket| {
+                        ticket.on_board() && ticket.column() == docket_core::column::Column::Backlog
+                    })
+                    .map(|ticket| ticket.id.clone())
                     .collect();
                 (r.root.clone(), ids)
             })
@@ -504,16 +507,6 @@ impl Shell {
                 s.park_event(key.clone(), &target, event, cx);
             }))
     }
-    pub(crate) fn finished_action(
-        &self,
-        repo: &Repository,
-        id: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        self.finished_controls(repo, id, true, t, cx)
-    }
-
     pub(crate) fn finished_controls(
         &self,
         repo: &Repository,

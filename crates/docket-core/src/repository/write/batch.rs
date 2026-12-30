@@ -20,27 +20,6 @@ impl GoReceipt {
 }
 
 impl Repository {
-    #[must_use]
-    pub fn unmarked_ready(&self, live: Option<&BTreeSet<String>>) -> BTreeSet<String> {
-        self.ready_with_live(None, None, live)
-            .into_iter()
-            .filter(|ticket| self.go_source(&ticket.id).is_none())
-            .map(|ticket| ticket.id.clone())
-            .collect()
-    }
-
-    /// Mark exactly the previewed subset, never newly ready work.
-    /// # Errors
-    /// Refuses non-owner, stale, ineligible or unwritable selections.
-    pub fn mark_ready(
-        &mut self,
-        ids: &BTreeSet<String>,
-        live: Option<&BTreeSet<String>>,
-        role: Option<Role>,
-    ) -> Result<GoReceipt, RepositoryError> {
-        self.batch_go(ids, live, role, None, false)
-    }
-
     /// Approve only the previewed Decisions rows, including eligible empty epics.
     /// # Errors
     /// Refuses non-owner, changed or no longer undecided rows.
@@ -140,8 +119,8 @@ impl Repository {
         let affected = repo.affected(None);
         if waiting {
             self.check_waiting(&repo, ids, live)?;
-        } else if ids.is_empty() || (undo.is_none() && !ids.is_subset(&repo.unmarked_ready(live))) {
-            return Err(invalid(&root, "Ready work changed. Review the graph"));
+        } else if ids.is_empty() || undo.is_none() {
+            return Err(invalid(&root, "No batch receipt to undo"));
         }
         let dir = store.join(crate::store_paths::GO);
         let mut marks = BTreeMap::new();

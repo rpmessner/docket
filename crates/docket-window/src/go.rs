@@ -1,5 +1,6 @@
 //! Decisions → Work approvals. The finder owns the actual ticket reader, including documents.
 mod approved;
+mod batch;
 mod new;
 pub(crate) mod pictures;
 mod reader;
@@ -11,7 +12,6 @@ pub(crate) mod slots;
 mod view;
 use crate::{
     Shell,
-    graph::batch,
     model::{Health, approval_error, cause},
 };
 use docket_core::{GoReceipt, Repository, Role};

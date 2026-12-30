@@ -271,7 +271,6 @@ impl Shell {
         let finder = self.finder();
         if finder.graph() {
             self.cancel_gesture();
-            self.graph.dismiss_batch();
             self.graph
                 .apply(navigation::Event::Close, None, &mut self.selected);
             self.graph.invalidate();

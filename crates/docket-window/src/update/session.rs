@@ -76,9 +76,9 @@ fn nav_event(screen: &str) -> Option<NavEvent> {
         "Steps" => Some(NavEvent::ShowSteps),
         "Timeline" | "TimelineReading" | "TimelineDocument" | "Triage" | "TriageReading"
         | "TriageDocument" => Some(NavEvent::Home),
-        "Backlog" | "BacklogReading" | "BacklogDocument" => Some(NavEvent::ShowBacklog),
+        "Backlog" | "BacklogReading" | "BacklogDocument" => Some(NavEvent::Home),
         "Pulls" | "PullReading" => Some(NavEvent::ShowPulls),
-        "Go" | "GoReading" => Some(NavEvent::ShowGo),
+        "Go" | "GoReading" => Some(NavEvent::ShowQuestions),
         "List" | "ListReading" | "ListDocument" => Some(NavEvent::ShowList),
         _ => None,
     }

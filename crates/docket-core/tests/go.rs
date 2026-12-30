@@ -439,7 +439,6 @@ mod tests {
         };
         assert_eq!(new(), ["test-1", "test-2"]);
         let mut repo = load();
-        assert!(!repo.unmarked_ready(None).contains("test-1"));
         assert!(repo.keep_backlog("test-1", None).is_err());
         assert!(repo.approve_new("test-1", None).is_err());
         let mut stale = load();
@@ -1092,7 +1091,6 @@ mod tests {
         use docket_core::{Role::Owner, Triage};
         for route in [
             "direct",
-            "ready",
             "waiting",
             "new",
             "backlog",
@@ -1113,7 +1111,6 @@ mod tests {
             let ids = ["test-1".to_owned(), id.to_owned()].into();
             let attempt = |repo: &mut Repository| match route {
                 "direct" | "backlog" => repo.edit_go(id, true, Some(Owner)),
-                "ready" => repo.mark_ready(&ids, None, Some(Owner)).map(drop),
                 "waiting" => repo.mark_waiting(&ids, None, Some(Owner)).map(drop),
                 "new" => repo.approve_new(id, Some(Owner)).map(drop),
                 _ => Repository::record_triage(
@@ -1167,7 +1164,6 @@ mod tests {
         for id in ["test-3", "test-7"] {
             let before = repo.get(id).unwrap().clone();
             let ids = [id.to_owned()].into();
-            assert!(repo.mark_ready(&ids, None, Some(Owner)).is_err());
             assert!(repo.mark_waiting(&ids, None, Some(Owner)).is_err());
             assert!(repo.approve_new(id, Some(Owner)).is_err());
             for action in [docket_core::Triage::MarkGo, docket_core::Triage::BringBack] {
@@ -1190,7 +1186,7 @@ mod tests {
         let load = || Repository::load(dir.path()).expect("load");
         let mut repo = load();
         let live = ["test-8".to_owned(), "test-5".to_owned()].into();
-        let ids = repo.unmarked_ready(Some(&live));
+        let ids = ["test-1".to_owned(), "test-2".to_owned()].into();
         let owner = Some(docket_core::Role::Owner);
         let waiting = |repo: &Repository| {
             repo.waiting_go(Some(&["test-8".to_owned()].into()))
@@ -1235,53 +1231,6 @@ mod tests {
         Repository::clean_go(dir.path(), owner).expect("clean");
         assert!(hidden.exists());
     }
-    #[test]
-    fn batch_go() {
-        let dir = batch_fixture();
-        let load = || Repository::load(dir.path()).expect("load");
-        let mut repo = load();
-        let live = ["test-8".to_owned(), "test-5".to_owned()].into();
-        assert!(
-            repo.unmarked_ready(Some(&std::collections::BTreeSet::new()))
-                .contains("test-5")
-        );
-        let ids = repo.unmarked_ready(Some(&live));
-        assert_eq!(ids, ["test-1".to_owned(), "test-2".to_owned()].into());
-        let owner = Some(docket_core::Role::Owner);
-        assert!(repo.mark_ready(&ids, Some(&live), None).is_err());
-        for id in [3, 4, 5, 6, 7, 8] {
-            let mut stale = ids.clone();
-            stale.insert(format!("test-{id}"));
-            assert!(repo.mark_ready(&stale, Some(&live), owner).is_err());
-        }
-        let last = dir.path().join(".git/docket/go");
-        fs::create_dir_all(&last).expect("store");
-        let mode = fs::metadata(&last).expect("file").permissions();
-        let mut locked = mode.clone();
-        locked.set_readonly(true);
-        fs::set_permissions(&last, locked).expect("lock");
-        assert!(repo.mark_ready(&ids, Some(&live), owner).is_err());
-        assert_eq!(load().unmarked_ready(Some(&live)), ids);
-        fs::set_permissions(last, mode).expect("unlock");
-        let receipt = repo.mark_ready(&ids, Some(&live), owner).expect("mark");
-        assert_eq!(load().ready_go(None, None).len(), 4);
-        assert_eq!(
-            fs::read_to_string(dir.path().join("tickets/test-1.md")).expect("ticket"),
-            BASE
-        );
-        assert!(dir.path().join(".git/docket/go/test-1").is_file());
-        assert!(repo.undo_go(&receipt, None).is_err());
-        repo.undo_go(&receipt, owner).expect("undo");
-        assert!(load().unmarked_ready(Some(&live)).is_empty());
-        assert_eq!(load().ready_go(None, None).len(), 2);
-        for id in &ids {
-            assert!(repo.get(id).unwrap().is_backlogged());
-            repo.edit_go(id, true, owner).unwrap();
-        }
-        assert!(repo.undo_go(&receipt, owner).is_err());
-        assert_eq!(load().ready_go(None, None).len(), 4);
-    }
-
     #[test]
     fn repository_tickets_round_trip() {
         let tickets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tickets");

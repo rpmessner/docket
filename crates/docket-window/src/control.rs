@@ -322,7 +322,6 @@ impl Shell {
         if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
                 repo,
-                self.live.as_ref(),
                 card_live.as_deref(),
                 &mut self.selected,
                 model.stages.get(&repo.root),
@@ -439,9 +438,6 @@ impl Shell {
                 return Ok(());
             }
             self.route_reader(event, next.to);
-            if from.graph() {
-                self.graph.dismiss_batch();
-            }
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }

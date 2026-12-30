@@ -51,7 +51,7 @@ impl Viewport {
     }
     pub(crate) fn map_keys(&self, content: Div, cx: &Context<Shell>) -> Div {
         content
-            .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
+            .when_some(self.root_focus.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
                 if s.screen.graph()
                     && e.keystroke.modifiers == gpui::Modifiers::default()
@@ -200,30 +200,25 @@ impl Shell {
                         repo.root.to_string_lossy().into_owned(),
                     ))
                     .child(Self::section(&repo.root, tiles.len(), t))
-                    .children(self.epic_message(repo, t, cx))
                     .child(map.group_tiles(
                         &tiles,
                         |p, selected| {
-                            div()
-                                .child(
-                                    (if self.saved_columns_view() {
-                                        graph_tile(
-                                            &p.summary,
-                                            p.id(),
-                                            p.title.clone(),
-                                            100,
-                                            selected,
-                                            t,
-                                            repo.get(p.id()).map(docket_core::Ticket::column),
-                                        )
-                                    } else {
-                                        p.content(t, None, selected)
-                                    })
-                                    .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
-                                )
-                                .when(!self.saved_columns_view(), |tile| {
-                                    tile.children(self.finished_action(repo, p.id(), t, cx))
+                            div().child(
+                                (if self.saved_columns_view() {
+                                    graph_tile(
+                                        &p.summary,
+                                        p.id(),
+                                        p.title.clone(),
+                                        100,
+                                        selected,
+                                        t,
+                                        repo.get(p.id()).map(docket_core::Ticket::column),
+                                    )
+                                } else {
+                                    p.content(t, None, selected)
                                 })
+                                .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
+                            )
                         },
                         &repo.root,
                         self.ticket_width(),
@@ -290,7 +285,6 @@ impl Shell {
         }
         self.cancel_gesture();
         let g = &mut self.graph;
-        g.dismiss_batch();
         g.playback = super::motion::Playback::default();
         for effect in next.effects {
             match effect {
