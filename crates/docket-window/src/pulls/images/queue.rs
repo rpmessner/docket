@@ -293,11 +293,11 @@ mod tests {
         let active: Vec<_> = (0..PARALLEL)
             .map(|_| gpui::block_on(turn(picture_pool(), Visibility::default(), false)))
             .collect();
-        let mut next = Box::pin(turn(picture_pool(), Visibility::default(), false));
+        let mut next = std::pin::pin!(turn(picture_pool(), Visibility::default(), false));
         assert!(next.as_mut().poll(&mut cx).is_pending());
         std::thread::spawn(|| {
             let mut cx = std::task::Context::from_waker(Waker::noop());
-            let mut other = Box::pin(turn(picture_pool(), Visibility::default(), false));
+            let mut other = std::pin::pin!(turn(picture_pool(), Visibility::default(), false));
             assert!(other.as_mut().poll(&mut cx).is_ready());
         })
         .join()

@@ -339,6 +339,52 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_blocked_first_choice_carries_its_blockers_ahead_of_p0_without_taking_a_guarantee() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (a, b, c) = (home.join("a"), home.join("b"), home.join("c"));
+        project(&home, &a, "apple");
+        project(&home, &b, "pear");
+        project(&home, &c, "plum");
+        configure(&home, &[&a, &b, &c], "[builds]\nglobal = 4\n");
+        let busy_a = go(&home, &a, &[]);
+        let busy_b = go(&home, &b, &[]);
+        let ordinary = go(&home, &c, &[]);
+        let urgent = go(&home, &a, &["--priority", "0"]);
+        let leaf = go(&home, &b, &[]);
+        let middle = go(&home, &a, &["--blocked-by", &leaf]);
+        let top = go(&home, &b, &["--blocked-by", &middle]);
+        ok(&home, &b, &["first", &top, "add", "--owner"]);
+        herdr(&home, &[(&busy_a, "working"), (&busy_b, "working")]);
+        let shown = read(&home, &a);
+        assert_eq!(shown.granted.len(), 0);
+        let shared = read(&home, &b).granted;
+        let guaranteed = read(&home, &c).granted;
+        let [grant] = shared.as_slice() else {
+            panic!("expected one shared grant: {shared:?}")
+        };
+        assert_eq!(
+            (grant.ticket.as_str(), grant.slot.as_str()),
+            (leaf.as_str(), "shared")
+        );
+        let [grant] = guaranteed.as_slice() else {
+            panic!("expected one guaranteed grant: {guaranteed:?}")
+        };
+        assert_eq!(
+            (grant.ticket.as_str(), grant.slot.as_str()),
+            (ordinary.as_str(), "guaranteed")
+        );
+        assert!(shown.waiting.iter().any(|wait| wait.ticket == urgent));
+        ok(&home, &b, &["close", &top, "--reason", "Closed"]);
+        drop(read(&home, &a));
+        let next: Vec<String> = serde_json::from_str(
+            &std::fs::read_to_string(home.join(".local/share/docket/first.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(next, Vec::<String>::new());
+    }
+
     /// A project checkout at `root` with ticket prefix `prefix`.
     fn project(home: &Path, root: &Path, prefix: &str) {
         std::fs::create_dir_all(root).unwrap();
@@ -1943,6 +1989,7 @@ mod tests {
         let root = home.join("repo");
         let history = CollisionHistory::new(&home.join(".local/share/docket"));
         let reason = "expected an unclaimed ticket";
+        schedule_card(&root, &ticket);
         ok(
             &home,
             &root,
@@ -1960,6 +2007,9 @@ mod tests {
                 "late refusal",
             ],
         );
+        let card = saved_card(&root, &ticket);
+        assert_eq!(card.column(), docket_core::column::Column::Blocked);
+        assert_eq!(card.public_reason(), Some(reason));
         let entries = history.read().unwrap();
         let mut failures = entries
             .iter()
@@ -4085,6 +4135,33 @@ esac
         assert_eq!(report.idle.idle_secs, 60);
     }
 
+    fn saved_card(root: &Path, ticket: &str) -> docket_core::column::Move {
+        let text =
+            std::fs::read_to_string(root.join(format!("tickets/{ticket}.column.json"))).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn schedule_card(root: &Path, id: &str) -> docket_core::column::Move {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        Repository::move_column(
+            root,
+            id,
+            None,
+            Change {
+                cause: Event::Schedule,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+        saved_card(root, id)
+    }
+
     #[test]
     fn a_plain_redeemed_slot_survives_replay_until_returned_or_started() {
         #[derive(Deserialize)]
@@ -4100,6 +4177,7 @@ esac
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
         let ticket = go(&home, &root, &[]);
+        let scheduled = schedule_card(&root, &ticket);
         let first = read(&home, &root).granted.remove(0);
         let id = first.id.to_string();
         let redeem = ["slot", "redeem", &ticket, &first.job, &id, "--json"];
@@ -4118,9 +4196,11 @@ esac
         assert_eq!(in_flight.free, Some(0));
         assert!(in_flight.granted.is_empty());
         assert!(refused(&home, &root, &redeem).contains("no matching unused grant"));
+        assert_eq!(saved_card(&root, &ticket), scheduled);
 
         ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
         let replacement = read(&home, &root);
+        assert_eq!(saved_card(&root, &ticket), scheduled);
         assert_eq!(replacement.launching, []);
         let next = &replacement.granted[0];
         assert_ne!(next.id, first.id);
@@ -4137,10 +4217,13 @@ esac
         assert_eq!(running.free, Some(0));
         assert_eq!(running.launching, []);
         assert!(running.ungranted.is_empty());
+        let picked_up = saved_card(&root, &ticket);
+        assert_eq!(picked_up.column(), docket_core::column::Column::InProgress);
         assert!(
             refused(&home, &root, &["slot", "launch-failed", &ticket, &next_id])
                 .contains("no matching launch")
         );
+        assert_eq!(saved_card(&root, &ticket), picked_up);
     }
 
     // Counting everything (docket-nwi.13): finishing asks, design rounds,

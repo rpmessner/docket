@@ -39,20 +39,45 @@ pub(super) type Shortcuts = BTreeMap<String, BuildShortcut>;
 pub(super) struct Observation {
     pub local: std::io::Result<Snapshot>,
     pub shortcuts: Shortcuts,
+    pub home: BTreeMap<String, LocalBuild>,
+    pub stops: BTreeMap<String, docket_core::ticket_state::Build>,
 }
 
 impl Observation {
-    pub(super) fn read(local: std::io::Result<Snapshot>) -> Self {
+    pub(super) fn read(local: std::io::Result<Snapshot>, terminals: &[(String, String)]) -> Self {
         let shortcuts = local
             .as_ref()
             .map_or_else(|_| Shortcuts::new(), Snapshot::build_shortcuts);
-        Self { local, shortcuts }
+        let home = local
+            .as_ref()
+            .map_or_else(|_| BTreeMap::new(), Snapshot::live_build_shortcuts);
+        let stops = local.as_ref().map_or_else(
+            |_| BTreeMap::new(),
+            |snapshot| {
+                snapshot
+                    .recorded_stops(
+                        terminals
+                            .iter()
+                            .map(|(id, address)| (id.as_str(), address.as_str())),
+                    )
+                    .into_iter()
+                    .map(|(id, stop)| (id, stop.into()))
+                    .collect()
+            },
+        );
+        Self {
+            local,
+            shortcuts,
+            home,
+            stops,
+        }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Builds {
     shortcuts: Shortcuts,
+    home: BTreeMap<String, LocalBuild>,
     requests: BTreeMap<String, State>,
 }
 
@@ -61,6 +86,16 @@ impl Builds {
         let changed = self.shortcuts != next;
         self.shortcuts = next;
         changed
+    }
+
+    pub(super) fn observe_home(&mut self, next: BTreeMap<String, LocalBuild>) -> bool {
+        let changed = self.home != next;
+        self.home = next;
+        changed
+    }
+
+    pub(super) fn home_terminal(&self, id: &str) -> Option<&LocalBuild> {
+        self.home.get(id)
     }
 
     pub(super) fn remote(&self, id: &str) -> bool {
@@ -117,7 +152,7 @@ impl Action {
 
 #[derive(Clone, Copy)]
 pub(super) enum Placement {
-    Board,
+    Home,
     Approvals,
     Graph,
 }
@@ -125,7 +160,7 @@ pub(super) enum Placement {
 impl Placement {
     fn key(self) -> &'static str {
         match self {
-            Self::Board => "board-build",
+            Self::Home => "home-build",
             Self::Approvals => "approval-build",
             Self::Graph => "graph-build",
         }
@@ -153,7 +188,7 @@ impl RenderOnce for OpenButton {
             let tip = cx.new(|_| Tip(OPEN.into(), self.theme));
             let width = px(168.);
             let overlay = match self.placement {
-                Placement::Board => div()
+                Placement::Home => div()
                     .absolute()
                     .right_0()
                     .bottom_full()
@@ -174,8 +209,15 @@ impl RenderOnce for OpenButton {
     }
 }
 
-fn focus(ticket: &str, target: &LocalBuild) -> Event {
-    match target.still_building(ticket) {
+fn focus(ticket: &str, target: &LocalBuild, placement: Placement) -> Event {
+    let read = || {
+        if matches!(placement, Placement::Home) {
+            target.still_live(ticket)
+        } else {
+            target.still_building(ticket)
+        }
+    };
+    match read() {
         Ok(true) => {}
         Ok(false) => return Event::Gone,
         Err(_) => return Event::Failed,
@@ -192,7 +234,7 @@ fn focus(ticket: &str, target: &LocalBuild) -> Event {
     });
     if focused {
         Event::Opened
-    } else if matches!(target.still_building(ticket), Ok(false)) {
+    } else if matches!(read(), Ok(false)) {
         Event::Gone
     } else {
         Event::Failed
@@ -200,7 +242,13 @@ fn focus(ticket: &str, target: &LocalBuild) -> Event {
 }
 
 impl Shell {
-    fn focus_build(&mut self, id: String, target: LocalBuild, cx: &mut Context<Self>) {
+    fn focus_build(
+        &mut self,
+        id: String,
+        target: LocalBuild,
+        placement: Placement,
+        cx: &mut Context<Self>,
+    ) {
         if !self.open_build.advance(&id, Event::Press) {
             return;
         }
@@ -208,7 +256,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (id, outcome) = cx
                 .background_spawn(async move {
-                    let outcome = focus(&id, &target);
+                    let outcome = focus(&id, &target, placement);
                     (id, outcome)
                 })
                 .await;
@@ -240,7 +288,36 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Action> {
+        self.build_action_for(id, placement, self.open_build.shortcuts.get(id), t, cx)
+    }
+
+    pub(super) fn home_build_action(
+        &self,
+        id: &str,
+        local: &LocalBuild,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.build_action_for(
+            id,
+            Placement::Home,
+            Some(&BuildShortcut::Local(local.clone())),
+            t,
+            cx,
+        )
+        .map(Action::into_element)
+    }
+
+    fn build_action_for(
+        &self,
+        id: &str,
+        placement: Placement,
+        shortcut: Option<&BuildShortcut>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Action> {
         let graph = matches!(placement, Placement::Graph);
+        let compact = matches!(placement, Placement::Home);
         if self.open_build.ended(id) {
             return Some(Action::Ended(notice(
                 id,
@@ -249,7 +326,7 @@ impl Shell {
                 t,
             )));
         }
-        match self.open_build.shortcuts.get(id)? {
+        match shortcut? {
             BuildShortcut::Remote(machine) => Some(Action::Remote(notice(
                 id,
                 format!("Runs on {machine}"),
@@ -271,14 +348,21 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(32.))
-                    .h(px(if graph { 24. } else { 32. }))
+                    .w(px(if compact { 21. } else { 32. }))
+                    .h(px(if compact {
+                        21.
+                    } else if graph {
+                        24.
+                    } else {
+                        32.
+                    }))
                     .rounded(px(4.))
                     .border_1()
                     .border_color(rgb(t.control_border()))
                     .bg(rgb(t.surface))
                     .role(gpui::Role::Button)
                     .aria_label(OPEN)
+                    .key_context("OpenBuild")
                     .tab_stop(true)
                     .focus_visible(|d| kit::ring(d, t))
                     .tooltip(move |_, cx| cx.new(|_| Tip(OPEN.into(), t)).into())
@@ -289,16 +373,16 @@ impl Shell {
                         {
                             w.prevent_default();
                             cx.stop_propagation();
-                            // Board and Graph use GPUI's keyboard click; don't activate the enclosing card.
+                            // Home and Graph use GPUI's keyboard click.
                             if matches!(placement, Placement::Approvals) && !e.is_held && !busy {
-                                s.focus_build(key_id.clone(), key_target.clone(), cx);
+                                s.focus_build(key_id.clone(), key_target.clone(), placement, cx);
                             }
                         }
                     }))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
                         if !busy {
-                            s.focus_build(id.clone(), target.clone(), cx);
+                            s.focus_build(id.clone(), target.clone(), placement, cx);
                         }
                     }))
                     .when(!busy, |d| {

@@ -140,6 +140,25 @@ pub(super) fn ticket_snapshot(data: Overview) -> Result<Overview, Problem> {
     Ok(data)
 }
 
+pub(super) fn home(
+    machine: &Machine,
+    store: &str,
+    request: &docket_core::remote::HomeRequest,
+) -> Option<docket_core::remote::HomeSnapshot> {
+    let Ok(reply) = snapshot_reply(machine, herdr::Far::Home(request)) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(page) =
+        serde_json::from_slice::<docket_core::remote::HomeSnapshot>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    (page.v == 1 && page.store == store && page.project == request.project).then_some(page)
+}
+
 pub(super) fn allocation(
     machine: &Machine,
     store: &str,
@@ -156,6 +175,21 @@ pub(super) fn allocation(
         return None;
     };
     (data.store == store).then_some(data.allocation).flatten()
+}
+
+pub(super) fn triage(machine: &Machine, store: &str) -> Option<docket_core::remote::TriagePage> {
+    let Ok(reply) = snapshot_reply(machine, herdr::Far::Triage) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(snapshot) =
+        serde_json::from_slice::<docket_core::remote::TriageSnapshot>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    (snapshot.store == store).then_some(snapshot.page).flatten()
 }
 
 fn read(machine: &Machine, op: herdr::Far<'_>) -> Result<Overview, Problem> {

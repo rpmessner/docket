@@ -103,6 +103,8 @@ pub struct Job {
     pub go_at: Timestamp,
     /// Open Go tickets waiting on this one (decision 10).
     pub unblocks: u32,
+    /// Place of the earliest owner choice this job serves, if any.
+    pub first: Option<usize>,
 }
 
 /// A granted or running job. Both hold a slot.
@@ -178,6 +180,7 @@ pub enum Slot {
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
     Finishing,
+    First,
     Unblocker,
     UnblockCount,
     ProjectOrder,

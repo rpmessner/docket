@@ -27,11 +27,15 @@ fn graph(width: f32) -> Session {
 }
 
 #[test]
-fn graph_card_labels_backlog_without_hiding_real_blockers() {
+fn graph_card_labels_backlog_even_when_the_ticket_has_a_blocker() {
     for width in [658., 1198.] {
         let mut s = graph(width);
-        assert!(s.visible("Graph node test-1.1 Ready"), "{width}px");
-        assert!(s.visible("Graph node test-1.3 Blocked"), "{width}px");
+        assert!(
+            s.visible("Graph node test-1.1 Needs your approval"),
+            "{width}px"
+        );
+        assert!(s.visible("Graph node test-1.3 Backlog"), "{width}px");
+
         assert!(s.visible("Graph node test-1.2 Backlog"), "{width}px");
         assert!(!s.visible("Graph node test-1.2 Blocked"), "{width}px");
     }
@@ -42,9 +46,12 @@ fn graph_counts_backlog_separately_and_explains_its_mark() {
     for width in [658., 1198.] {
         let mut s = graph(width);
         let backlog_mark = s.bounds("Graph legend Backlog");
-        let closed_edge = s.bounds("Graph legend Closed blocker");
-        assert_eq!(backlog_mark.center().y, closed_edge.center().y, "{width}px");
-        assert!(s.visible("Graph count Backlog (1)"), "{width}px");
-        assert!(s.visible("Graph count Blocked (1)"), "{width}px");
+        let approval = s.bounds("Graph legend Needs your approval");
+        assert!(
+            backlog_mark.top() > approval.top() || backlog_mark.left() > approval.right(),
+            "{width}px"
+        );
+        assert!(s.visible("Graph count Backlog (2)"), "{width}px");
+        assert!(s.visible("Graph count Blocked (0)"), "{width}px");
     }
 }

@@ -219,6 +219,7 @@ fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
     .enumerate()
     .map(|(i, group)| Diagram {
         id: i.to_string(),
+        saved_column: None,
         summary: graph::Summary {
             group,
             blockers: vec![],

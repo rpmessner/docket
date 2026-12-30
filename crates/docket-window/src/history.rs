@@ -33,7 +33,7 @@ struct Place {
     on_map: bool,
     filter: Option<docket_core::graph::EpicGroup>,
     highlight: Option<String>,
-    board: Option<String>,
+    home_epic: Option<(PathBuf, String)>,
     step_page: Option<String>,
     step_focus: Option<String>,
     finder: Screen,
@@ -63,7 +63,6 @@ struct Entry {
     ledger: crate::view::needs_you::Panel,
     go: Point<Pixels>,
     camera: crate::graph::Framing,
-    timeline: crate::timeline::Viewport,
 }
 
 #[derive(Default)]
@@ -129,15 +128,17 @@ impl Shell {
                 .repo()
                 .filter(|_| {
                     self.all_projects()
-                        && (self.screen.drawer()
-                            || (self.screen.graph() && !self.graph.on_map())
-                            || self.graph.board_epic().is_some())
+                        && (self.screen.drawer() || (self.screen.graph() && !self.graph.on_map()))
                 })
                 .map(|r| r.root.clone()),
             on_map: self.graph.on_map(),
             filter: self.graph.map.filter,
             highlight: self.graph.highlighted_epic(),
-            board: self.graph.board_epic().map(str::to_owned),
+            home_epic: self
+                .home_finder()
+                .then(|| self.home_epic())
+                .flatten()
+                .map(|(repo, epic)| (repo.root.clone(), epic.id.clone())),
             step_page: self.desk.step_preview.name().map(str::to_owned),
             step_focus: self.steps.focus.clone(),
             root: self.checkout_root()?.to_owned(),
@@ -181,7 +182,6 @@ impl Shell {
             ledger: self.desk.needs_you.position(),
             go: self.go.scroll.offset(),
             camera: self.graph.framing,
-            timeline: self.time_view.resting(),
         })
     }
     // A badge can switch repo, tab and selection in one input. Commit the
@@ -195,7 +195,6 @@ impl Shell {
         if let Some(before) = self.history.leaving.take() {
             if let Some(after) = self.entry() {
                 if before.place != after.place {
-                    self.go.menu = None;
                     self.selection.clear();
                 }
                 self.history.visit(before, after);
@@ -227,15 +226,6 @@ impl Shell {
             None => index,
         };
         let checkout = self.model.as_ref()?.repos.get(ticket_index)?;
-        if let Some(board) = &p.board
-            && p.finder == Screen::Dashboard
-        {
-            use crate::overview::Item;
-            let projects = crate::board::projects(checkout.readable()?, self.live.as_ref());
-            if !projects.iter().any(|project| project.id() == board) {
-                return None;
-            }
-        }
         if let Some(epic) = &p.epic {
             let repo = checkout.readable()?;
             if repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
@@ -256,10 +246,7 @@ impl Shell {
             }
             if ticket.status() == docket_core::Status::Closed && p.decision != Screen::GoReading {
                 let filters = &entry.filters;
-                if (p.finder.list() && !filters.includes_closed())
-                    || (p.finder == Screen::Dashboard
-                        && !filters.board.visible(docket_core::graph::State::Closed))
-                {
+                if p.finder.list() && !filters.includes_closed() {
                     return None;
                 }
             }
@@ -344,6 +331,7 @@ impl Shell {
         }
         self.search = None;
         self.restore_finder(p)?;
+        self.restore_home_epic(p.home_epic.as_ref());
         self.graph.restore_map(&entry.map);
         if p.finder.graph() {
             self.selected = self.graph.current_epic();
@@ -367,7 +355,6 @@ impl Shell {
         self.go.scroll.set_offset(entry.go);
         self.steps.scroll.set_offset(entry.steps);
         self.graph.framing = entry.camera;
-        self.time_view = entry.timeline;
         Ok(())
     }
     fn restore_finder(&mut self, p: &Place) -> Result<(), String> {
@@ -375,7 +362,7 @@ impl Shell {
             Screen::Backlog => Nav::ShowBacklog,
             Screen::Graph => Nav::ShowGraph,
             Screen::List => Nav::ShowList,
-            Screen::Timeline => Nav::ShowTimeline,
+            Screen::Triage => Nav::ShowTriage,
             Screen::Dashboard => Nav::Home,
             Screen::BacklogReading
             | Screen::BacklogDocument
@@ -386,8 +373,8 @@ impl Shell {
             | Screen::Questions
             | Screen::Steps
             | Screen::Evidence
-            | Screen::TimelineReading
-            | Screen::TimelineDocument
+            | Screen::TriageReading
+            | Screen::TriageDocument
             | Screen::Pulls
             | Screen::PullReading
             | Screen::Go

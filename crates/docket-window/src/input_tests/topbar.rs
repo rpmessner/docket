@@ -172,6 +172,36 @@ fn arrows_change_project_and_tab_reaches_picker() {
 }
 
 #[test]
+fn normal_topbar_only_shows_this_machines_decisions() {
+    for (width, height) in [(972., 595.), (1642., 685.)] {
+        let mut s = Session::sized(width, height);
+        s.ask(None);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.strip_fixture(&["workshop", "tablet"]);
+            shell.machines.use_legacy_ui(false);
+            shell.pairing.state = crate::pairing::State::Start;
+            cx.notify();
+        });
+        s.draw();
+        assert_eq!(s.state().machine, "Local");
+        s.bounds("Local decisions");
+        for retired in [
+            "Local machine",
+            "Machine tabs",
+            "workshop",
+            "tablet",
+            "Add machine",
+            "Pairing",
+            "Start pairing",
+        ] {
+            assert!(!s.visible(retired), "{retired} at {width}×{height}");
+        }
+        s.hit("Local decisions");
+        assert!(s.state().all_projects);
+    }
+}
+
+#[test]
 fn local_only_is_a_status_not_a_tab_stop() {
     let mut s = Session::sized(520., 720.);
     s.shell
@@ -275,7 +305,7 @@ fn selected_in_place() {
         let mut edge = s.bounds("All projects tab").right();
         let picker = s.bounds("Project picker");
         assert_eq!(picker.top() > local.bottom(), width == 658);
-        let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
+        let board = s.bounds(if width == 658 { "Tickets" } else { "Home" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
         let visible_repos: &[&str] = &["skills", "herdr", "docket"];
         for &name in visible_repos {
@@ -721,14 +751,9 @@ fn arrows_traverse_pinned_all_projects_tab() {
     assert!(!s.state().all_projects);
     assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
 
-    // Focus the active project tab via keyboard from Local machine.
-    s.hit("Local machine");
+    // Click the selected tab so it has the project strip's focus handle.
+    s.hit("dockyard");
     s.draw();
-    for key in ["tab", "tab"] {
-        s.list_key(key);
-        s.draw();
-    }
-
     s.list_key("left");
     s.draw();
     assert!(
@@ -766,6 +791,7 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
             s.draw();
         }
 
+        s.hit("List");
         // Switch from All projects to single remote project alpha.
         s.hit("Project shortcut alpha");
         s.draw();
@@ -832,7 +858,9 @@ fn remote_chip_click_switches_in_one_frame_with_revision_line() {
         s.hit("Project shortcut alpha");
         s.draw();
         assert!(!s.state().all_projects, "one-frame switch at {width}");
-        assert!(s.visible("Ticket scope alpha"), "scope at {width}");
+        if width == 1198 {
+            assert!(s.visible("Ticket scope alpha"), "scope at {width}");
+        }
         assert!(s.visible("revision line"), "line stays at {width}");
     }
 }

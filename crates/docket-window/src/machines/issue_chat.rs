@@ -82,22 +82,28 @@ impl Machines {
         t: Theme,
         cx: &Context<Shell>,
     ) -> Option<(Div, Option<Div>)> {
-        self.issue_control(self.session()?.prefs.page.project.as_deref()?, id, t, cx)
+        self.issue_control(
+            self.session()?.prefs.page.project.as_deref()?,
+            id,
+            false,
+            t,
+            cx,
+        )
     }
-    pub(super) fn far_chat(
+    pub(super) fn desk_chat(
         &self,
         project: &str,
         id: Option<&str>,
         t: Theme,
         cx: &Context<Shell>,
-    ) -> Option<Div> {
-        self.issue_control(project, id?, t, cx)
-            .map(issue_chat::inline)
+    ) -> Option<(Div, Option<Div>)> {
+        self.issue_control(project, id?, true, t, cx)
     }
     fn issue_control(
         &self,
         project: &str,
         id: &str,
+        desk: bool,
         t: Theme,
         cx: &Context<Shell>,
     ) -> Option<(Div, Option<Div>)> {
@@ -111,14 +117,15 @@ impl Machines {
         };
         let version = c.version.clone();
         let request = self.chats.get(&key);
-        Some(issue_chat::control(
-            request,
-            c.issue_chats.as_ref()?.get(id),
-            true,
-            t,
-            cx,
-            move |s, cx| s.open_far_chat(key.clone(), version.clone(), cx),
-        ))
+        let live = c.issue_chats.as_ref()?.get(id);
+        let open = move |s: &mut Shell, cx: &mut Context<Shell>| {
+            s.open_far_chat(key.clone(), version.clone(), cx);
+        };
+        Some(if desk {
+            issue_chat::desk_control(request, t, cx, open)
+        } else {
+            issue_chat::control(request, live, true, t, cx, open)
+        })
     }
 }
 impl Shell {

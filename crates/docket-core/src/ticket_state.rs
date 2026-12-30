@@ -3,11 +3,12 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 pub mod blocked;
+pub mod slot_line;
 
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Done,
@@ -28,6 +29,7 @@ pub enum Cause<'a> {
     Pull { url: &'a str },
     Ticket { id: &'a str },
     Date { at: Timestamp },
+    Machine { name: &'a str },
     Other,
 }
 
@@ -64,6 +66,44 @@ pub enum Check {
 pub struct Build {
     pub turn: Turn,
     pub check: Option<Check>,
+}
+
+impl From<&crate::herdr::Build> for Build {
+    fn from(build: &crate::herdr::Build) -> Self {
+        let turn = if build.usage_limit.is_some() {
+            Turn::UsageLimit
+        } else {
+            match build.turn {
+                crate::herdr::Turn::Building => Turn::Working,
+                crate::herdr::Turn::Ended => Turn::Ended,
+                crate::herdr::Turn::Blocked => Turn::Prompt,
+                crate::herdr::Turn::Error => Turn::Failed,
+                crate::herdr::Turn::Dead => Turn::Died,
+            }
+        };
+        let check = build.gate.as_ref().and_then(|check| {
+            let at = Timestamp::from_second(check.started_at_secs)
+                .into_iter()
+                .next()?;
+            Some(match check.kind {
+                crate::stalled::GateStallKind::BlockedOnLock => Check::Waiting(at),
+                crate::stalled::GateStallKind::RunningGate => Check::Running(at),
+            })
+        });
+        Self { turn, check }
+    }
+}
+
+impl From<crate::herdr::RecordedStop> for Build {
+    fn from(stop: crate::herdr::RecordedStop) -> Self {
+        let turn = match stop {
+            crate::herdr::RecordedStop::Ended => Turn::Ended,
+            crate::herdr::RecordedStop::Failed => Turn::Failed,
+            crate::herdr::RecordedStop::Died => Turn::Died,
+            crate::herdr::RecordedStop::UsageLimit => Turn::UsageLimit,
+        };
+        Self { turn, check: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -120,6 +160,9 @@ pub enum Pull<'a> {
         clock: MergeClock,
         conflict: bool,
     },
+    Merged {
+        at: Timestamp,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +212,7 @@ pub struct Facts<'a> {
     pub last_activity_at: Option<Timestamp>,
     pub report_at: Option<Timestamp>,
     pub released_at: Option<Timestamp>,
-    pub test_running: bool,
+    pub pending_gate_at: Option<Timestamp>,
     pub approved: bool,
     pub planning: bool,
     pub blocker: Option<Wait<'a>>,
@@ -332,6 +375,7 @@ const RULES: &[Guard] = &[
     backlog,
     unreadable,
     working,
+    merged,
     recorded_wait,
     failed,
     merge_dependency,
@@ -401,6 +445,33 @@ impl Answer<'_> {
     }
 }
 
+pub const TESTS_RUNNING: &str = "Tests running";
+
+/// The Building status line shared by Home and the ticket-state command.
+#[must_use]
+pub fn building_status(reason: &str, round: Option<u64>, age: Option<i64>) -> String {
+    let label = round.map_or_else(|| reason.to_owned(), |n| format!("Fix round {n}"));
+    timed_status(label, age)
+}
+
+/// A status line with the elapsed time since it started, if known.
+#[must_use]
+pub fn timed_status(label: impl Into<String>, age: Option<i64>) -> String {
+    let mut label = label.into();
+    if let Some(seconds) = age {
+        let time = if seconds < 60 {
+            format!("{seconds} s")
+        } else if seconds < 3600 {
+            format!("{} min", seconds / 60)
+        } else {
+            format!("{} h", seconds / 3600)
+        };
+        label.push_str(" · ");
+        label.push_str(&time);
+    }
+    label
+}
+
 fn closed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
     let TicketRecord::Closed { day } = r.facts.ticket else {
         return None;
@@ -431,9 +502,23 @@ fn working<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
         Some(_) => return None,
     };
     Some(Match {
-        round: r.facts.round,
+        round: r
+            .facts
+            .round
+            .filter(|round| reason == "Fixing" && *round > 1),
         ..Match::new(Event::Working, Some(reason), r.facts.stage_at)
     })
+}
+
+fn merged<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let Pull::Merged { at } = r.facts.pull else {
+        return None;
+    };
+    Some(Match::new(
+        Event::Handoff,
+        Some("Merged, not closed"),
+        Some(at),
+    ))
 }
 
 fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
@@ -450,12 +535,21 @@ fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
 }
 
 fn failed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
+    let limit = jiff::SignedDuration::from_secs(crate::stalled::GATE_STALL_LIMIT_SECS);
+    if let Some(start) = r.facts.pending_gate_at
+        && r.now.duration_since(start) >= limit
+    {
+        return Some(Match::new(
+            Event::Stalled,
+            Some("No test result after 45 min"),
+            Some(start),
+        ));
+    }
     if let Some(check) = r.check {
         let (since, reason) = match check {
             Check::Waiting(since) => (since, "Check waiting for over 45 minutes"),
             Check::Running(since) => (since, "Check running for over 45 minutes"),
         };
-        let limit = jiff::SignedDuration::from_secs(crate::stalled::GATE_STALL_LIMIT_SECS);
         if elapsed(r.as_of, Some(since)).is_some_and(|age| age > limit) {
             return Some(Match::new(Event::Stalled, Some(reason), Some(since)));
         }
@@ -548,16 +642,13 @@ fn ended<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
 
 fn finishing<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
     let f = r.facts;
-    let label = f.stage?.finishing_reason()?;
+    let reason = f.stage?.finishing_reason()?;
+    if let Some(start) = f.pending_gate_at {
+        return Some(Match::new(Event::Handoff, Some(TESTS_RUNNING), Some(start)));
+    }
     let since = f.last_activity_at.or(f.stage_at);
     let stale = r.turn != Some(Turn::Working)
-        && !f.test_running
         && elapsed(r.as_of, since).is_some_and(|age| age >= jiff::SignedDuration::from_hours(2));
-    let reason = if f.test_running {
-        "Tests running"
-    } else {
-        label
-    };
     Some(Match::new(
         if stale {
             Event::Stalled

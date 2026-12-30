@@ -6,6 +6,7 @@ pub mod capacity;
 pub mod check;
 pub mod checkins;
 mod codec;
+pub mod column;
 mod config;
 pub mod consumer_contract;
 pub mod coordinator;
@@ -13,6 +14,8 @@ pub mod design_review;
 pub mod doc;
 pub mod evidence;
 pub mod factory;
+pub mod first;
+pub mod foreman;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
@@ -41,6 +44,7 @@ pub mod store_paths;
 mod ticket;
 pub mod ticket_pictures;
 pub mod ticket_state;
+pub mod triage;
 pub mod updater;
 pub mod updater_schedule;
 pub mod work_approval;
@@ -50,9 +54,9 @@ pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, PauseBuilds,
-    PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt,
-    Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, FirstReceipt, GoReceipt, ParkedEpic,
+    PauseBuilds, PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage,
+    TriageReceipt, WindowTriageUndo, Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{

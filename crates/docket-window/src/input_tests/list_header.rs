@@ -161,7 +161,7 @@ fn harbour_session(width: f32, appearance: docket_platform::Appearance) -> Sessi
     let mut model = Model::default();
     model.add_repo(repo);
     model.questions.insert(repo_root.clone(), questions);
-    let dates = &mut model.timelines.get_mut(&repo_root).expect("timeline").dates;
+    let dates = model.list_dates.get_mut(&repo_root).expect("List dates");
     for (id, pair) in [
         ("harbour-1", (9, 1)),
         ("harbour-1.1", (6, 0)),

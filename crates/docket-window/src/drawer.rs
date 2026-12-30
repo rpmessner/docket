@@ -1,10 +1,7 @@
 pub(super) mod ticket_rules;
 
 use crate::{Shell, epic_progress::EpicProgress, markdown};
-use docket_core::{
-    Repository, Status, Ticket, TicketType,
-    graph::{self, State},
-};
+use docket_core::{Repository, Status, Ticket, TicketType, graph};
 
 use std::io::{self, Read};
 
@@ -117,6 +114,7 @@ impl Shell {
     }
     pub(super) fn refresh_drawer(&mut self) {
         self.reconcile_pause_reader();
+        self.reconcile_first_reader();
         let next = self.read_drawer();
         if self.drawer.document_path != next.document_path
             || (next.document_path.is_some() && self.drawer.blocks != next.blocks)
@@ -171,22 +169,6 @@ use crate::{
 };
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
-fn legacy_status(status: Status, t: Theme) -> (&'static str, State, u32) {
-    match status {
-        Status::InProgress => ("in progress", State::Building, t.colors[0]),
-        Status::Open => ("open", State::Ready, t.colors[1]),
-        Status::Closed => ("closed", State::Closed, t.closed),
-        Status::Deferred => ("deferred", State::Blocked, t.muted),
-    }
-}
-
-fn status_pill(t: Theme, label: &'static str, state: State, color: u32) -> Div {
-    t.pill(color)
-        .gap(px(4.))
-        .child(Theme::state_mark_colored(state, color, 11.))
-        .child(label)
-}
-
 fn ruled_row(divider: bool, t: Theme) -> Div {
     div().py(px(7.)).when(divider, |row| {
         row.border_b_1()
@@ -200,8 +182,9 @@ struct RelationRow<'a> {
     id: &'a str,
     blocker_label: &'a str,
     other: &'a Ticket,
-    state: Option<State>,
+    status: crate::display_state::StatusLabel,
     paused: bool,
+    column: Option<gpui::Pixels>,
     divider: bool,
 }
 
@@ -213,17 +196,14 @@ fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::S
     } else {
         t.foreground
     };
-    let (label, state, ink) = row.state.map_or_else(
-        || legacy_status(row.other.status(), t),
-        |state| (state.label(), state, t.color(state)),
-    );
-    let badge = if row.paused {
-        crate::pause::badge(t).map(crate::hit!(format!("{} {} Paused", row.label, row.id)))
-    } else {
-        status_pill(t, label, state, ink)
-            .map(crate::hit!(format!("{} {} {label}", row.label, row.id)))
-    }
-    .map(crate::hit!(format!("{} {} status", row.label, row.id)));
+    let label = row.status.label();
+    let status = t
+        .pill(row.status.color(t))
+        .gap_1()
+        .child(row.status.mark(t, 11.))
+        .child(label)
+        .map(crate::hit!(format!("{} {} {label}", row.label, row.id)))
+        .map(crate::hit!(format!("{} {} status", row.label, row.id)));
     ruled_row(row.divider, t)
         .id((row.label, row.index))
         .map(crate::hit!(format!("{} {}", row.label, row.id)))
@@ -247,8 +227,15 @@ fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::S
                 .flex()
                 .flex_none()
                 .items_center()
-                .when(row.label == "Children", |column| column.w(px(74.)))
-                .child(badge),
+                .gap_1()
+                .when(row.paused, |column| {
+                    column.child(
+                        crate::pause::badge(t)
+                            .map(crate::hit!(format!("{} {} Paused", row.label, row.id))),
+                    )
+                })
+                .when_some(row.column, Styled::w)
+                .child(status),
         )
         .on_click(cx.listener(move |s, event, _, cx| {
             if s.selection.is_click(event) {
@@ -286,23 +273,6 @@ impl Shell {
             crate::jev::after_go(&repo.root);
         }
         Ok(())
-    }
-
-    pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
-        let label = crate::go::wording(repo.get(id)?).label?;
-        #[cfg(test)]
-        let target = format!("{id} {label}");
-        Some(Self::approval_marker(label, t).map(crate::hit!(target)))
-    }
-    pub(super) fn approval_marker(label: String, t: Theme) -> Div {
-        div()
-            .min_w_0()
-            .truncate()
-            .px_1()
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .text_color(rgb(t.foreground))
-            .child(label)
     }
 
     pub(super) fn reader_gutter(&self) -> gpui::Pixels {
@@ -477,12 +447,30 @@ impl Shell {
             .children(
                 ticket
                     .filter(|ticket| {
-                        !document
+                        !self.saved_columns_view()
+                            && !document
                             && ticket.status() != Status::Closed
                             && self.unreadable_record(repo, ticket).is_none()
                     })
                     .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
             )
+            .when(self.saved_columns_view() && !document, |body| {
+                body.children(
+                    ticket
+                        .and_then(|ticket| self.reader_chat(&ticket.id, t, cx))
+                        .map(|(button, error)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .children(error)
+                                .child(button)
+                        }),
+                )
+            })
     }
     fn question_link(
         &self,
@@ -517,60 +505,90 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
+    fn reader_ticket_status(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+    ) -> Option<crate::display_state::Display> {
+        (ticket.ticket_type != TicketType::Epic).then(|| {
+            if self.saved_columns_view() {
+                self.saved_ticket_display(repo, ticket)
+            } else {
+                self.ticket_display(repo, ticket)
+            }
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity_reader(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+    ) -> Option<crate::display_state::ParityStatus> {
+        self.reader_ticket_status(repo, ticket)
+            .map(crate::display_state::Display::parity)
+    }
+
     fn ticket_metadata(
         &self,
         repo: &Repository,
         ticket: &Ticket,
-        unreadable: Option<graph::dashboard::Unreadable>,
-        waiting: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let metadata = format!("· {} · P{}", ticket.ticket_type.as_str(), ticket.priority);
-        let row = div().flex().items_center().gap_1();
-        if unreadable.is_some() {
-            let status = graph::dashboard::Unreadable::STATUS;
-            return row.child(text(format!("{status} {metadata}")));
-        }
-        if ticket.ticket_type == TicketType::Epic {
+        let Some(reading) = self.reader_ticket_status(repo, ticket) else {
             let mut progress = EpicProgress::default();
             for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
-                progress.add(graph::display_state(repo, child, self.live.as_ref()));
+                progress.add(self.ticket_display(repo, child).status.lane());
             }
-            let metadata = if waiting {
-                format!("· Waiting on you {metadata}")
-            } else {
-                metadata
-            };
-            return row
-                .gap_2()
+            return div()
+                .flex()
                 .flex_wrap()
+                .items_center()
+                .gap_2()
                 .map(crate::hit!("Reader epic progress"))
                 .child(text("Children:".into()))
                 .child(progress.render(t, &ticket.id, text))
                 .child(text(metadata));
-        }
-        if ticket.is_backlogged() {
-            let status = if waiting {
-                "Waiting on you".into()
-            } else {
-                ticket.status().label().replace('_', " ")
-            };
-            return row.child(text(format!("{status} {metadata}")));
-        }
-        let state = graph::display_state(repo, ticket, self.live.as_ref());
-        if repo.pause_for(&ticket.id).is_some() && self.build_reading(&ticket.id) != Some(true) {
-            return row
-                .child(crate::pause::badge(t).map(crate::hit!("Reader status Paused")))
-                .child(text(metadata));
-        }
-        let label = state.label();
-        row.child(
-            status_pill(t, label, state, t.color(state))
-                .map(crate::hit!(format!("Reader status {label}"))),
-        )
-        .child(text(metadata))
+        };
+        let label = reading.label();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .gap_y_1()
+            .text_xs()
+            .child(
+                reading
+                    .status
+                    .text(t)
+                    .child(text(label.into()))
+                    .map(crate::hit!(format!("Reader status {label}"))),
+            )
+            .child(text(metadata))
+            .when_some(
+                reading.reason.filter(|_| ticket.status() != Status::Closed),
+                |row, reason| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .pl_2()
+                            .border_l_1()
+                            .border_color(rgb(t.border))
+                            .map(crate::hit!("reader status reason"))
+                            .child(text(reason)),
+                    )
+                },
+            )
+            .when(
+                !self.saved_columns_view()
+                    && repo.pause_for(&ticket.id).is_some()
+                    && self.build_reading(&ticket.id) != Some(true),
+                |row| row.child(crate::pause::badge(t).map(crate::hit!("Reader status Paused"))),
+            )
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
@@ -588,17 +606,8 @@ impl Shell {
                     .mb_2()
                     .child(text(ticket.title.clone())),
             );
-            let unreadable = self.unreadable_record(repo, ticket);
-            if let Some(record) = unreadable {
-                body = body.child(
-                    kit::unreadable_record(t, record.label())
-                        .mb_2()
-                        .map(crate::hit!("reader unreadable record")),
-                );
-            }
             let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
-            body =
-                body.child(self.ticket_metadata(repo, ticket, unreadable, trial.is_some(), t, cx));
+            body = body.child(self.ticket_metadata(repo, ticket, t, cx));
             body = body.children(trial);
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
@@ -715,27 +724,57 @@ impl Shell {
                         Some((repo, ticket))
                     });
                     if let Some(other) = other {
-                        Some((id, Ok(other)))
+                        let (other_repo, other) = other;
+                        Some((
+                            id,
+                            Ok((
+                                other_repo,
+                                other,
+                                self.ticket_display(other_repo, other).status,
+                            )),
+                        ))
                     } else {
                         foreign.map(|edge| (id, Err(edge)))
                     }
                 })
                 .collect();
+            let column = (label == "Children").then(|| {
+                use docket_core::ticket_state::State as Work;
+                let width = entries
+                    .iter()
+                    .filter_map(|(_, row)| {
+                        let Ok((_, _, status)) = row else { return None };
+                        Some(match status.0 {
+                            Some(Work::NeedsApproval) => 130,
+                            Some(Work::FinishingUp) => 96,
+                            None
+                            | Some(
+                                Work::Building
+                                | Work::OnDeck
+                                | Work::Blocked
+                                | Work::Stuck
+                                | Work::Done,
+                            ) => 74_u16,
+                        })
+                    })
+                    .max()
+                    .unwrap_or(74);
+                px(f32::from(width))
+            });
             let last = entries.len().saturating_sub(1);
             let mut rows = div().flex().flex_col();
             for (index, (id, entry)) in entries.into_iter().enumerate() {
                 let divider = index < last;
                 rows = match entry {
-                    Ok((other_repo, other)) => rows.child(relation_row(
+                    Ok((other_repo, other, status)) => rows.child(relation_row(
                         &RelationRow {
                             label,
                             index,
                             id,
                             blocker_label: ticket.blocker_label(id),
                             other,
-                            state: (other.ticket_type != TicketType::Epic
-                                && !other.is_backlogged())
-                            .then(|| graph::display_state(other_repo, other, self.live.as_ref())),
+                            status,
+                            column,
                             paused: other_repo.pause_for(id).is_some()
                                 && self.build_reading(id) != Some(true),
                             divider,

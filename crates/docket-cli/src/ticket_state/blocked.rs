@@ -14,8 +14,8 @@ use std::{
 
 #[derive(Default, Serialize)]
 pub(super) struct Lane<'a> {
-    count: usize,
-    causes: Vec<Group<'a>>,
+    pub(super) count: usize,
+    pub(super) causes: Vec<Group<'a>>,
 }
 
 pub(super) fn read<'a>(
@@ -65,13 +65,13 @@ pub(super) fn read<'a>(
 }
 
 #[derive(Default)]
-struct Lookup<'a> {
+pub(super) struct Lookup<'a> {
     prefixes: BTreeMap<&'a str, Option<&'a Path>>,
-    asks: BTreeMap<TicketRef<'a>, &'a str>,
+    pub(super) asks: BTreeMap<TicketRef<'a>, &'a str>,
 }
 
 impl<'a> Lookup<'a> {
-    fn read(records: &'a [Result<Records, CliError>]) -> Self {
+    pub(super) fn read(records: &'a [Result<Records, CliError>]) -> Self {
         let mut lookup = Self::default();
         for record in records.iter().flatten() {
             let project = Some(record.repo.root.as_path());
@@ -106,7 +106,7 @@ impl<'a> Lookup<'a> {
         self.prefixes.get(prefix).copied().flatten()
     }
 
-    fn targets(
+    pub(super) fn targets(
         &self,
         record: &'a Records,
         ticket: &'a Ticket,
@@ -131,7 +131,7 @@ impl<'a> Lookup<'a> {
             .hold_wait(ticket)
             .into_iter()
             .chain(record.ask_waits(ticket))
-            .chain(record.blockers(ticket, slots, live))
+            .chain(record.blockers(ticket, slots, Some(live)))
             .chain([primary])
             .map(|wait| self.target(record, ticket, key, wait))
             .collect()
@@ -160,6 +160,7 @@ impl<'a> Lookup<'a> {
                 }
             }
             Cause::Date { at } => Target::Date { project, at },
+            Cause::Machine { name } => Target::Machine { name },
             Cause::Other => Target::Other { project, reason },
             Cause::Pull { url } => Target::Pull { project, url },
             Cause::Question { id } => Target::Question {

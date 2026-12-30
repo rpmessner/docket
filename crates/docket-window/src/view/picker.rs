@@ -123,6 +123,10 @@ impl Picker {
         });
         repos
     }
+    pub(crate) fn project_order(model: &model::Model) -> Vec<PathBuf> {
+        ProjectOrder::read(model).roots
+    }
+
     fn choices(&self, model: &model::Model, menu: &Menu) -> Vec<Choice> {
         let query = menu.query.to_lowercase();
         let mut choices = vec![Choice::All];
@@ -372,10 +376,7 @@ impl Shell {
             return [0, 0, self.pull_count(i).unwrap_or_default(), 0];
         }
         [
-            self.repo_questions(i)
-                .iter()
-                .filter(|q| crate::questions::open_decision(q))
-                .count(),
+            self.open_decision_count(i),
             self.step_badge(i),
             self.pull_count(i).unwrap_or_default(),
             self.go_count(i),

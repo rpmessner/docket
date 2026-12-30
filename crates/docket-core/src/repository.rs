@@ -1,13 +1,14 @@
 mod blockers;
+mod columns;
 pub use blockers::ForeignBlocker;
 mod store;
 pub(crate) use store::work_branch;
-pub use store::{PauseBuilds, PauseImpact, PauseReceipt, message, steps};
+pub use store::{FirstReceipt, PauseBuilds, PauseImpact, PauseReceipt, message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
 pub use write::{
     EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Triage, TriageReceipt,
-    Withdrawal,
+    WindowTriageUndo, Withdrawal,
 };
 pub(crate) use write::{WorkUndo, global_limit};
 
@@ -89,6 +90,7 @@ pub struct Repository {
     unknown: Vec<String>,
     holds: Box<HoldSnapshot>,
     pauses: BTreeMap<String, crate::pause::Pause>,
+    first: crate::first::List,
     hashes: BTreeMap<String, String>,
     parked_epics: Vec<ParkedEpic>,
     pub repo_limit: Option<u32>,
@@ -175,6 +177,24 @@ impl Repository {
     /// # Errors
     /// Reports the same local failures as `load`.
     pub fn load_with(root: &Path, roots: Option<&[PathBuf]>) -> Result<Self, RepositoryError> {
+        Self::load_with_pause_cleanup(root, roots, true)
+    }
+
+    /// Read the migration inputs without removing superseded pauses from disk.
+    /// # Errors
+    /// Reports the same local read errors as `load_with`.
+    pub fn load_for_column_preview(
+        root: &Path,
+        roots: &[PathBuf],
+    ) -> Result<Self, RepositoryError> {
+        Self::load_with_pause_cleanup(root, Some(roots), false)
+    }
+
+    fn load_with_pause_cleanup(
+        root: &Path,
+        roots: Option<&[PathBuf]>,
+        cleanup: bool,
+    ) -> Result<Self, RepositoryError> {
         let mut repo = if root.join(".git").try_exists().map_err(|e| io(root, e))? {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
@@ -186,7 +206,10 @@ impl Repository {
         } else {
             Self::local_snapshot(root, None, None)?
         };
-        repo.settle_pauses(roots)?;
+        repo.first = docket_platform::data_dir()
+            .and_then(|data| crate::first::List::read(&data))
+            .unwrap_or_else(|_| crate::first::List::default());
+        repo.settle_pauses(roots, cleanup)?;
         repo.resolve_with(roots);
         Ok(repo)
     }
@@ -328,7 +351,10 @@ impl Repository {
         let mut hashes = BTreeMap::new();
         let mut tickets = BTreeMap::new();
         let mut legacy = BTreeMap::new();
-        for path in paths {
+        let (column_paths, ticket_paths): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| columns::ticket_id(path).is_some());
+        for path in ticket_paths {
             if path.extension().is_none_or(|extension| extension != "md") {
                 continue;
             }
@@ -359,6 +385,12 @@ impl Repository {
             }
             tickets.insert(ticket.id.clone(), ticket);
         }
+        for path in column_paths {
+            let ticket = columns::ticket_id(&path)
+                .and_then(|id| tickets.get_mut(id))
+                .ok_or_else(|| invalid(&path, "column record has no matching ticket"))?;
+            ticket.column_move = columns::read(&path)?;
+        }
         let mut repository = Self {
             root: root.into(),
             work: BTreeMap::new(),
@@ -369,6 +401,7 @@ impl Repository {
             unknown: Vec::new(),
             holds: Box::default(),
             pauses: BTreeMap::new(),
+            first: crate::first::List::default(),
             hashes,
             parked_epics: Vec::new(),
             repo_limit: None,
@@ -511,7 +544,9 @@ impl Repository {
         (work.open_descendants == 0).then_some(work.children)
     }
 
-    pub(crate) fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
+    /// Counts the closed and total direct children of an epic, including Backlog.
+    #[must_use]
+    pub fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
         self.work.get(id).map(|work| (work.closed, work.children))
     }
 

@@ -9,7 +9,7 @@ fn open_document(source: &str) -> Session {
         .expect("document fixture")
         .write_all(source.as_bytes())
         .expect("write document fixture");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("brief.md");
     assert_eq!(s.state().screen, "Document");
     s

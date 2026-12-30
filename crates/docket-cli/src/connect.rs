@@ -8,7 +8,8 @@ use docket_wire::connect::{DeliveryRefusalReason, FromDocket, FromForeman, Refus
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{self, BufRead as _, BufReader, Read as _, Write},
+    io::{self, BufRead as _, Read as _, Write},
+    path::Path,
     sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
 };
@@ -20,13 +21,7 @@ pub(super) fn view(repo: &docket_core::Repository, ticket: &str) -> io::Result<O
     if let Some(run) = &mut view
         && run.is_open()
     {
-        let path = docket_platform::data_dir()?.join("connect.lock");
-        let lock = docket_platform::open_private_lock(&path)?;
-        run.connected = match lock.try_lock() {
-            Ok(()) => false,
-            Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(error)) => return Err(error),
-        };
+        run.connected = connected()?;
     }
     Ok(view)
 }
@@ -58,7 +53,7 @@ pub(super) fn command(args: &crate::Args<'_>) -> io::Result<()> {
     // Detached: if stdout closes or hello is refused, the process can exit
     // without waiting for the peer to close its end of stdin.
     std::thread::spawn(move || {
-        let mut stdin = BufReader::new(io::stdin().lock());
+        let mut stdin = io::stdin().lock();
         loop {
             let mut bytes = Vec::new();
             let frame = stdin
@@ -97,6 +92,62 @@ pub(super) fn command(args: &crate::Args<'_>) -> io::Result<()> {
             &mut output,
             &refusal(None, RefusalCode::Unavailable, error.to_string()),
         ),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct EndedRun<'a> {
+    run: &'a str,
+}
+
+pub(super) fn end(args: &crate::Args<'_>) -> Result<(), crate::CliError> {
+    let [ticket] = args.words.as_slice() else {
+        return Err(crate::usage("give one ticket ID").into());
+    };
+    let reason = args
+        .options
+        .get("--reason")
+        .map(|reason| reason.trim())
+        .filter(|reason| !reason.is_empty())
+        .ok_or_else(|| crate::usage("give a nonempty --reason"))?;
+    let refused = || crate::usage("End a run from a live owner or coordinator Herdr terminal.");
+    let address = std::env::var("HC_TERMINAL_ID").map_err(|_missing_or_invalid| refused())?;
+    let snapshot = docket_core::herdr::snapshot()?;
+    let role = snapshot.foreman_end_role(&address).ok_or_else(refused)?;
+    let root = docket_core::Repository::discover(&std::env::current_dir()?)?;
+    let main = docket_core::Repository::main_checkout(&root)?;
+    // Probing connected() would race the next hello. Hold the same exclusive
+    // lock from before the ledger read until after the atomic write.
+    let _connection = connection().map_err(|error| {
+        io::Error::other(format!(
+            "Cannot end a Foreman run unless disconnected: {error}"
+        ))
+    })?;
+    let run =
+        Ledger::read()?.end_disconnected(&main, ticket, &format!("{role} {address}"), reason)?;
+    if args.json {
+        crate::output::json(&EndedRun { run: &run })?;
+    } else {
+        writeln!(io::stdout().lock(), "Ended {run} for {ticket}.")?;
+    }
+    Ok(())
+}
+
+pub(super) fn connected() -> io::Result<bool> {
+    connected_in(&docket_platform::data_dir()?)
+}
+
+pub(super) fn connected_in(data: &Path) -> io::Result<bool> {
+    let path = data.join("connect.lock");
+    let lock = match File::open(path) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
     }
 }
 
@@ -141,11 +192,22 @@ fn serve(
         line: 0,
         sent: BTreeMap::new(),
     };
+    let result = run_session(input, &mut output, &mut ledger, version);
+    ledger.notify_disconnect();
+    result
+}
+
+fn run_session(
+    input: &mpsc::Receiver<io::Result<FromForeman>>,
+    output: &mut SessionOutput<'_, impl Write>,
+    ledger: &mut Ledger,
+    version: u32,
+) -> io::Result<()> {
     output.send(&FromDocket::Hello {
         version,
         runs: ledger.open_runs(),
     })?;
-    output.flush_pending(&ledger)?;
+    output.flush_pending(ledger)?;
     // Give the peer's replay priority over the first admission read.
     let mut polled = Instant::now();
     let mut refreshed: Option<Instant> = None;
@@ -198,11 +260,11 @@ fn serve(
                 }
                 Err(error) => {
                     // A failed write might have renamed the ledger already.
-                    ledger = Ledger::read()?;
+                    *ledger = Ledger::read()?;
                     output.send(&refusal(None, RefusalCode::Unavailable, error.to_string()))?;
                 }
             }
-            output.flush_pending(&ledger)?;
+            output.flush_pending(ledger)?;
             polled = Instant::now();
             if refresh {
                 refreshed = Some(polled);

@@ -261,7 +261,7 @@ fn dock_contains_caption_and_tools() {
         if minimum {
             assert!(dock.size.width < px(300.));
         }
-        pane_pulls::timeline::check_ellipsis(&mut s, caption);
+        pane_pulls::check_ellipsis(&mut s, caption);
         let mut prev: Option<gpui::Bounds<gpui::Pixels>> = None;
         for label in [
             "Previous",
@@ -440,7 +440,7 @@ fn document_header_bookends_scroll_and_back_navigation() {
         let name = s.bounds("document name");
         let close = s.bounds("Close");
         assert!(name.right() <= close.left());
-        pane_pulls::timeline::check_ellipsis(&mut s, name);
+        pane_pulls::check_ellipsis(&mut s, name);
 
         s.hit("Back to ticket");
         assert_eq!(s.state().screen, "ListReading");
@@ -591,7 +591,7 @@ fn evidence_fixture(width: f32, appearance: docket_platform::Appearance) -> Sess
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     s.draw();
-    s.hit("Board");
+    s.hit("Home");
     s.hit("tile-docket-dnc.37");
     s.hit(ID);
     s

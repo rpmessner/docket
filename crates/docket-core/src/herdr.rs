@@ -11,6 +11,7 @@ use std::{
 };
 
 mod build_shortcut;
+pub mod owner_chat;
 pub use build_shortcut::{BuildShortcut, LocalBuild};
 
 #[derive(Deserialize)]
@@ -83,6 +84,8 @@ pub(crate) struct Labels {
     pub(crate) role: Option<String>,
     #[serde(rename = "herdr.space")]
     pub(crate) space: Option<String>,
+    #[serde(rename = "session-agent")]
+    pub(crate) session_agent: Option<String>,
     #[serde(default, deserialize_with = "present_scope")]
     pub(crate) scope: Option<String>,
 }
@@ -214,7 +217,12 @@ impl Terminal {
             .filter(|a| !a.is_empty())
             .ok_or("no agent in terminal")?;
         let program = self.foreground.as_ref().ok_or("no foreground agent")?;
-        if program.name != app && !(app == "claude-code" && program.name == "claude") {
+        if program.name != app
+            && !matches!(
+                (app, program.name.as_str()),
+                ("claude-code", "claude") | ("antigravity", "agy")
+            )
+        {
             return Err("agent no longer in foreground");
         }
         Ok(&status.state)
@@ -635,6 +643,23 @@ impl Snapshot {
                     .as_ref()
                     .is_some_and(|l| l.role.as_deref() == Some("coordinator"))
         })
+    }
+
+    /// Role to record when a live owner or coordinator ends a disconnected run.
+    #[must_use]
+    pub fn foreman_end_role(&self, address: &str) -> Option<&str> {
+        let terminal = self
+            .terminals
+            .get(address)
+            .filter(|terminal| terminal.live())?;
+        let labels = terminal.labels.as_ref()?;
+        if labels.ticket.is_some() || labels.scratch.is_some() {
+            return None;
+        }
+        match labels.role.as_deref()? {
+            role @ ("owner-chat" | "coordinator" | "global-coordinator") => Some(role),
+            _ => None,
+        }
     }
 
     /// Display name of a live terminal, never a routing address.
@@ -1211,6 +1236,30 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
     query_with_caller(args, deadline, Caller::Inherit)
 }
 
+pub(crate) fn valid_machine_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+pub(crate) fn knows_machine(name: &str) -> io::Result<bool> {
+    #[derive(serde::Deserialize)]
+    struct Machine {
+        name: String,
+        id: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Directory {
+        machines: Vec<Machine>,
+    }
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(2))
+        .ok_or(io::ErrorKind::TimedOut)?;
+    let directory: Directory = query(&["machine", "ls", "--json"], deadline)?;
+    let mut matches = directory.machines.iter().filter(|m| m.name == name);
+    Ok(matches.next().is_some_and(|m| !m.id.is_empty()) && matches.next().is_none())
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Caller {
     Inherit,
@@ -1237,6 +1286,8 @@ pub(crate) fn query_with_caller<T: DeserializeOwned>(
 pub enum Far<'a> {
     Snapshot(&'a [String]),
     Tickets(&'a [String]),
+    Home(&'a crate::remote::HomeRequest),
+    Triage,
     Allocation,
     Document(&'a crate::remote::DocumentRequest),
     Image(&'a crate::remote::ImageRequest),
@@ -1279,6 +1330,8 @@ fn far_command<T: DeserializeOwned>(
                 lookup: ids,
             })?,
         ),
+        Far::Home(request) => (&["snapshot"], serde_json::to_vec(request)?),
+        Far::Triage => (&["snapshot"], br#"{"v":1,"read":"triage"}"#.to_vec()),
         Far::Allocation => (
             &["snapshot"],
             serde_json::to_vec(&crate::remote::Lookup {
@@ -1443,6 +1496,71 @@ fn reap_failed<T>(child: &mut Child, result: io::Result<T>) -> io::Result<T> {
     result
 }
 
+/// A documented refusal before input, unlike an arbitrary nonzero client exit.
+#[derive(Debug)]
+pub(crate) struct Refused(&'static str);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
+fn read_reply<T: DeserializeOwned>(
+    child: &mut Child,
+    deadline: Instant,
+    limit: u64,
+) -> io::Result<T> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing hc stdout"))?;
+    let bytes = drain(stdout, deadline, limit)?;
+    let status = wait_status(child, deadline)?;
+    if !status.success() {
+        return Err(io::Error::other(Refused(match status.code() {
+            Some(3) => "terminal not found",
+            Some(9) => "terminal blocked",
+            Some(10) => "terminal status changed",
+            Some(11) => "terminal finished",
+            _ => return Err(io::Error::other("hc failed")),
+        })));
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn drain(pipe: impl Read + Send + 'static, deadline: Instant, limit: u64) -> io::Result<Vec<u8>> {
+    // Drain concurrently: waiting for exit first can deadlock on a full pipe.
+    // A descendant holding the pipe open must not defeat the deadline either.
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.take(limit).read_to_end(&mut bytes).map(|_| bytes);
+        drop(sender.send(read));
+    })?;
+    let bytes = receiver
+        .recv_timeout(remaining(deadline)?)
+        .map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
+            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+        })??;
+    if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
+        return Err(io::Error::other("hc output too large"));
+    }
+    Ok(bytes)
+}
+
+fn wait_status(child: &mut Child, deadline: Instant) -> io::Result<std::process::ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Command, Duration, Far, Instant, far_command};
@@ -1547,6 +1665,7 @@ printf true
         for op in [
             Far::Snapshot(&[]),
             Far::Tickets(&[]),
+            Far::Triage,
             Far::Allocation,
             Far::Document(&document),
             Far::Image(&image),
@@ -1559,6 +1678,8 @@ printf true
                 Far::Snapshot(_)
                 | Far::Image(_)
                 | Far::Tickets(_)
+                | Far::Home(_)
+                | Far::Triage
                 | Far::Allocation
                 | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",
@@ -1672,6 +1793,16 @@ printf true
 "cwd":"/w","argv":["{argv}"],"foreground":{{"name":"{foreground}","argv":["{argv}"]}}{status}}}"#
         );
         serde_json::from_str(&reply).unwrap()
+    }
+
+    #[test]
+    fn antigravity_is_reachable_for_question_delivery_only_with_its_agent_in_foreground() {
+        let status = r#", "status":{"app":"antigravity","state":"done"}"#;
+        assert_eq!(terminal("agy", "agy", status, 42).agent(), Ok("done"));
+        assert_eq!(
+            terminal("agy", "bash", status, 42).agent(),
+            Err("agent no longer in foreground")
+        );
     }
 
     fn turn_of(mut terminal: super::Terminal, now: u64, stage_is_build: bool) -> super::Turn {
@@ -1930,70 +2061,5 @@ printf true
                 usage_limit: None,
             })
         );
-    }
-}
-
-/// A documented refusal before input, unlike an arbitrary nonzero client exit.
-#[derive(Debug)]
-pub(crate) struct Refused(&'static str);
-
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-impl std::error::Error for Refused {}
-
-fn read_reply<T: DeserializeOwned>(
-    child: &mut Child,
-    deadline: Instant,
-    limit: u64,
-) -> io::Result<T> {
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("missing hc stdout"))?;
-    let bytes = drain(stdout, deadline, limit)?;
-    let status = wait_status(child, deadline)?;
-    if !status.success() {
-        return Err(io::Error::other(Refused(match status.code() {
-            Some(3) => "terminal not found",
-            Some(9) => "terminal blocked",
-            Some(10) => "terminal status changed",
-            Some(11) => "terminal finished",
-            _ => return Err(io::Error::other("hc failed")),
-        })));
-    }
-    serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-fn drain(pipe: impl Read + Send + 'static, deadline: Instant, limit: u64) -> io::Result<Vec<u8>> {
-    // Drain concurrently: waiting for exit first can deadlock on a full pipe.
-    // A descendant holding the pipe open must not defeat the deadline either.
-    let (sender, receiver) = mpsc::channel();
-    thread::Builder::new().spawn(move || {
-        let mut bytes = Vec::new();
-        let read = pipe.take(limit).read_to_end(&mut bytes).map(|_| bytes);
-        drop(sender.send(read));
-    })?;
-    let bytes = receiver
-        .recv_timeout(remaining(deadline)?)
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
-            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
-        })??;
-    if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
-        return Err(io::Error::other("hc output too large"));
-    }
-    Ok(bytes)
-}
-
-fn wait_status(child: &mut Child, deadline: Instant) -> io::Result<std::process::ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
     }
 }

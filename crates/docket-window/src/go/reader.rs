@@ -1,10 +1,11 @@
-use super::{Action, Shell, approved::activate};
+use super::{Action, Shell, approved::activate, view::card::problem};
 use crate::{
     Event, kit,
+    menu::row,
     theme::{Icon, Theme},
 };
 use docket_core::{Approval, Decision, Repository, Ticket};
-use gpui::{Div, SharedString, div, prelude::*, px, rgb};
+use gpui::{Div, Stateful, Window, div, prelude::*, rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -17,28 +18,35 @@ pub(super) enum Choice {
 #[derive(Default)]
 struct PauseControls {
     notice: Option<Div>,
-    trigger: Option<gpui::Stateful<Div>>,
+    action: Option<row::Item>,
     confirming: bool,
+}
+
+#[derive(Default)]
+struct FirstControls {
+    action: Option<Div>,
+    notice: Option<Div>,
+    menu: Option<row::Item>,
 }
 
 struct Panel<'a> {
     id: &'a str,
     items: &'static [Choice],
-    complete: bool,
+    approval_gap: Option<String>,
     far: Option<crate::machines::Work>,
     label: String,
     color: u32,
     sign: Option<Icon>,
     lock: Option<&'static str>,
-    open: bool,
     pause: PauseControls,
+    first: FirstControls,
 }
 impl Choice {
     fn label(self) -> &'static str {
         match self {
             Self::Approve => "Approve",
             Self::Separate => "Approve separately",
-            Self::Remove => "Remove Go",
+            Self::Remove => "Remove approval",
             Self::Move => "Move to Backlog",
         }
     }
@@ -75,25 +83,14 @@ fn reading(decision: &Decision, t: Theme) -> (String, u32, Option<Icon>) {
 }
 
 impl Shell {
-    fn toggle_approval(&mut self, cx: &mut Context<Self>) {
-        if self.go.menu.take().is_none() {
-            self.go.menu = self.ticket_id().map(str::to_owned);
-        }
-        cx.notify();
-    }
-
     fn choose_approval(
         &mut self,
         id: String,
         choice: Choice,
         t: Theme,
-        w: &mut gpui::Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let menu = self.go.menu.take();
-        if choice != Choice::Move && menu.as_ref() != Some(&id) {
-            return;
-        }
         cx.notify();
         let Some(index) = self.ticket_index() else {
             return;
@@ -178,27 +175,33 @@ impl Shell {
     ) -> Div {
         let id = &ticket.id;
         let (label, color, sign) = reading(ticket.decision(), t);
-        let open = self.go.menu.as_ref() == Some(id);
         let lock = match self.build_reading(id) {
             None => Some("Build state unknown"),
-            Some(true) => Some("Both actions are locked during a build."),
+            Some(true) => Some("Actions are locked during a build."),
             Some(false) => None,
         };
+        let gaps = docket_core::work_approval::check(ticket).gaps;
+        let approval_gap =
+            (!gaps.is_empty()).then(|| gaps.iter().map(problem).collect::<Vec<_>>().join(" "));
         let panel = self.approval_panel(
             Panel {
                 id,
                 items: choices(ticket),
-                complete: docket_core::work_approval::check(ticket).gaps.is_empty(),
+                approval_gap,
                 far: None,
                 label,
                 color,
                 sign,
                 lock,
-                open,
                 pause: PauseControls {
                     notice: self.pause_notice(repo, ticket, t, cx),
-                    trigger: self.pause_trigger(repo, ticket, t, cx),
+                    action: self.pause_action(repo, ticket),
                     confirming: self.pause_question_open(repo, ticket),
+                },
+                first: FirstControls {
+                    action: self.first_control(repo, ticket, t, cx),
+                    notice: self.first_notice(repo, ticket, t, cx),
+                    menu: self.first_menu(repo, ticket),
                 },
             },
             t,
@@ -246,78 +249,24 @@ impl Shell {
             Panel {
                 id,
                 items,
-                complete: row.complete?,
+                approval_gap: (!row.complete?).then(|| "The proposal is incomplete.".into()),
                 far: Some(target),
                 label,
                 color,
                 sign,
                 lock,
-                open: self.machines.reader_menu(id),
                 pause: PauseControls::default(),
+                first: FirstControls::default(),
             },
             t,
             cx,
         ))
     }
 
-    fn approval_trigger(panel: &Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
-        let Panel {
-            id,
-            items,
-            complete,
-            far,
-            lock,
-            open,
-            ..
-        } = panel;
-        let open = *open;
-        let remote = far.is_some();
-        let menu_id = id.to_string();
-        let button = kit::dropdown(t, "reader-approval", None, "Approval".into(), open.into())
-            .w(px(132.))
-            .justify_between()
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if remote {
-                    s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
-                    cx.notify();
-                } else {
-                    s.toggle_approval(cx);
-                }
-            }));
-        div()
-            .relative()
-            .flex_none()
-            .child(button)
-            .when(open, |slot| {
-                slot.child(gpui::deferred(
-                    div()
-                        .absolute()
-                        .right_0()
-                        .bottom_0()
-                        .w(px(184.))
-                        .pb(px(36.))
-                        .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
-                            if remote {
-                                s.machines.set_reader_menu(None);
-                            } else {
-                                s.go.menu = None;
-                            }
-                            cx.notify();
-                        }))
-                        .child(Self::approval_items(
-                            id,
-                            items,
-                            *complete,
-                            far.as_ref(),
-                            lock.is_some(),
-                            t,
-                            cx,
-                        )),
-                ))
-            })
-    }
-    fn approval_panel(&self, panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
-        let trigger = Self::approval_trigger(&panel, t, cx);
+    fn approval_panel(&self, mut panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let refusal = panel.refusal();
+        let approve = Self::approve_button(&panel, refusal.as_deref(), t, cx);
+        let more = panel.more_actions(t);
         let (chat, error) = if panel.far.is_some() {
             self.machines.reader_chat(panel.id, t, cx)
         } else {
@@ -326,15 +275,29 @@ impl Shell {
         .map_or((None, None), |(button, error)| (Some(button), error));
         let Panel {
             id,
-            items,
             far,
             label,
             color,
             sign,
-            lock,
             pause,
+            first,
             ..
         } = panel;
+        let scope = far.as_ref().map_or_else(
+            || format!("reader-local-{:?}", self.ticket_index()),
+            |target| target.row_scope("reader"),
+        );
+        let tools = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .max_w_full()
+            .items_center()
+            .gap_1()
+            .children(chat)
+            .children(approve)
+            .children(first.action)
+            .children(row::footer_menu(&scope, id, more, t, cx));
         #[cfg(test)]
         let hit = format!("reader {label}");
         div()
@@ -350,6 +313,7 @@ impl Shell {
             .border_color(rgb(t.border))
             .map(crate::hit!("reader footer"))
             .children(pause.notice)
+            .children(first.notice)
             .child(
                 div()
                     .flex()
@@ -359,173 +323,66 @@ impl Shell {
                     .gap_2()
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
                             .min_w_0()
                             .mr_auto()
                             .child(kit::status_receipt(label, color, sign).map(crate::hit!(hit)))
-                            .when_some(lock, |d, reason| {
+                            .when_some(refusal, |d, reason| {
                                 d.child(
                                     div()
-                                        .text_color(rgb(t.colors[0]))
-                                        .map(crate::hit!(reason))
+                                        .px_2()
+                                        .text_color(rgb(t.foreground))
+                                        .map(crate::hit!(reason.clone()))
                                         .child(reason),
                                 )
                             }),
                     )
-                    .when(!pause.confirming, |row| {
-                        // Pause follows the existing Approval and Chat tab stops.
-                        row.children(
-                            chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()),
-                        )
-                        .child(if items.contains(&Choice::Move) {
-                            Self::reader_actions(
-                                id,
-                                trigger,
-                                lock.is_some(),
-                                far,
-                                pause.trigger,
-                                t,
-                                cx,
-                            )
-                        } else {
-                            trigger
-                        })
-                    }),
+                    .when(!pause.confirming, |line| line.child(tools)),
             )
             .children(error)
     }
 
-    fn reader_actions(
-        id: &str,
-        trigger: Div,
-        locked: bool,
-        far: Option<crate::machines::Work>,
-        pause: Option<gpui::Stateful<Div>>,
+    fn approve_button(
+        panel: &Panel<'_>,
+        refusal: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
-    ) -> Div {
-        let state = if locked {
-            kit::State::Disabled
-        } else {
-            kit::State::Rest
-        };
-        let button = kit::secondary(t, "reader-park", Choice::Move.label().into(), state)
-            .px_2()
-            .text_size(px(12.));
-        let id = id.to_owned();
-        div()
-            .flex()
-            .flex_wrap()
-            .justify_end()
-            .max_w_full()
-            .items_center()
-            .gap_2()
-            .child(if locked {
-                button.map(crate::hit!(Choice::Move.label()))
-            } else {
-                button.on_click(cx.listener(move |s, _, w, cx| {
-                    if let Some(target) = &far {
-                        target.prompt(s, true, t, w, cx);
-                    } else {
-                        s.choose_approval(id.clone(), Choice::Move, t, w, cx);
-                    }
-                }))
-            })
-            .child(trigger)
-            .children(pause.map(|button| button.tab_index(2)))
-    }
-
-    fn bind_choice(
-        button: gpui::Stateful<Div>,
-        id: &str,
-        choice: Choice,
-        far: Option<crate::machines::Work>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let id = id.to_owned();
-        let select = move |s: &mut Shell, w: &mut gpui::Window, cx: &mut Context<Shell>| {
-            if let Some(target) = &far {
-                if !s.machines.reader_menu(&id) {
-                    return;
-                }
-                s.machines.set_reader_menu(None);
-                target.send(
-                    s,
-                    if choice == Choice::Remove {
-                        "clear_go"
-                    } else {
-                        "mark_go"
-                    },
-                    docket_core::remote::Args::Empty {},
-                    cx,
-                );
-            } else {
-                s.choose_approval(id.clone(), choice, t, w, cx);
-            }
-        };
-        let click = select.clone();
-        button
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
-            .on_click(cx.listener(move |s, _, w, cx| {
-                click(s, w, cx);
-            }))
-            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
-                if activate(e) {
-                    select(s, w, cx);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-
-    fn approval_items(
-        id: &str,
-        items: &[Choice],
-        complete: bool,
-        far: Option<&crate::machines::Work>,
-        locked: bool,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let mut menu = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .occlude()
-            .border_1()
-            .border_color(rgb(t.border))
-            .bg(rgb(t.background))
-            .rounded_md()
-            .shadow_lg()
-            .map(crate::hit!("approval overlay"));
-        for &choice in items {
-            if choice == Choice::Move {
-                continue;
-            }
-            let disabled =
-                locked || (!complete && matches!(choice, Choice::Approve | Choice::Separate));
-            let item = div()
-                .id(SharedString::from(format!("reader-{}", choice.label())))
-                .px_3()
-                .py_2()
-                .text_color(rgb(t.foreground))
-                .map(crate::hit!(choice.label()))
-                .child(choice.label());
-            menu = menu.child(if disabled {
-                item.text_color(rgb(t.muted)).opacity(0.6).cursor_default()
-            } else {
-                Self::bind_choice(
-                    item.cursor_pointer().hover(|row| row.bg(rgb(t.border))),
-                    id,
-                    choice,
-                    far.cloned(),
-                    t,
-                    cx,
-                )
-            });
+    ) -> Option<Stateful<Div>> {
+        if !panel.items.contains(&Choice::Approve) {
+            return None;
         }
-        menu
+        let button = kit::primary(
+            t,
+            "reader-approve",
+            Choice::Approve.label().into(),
+            if refusal.is_some() {
+                kit::State::Disabled
+            } else {
+                kit::State::Rest
+            },
+        );
+        if let Some(reason) = refusal {
+            return Some(
+                button
+                    .map(crate::hit!("Approve"))
+                    .aria_description(reason.to_owned()),
+            );
+        }
+        let select = panel.select(Choice::Approve, t);
+        let click = select.clone();
+        Some(
+            button
+                .on_click(cx.listener(move |s, _, w, cx| click(s, w, cx)))
+                .on_key_down(cx.listener(move |s, event: &gpui::KeyDownEvent, w, cx| {
+                    if activate(event) {
+                        select(s, w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })),
+        )
     }
 
     fn reader_feedback(
@@ -551,6 +408,77 @@ impl Shell {
             panel = panel.children(self.reader_park(repo, id, t, cx));
         }
         panel
+    }
+}
+
+impl Panel<'_> {
+    fn refusal(&self) -> Option<String> {
+        if let Some(lock) = self.lock {
+            Some(lock.into())
+        } else if self.items.contains(&Choice::Approve) || self.items.contains(&Choice::Separate) {
+            self.approval_gap
+                .as_ref()
+                .map(|gap| format!("Can’t approve yet. {gap}"))
+        } else {
+            None
+        }
+    }
+
+    fn select(
+        &self,
+        choice: Choice,
+        t: Theme,
+    ) -> impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + Clone + 'static + use<> {
+        let id = self.id.to_owned();
+        let far = self.far.clone();
+        move |s, w, cx| match (&far, choice) {
+            (Some(target), Choice::Move) => target.prompt(s, t, w, cx),
+            (Some(target), _) => target.send(
+                s,
+                if choice == Choice::Remove {
+                    "clear_go"
+                } else {
+                    "mark_go"
+                },
+                docket_core::remote::Args::Empty {},
+                cx,
+            ),
+            (None, _) => s.choose_approval(id.clone(), choice, t, w, cx),
+        }
+    }
+
+    fn more_actions(&mut self, t: Theme) -> Vec<row::Item> {
+        let mut more: Vec<_> = self
+            .pause
+            .action
+            .take()
+            .into_iter()
+            .chain(self.first.menu.take())
+            .collect();
+        for (choice, icon) in [
+            (Choice::Separate, Icon::Approved),
+            (Choice::Move, Icon::Archive),
+            (Choice::Remove, Icon::Minus),
+        ] {
+            if !self.items.contains(&choice) {
+                continue;
+            }
+            let refusal = self.lock.or_else(|| {
+                (choice == Choice::Separate && self.approval_gap.is_some())
+                    .then_some("The proposal is incomplete.")
+            });
+            let item = if let Some(reason) = refusal {
+                row::Item::refused(choice.label(), icon, reason)
+            } else {
+                row::Item::action(choice.label(), icon, self.select(choice, t))
+            };
+            more.push(if choice == Choice::Remove {
+                item.danger()
+            } else {
+                item
+            });
+        }
+        more
     }
 }
 

@@ -14,7 +14,6 @@ const LIMIT: u64 = 1024 * 1024;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct RelaunchSession {
     pub(crate) version: u8,
-    pub(crate) machine: Option<String>,
     pub(crate) all_projects: bool,
     pub(crate) repo: Option<PathBuf>,
     pub(crate) screen: Option<String>,
@@ -69,13 +68,14 @@ impl RelaunchSession {
 
 fn nav_event(screen: &str) -> Option<NavEvent> {
     match screen {
-        "Dashboard" | "Reading" | "Document" => Some(NavEvent::Home),
+        "Board" | "Dashboard" | "Home" | "Reading" | "Document" => Some(NavEvent::Home),
         "Graph" | "GraphReading" | "GraphDocument" => Some(NavEvent::ShowGraph),
         "Questions" | "Evidence" | "Inbox" | "Answered" | "Results" => {
             Some(NavEvent::ShowQuestions)
         }
         "Steps" => Some(NavEvent::ShowSteps),
-        "Timeline" | "TimelineReading" | "TimelineDocument" => Some(NavEvent::ShowTimeline),
+        "Timeline" | "TimelineReading" | "TimelineDocument" | "Triage" | "TriageReading"
+        | "TriageDocument" => Some(NavEvent::ShowTriage),
         "Backlog" | "BacklogReading" | "BacklogDocument" => Some(NavEvent::ShowBacklog),
         "Pulls" | "PullReading" => Some(NavEvent::ShowPulls),
         "Go" | "GoReading" => Some(NavEvent::ShowGo),
@@ -128,7 +128,6 @@ impl Shell {
             .or_else(|| self.desk.question.clone());
         RelaunchSession {
             version: 1,
-            machine: self.machines.selected.clone(),
             all_projects: self.all_projects(),
             repo,
             screen,

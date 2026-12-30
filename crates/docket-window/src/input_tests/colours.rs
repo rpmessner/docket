@@ -79,12 +79,8 @@ fn zero_count_has_a_neutral_tile() {
             shell.model.as_mut().unwrap().theme =
                 Theme::default().resolve(Some(appearance)).pinned();
         });
-        s.hit("Epic map");
         s.draw();
-        s.assert_ink("test-1 Blocked 0", |t| match appearance {
-            Light => t.background,
-            Dark => t.chrome,
-        });
+        s.assert_ink("Home Blocked 0", |t| t.background);
     }
 }
 
@@ -95,7 +91,7 @@ fn review_desk_title_is_a_heading_not_a_tab() {
         let font = |s: &mut Session, label: &str| {
             s.app.update(|cx| cx.global::<super::Targets>().1[label])
         };
-        let size = font(&mut s, "Board");
+        let size = font(&mut s, "Home");
         if !s.visible("Review desk") {
             s.hit("Decisions");
         }
@@ -126,12 +122,12 @@ fn default_split_keeps_the_review_desk_controls_whole() {
 }
 
 #[test]
-fn board_and_question_signals() {
+fn home_and_question_signals() {
     let mut s = Session::sized(658., 720.);
     s.ask(None);
     s.draw();
-    s.assert_ink("test-1.1", |t| t.colors[1]);
-    s.hit("question badge");
+    s.assert_ink("Home Blocked 1", |t| t.colors[2]);
+    s.open_fixture_question();
     s.draw();
     s.assert_desk_count(2);
     s.assert_ink("recommendation", |t| t.wash(t.accent, 15));
@@ -145,7 +141,7 @@ fn diff_has_both_added_and_removed_lines() {
         .unwrap()
         .write_all(b"```diff\n-old value\n+new value\n```\n")
         .unwrap();
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("brief.md");
     s.draw();
     s.assert_ink("code block", |t| t.wash(t.colors[1], 9));

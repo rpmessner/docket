@@ -931,7 +931,12 @@ impl Shell {
             }))
     }
 
-    fn open_listed_pull(&mut self, root: &std::path::Path, url: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_listed_pull(
+        &mut self,
+        root: &std::path::Path,
+        url: String,
+        cx: &mut Context<Self>,
+    ) {
         if !self.all_projects() {
             self.open_pull_card(url, cx);
             return;
@@ -1475,17 +1480,16 @@ impl Shell {
         };
         let questions = self.checkout_questions(&repo.root);
         let cache = self.pulls.listings.get(&repo.root);
-        let mut row = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .flex_wrap()
-            .gap_2();
         let state = cache.map_or_else(
             || p.decision(false, decision::Scope::Allowed),
             |c| c.decision(p),
         );
         let stripe = pull_color(t, state);
+        let desk_decision = expanded
+            && matches!(
+                state,
+                State::Mergeable | State::Failing | State::Conflicts | State::MissingEvidence
+            );
         let ticket = repo.readable().and_then(|r| p.ticket_hint(r));
         let mut block = pull_block(
             t,
@@ -1493,7 +1497,7 @@ impl Shell {
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(repo, p, t, cx)),
             project_type::name(p),
-            ticket.filter(|_| !expanded),
+            ticket.filter(|_| !expanded || desk_decision),
         )
         .map(crate::hit!("measured pull"))
         .child(Self::pull_content(
@@ -1520,15 +1524,6 @@ impl Shell {
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
         }
-        if let Some(id) = ticket {
-            row = row
-                .child(
-                    t.ticket_id_style(div().flex().items_center().gap_1(), false, cx)
-                        .map(crate::hit!("pull ticket"))
-                        .child(pane.plain(cx, format!("→ {id}"))),
-                )
-                .child(div().flex_1());
-        }
         block = block.children(actions::send_back_receipt(p, state, t));
         if let Some(panel) = self.aligned_evidence_panel(p, t, cx) {
             block = block.child(panel);
@@ -1550,10 +1545,12 @@ impl Shell {
                     .child("Send back asks the coordinator for the missing evidence."),
             );
         }
-        let row = row.children(self.pull_row_chat(repo, p, t, cx));
         let actions = if state == State::Unrecorded && expanded {
             self.record_actions(repo, p, t, cx)
+        } else if desk_decision {
+            self.desk_pull_actions(repo, p, state, t, cx)
         } else {
+            let row = self.pull_list_action_row(repo, p, pane, ticket, t, cx);
             self.pull_actions(repo, p, state, row, t, cx)
         };
         if rail {
@@ -1561,6 +1558,32 @@ impl Shell {
         } else {
             (block.child(actions), None)
         }
+    }
+
+    fn pull_list_action_row(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        pane: crate::selection::Pane,
+        ticket: Option<&str>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .flex_wrap()
+            .gap_2()
+            .when_some(ticket, |row, id| {
+                row.child(
+                    t.ticket_id_style(div().flex().items_center().gap_1(), false, cx)
+                        .map(crate::hit!("pull ticket"))
+                        .child(pane.plain(cx, format!("→ {id}"))),
+                )
+                .child(div().flex_1())
+            })
+            .children(self.pull_row_chat(repo, p, t, cx))
     }
 
     fn pull_row_chat(

@@ -12,7 +12,6 @@ pub(super) use picker::{
 pub(crate) mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
-use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
@@ -24,7 +23,6 @@ pub(crate) fn custom_step_limit(seconds: u32) -> String {
     }
 }
 
-const STALLED_TIP: &str = "Show stalled tickets";
 const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 fn footer_width(row: Div, window: &mut Window, cx: &mut Context<Shell>) -> gpui::Pixels {
@@ -254,14 +252,14 @@ impl Shell {
                     .child(Theme::count_bracket(count)),
             )
     }
-    fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
+    fn body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         if self.screen.list() {
             body = body.child(self.list_view(t, cx));
         } else if self.screen.backlog() {
             body = body.child(self.backlog_view(t, cx));
-        } else if self.screen.timeline() {
-            body = body.child(self.timeline_view(t, cx));
+        } else if self.screen.triage() {
+            body = body.child(self.triage_view(t, cx));
         } else if self.screen.graph() {
             body = body.child(
                 div()
@@ -271,23 +269,17 @@ impl Shell {
                     .overflow_hidden()
                     .child(self.graph.render(t, self, cx)),
             );
-        } else {
-            let content = self.board_view(repo, t, cx);
-            body = body.child(
-                div()
-                    .id(("body", self.repo))
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(content),
-            );
         }
         body
     }
     fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let [questions, steps, pulls, approvals] = self.project_counts(index);
+        let approvals = if self.saved_columns_view() {
+            0
+        } else {
+            approvals
+        };
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
@@ -311,7 +303,7 @@ impl Shell {
         }
         if event == Event::ShowGo && approvals == 0 && self.project_review_count(index) > 0 {
             self.show_results(cx);
-        } else {
+        } else if event != Event::ShowGo || !self.saved_columns_view() {
             self.navigate(event, cx);
         }
     }
@@ -450,7 +442,7 @@ impl Shell {
                 }
             });
         }
-        root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+        root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
             if s.backlog
                 .editor
                 .as_ref()
@@ -459,15 +451,18 @@ impl Shell {
             {
                 return;
             }
+            if !s.saved_columns_view() && s.first_open_key(e, window, cx) {
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if s.pairing.open() {
+                if s.pairing_ui_open() {
                     s.pairing_cancel(cx);
                     cx.notify();
-                } else if s.go.menu.take().is_some() {
-                    cx.notify();
-                } else {
+                } else if !s.first_escape(window, cx) {
                     s.navigate(Event::Close, cx);
                 }
             } else if e.keystroke.key == "tab" {
@@ -560,12 +555,7 @@ impl Shell {
         let row = self.footer_row(
             self.local_footer_panel(t)
                 .children(self.global_control(t, cx)),
-            || {
-                FooterLedger::Local(
-                    self.repo()
-                        .map_or(0, |repo| self.stalled_display_count(repo)),
-                )
-            },
+            || FooterLedger::Local(self.footer_stuck_count()),
             fit,
             t,
             cx,
@@ -579,9 +569,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let stalled = self
-            .repo()
-            .map_or(0, |repo| self.stalled_display_count(repo));
+        let stalled = self.footer_stuck_count();
         let scoped = self.has_scoped_footer(root);
         let offline = self.fit_offline_footer(root);
         let offline_without_scope = offline && !scoped;
@@ -850,6 +838,10 @@ impl Shell {
         )
     }
 
+    fn footer_stuck_count(&self) -> usize {
+        self.ticket_scope_stuck_count()
+    }
+
     fn stalled_button(
         &self,
         count: usize,
@@ -859,15 +851,9 @@ impl Shell {
         if count == 0 {
             return None;
         }
-        let root = self.repo()?.root.clone();
-        let tip = if self.all_projects() {
-            format!("{STALLED_TIP} in {}", model::name(&root))
-        } else {
-            STALLED_TIP.into()
-        };
         let state = docket_core::graph::State::Stalled;
         let ink = t.color(state);
-        let label = format!("{count} stalled");
+        let label = format!("{count} stuck");
         let tiny = self.single_width() < 300;
         let chip = div()
             .id("stalled")
@@ -909,8 +895,11 @@ impl Shell {
         };
         Some(
             chip.child(label)
-                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-                .on_click(cx.listener(move |shell, _, _, cx| shell.open_stalled_list(&root, cx))),
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip("Open Home at the top".into(), t))
+                        .into()
+                })
+                .on_click(cx.listener(|shell, _, _, cx| shell.home_from_footer(cx))),
         )
     }
 
@@ -1032,7 +1021,13 @@ impl Shell {
     ) -> Div {
         self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
-        let mut header = self.top_bar(t, cx);
+        self.begin_home_frame();
+        let board = self.board_page();
+        let mut header = if board {
+            self.board_header(t, cx)
+        } else {
+            self.top_bar(t, cx)
+        };
         let mut body = self.screen_body(t, window, cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
@@ -1053,8 +1048,11 @@ impl Shell {
                         .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
                 },
             ));
-            header = self.project_header(header, model, window, cx);
-            if !self.all_projects()
+            if !board {
+                header = self.project_header(header, model, window, cx);
+            }
+            if !board
+                && !self.all_projects()
                 && let Some(repo) = model.repos.get(self.repo)
                 && let Some(link) = model.links.get(&repo.root)
             {
@@ -1067,7 +1065,7 @@ impl Shell {
                     .into_iter()
                     .map(|n| div().map(crate::hit!(n)).px_4().text_sm().child(n)),
             );
-        } else {
+        } else if !self.screen.triage() {
             body = div()
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));
@@ -1085,7 +1083,7 @@ impl Shell {
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
-            .children(self.footer(t, window, cx))
+            .children((!board).then(|| self.footer(t, window, cx)).flatten())
             .children(self.bottom_panels(t, cx))
             .children(self.pairing_sheet(t, cx))
             .child(Self::monitor(cx.entity(), start))
@@ -1124,7 +1122,6 @@ impl Shell {
         self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
-        self.prepare_timeline(window, cx);
         self.prepare_checkins(cx);
         self.prepare_limits(cx);
         self.refresh_pulls(cx);
@@ -1300,6 +1297,23 @@ impl Shell {
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
+            .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                if s.board_page() && e.keystroke.key == "escape" && !e.is_held {
+                    if s.cancel_board_move(cx) || s.dismiss_board_epics(cx) {
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        return;
+                    }
+                    if s.desk.layout.decisions() && !s.decision_image() {
+                        drop(s.pane(crate::desk::Event::Tickets));
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        cx.notify();
+                        return;
+                    }
+                }
+                s.home_epic_escape(e, w, cx);
+            }))
             // Split view already forwards the desk's first Tab via divider_key.
             .when(
                 !self.split_visible() && self.current() == State::Dashboard,

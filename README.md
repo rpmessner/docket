@@ -99,16 +99,14 @@ to focus it. If focus is unavailable, the command reports that the window is alr
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
-**Board**, **List**, **Graph**, **Timeline** and **Backlog**. On the right, the Decisions tabs are
+**Home**, **List**, **Graph**, **Triage** and **Backlog**. On the right, the Decisions tabs are
 **Inbox**, **Questions**, **Your steps**, **Pull requests**, **Work approvals** and **Answered**.
 Questions opens by default. The panes scroll independently. Click the sidebar icon at the
 right end of the ticket tabs to **Hide decisions** or **Show decisions**. When you hide
 Decisions, the icon still shows how many items need you. Below 860 logical pixels,
 switch panes with **Tickets** and **Decisions**. Questions, Pull requests and Answered
 keep their scroll positions when you switch tabs.
-Board and Graph share the map's filter, scroll position and focused epic. Graph also keeps zoom and pan.
-Click the active Board or Graph tab again to see **All** at the top of the map, even with one or two epics.
-Timeline keeps its scroll position and date range. Click the active Timeline tab again to reset them.
+Home opens first. Opening an epic on Home and switching to Graph opens the same epic.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 The ticket fills the Decisions pane. The number and **Close** stay at the top and the
@@ -117,7 +115,7 @@ or Escape returns from a document to its ticket, then to the previous decision v
 If you hid Decisions, closing the ticket restores full width. In a narrow window the
 ticket fills the column until you close it.
 
-To copy a ticket ID without opening the ticket, hover over a Board card and click the
+To copy a ticket ID without opening the ticket, hover over a Home card and click the
 **Copy number** icon. A check mark means **Copied**.
 
 Changing repos closes the ticket or document. When you return, each repo remembers its
@@ -137,8 +135,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   only you can do, such as trying a build.
 - **What's moving?** In **Work approvals**, look under **Approved**. Expand a row in **In hand**
   to check on a build, a hold or a wait for a build slot.
-- **What's stuck?** Hover over the red **N stalled** count in the footer for directions.
-  Open **Work approvals** and look under **Stuck · nobody on it** for the same tickets and why they stalled.
+- **What's stuck?** Click **N stuck** in the local footer to open Home at the top without changing projects. The **Stuck** section names the tickets and what stopped each one.
 - **What didn't arrive?** An answer, approval notice or Go mark that didn't reach its
   coordinator is a priority row at the top of the Review desk, with **Resend**. Resend sends
   the notice again after rechecking what it depends on; it never writes a second answer or
@@ -155,15 +152,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 ### Ticket and decision tabs
 
-- **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
-  both open an **Epic map**. On Board, progress counts direct children, while lane counts
-  cover only cards on the Board. Look under **Outside epics** for **No epic**.
-  Filter by state, then click an epic or use Tab and Enter to see just that epic.
-  Board groups cards in three lanes: **Blocked**, **Ready** and **Building**. Use **Blocked only**
-  to narrow the list or **Show Done** to include closed work.
-  **Epic map** or Escape returns to the same place. With one or two epics, Board opens
-  all unfinished project rows with a summary of finished projects. Graph opens the first
-  graph directly. Above the graph, use the arrows to switch epics or click the counter
+- **Home**: see what's stuck, building, finishing up, on deck or blocked. **Epics and other work** shows progress and work outside epics. Click an epic to see its own tickets and sub-epics.
+- **Graph**: see dependencies within an epic. **Epic map** shows the epics; the **Epic status** menu filters them by **All**, **Active**, **Cross-blocked**, **Idle** or **Finished**. The trigger shows the current choice. Click a tile or use Tab and Enter to open it.
+  Above the graph, use the arrows to switch epics or click the counter
   (for example, **2 of 6**) to jump to another epic in the same category. The total
   includes only epics the arrows can reach. Use **Zoom out** and **Zoom in** or click the
   percentage to reset the view. On Graph, **Approve N** on the map covers ready, legacy unmarked
@@ -171,18 +162,19 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   On Graph, **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
   all blocking tickets or open the graph to see them above the chain. A local link
   highlights the blocking tile or opens its graph if the filter hides it. Escape or
-  **Back to …** retraces the link. Switch to Board to see the highlighted tile or the
-  focused epic’s lanes, then back to Graph to retrace the link. For **Needs repo · epic**,
-  switch projects yourself.
+  **Back to …** retraces the link. For **Needs repo · epic**, switch projects yourself.
   Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
   along each edge to what it unblocks.
 - **List**: search by ID or title. Use **Status** to filter tickets, including closed work,
   and **Sort by** to change their order.
-- **Timeline**: open tickets, longest idle first, with Backlog tickets last. Match each
-  ticket's strip to the dates and legend at the top to see its last note, last commit
-  and idle time. Click the title to read the ticket. Hover over a row or press Tab to
-  reach **Still wanted**, **Move to Backlog**, **Close as stale** and **Copy number**.
-  Confirm a close in the row. Use **Undo** there to reverse a saved change.
+- **Triage**: choose what goes first and see what’s holding it up. Select an epic or ticket
+  to see what it waits for and what it holds up. Use **Do first** and the arrows to order
+  the **First** list. This changes what starts next, not what’s approved. **Pause** prevents
+  new starts without revoking approval or stopping running builds. A pause can end when
+  another ticket or epic is done, or when you choose **Resume**.
+  The selected card’s **⋯** menu has **Move to Backlog** and **Close as stale**. Unapproved
+  work moved to Backlog stays there until it’s approved. Undoing a stale close on
+  unapproved work puts it in Backlog rather than reopening it.
 - **Backlog**: tickets are grouped under their epics, with a **No epic** group last. Each
   heading shows a count and **Hide tickets** or **Show tickets**, and each row says **New**,
   **Kept** or **Parked with epic**. A parked epic's heading has **Bring back epic**, which
@@ -224,8 +216,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   with `docket new --provenance`, and otherwise when it was filed. Expanding a ticket shows
   **If approved now** under the queue counts: its place in line, or that a slot is free.
   On older tickets, choose **Move to Backlog** or, for a complete proposal, **Approve**.
-  Approving blocked work doesn't start it. On Board, **Ready** means unblocked,
-  whether approved or not.
+  Approving blocked work doesn't start it.
   Hover over **Approve all ready** to preview the eligible ready tickets, then click and
   confirm. Under **Approved**, follow a link in **Waiting on you** to the step, question,
   design options or pull request. **View step** opens the request in Your steps.
@@ -241,11 +232,11 @@ On a ticket, **Approved through epic** names the epic that granted approval. Ope
 and choose **Approve separately** to keep permission even if that epic loses it. **Remove Go**
 removes the ticket's own approval. Without inherited approval, it returns to Backlog.
 
-To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approvals or on
-Timeline. On an approved ticket the reader parks it straight away and offers **Undo**.
+To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approvals or in
+Triage’s **⋯** menu. On an approved ticket the reader parks it straight away and offers **Undo**.
 If a reason field opens, type an optional reason and press Enter or click **Park**.
-Escape cancels. The ticket leaves Work approvals and the Board lanes.
-To park a whole epic, choose **Move to Backlog** on its Board row. A review beneath the row
+Escape cancels. The ticket leaves Work approvals and the Home lanes.
+To park a whole epic, choose **Move to Backlog** in its **⋯** menu on Home. A review beneath the row
 says how many tickets move, how many separately approved tickets stay approved, and which
 running builds are not stopped. Confirm to park the group, then **Undo** on the receipt if
 needed. In Backlog, **Bring back epic** restores the epic and the tickets that moved with it.
@@ -293,8 +284,7 @@ Choose **All projects** to see active projects in both panes. **Pull requests**
 also includes parked projects, labelled by project. Inbox lists the newest messages first.
 The oldest questions come first. The **Pull requests** tab keeps the same action order
 across projects. Open a row to answer, approve or send back in the project named there.
-On the left, Board, List, Timeline and Backlog are grouped by project, and Graph shows
-each project's epics as tiles. A ticket action acts in
+On the left, Home's epic overview, List and Backlog are grouped by project. Graph shows each project's epics as tiles. A ticket action acts in
 that ticket's own project. Choose a project to return to its saved view and to see that
 project’s Your steps, Work approvals and Answered tabs.
 
@@ -449,10 +439,10 @@ For older repos, see `docket help migration` for upgrades and repairs. Run `dock
 and review the tickets without Go. The coordinator
 can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
 epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
-a warning naming both tickets. Graph and Board label the blocker **in review**.
+a warning naming both tickets. Graph labels the blocker **in review**.
 
 When you close an epic's last open ticket, `docket close` names the epic on stderr.
-`docket check` repeats the warning in the main checkout. Board, Graph and Work approvals show
+`docket check` repeats the warning in the main checkout. Home, Graph and Work approvals show
 **Finished** with the count. Choose **Close epic** and confirm, or add the remaining work.
 **Undo** reopens the epic without restoring Go. Unless it inherits Go, it returns to Backlog.
 An empty epic isn't finished. Neither is one with parked work or an open sub-epic.
@@ -507,9 +497,7 @@ closed tickets lose their Go marks. See the [first live-week results](notes/2026
 ### Find stalled work
 
 A build can finish its turn without closing its terminal. An open question, owner step,
-hold or pending review takes priority over a stopped turn. Otherwise Work approvals and Board show
-**turn ended**, **build blocked** or **build error**. The Board keeps claimed work in
-**Building** until the coordinator deals with it. Only running turns use build slots.
+hold or pending review takes priority over a stopped turn. Home separates active builds from finishing work and stopped builds. Only running turns use build slots.
 Check the terminal before dispatching again. Scratch terminals (`scratch=1`)
 never count as builds.
 
@@ -655,12 +643,12 @@ For a login prompt, run `hc machine login NAME` in a terminal.
 
 ### Another machine's tab
 
-A machine's tab works like **Local**: the same Board, List and Graph, selectable text,
+A machine's tab includes read-only **Home**, List and Graph, selectable text,
 pictures with the picker and viewer in visual approvals, and **Chat about this**, which
 starts a missing chat session on that machine. A green bar names the machine; actions
-there apply to it only. On a pull request recorded by another machine, **Approve on
-NAME** stays off and the card reads **Pair both windows to approve here**: approve in
-that machine's own window until signed approval is set up.
+there apply to it only. When a pull request on another machine needs pairing, the card
+shows **Pair windows** and its **⋯** menu explains why **Approve** is unavailable.
+You can still approve in that machine's own window.
 
 ### Machines follow desktop installs
 
@@ -728,7 +716,7 @@ The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
 instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
 the live label and checkout before confirming. It needs no remote desktop.
 
-On another machine's tab, Work approvals, **Set build limit** and Timeline triage are
+On another machine's tab, Triage is read-only. Work approvals and **Set build limit** are
 the Local controls, acting on that machine's docket. A line under the machine strip
 says **Actions apply to NAME only.**, and receipts name the machine. **Approve all ready**
 offers **Undo** as on Local. Keep in Backlog is not available from another machine.
@@ -754,7 +742,7 @@ from the footer. It runs outside all repos with `role=global-coordinator`.
 Use **Focus** there to visit it or **Resume** after a hang-up. A missing global coordinator doesn't stop
 repo coordinators from working.
 
-To give a large epic its own coordinator, focus that epic on the Board or Graph. The
+To give a large epic its own coordinator, open that epic on Home or Graph. The
 footer then names the epic; use **Start coordinator** there. That session carries
 `role=coordinator` and `scope=<epic id>`. It launches, reviews and publishes the epic's
 work, and notices about tickets under the epic go to it. Everything else stays with the
@@ -1093,7 +1081,8 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
-# With Board or Graph open (use @none for No epic on Board):
+# `docket ui send board` remains an alias for Home.
+# With Graph open:
 docket ui send graph map active
 docket ui send graph focus app-1
 # Graph only: use a local blocking ticket from ui state's graph_blockers["app-1"]:

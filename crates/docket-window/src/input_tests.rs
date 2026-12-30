@@ -29,6 +29,7 @@ mod graph_input;
 mod graph_stages;
 mod graph_unblocks;
 mod history;
+mod home;
 pub(crate) mod kit;
 mod list;
 mod list_header;
@@ -43,6 +44,7 @@ mod pane_pulls;
 mod projects;
 mod reveal_bounds;
 mod revision_mark;
+mod saved_board;
 mod scroll_cue;
 mod selection;
 mod topbar;
@@ -121,25 +123,6 @@ pub(super) fn text_target(name: &'static str, layout: gpui::TextLayout) -> impl 
     )
     .absolute()
 }
-#[derive(Default)]
-pub(super) struct PaintedTextStyles(
-    std::collections::BTreeMap<String, (gpui::TextStyle, gpui::Pixels)>,
-);
-impl gpui::Global for PaintedTextStyles {}
-
-pub(super) fn text_style_target(name: String) -> impl gpui::IntoElement {
-    use gpui::Styled;
-    gpui::canvas(
-        |_, _, _| (),
-        move |_, (), window, cx| {
-            cx.default_global::<PaintedTextStyles>()
-                .0
-                .insert(name, (window.text_style(), window.rem_size()));
-        },
-    )
-    .absolute()
-}
-
 /// The project a menu-row tool label belongs to ("Pin alpha" → "alpha").
 fn row_tool_owner(label: &str) -> Option<&str> {
     ["Settings ", "Pin ", "Unpin ", "Park ", "Bring back "]
@@ -177,7 +160,7 @@ fn split_preserves_ticket_while_answering() {
         Action::Board,
         Action::List,
         Action::Graph(None),
-        Action::Timeline,
+        Action::Triage,
     ] {
         let mut s = Session::open();
         let (_, id) = s.ask(None);
@@ -220,7 +203,7 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
             s.hit("Hide decisions");
         }
         assert_eq!(s.state().screen, "List");
-        s.hit("test-1.1");
+        s.open_fixture_ticket("test-1.1");
         assert_eq!(s.state().screen, "ListReading");
         assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
         s.hit("Close");
@@ -243,7 +226,7 @@ fn repo_change_restores_evidence_and_blocks_stale_answers() {
         shell.request(Request::Send(Action::Evidence(id.clone(), 0)));
     });
     s.draw();
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().close_to.as_deref(), Some("Evidence"));
     s.hit("Close");
     assert_eq!(s.state().decisions, "Evidence");
@@ -276,7 +259,7 @@ fn repo_switch_restores_question_draft_and_finder() {
     let mut s = Session::open();
     let (_, id) = s.ask(None);
     s.draw();
-    s.hit("question badge");
+    s.open_fixture_question();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -287,13 +270,13 @@ fn repo_switch_restores_question_draft_and_finder() {
             });
         })
         .expect("type answer");
-    s.hit("Timeline");
+    s.hit("Triage");
     s.hit("beta");
     assert_eq!(s.state().question, None);
     s.hit("List");
     s.hit("Pull requests");
     s.hit("alpha");
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
     assert_eq!(s.state().decisions, "Questions");
     assert_eq!(s.state().question, Some(id.clone()));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -377,12 +360,12 @@ fn pull_card_survives_ticket_and_question_navigation() {
     let (_, id) = s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.draw();
-    s.hit("question badge");
+    s.open_fixture_question();
     s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
-    s.hit("Timeline");
+    s.hit("Triage");
     assert_eq!(s.state().decisions, "PullReading");
     s.reveal("Questions", "‹");
     s.hit("Questions");
@@ -390,7 +373,7 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     assert_eq!(s.state().screen, "PullReading");
-    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().tickets, "Triage");
     s.hit("Approve");
 }
 #[test]
@@ -452,7 +435,7 @@ fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
     s.draw();
     s.hit("Questions");
     s.hit("Pull requests");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().close_to.as_deref(), Some("PullReading"));
     s.hit("Close");
     s.shell.update(&mut s.app, |shell, _| {
@@ -469,7 +452,7 @@ fn narrow_toggle_remembers_pulls() {
     s.hit("Decisions");
     s.hit("Pull requests");
     s.hit("Tickets");
-    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.state().screen, "Home");
     s.hit("Decisions");
     assert_eq!(s.state().screen, "Pulls");
 }
@@ -478,11 +461,11 @@ fn narrow_remembers_ticket() {
     use docket_wire::Action;
     let mut s = Session::sized(859., 600.);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.request(Request::Send(Action::Timeline));
+        shell.request(Request::Send(Action::Triage));
         shell.request(Request::Send(Action::Questions));
         let state = serde_json::to_value(shell.state()).expect("state");
         assert_eq!(state["layout"], "NarrowDecisions");
-        assert_eq!(state["tickets"], "Timeline");
+        assert_eq!(state["tickets"], "Triage");
     });
 }
 mod step_results;
@@ -493,7 +476,7 @@ pub(crate) use wake::isolated_case as isolated_herdr_case;
 fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
     let mut s = Session::sized(1198., 689.);
     drop(s.ask(None));
-    for finder in ["Graph", "Timeline", "List", "Board"] {
+    for finder in ["Graph", "Triage", "List", "Home"] {
         s.hit(finder);
         let before = s.state().tickets;
         s.reveal("Work approvals", "›");
@@ -668,6 +651,7 @@ mod scroll_padding;
 mod stale_focus;
 mod stalled_asks;
 mod stalled_display;
+mod triage_page;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
@@ -871,10 +855,67 @@ impl Session {
             s.live = Some(std::collections::BTreeSet::new());
         });
         self.draw();
-        self.hit("Approval");
+        if label == "Approve" {
+            self.hit(label);
+        } else {
+            let id = self.state().selection.expect("ticket reader");
+            self.row_action(&id, label);
+        }
         self.draw();
+    }
+    fn open_fixture_ticket(&mut self, id: &str) {
+        let reply = self.shell.update(&mut self.app, |shell, _| {
+            shell
+                .request(Request::Send(docket_wire::Action::Select(id.into())))
+                .0
+        });
+        assert!(
+            matches!(reply, docket_wire::Reply::State(_)),
+            "{id}: {reply:?}"
+        );
+        self.draw();
+    }
+    fn open_fixture_question(&mut self) {
+        let reply = self.shell.update(&mut self.app, |shell, _| {
+            let id = shell
+                .questions()
+                .iter()
+                .find(|q| {
+                    q.header.ticket.as_deref() == Some("test-1.1") && crate::questions::waiting(q)
+                })
+                .expect("fixture question")
+                .header
+                .id
+                .clone();
+            shell
+                .request(Request::Send(docket_wire::Action::Question(id)))
+                .0
+        });
+        assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
+        self.draw();
+    }
+    fn focus_fixture_epic(&mut self, id: &str) {
+        let graph_target = format!("tile-{id}");
+        if self.visible(&graph_target) {
+            self.hit(&graph_target);
+        } else {
+            let title = self.shell.update(&mut self.app, |shell, _| {
+                shell
+                    .repo()
+                    .and_then(|repo| repo.get(id))
+                    .expect("fixture epic")
+                    .title
+                    .clone()
+            });
+            self.hit(&title);
+        }
+    }
+    fn filter_fixture_graph(&mut self, label: &str) {
+        let selected = self
+            .shell
+            .update(&mut self.app, |shell, _| shell.graph.map.filter());
+        self.hit(&format!("Epic status: {selected}"));
         self.hit(label);
-        self.draw();
     }
     fn row_action(&mut self, id: &str, label: &str) {
         self.hit(&format!("More actions for {id}"));
@@ -1627,7 +1668,7 @@ fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     assert_eq!(badges(&mut s), [1, 0]);
     s.wait(1_000);
     assert_eq!(badges(&mut s), [1, 1]);
-    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.state().screen, "Home");
 }
 
 #[test]
@@ -2076,7 +2117,7 @@ fn pull_card_renders_screenshot_pair_and_opens_viewer() {
     s.draw();
     s.hit("original");
     assert_eq!(s.state().viewer.as_deref(), Some(before));
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().viewer, None);
     s.hit("Close");
     assert_eq!(s.state().viewer.as_deref(), Some(before));
@@ -2128,6 +2169,11 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     s.hit("pull row");
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
+    s.hit("More actions for PR #7");
+    s.bounds("Send back is available when there are blockers.");
+    s.list_key("enter");
+    assert!(!s.visible("Reason (optional)"));
+    s.list_key("escape");
     s.hit("Approve");
     assert_approved(&store, ALPHA_PULL, HEAD);
     s.hit("Close");
@@ -2233,7 +2279,7 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     s.ask(None);
     let lock = s.dir.path().join("alpha/.git/.docket-write-lock");
     fs::create_dir(&lock).expect("busy");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.draw();
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
     s.reader_action("Approve");
@@ -2265,7 +2311,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .expect("git")
             .success()
     );
-    session.hit("test-1.1");
+    session.open_fixture_ticket("test-1.1");
     session.draw();
     let ready = || {
         docket_core::Repository::load(&root)
@@ -2276,7 +2322,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
     session.reader_action("Approve");
     assert_eq!(ready(), 1);
     session.draw();
-    session.reader_action("Remove Go");
+    session.reader_action("Remove approval");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -2297,14 +2343,11 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
 
 #[test]
 fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
-    for tab in ["Board", "List", "Graph", "Timeline"] {
+    for tab in ["List", "Graph"] {
         let mut s = Session::sized(1198., 480.);
         let (_, id) = s.ask(None);
-        s.hit("question badge");
+        s.open_fixture_question();
         s.hit(tab);
-        if tab == "Board" {
-            s.hit("tile-test-1");
-        }
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
         });
@@ -2312,14 +2355,13 @@ fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
         let before = s.state();
         assert!(before.scroll.questions[1] < 0.);
         let rect = s.bounds("test-1.1");
-        s.hit("test-1.1");
+        s.open_fixture_ticket("test-1.1");
         let open = s.state();
         assert_eq!(open.tickets, before.tickets);
         assert_eq!(open.decisions, "Ticket");
         assert_eq!(open.ticket_selection.as_deref(), Some("test-1.1"));
         assert_eq!(s.bounds("test-1.1"), rect);
         assert!(s.bounds("Close").origin.x > rect.right());
-        assert_eq!(open.scroll.timeline, before.scroll.timeline);
         assert_eq!(open.scroll.board, before.scroll.board);
         assert_eq!(open.scroll.list, before.scroll.list);
         assert_eq!((open.pan, open.zoom), (before.pan, before.zoom));
@@ -2385,24 +2427,24 @@ fn right_reader_returns_to_scrolled_list_in_both_layouts() {
 #[test]
 fn right_reader_child_link_replaces_parent_without_a_back_stack() {
     let mut s = Session::sized(760., 689.);
-    s.hit("Timeline");
+    s.hit("List");
     s.hit("test-1");
     s.hit("Children test-1.1");
     assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
     s.hit("Close");
-    assert_eq!(s.state().screen, "Timeline");
+    assert_eq!(s.state().screen, "List");
 }
 #[test]
 fn right_reader_replaces_then_returns_to_open_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    s.hit("Timeline");
+    s.hit("List");
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
     s.hit("test-1");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
     s.hit("brief.md");
     s.hit("Close");
@@ -2419,11 +2461,11 @@ fn right_reader_replaces_then_returns_to_open_pull() {
 fn right_reader_focus_narrow_and_repo_change() {
     let mut s = Session::open();
     s.hit("Hide decisions");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     assert!(!s.visible("Questions"));
     s.hit("Close");
     assert_eq!(s.state().layout, "Focused");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("beta");
     assert_eq!(s.state().ticket_selection, None);
     assert_eq!(s.state().decisions, "Questions");
@@ -2432,27 +2474,16 @@ fn right_reader_focus_narrow_and_repo_change() {
     s.hit("Questions");
     assert_eq!(s.state().ticket_selection, None);
     let (_, id) = s.ask(None);
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("View open question");
     assert_eq!(s.state().question, Some(id));
     assert_eq!(s.state().decisions, "Questions");
     let mut s = Session::sized(760., 689.);
     s.hit("List");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("Close");
     assert_eq!(s.state().screen, "List");
     s.bounds("test-1.1");
-}
-#[test]
-fn timeline_row_opens_ticket_and_close_keeps_timeline() {
-    let mut session = Session::open();
-    session.hit("Timeline");
-    assert_eq!(session.state().screen, "Timeline");
-    session.hit("test-1");
-    assert_eq!(session.state().screen, "TimelineReading");
-    assert_eq!(session.state().selection.as_deref(), Some("test-1"));
-    session.hit("Close");
-    assert_eq!(session.state().screen, "Timeline");
 }
 #[test]
 fn badges_focus_the_question_instead_of_the_ticket() {
@@ -2462,7 +2493,7 @@ fn badges_focus_the_question_instead_of_the_ticket() {
         if graph {
             session.graph();
         }
-        session.hit("question badge");
+        session.open_fixture_question();
         assert_eq!(
             session.state().screen,
             "Questions",
@@ -2830,7 +2861,7 @@ fn hidden_document_command_cannot_open_an_external_file() {
     let mut session = Session::open();
     fs::File::create_new(session.dir.path().join("alpha/builds/test-1.1/index.html"))
         .expect("mock");
-    session.hit("test-1.1");
+    session.open_fixture_ticket("test-1.1");
     session.shell.update(&mut session.app, |s, _| {
         let doc = |name: &str| Request::Send(Action::Document(name.into()));
         assert!(matches!(s.request(doc("brief.md")).0, Reply::State(_)));
@@ -2953,12 +2984,12 @@ fn drawer_document_and_back_from_both_screens() {
         if graph {
             test.graph();
         }
-        test.hit("test-1.1");
+        test.open_fixture_ticket("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
-        assert!(test.visible("Approval"));
+        assert!(test.visible("reader footer"));
         test.hit("brief.md");
-        assert!(!test.visible("Approval"));
+        assert!(!test.visible("reader footer"));
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }
@@ -3074,30 +3105,37 @@ fn builds_button_opens_limit_controls() {
 }
 
 #[test]
-fn clicks_name_the_board_ticket_repo_and_controls() {
+fn clicks_name_the_list_ticket_repo_and_controls() {
     let mut test = Session::open();
+    test.hit("List");
     test.hit("test-1.1");
     assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     test.hit("Close");
-    assert_eq!(test.state().screen, "Dashboard");
+    assert_eq!(test.state().screen, "List");
     test.hit("beta");
     test.graph();
+    if test.state().graph_mode.as_deref() == Some("map") {
+        test.hit("tile-test-1");
+    }
     test.hit("test-1.1");
     test.hit("Close");
     test.hit("Questions");
-    test.hit("Board");
+    test.hit("Home");
     let records = test.records();
-    let mut clicks = records.iter().filter(|r| r.source == "click");
+    let mut clicks = records
+        .iter()
+        .filter(|r| r.source == "click" && !matches!(r.detail, Detail::Click { hit: None }));
     let mut state = "Dashboard";
     for (event, next, hit) in [
-        ("Pick", "Reading", "test-1.1"),
-        ("Close", "Dashboard", "Close"),
-        ("Switch", "Dashboard", "beta"),
+        ("ShowList", "List", "List"),
+        ("Pick", "ListReading", "test-1.1"),
+        ("Close", "List", "Close"),
+        ("Switch", "List", "beta"),
         ("ShowGraph", "Graph", "Graph"),
         ("Toggle", "GraphReading", "test-1.1"),
         ("Close", "Graph", "Close"),
         ("ShowQuestions", "Questions", "Questions"),
-        ("Home", "Dashboard", "Board"),
+        ("Home", "Dashboard", "Home"),
     ] {
         assert!(
             matches!(&clicks.next().expect("click").detail,Detail::Click{hit:Some(h)} if h==hit),

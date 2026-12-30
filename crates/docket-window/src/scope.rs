@@ -50,9 +50,8 @@ pub(super) struct Combined {
     finder: nav::State,
     selected: Option<String>,
     graph: crate::graph::Viewport,
-    timeline: crate::timeline::Viewport,
     list: gpui::UniformListScrollHandle,
-    tickets: [ScrollHandle; 3],
+    backlog: ScrollHandle,
     target: Option<PathBuf>,
     pub(super) filters: crate::list::Filters,
     scroll: [ScrollHandle; 4],
@@ -186,13 +185,8 @@ impl Shell {
                         finder,
                         selected: self.selected.take(),
                         graph: std::mem::replace(&mut self.graph, crate::graph::Viewport::at_map()),
-                        timeline: take(&mut self.time_view),
                         list: take(&mut self.list_scroll),
-                        tickets: [
-                            take(&mut self.scroll.board),
-                            take(&mut self.scroll.timeline),
-                            take(&mut self.scroll.backlog),
-                        ],
+                        backlog: take(&mut self.scroll.backlog),
                         target: self
                             .repo()
                             .filter(|r| !self.parked(&r.root))
@@ -224,11 +218,9 @@ impl Shell {
                         self.selected = saved.selected;
                         self.graph = saved.graph;
                         self.graph.invalidate();
-                        self.time_view = saved.timeline;
                         self.list_scroll = saved.list;
                         self.search = None;
-                        [self.scroll.board, self.scroll.timeline, self.scroll.backlog] =
-                            saved.tickets;
+                        self.scroll.backlog = saved.backlog;
                         [
                             self.scroll.questions,
                             self.scroll.pulls,
@@ -262,12 +254,17 @@ impl Shell {
         }
         self.begin_visit();
         let decision = self.desk.decision;
+        let board_without_desk = self.board_page() && !self.desk.layout.decisions();
         let ledger = self.ledger_listing();
         let answered = matches!(decision, nav::State::Questions | nav::State::Evidence)
             && self.desk.answers != crate::answered::State::Waiting;
         self.uncover()?;
         self.viewer = None;
         self.scope_event(Event::Combine);
+        self.home.epic = None;
+        if board_without_desk {
+            return Ok(());
+        }
         if ledger {
             self.layout(crate::desk::Event::Decisions);
             return Ok(());

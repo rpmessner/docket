@@ -18,6 +18,7 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Board,
+    Home,
     List,
     Focus,
     Split(Option<u8>),
@@ -29,7 +30,7 @@ pub enum Action {
     FollowBlocker { epic: String, ticket: String },
     GraphBack,
     Questions,
-    Timeline,
+    Triage,
     Backlog,
     Pulls,
     Question(String),
@@ -297,7 +298,6 @@ pub struct Scroll {
     #[serde(default)]
     pub list: [f32; 2],
     #[serde(default)]
-    pub timeline: [f32; 2],
     pub drawer: [f32; 2],
     pub repos: [f32; 2],
     pub notices: [f32; 2],

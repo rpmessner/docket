@@ -27,7 +27,7 @@ impl Session {
     }
 }
 #[test]
-fn board_filters_survive_install_and_more_opens_all_closed_children() {
+fn list_closed_filter_survives_install_and_is_saved_per_project() {
     let mut s = Session::open();
     let root = s.dir.path().join("alpha");
     let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
@@ -44,35 +44,18 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
             .write_all(ticket.as_bytes())
             .expect("write");
     }
-    s.hit("Show Done");
-    s.draw();
-    s.hit("List");
-    s.draw();
     s.shell.update(&mut s.app, |shell, cx| {
+        shell.view_all(docket_core::graph::State::Closed, cx);
         let mut model = Model::default();
         for path in [s.dir.path().join("beta"), root] {
             model.add_repo(docket_core::Repository::load(&path).expect("repo"));
         }
         assert!(shell.install(model, std::time::Instant::now(), cx));
-        assert!(
-            shell
-                .filters()
-                .board
-                .visible(docket_core::graph::State::Closed)
-        );
+        assert!(shell.filters().includes_closed());
         shell.repo = 0;
-        assert!(
-            !shell
-                .filters()
-                .board
-                .visible(docket_core::graph::State::Closed)
-        );
+        assert!(!shell.filters().includes_closed());
         shell.repo = 1;
     });
-    s.draw();
-    s.hit("Board");
-    s.draw();
-    s.hit("View all");
     s.draw();
     assert_eq!(s.state().screen, "List");
     s.shell.update(&mut s.app, |shell, _| {
@@ -234,7 +217,7 @@ fn list_search_is_private_and_keyboard_opens_a_result() {
     s.draw();
     assert_eq!(s.state().screen, "List");
     s.type_search("private-query");
-    s.hit("Board");
+    s.hit("Home");
     s.draw();
     s.hit("List");
     s.draw();

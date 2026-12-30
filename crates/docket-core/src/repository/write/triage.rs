@@ -45,6 +45,43 @@ pub struct TriageReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) epic_park: Option<Box<str>>,
 }
+/// A local Triage action's in-memory Undo, not a transferable authorization.
+#[derive(Debug)]
+pub struct WindowTriageUndo(WindowUndo);
+
+#[derive(Debug)]
+enum WindowUndo {
+    Ticket(Box<TriageReceipt>),
+    Backlog(Box<TriageReceipt>),
+    Approval(Box<super::Withdrawal>),
+}
+
+impl WindowTriageUndo {
+    /// # Errors
+    /// Refuses stale receipts, changed approvals and failed writes.
+    pub fn undo(&self, root: &Path, owner: crate::Role) -> Result<(), RepositoryError> {
+        match &self.0 {
+            WindowUndo::Ticket(receipt) => receipt.undo(root, owner),
+            WindowUndo::Backlog(receipt) => {
+                Repository::with_store(root, |store| receipt.restore_locked(root, store, true))
+            }
+            WindowUndo::Approval(receipt) => {
+                let mut repo = Repository::load(root)?;
+                let live = observed_builds(&repo);
+                receipt.restore_approval(&mut repo, live.as_ref(), owner)
+            }
+        }
+    }
+}
+
+fn observed_builds(repo: &Repository) -> Option<BTreeSet<String>> {
+    // Unknown is not an empty list: withdrawal refuses unconfirmed builds.
+    let Ok(ids) = crate::herdr::live_tickets_for(repo) else {
+        return None;
+    };
+    Some(ids)
+}
+
 impl TriageReceipt {
     pub(super) fn new(path: PathBuf, before: String, after: String) -> Self {
         Self {
@@ -71,6 +108,15 @@ impl TriageReceipt {
     }
 
     pub(super) fn undo_locked(&self, root: &Path, store: &Path) -> Result<(), RepositoryError> {
+        self.restore_locked(root, store, false)
+    }
+
+    fn restore_locked(
+        &self,
+        root: &Path,
+        store: &Path,
+        to_backlog: bool,
+    ) -> Result<(), RepositoryError> {
         if let Some(stamp) = &self.epic_park {
             return super::epic_park::undo(root, store, &self.path, stamp);
         }
@@ -93,6 +139,7 @@ impl TriageReceipt {
             })?;
         let mark = store.join(crate::store_paths::GO).join(&original.id);
         if repo.conflicts.contains(&original.id)
+            || (to_backlog && repo.get(&original.id).and_then(Ticket::own_go).is_some())
             || (original.is_backlogged()
                 && repo.get(&original.id).and_then(Ticket::own_go) != self.granted.as_ref())
         {
@@ -105,11 +152,14 @@ impl TriageReceipt {
         {
             original.load_mark(go.clone());
         }
+        if to_backlog {
+            original.park("No approval before closing as stale");
+        }
         repo.tickets.insert(id.clone(), original);
         repo.validate()?;
         let mut parked = repo.reconcile(affected, &format!("Undo removed Go from {id}"));
-        let restored = if parked.contains(&id) {
-            if !self.finished {
+        let restored = if to_backlog || parked.contains(&id) {
+            if !to_backlog && !self.finished {
                 return Err(invalid(
                     &self.path,
                     "Undo would leave this ticket without Go. Mark go instead.",
@@ -230,6 +280,63 @@ impl Repository {
         Self::record_if(root, id, action, reason, owner, |repo| {
             reviewed.is_none() || repo.get(id) == reviewed
         })
+    }
+
+    /// Apply a reviewed local Triage edit. Revoking direct approval uses the
+    /// same guarded receipt as Approved work; CLI and remote receipts never do.
+    /// # Errors
+    /// Refuses changed tickets, unavailable edits and failed writes.
+    pub fn record_window_triage(
+        root: &Path,
+        reviewed: &Ticket,
+        action: Triage,
+        reason: &str,
+        owner: crate::Role,
+    ) -> Result<(Ticket, Option<WindowTriageUndo>), RepositoryError> {
+        use super::withdrawal::Edit;
+        let id = &reviewed.id;
+        let direct = reviewed.own_go().is_some();
+        let epic = reviewed.ticket_type == crate::TicketType::Epic;
+        if direct && (action == Triage::CloseStale || (action == Triage::Park && !epic)) {
+            if reason.contains(['\n', '\r']) || (action != Triage::Park && !reason.is_empty()) {
+                return Err(invalid(root, "Only parking accepts a one-line reason."));
+            }
+            if !Self::is_main_checkout(root)? {
+                return Err(invalid(root, "Review this change in the main checkout."));
+            }
+            let mut repo = Self::load(root)?;
+            if repo.get(id) != Some(reviewed) {
+                return Err(invalid(
+                    root,
+                    "Ticket changed. Review it before trying again.",
+                ));
+            }
+            let live = observed_builds(&repo);
+            let edit = if action == Triage::Park {
+                Edit::Park
+            } else {
+                Edit::CloseStale
+            };
+            let receipt = Self::with_store(root, |store| {
+                repo.withdraw_reviewed(store, id, edit, live.as_ref(), reason.trim())
+            })?;
+            let ticket = repo
+                .get(id)
+                .ok_or_else(|| invalid(root, "Missing ticket"))?
+                .clone();
+            return Ok((
+                ticket,
+                Some(WindowTriageUndo(WindowUndo::Approval(Box::new(receipt)))),
+            ));
+        }
+        let (ticket, receipt) =
+            Self::record_triage(root, id, action, reason, Some(reviewed), owner)?;
+        let undo = match (action, reviewed.unmarked()) {
+            (Triage::Park, true) => None,
+            (Triage::CloseStale, true) => Some(WindowUndo::Backlog(Box::new(receipt))),
+            _ => Some(WindowUndo::Ticket(Box::new(receipt))),
+        };
+        Ok((ticket, undo.map(WindowTriageUndo)))
     }
 
     /// Eligible new descendants and the number of other descendants staying in Backlog.
@@ -486,7 +593,7 @@ impl Repository {
         Ok((ticket, receipt))
     }
 
-    fn triage_edit(&self, id: &str, action: Triage, reason: &str) -> io::Result<Ticket> {
+    pub(super) fn triage_edit(&self, id: &str, action: Triage, reason: &str) -> io::Result<Ticket> {
         let mut ticket = self
             .get(id)
             .ok_or_else(|| io::Error::other("Ticket not found."))?

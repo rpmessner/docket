@@ -562,7 +562,7 @@ fn overflowing_reader_shows_bottom_handle_and_clears_at_bottom() {
 }
 
 #[test]
-fn board_timeline_and_overflowing_questions_show_edge_cue() {
+fn overflowing_questions_show_edge_cue() {
     for appearance in [Dark, Light] {
         let (mut shell, dir) = fixture_shell();
         let acme = dir.path().join("acme");
@@ -577,40 +577,10 @@ fn board_timeline_and_overflowing_questions_show_edge_cue() {
         s.hit("Questions");
         let map_png = shot_bytes(&mut s);
         let map_frame = image::load_from_memory(&map_png).expect("png").into_rgba8();
-        let overview_bounds = s.bounds("overview viewport");
         let questions_bounds = s.bounds("questions viewport");
-        assert!(
-            !has_bottom_handle(&map_frame, overview_bounds, 1198),
-            "fitting Board overview ({appearance:?}) unexpectedly shows bottom handle at {overview_bounds:?}"
-        );
         assert!(
             has_bottom_handle(&map_frame, questions_bounds, 1198),
             "overflowing Questions ({appearance:?}) missing bottom handle at {questions_bounds:?}"
-        );
-
-        // Open acme-1 on the Board so its lanes overflow vertically.
-        s.hit("tile-acme-1");
-        let board_png = shot_bytes(&mut s);
-        let board_frame = image::load_from_memory(&board_png)
-            .expect("png")
-            .into_rgba8();
-        let board_bounds = s.bounds("board viewport");
-        assert!(
-            has_bottom_handle(&board_frame, board_bounds, 1198),
-            "overflowing Board ({appearance:?}) missing bottom handle at {board_bounds:?}"
-        );
-
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.activate(Event::ShowTimeline, None, cx);
-        });
-        let timeline_png = shot_bytes(&mut s);
-        let timeline_frame = image::load_from_memory(&timeline_png)
-            .expect("png")
-            .into_rgba8();
-        let timeline_bounds = s.bounds("timeline viewport");
-        assert!(
-            has_bottom_handle(&timeline_frame, timeline_bounds, 1198),
-            "overflowing Timeline ({appearance:?}) missing bottom handle at {timeline_bounds:?}"
         );
     }
 }

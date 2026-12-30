@@ -167,7 +167,7 @@ fn split_far_desk_keeps_machine_controls_isolated() {
         shell.machines.limit_fixture(&repo);
     });
     s.draw();
-    assert!(s.bounds("Board").right() < s.bounds("Divider").left());
+    assert!(s.bounds("Home").right() < s.bounds("Divider").left());
     assert!(s.bounds("Divider").right() <= s.bounds("Decision strip").left());
     let before = s.state().screen;
     s.hit("Inbox");
@@ -222,59 +222,12 @@ fn far_reader_approval() {
         }
         s.hit("List");
         s.hit("Open project-a test-1.1");
-        s.hit("Approval");
-        s.hit("Approve separately");
+        s.row_action("test-1.1", "Approve separately");
         let req = s
             .shell
             .update(&mut s.app, |shell, _| shell.machines.intent());
         let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
         assert_eq!(req.op, "mark_go");
-        assert_eq!(req.target, "test-1.1");
-    }
-}
-
-#[test]
-fn far_timeline_tools() {
-    for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 820.);
-        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.selected = Some("work_mac".into());
-            shell.machines.restart_answers(s.dir.path());
-            shell.machines.limit_fixture(&repo);
-        });
-        s.draw();
-        if width == 658 {
-            s.hit("Tickets");
-        }
-        s.hit("Timeline");
-        if width == 1198 {
-            s.hit("Work approvals");
-        }
-        let row = s.bounds("test-1.1");
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position: row.center(),
-            ..Default::default()
-        }));
-        s.draw();
-        assert!(row.contains(&s.bounds("test-1.1 Still wanted").center()));
-        s.hit("test-1.1 Close as stale");
-        if width == 1198 {
-            assert!(s.bounds("test-1.1 Cancel").right() < s.bounds("Divider").left());
-        }
-        s.hit("test-1.1 Cancel");
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position: row.center(),
-            ..Default::default()
-        }));
-        s.draw();
-        s.hit("test-1.1 Close as stale");
-        s.hit("test-1.1 Confirm close");
-        let req = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.machines.intent());
-        let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
-        assert_eq!(req.op, "close_stale");
         assert_eq!(req.target, "test-1.1");
     }
 }
@@ -353,7 +306,7 @@ fn far_build_limits() {
 #[test]
 fn far_ticket_views() {
     for width in [658_u16, 1198] {
-        for state in ["reader", "board", "stale"] {
+        for state in ["reader", "home", "stale"] {
             let failed = state == "stale";
             let mut s = Session::sized(f32::from(width), 820.);
             let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
@@ -366,9 +319,9 @@ fn far_ticket_views() {
             if width == 658 {
                 s.hit("Tickets");
             } else {
-                s.hit("Board");
+                s.hit("Home");
             }
-            if state != "board" {
+            if state != "home" {
                 s.hit("List");
                 s.hit("Open project-a test-1");
             }
@@ -377,31 +330,20 @@ fn far_ticket_views() {
                 assert_eq!(s.visible("Tickets"), width == 658);
                 assert_eq!(s.visible("Decisions"), width == 658);
                 assert_eq!(s.visible("Divider"), width == 1198);
-                for tab in ["Board", "List", "Graph", "Timeline", "Backlog", "Read only"] {
+                for tab in ["Home", "List", "Graph", "Triage", "Backlog"] {
                     assert!(s.visible(tab), "{tab}");
                 }
-                assert!(s.visible(if state == "board" {
-                    "Ticket scope All projects"
-                } else {
-                    "Ticket scope alpha"
-                }));
-                if state == "board" && width == 1198 {
-                    assert!(!s.visible("test-4"));
-                    s.hit("Show Done");
-                    for label in [
-                        "test-2",
-                        "test-3",
-                        "test-4",
-                        "docs-1",
-                        "docs-2",
-                        "docs-3",
-                        "docs-4",
-                        "Blocked by test-2",
-                    ] {
-                        assert!(s.visible(label), "{label}");
-                    }
+                assert!(!s.visible("Timeline"));
+                if state != "home" || width == 1198 {
+                    assert!(s.visible(if state == "home" {
+                        "Ticket scope All projects"
+                    } else {
+                        "Ticket scope alpha"
+                    }));
                 }
-                assert!(s.visible("test-1"));
+                if state != "home" {
+                    assert!(s.visible("test-1"));
+                }
                 assert!(!s.visible("Park") && !s.visible("Close ticket") && !s.visible("Approve"));
                 assert_eq!(
                     s.visible("Couldn't read tickets on work_mac: Read timed out. Retry."),
@@ -414,6 +356,9 @@ fn far_ticket_views() {
             assert_eq!(s.state().machine, "Local");
             s.hit("work_mac");
             s.draw();
+            if state == "home" {
+                s.hit("List");
+            }
             assert!(s.visible("test-1"));
             s.hit("Project picker");
             s.assert_menu_stays_open("Choose beta");
@@ -421,13 +366,7 @@ fn far_ticket_views() {
             s.draw();
             assert!(!s.visible("Ticket scope alpha"));
             assert!(s.visible("Ticket scope beta"));
-            if state == "board" {
-                // This fixture clones an epic with no children for every row.
-                assert!(s.visible("No open work."));
-                assert!(!s.visible("Search tickets"));
-            } else {
-                assert!(s.visible("docs-1"));
-            }
+            assert!(s.visible("docs-1"));
             assert!(!s.visible("test-1"));
             s.hit("Project picker");
             s.hit("Choose All projects");
@@ -452,13 +391,11 @@ fn far_ticket_views() {
 fn assert_ticket_finders(s: &mut Session, failed: bool) {
     s.hit("Graph");
     assert!(s.visible("Blocked by test-2"));
-    s.hit("Timeline");
-    assert!(s.visible("test-1") && s.visible("test-1 track") && !s.visible("test-4"));
     s.hit("Backlog");
     assert!(!s.visible("test-1"));
     assert!(s.visible("Nothing in Backlog on work_mac."));
     s.list_key("alt-left");
-    assert_eq!(s.state().screen, "Timeline");
+    assert_eq!(s.state().screen, "Graph");
     s.list_key("alt-right");
     assert_eq!(s.state().screen, "Backlog");
     if !failed {
@@ -681,8 +618,8 @@ fn far_steps() {
             shell.machines.step_fixture(Some(&step), None);
         });
         s.draw();
-        assert!(s.visible("Done"));
-        s.hit("Cannot do");
+        assert_trailing_step_menu(&mut s, &step.id);
+        s.row_action(&step.id, "Cannot do");
         assert!(!s.visible("Send reason"));
         let reason = "No access to the export";
         s.shell.update(&mut s.app, |shell, cx| {
@@ -747,10 +684,26 @@ fn far_steps() {
         capture(&mut s, width, "step-changed");
         s.hit("Review step");
         s.hit("Cancel");
-        s.hit("Add result");
+        s.row_action(&step.id, "Done with a result");
         finish_step(s, width, step);
     }
 }
+fn assert_trailing_step_menu(s: &mut Session, id: &str) {
+    let done = s.bounds("Done");
+    let more = format!("More actions for {id}");
+    let menu = format!("row menu {id}");
+    let trigger = s.bounds(&more);
+    assert!(done.right() <= trigger.left());
+    s.hit(&more);
+    assert!(s.bounds(&menu).right() <= trigger.right());
+    assert_eq!(s.bounds("Done"), done);
+    s.list_key("escape");
+    assert!(!s.visible(&menu));
+    s.list_key("down");
+    assert!(s.visible(&menu));
+    s.list_key("escape");
+}
+
 fn finish_step(mut s: Session, width: u16, mut step: docket_core::steps::OwnerStep) {
     use docket_core::remote::{self, Notice, Outcome};
     let result = "Both pages look good.";
@@ -918,16 +871,17 @@ fn finish_answer(
         );
     });
     s.draw();
-    assert!(
-        s.visible(&format!(
+    assert!(s.visible(&format!(
             "Confirmed · {} · Notice not delivered",
             "2026-12-14T15:00:03Z"
                 .parse::<jiff::Timestamp>()
                 .unwrap()
                 .to_zoned(jiff::tz::TimeZone::system())
                 .strftime("%F %H:%M")
-        )) && s.visible("Resend")
-    );
+        )));
+    s.hit(&format!("More actions for {}", q.header.id));
+    assert!(s.visible("menu Resend"));
+    s.list_key("escape");
     capture(&mut s, width, "confirmed");
 }
 
@@ -1073,6 +1027,55 @@ fn local_pull_reference() {
 }
 
 #[test]
+fn far_card_keeps_the_send_back_action_without_a_pairing_entry_point() {
+    let mut s = Session::sized(1198., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    s.shell
+        .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
+    s.draw();
+    s.hit("Pull requests");
+    let note = s.bounds("PR approval is available on work_mac.");
+    assert!(note.bottom() <= s.bounds("Send back").top());
+    s.hit("More actions for PR #42");
+    assert!(!s.visible("Pair windows"));
+}
+
+#[test]
+fn far_card_alignment_keeps_backlog_priorities_in_one_column() {
+    use std::{fs::File, io::Write as _};
+
+    let mut s = Session::sized(1198., 920.);
+    let root = s.dir.path().join("alpha");
+    for (id, kind) in [("test-70", "epic"), ("test-71", "task")] {
+        let ticket = super::COMPLETE
+            .replace("test-1", id)
+            .replace("type: task", &format!("type: {kind}"))
+            .replace("status: open", "status: deferred");
+        File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+    }
+    let repo = docket_core::Repository::load(&root).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.studio(&repo, &[], "backlog");
+    });
+    s.draw();
+    assert_eq!(
+        s.bounds("Bring back epic work:test-70").right(),
+        s.bounds("Bring back work:test-71").right()
+    );
+    assert_eq!(
+        s.bounds("priority test-70").right(),
+        s.bounds("priority test-71").right()
+    );
+}
+
+#[test]
 fn far_pull_card() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 1040.);
@@ -1092,9 +1095,10 @@ fn far_pull_card() {
         });
         s.draw();
         s.hit("Pull requests");
-        assert!(s.visible("Pair both windows to approve here. You can still approve on work_mac."));
+        assert!(s.visible("PR approval is available on work_mac."));
         assert!(s.visible("src/selection.rs   +18 −4"));
-        assert!(!s.visible("Approve on work_mac") && !s.visible("Send back for a fix"));
+        assert!(!s.visible("Approve on work_mac") && !s.visible("Send back"));
+        assert!(!s.visible("Pair windows"));
         capture(&mut s, width, "pull-details");
         assert!(!s.visible("Load image"));
         s.hit("Chart preview");
@@ -1105,9 +1109,9 @@ fn far_pull_card() {
             .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
         s.draw();
         capture(&mut s, width, "pull-conflict");
-        s.hit("Send back for a fix");
+        s.hit("Send back");
         assert!(s.visible("Sent"));
-        assert!(!s.visible("Send back for a fix"));
+        assert!(!s.visible("Send back"));
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.fixture("offline", vec![]);
         });
@@ -1131,6 +1135,35 @@ fn far_pull_card() {
         assert_eq!(req.op, "send_back");
         assert_eq!(req.project, "project-a");
     }
+}
+
+#[test]
+fn local_count_rule_also_applies_to_remote_badges() {
+    let mut s = Session::sized(1198., 786.);
+    let (store, id) = s.ask(None);
+    let open = store.show(&id).unwrap();
+    let deferred = store
+        .respond(&open, docket_core::question::Action::SetAside)
+        .unwrap()
+        .question;
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![open]);
+    });
+    s.draw();
+    s.bounds("work_mac  2");
+    s.bounds("alpha badge 2");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![deferred]);
+    });
+    s.draw();
+    s.bounds("work_mac  1");
+    s.bounds("alpha badge 1");
+    assert!(!s.visible("Questions badge 1"));
 }
 
 #[test]
@@ -1186,7 +1219,7 @@ fn machine_switch() {
         assert!(s.visible("Your steps"));
         s.hit("Pull requests");
         s.draw();
-        let setup_note = "Pair both windows to approve here. You can still approve on work_mac.";
+        let setup_note = "PR approval is available on work_mac.";
         assert!(s.visible("#42   Keep the selected project") && s.visible(setup_note));
         assert!(!s.visible("Approve on work_mac"));
         capture(&mut s, width, "pulls");
@@ -1248,7 +1281,7 @@ fn signed_far_approval_destination_card_flows_and_copy() {
         s.draw();
         s.hit("Pull requests");
         // Default production Rule 1 gate is off -> Setup state.
-        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        assert!(s.visible("PR approval is available on desktop."));
         assert!(!s.visible("Approve on desktop"));
 
         // Enable verified pairing + signed review (my_mac -> desktop) -> Ready state.
@@ -1279,7 +1312,7 @@ fn signed_far_approval_destination_card_flows_and_copy() {
         });
         s.draw();
         assert!(s.visible("Checking whether desktop saved your approval…"));
-        assert!(s.visible("Checking…"));
+        assert!(s.visible("Refresh"));
         assert!(!s.visible("Approve on desktop"));
 
         // Verified receipt arrives -> Receipt replaces the button with provenance.
@@ -1320,7 +1353,7 @@ fn assert_signed_refusals_and_keyboard(s: &mut Session, width: u16) {
             docket_core::remote::Outcome::Refused {
                 reason: "Pairing ended.".into(),
             },
-            "Pairing ended. Pair both windows again or approve on desktop.",
+            "Pairing ended. Approve on desktop.",
         ),
     ];
     for (outcome, expected) in refusals {

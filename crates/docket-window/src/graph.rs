@@ -8,11 +8,17 @@ pub(super) use map::MapPosition;
 mod motion;
 mod paint;
 pub(crate) mod stages;
+mod status;
 #[cfg(test)]
 mod tests;
 
-use crate::{Event as Nav, Shell, theme::Theme};
+use crate::{
+    Event as Nav, Shell,
+    display_state::{Display, ORDER, StatusLabel},
+    theme::Theme,
+};
 use diagram::{Diagram, HEIGHT, WIDTH};
+use docket_core::ticket_state::State as TicketState;
 use docket_core::{
     Repository,
     graph::{
@@ -199,9 +205,9 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     batch: batch::Batch,
+    pub(super) saved_columns: bool,
     jump: breadcrumb::Jump,
     pub(crate) map: crate::overview::Overview,
-    projects: Option<Vec<crate::board::Project>>,
     #[cfg(test)]
     pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
@@ -211,7 +217,6 @@ pub(super) struct Viewport {
     anchor: Option<Pos>,
     current: usize,
     parked_epic: Option<String>,
-    board_only: bool,
     factory: factory::View,
     origin: Pos,
     frame: Pos,
@@ -225,9 +230,9 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             batch: batch::Batch::default(),
+            saved_columns: false,
             jump: breadcrumb::Jump::default(),
             map: crate::overview::Overview::default(),
-            projects: None,
             #[cfg(test)]
             graph_targets: std::collections::BTreeMap::new(),
             diagrams: None,
@@ -237,7 +242,6 @@ impl Default for Viewport {
             anchor: None,
             current: 0,
             parked_epic: None,
-            board_only: false,
             factory: factory::View::default(),
             origin: Pos::default(),
             frame: Pos::default(),
@@ -258,7 +262,6 @@ impl Viewport {
         } else {
             epic
         };
-        self.map.leave_graph();
         self.selected = None;
         self.invalidate();
     }
@@ -266,37 +269,10 @@ impl Viewport {
         self.diagrams().len() >= 3
     }
     pub(super) fn resume(&mut self) -> Option<String> {
-        if std::mem::take(&mut self.board_only) && !self.on_map() {
-            drop(self.map.navigate(crate::overview::Event::Return, None));
-        }
         self.parked_epic.take()
     }
     pub(super) fn invalidate(&mut self) {
         self.diagrams = None;
-        self.projects = None;
-    }
-    pub(crate) fn projects(&self) -> &[crate::board::Project] {
-        self.projects.as_deref().unwrap_or_default()
-    }
-    pub(crate) fn prepare_board(&mut self, repo: &Repository, live: Option<&BTreeSet<String>>) {
-        if self.projects.is_some() {
-            return;
-        }
-        let projects = crate::board::projects(repo, live);
-        if let Some(id) = self.board_epic()
-            && !projects
-                .iter()
-                .any(|p| p.id.as_deref().unwrap_or(crate::board::UNASSIGNED) == id)
-        {
-            self.parked_epic = None;
-            self.board_only = false;
-            self.framing = Framing::Opening;
-            drop(self.map.navigate(crate::overview::Event::Return, None));
-        }
-        self.projects = Some(projects);
-        if self.board_has_map() {
-            self.map.load(self.projects().len());
-        }
     }
     // Never re-read documents or run layout on mouse movement. The shell
     // invalidates the projection on repo, file and live-status changes.
@@ -326,9 +302,6 @@ impl Viewport {
                 }
                 self.framing = Framing::Opening;
             }
-            if graph.epics.len() < 3 && requested.as_deref() == Some(crate::board::UNASSIGNED) {
-                drop(self.map.navigate(crate::overview::Event::Return, None));
-            }
             self.map.load_graph(graph.epics.len());
             let ready = repo.unmarked_ready(live);
             self.batch.ready = graph
@@ -342,7 +315,13 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review, card_live, stages))
+                .map(|epic| {
+                    let mut diagram = Diagram::new(epic, repo, &review, card_live, stages);
+                    if self.saved_columns {
+                        diagram.use_saved_columns(repo);
+                    }
+                    diagram
+                })
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -407,7 +386,7 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTimeline
+            | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
@@ -461,7 +440,7 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTimeline
+            | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
@@ -546,13 +525,13 @@ impl Viewport {
         let Some(diagram) = self.diagram() else {
             return div()
                 .p_4()
-                .child("This repo has no epics. Tickets without a parent are on the Board.");
+                .child("This repo has no epics. Find tickets without a parent on Home.");
         };
         let bar = if self.on_map() {
             self.map.map_bar(t, cx)
         } else {
             // Keep the existing batch action first in Graph's tab order.
-            self.focus_bar(t, diagram, shell.ticket_width(), cx)
+            self.focus_bar(t, diagram, shell, cx)
                 .tab_group()
                 .tab_index(1)
                 .tab_stop(false)
@@ -583,27 +562,27 @@ impl Viewport {
                     .repo()
                     .and_then(|repo| shell.epic_message(repo, t, cx)),
             )
-            .child(self.batch_bar(t, diagram, cx))
+            .when(!shell.saved_columns_view(), |el| {
+                el.child(self.batch_bar(t, diagram, cx))
+            })
             .map(|el| {
                 if self.on_map() {
-                    el.child(self.map.tiles(
-                        self.diagrams(),
-                        crate::overview::TileSource::Local(None),
-                        shell.ticket_width(),
-                        t,
-                        cx,
-                        |d| {
-                            let links = shell
-                                .repo()
-                                .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
-                                .or_else(|| self.needs(d, t, cx));
-                            (None, links, None)
-                        },
-                    ))
+                    el.child(
+                        self.map
+                            .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
+                                let links = shell
+                                    .repo()
+                                    .filter(|_| !shell.saved_columns_view())
+                                    .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
+                                    .or_else(|| self.needs(d, t, cx));
+                                (None, links, None)
+                            }),
+                    )
                 } else {
                     el.children(
                         shell
                             .repo()
+                            .filter(|_| !shell.saved_columns_view())
                             .and_then(|repo| shell.finished_action(repo, &diagram.id, t, cx))
                             .map(Styled::px_4),
                     )
@@ -618,7 +597,11 @@ impl Viewport {
                         )
                     })
                     .child(self.surface(t, diagram, shell, cx))
-                    .child(legend(t, shell.ticket_width()))
+                    .child(legend(
+                        t,
+                        shell.ticket_width(),
+                        shell.saved_columns_view(),
+                    ))
                 }
             })
     }
@@ -734,7 +717,8 @@ impl Viewport {
             } else {
                 (selected == Some(&card.id), faded)
             };
-            let mut node = camera.card(t, card, (chosen, faded), badge.is_some(), action);
+            let reading = view.graph_status(card);
+            let mut node = camera.card(t, card, &reading, (chosen, faded), badge.is_some(), action);
             if let Some(badge) = badge {
                 #[cfg(test)]
                 let badge = measured_target(format!("badge-{}", card.id), badge, cx);
@@ -787,43 +771,28 @@ impl Shell {
                 .jump
                 .prepare(visible && !self.graph.on_map(), window, cx);
         }
+        self.graph
+            .map
+            .prepare_picker(visible && self.graph.on_map(), window, cx);
         // Combined tiles use summaries, not the hidden project’s animated diagrams.
         let animate = visible && !(self.all_projects() && self.graph.on_map());
         self.graph.animate(animate, self.started, start, cx);
-        let board = self.finder_visible()
-            && self.finder() == crate::State::Dashboard
-            && (self.graph.on_map() || self.graph.board_epic().is_some());
         let has_graph = visible
             && ((self.all_projects() && self.graph.on_map()) || self.graph.diagram().is_some());
-        let has_board = board && (self.repo().is_some() || !self.ticket_repos().is_empty());
-        if has_graph || has_board {
-            // After a tab switch the desk may own the fallback focus. In narrow
-            // mode there is no divider to forward Tab into the Graph.
+        if has_graph {
+            // In narrow mode there is no divider to forward Tab into Graph.
             let desk_focused = self
                 .desk_focus
                 .as_ref()
                 .is_some_and(|h| h.is_focused(window))
-                && matches!(
-                    self.current(),
-                    crate::State::Graph | crate::State::Dashboard
-                );
-            if board && !self.all_projects() && self.graph.on_map() {
-                self.board_finished.prepare(cx);
-            }
+                && self.current() == crate::State::Graph;
             let g = &mut self.graph;
             g.prepare_batch(window, desk_focused, cx);
-            if g.capture_motion.is_none() {
-                if board {
-                    g.map.prepare_tiles(
-                        g.projects.as_deref().unwrap_or_default(),
-                        g.batch.root.as_ref(),
-                        window,
-                        cx,
-                    );
-                } else if let Some(Ok(diagrams)) = &g.diagrams {
-                    g.map
-                        .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
-                }
+            if g.capture_motion.is_none()
+                && let Some(Ok(diagrams)) = &g.diagrams
+            {
+                g.map
+                    .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
             }
         }
     }
@@ -881,45 +850,99 @@ impl Shell {
         }
     }
 }
-fn diagram_display_order() -> impl Iterator<Item = DiagramState> {
-    Status::DISPLAY_ORDER.into_iter().map(Work).chain([Backlog])
+fn status_order(saved: bool) -> impl Iterator<Item = (StatusLabel, &'static str)> {
+    crate::home::BOARD_COLUMNS
+        .into_iter()
+        .filter(move |_| saved)
+        .map(|col| (StatusLabel::from_column(col), col.label()))
+        .chain(
+            ORDER
+                .into_iter()
+                .map(Some)
+                .chain([None])
+                .filter(move |_| !saved)
+                .map(|state| {
+                    let label = StatusLabel(state);
+                    (label, label.label())
+                }),
+        )
 }
 
-fn diagram_color(t: Theme, state: DiagramState) -> u32 {
-    match state {
-        Work(state) => t.color(state),
-        Backlog => t.muted,
+impl Shell {
+    fn graph_status(&self, card: &diagram::Card) -> Display {
+        self.graph_status_in(self.repo(), card)
+    }
+
+    fn graph_status_in(&self, repo: Option<&Repository>, card: &diagram::Card) -> Display {
+        if let Some(repo) = repo
+            && let Some(ticket) = repo.get(&card.id)
+        {
+            return if self.saved_columns_view() {
+                self.saved_ticket_display(repo, ticket)
+            } else {
+                self.ticket_display(repo, ticket)
+            };
+        }
+        let state = match card.state {
+            Work(Status::Building) => Some(TicketState::Building),
+            Work(Status::Ready) => Some(TicketState::OnDeck),
+            Work(Status::Closed) => Some(TicketState::Done),
+            Work(Status::Blocked) => Some(TicketState::Blocked),
+            Work(Status::Stalled) => Some(TicketState::Stuck),
+            Backlog => None,
+        };
+        Display {
+            status: StatusLabel(state),
+            column: None,
+            reason: None,
+            #[cfg(test)]
+            raw_reason: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity_graph(
+        &self,
+        repo: &Repository,
+    ) -> std::collections::BTreeMap<String, crate::display_state::ParityStatus> {
+        let live = self.open_build.card_live(self.live.as_ref());
+        let built = graph::build(repo, None, live.as_deref())
+            .expect("Graph builds from the frozen repository");
+        let review = repo.review_edges().map(|(_, id)| id).collect();
+        built
+            .epics
+            .iter()
+            .flat_map(|epic| {
+                Diagram::new(epic, repo, &review, live.as_deref(), None)
+                    .cards
+                    .into_iter()
+                    .map(|card| {
+                        let status = self.graph_status_in(Some(repo), &card).parity();
+                        (card.id, status)
+                    })
+            })
+            .collect()
     }
 }
 
-fn diagram_mark(state: DiagramState, color: u32, size: f32) -> Div {
-    match state {
-        Work(state) => Theme::state_mark_colored(state, color, size),
-        Backlog => div()
-            .flex_none()
-            .child(crate::theme::Icon::Layers.draw(size, color)),
-    }
-}
-
-fn legend(t: Theme, width: u32) -> Div {
+fn legend(t: Theme, width: u32, saved: bool) -> Div {
     let [_, _, blocked] = t.colors;
     let mut row = div()
         .flex()
         .flex_wrap()
-        .gap_4()
-        .when(width < 660, Styled::gap_x_2)
+        .gap_2()
+        .when(width < 660, Styled::gap_y_1)
         .px_4()
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for state in diagram_display_order() {
-        let label = state.label();
+    for (state, label) in status_order(saved) {
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
-                .child(diagram_mark(state, diagram_color(t, state), 11.))
+                .child(state.mark(t, 11.))
                 .map(crate::hit!(format!("Graph legend {label}")))
                 .child(label),
         );
@@ -993,73 +1016,63 @@ impl Camera {
         if unit(WIDTH) < px(155.) {
             return None;
         }
-        if card.state == Work(Status::Building) {
-            return Some(stages::metadata(card.stage.as_ref(), &card.id, t));
+        if card.stage.as_ref().is_some_and(|stage| stage.off_graph) {
+            return Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.foreground))
+                    .map(crate::hit!(format!("node {} Off graph", card.id)))
+                    .child("Off graph"),
+            );
         }
-        let unblocks = if compact {
-            self.card_unblocks(card, closed)
-        } else {
-            None
-        };
-        if !(card.in_review || card.go.is_some() || unblocks.is_some()) {
-            return None;
-        }
-        Some(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(unit(6))
-                .when(card.in_review, |m| {
-                    m.child(
-                        div()
-                            .map(crate::hit!(format!("node {} in review", card.id)))
-                            .child("in review"),
-                    )
-                })
-                .when_some(card.go.as_ref(), |m, label| {
-                    m.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(t.muted))
-                            .map(crate::hit!(format!("node {} {label}", card.id)))
-                            .child(label.clone()),
-                    )
-                })
-                .children(unblocks),
-        )
+        compact
+            .then(|| self.card_unblocks(card, closed))
+            .flatten()
+            .map(|label| div().min_w_0().truncate().child(label))
     }
 
     const PULSE_PAD: u16 = 3;
 
-    fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
-        if card.state == Work(Status::Building) {
+    fn card_status(
+        self,
+        t: Theme,
+        card: &diagram::Card,
+        reading: &Display,
+    ) -> Option<gpui::AnyElement> {
+        if pixels(self.length(WIDTH)) < px(155.) {
             return None;
         }
-        (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
-            || {
-                let label = card.state.label();
-                div()
-                    .ml_auto()
-                    .flex_none()
-                    .text_color(rgb(diagram_color(t, card.state)))
-                    .map(crate::hit!(format!("Graph node {} {label}", card.id)))
-                    .child(label)
-            },
-        )
+        let status = reading.status;
+        let label = reading.label();
+        let content = div()
+            .ml_auto()
+            .flex_none()
+            .text_color(rgb(status.emphasis(t)))
+            .map(crate::hit!(format!("Graph node {} {label}", card.id)))
+            .child(label);
+        Some(match &reading.reason {
+            Some(reason) => status::Reason {
+                id: card.id.clone(),
+                label,
+                content,
+                explanation: reason.clone(),
+                theme: t,
+            }
+            .into_any_element(),
+            None => content.into_any_element(),
+        })
     }
 
-    fn card_mark(self, card: &diagram::Card, color: u32) -> Div {
+    fn card_mark(self, t: Theme, card: &diagram::Card, status: StatusLabel) -> Div {
+        let color = status.color(t);
         let mark_len = if self.below_readable() {
             9
         } else {
             u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12)
         };
-        diagram_mark(card.state, color, f32::from(mark_len))
+        status
+            .mark(t, f32::from(mark_len))
             .relative()
             .map(crate::hit!(format!("node {} mark", card.id)))
             .when(!self.below_readable() && card.sample.light > 0, |dot| {
@@ -1094,32 +1107,24 @@ impl Camera {
         self,
         t: Theme,
         card: &diagram::Card,
+        reading: &Display,
         (chosen, faded): (bool, bool),
         badge: bool,
         action: Option<crate::open_build::Action>,
     ) -> Div {
         use crate::open_build::Action;
-        let hide_stale_mark =
-            matches!(&action, Some(Action::Ended(_))) && card.state == Work(Status::Building);
         let (head, tail) = match action {
             Some(Action::Open(button)) => (Some(button), None),
             Some(Action::Remote(notice) | Action::Ended(notice)) => (None, Some(notice)),
             None => (None, None),
         };
-        let color = if card.finished {
-            t.closed
-        } else if card.state == Work(Status::Ready) && card.in_review {
-            t.accent
-        } else {
-            diagram_color(t, card.state)
-        };
-        let closed = matches!(card.state, Work(Status::Closed));
+        let closed = reading.status.0 == Some(TicketState::Done);
         let (min, max) = self.card_bounds(card.origin);
         let p = min.map(pixels);
         let dimensions = difference(max, min).map(pixels);
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
-        let mark = self.card_mark(card, color);
+        let mark = self.card_mark(t, card, reading.status);
         let node = div()
             .absolute()
             .left(p.x)
@@ -1128,12 +1133,13 @@ impl Camera {
             .h(dimensions.y)
             .overflow_hidden()
             .cursor_pointer()
-            .border_color(rgb(if chosen { t.accent } else { color }))
+            .border_color(rgb(if chosen { t.accent } else { t.border }))
             .bg(rgb(if chosen { t.border } else { t.surface }))
             .hover(|s| s.bg(rgb(t.border)))
             .when(faded, |s| s.opacity(0.35))
             .map(crate::hit!(card.id.clone()));
         let id = div()
+            .flex_none()
             .min_w_0()
             .truncate()
             .font_family(crate::theme::mono_cached())
@@ -1167,13 +1173,13 @@ impl Camera {
                 px(9.)
             }))
             .line_height(unit(16).max(px(9.)))
-            .when(!hide_stale_mark, |d| d.child(mark))
+            .child(mark)
             .child(
                 id.text_color(rgb(t.accent))
                     .text_size(unit(11).max(px(10.))),
             )
             .children(self.card_secondary(t, card, closed, compact))
-            .when(!hide_stale_mark, |d| d.children(self.card_status(t, card)))
+            .children(self.card_status(t, card, reading))
             .children(head.map(Styled::ml_auto));
         node.rounded(unit(6))
             .px(unit(8).max(px(6.)))
@@ -1199,11 +1205,13 @@ impl Camera {
         let title = div()
             .text_size(pixels(self.length(12)).max(px(10.)))
             .line_height(pixels(self.length(18)).max(px(10.)))
-            .text_color(rgb(if card.state == Work(Status::Closed) {
-                t.muted
-            } else {
-                t.foreground
-            }))
+            .text_color(rgb(
+                if card.state == Work(Status::Closed) || card.finished {
+                    t.muted
+                } else {
+                    t.foreground
+                },
+            ))
             .truncate()
             .map(crate::hit!(format!("node {} title", card.id)))
             .child(card.title.clone());

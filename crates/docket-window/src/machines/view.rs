@@ -44,6 +44,52 @@ fn read_slot(width: f32, pill: Div) -> Div {
         .map(crate::hit!("read slot"))
         .child(pill)
 }
+/// Status directly under the tabs in machine-wide readers. Keep the snapshot age beside its warning.
+fn reader_status(
+    t: Theme,
+    ink: u32,
+    label: String,
+    age: Option<String>,
+    detail: Option<&str>,
+    trailing_detail: bool,
+) -> Div {
+    row()
+        .flex_none()
+        .flex_wrap()
+        .when(trailing_detail, |strip| strip.px_4().py_2())
+        .when(!trailing_detail, |strip| {
+            strip.gap_x(px(12.)).gap_y_0().px(px(18.)).py(px(6.))
+        })
+        .border_b_1()
+        .border_color(rgb(t.border))
+        .bg(rgb(t.wash(ink, if trailing_detail { 12 } else { 10 })))
+        .child(
+            div()
+                .when(!trailing_detail, Styled::max_w_full)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(if trailing_detail { 13. } else { 12.5 }))
+                .text_color(rgb(if !trailing_detail && ink == t.identity {
+                    t.foreground
+                } else {
+                    ink
+                }))
+                .child(label),
+        )
+        .when_some(age, |strip, age| strip.child(t.pill(ink).child(age)))
+        .when_some(detail, |strip, detail| {
+            strip
+                .when(trailing_detail, |strip| strip.child(div().flex_1()))
+                .child(
+                    div()
+                        .when(!trailing_detail, Styled::max_w_full)
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(rgb(t.muted))
+                        .child(detail.to_owned()),
+                )
+        })
+}
+
 fn age(now: SystemTime, time: Option<SystemTime>) -> String {
     time.map(|t| now.duration_since(t).unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
@@ -56,7 +102,7 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
     [
         s.questions.rows.as_ref().map(|v| {
             v.iter()
-                .filter(|q| crate::questions::waiting(&q.question))
+                .filter(|q| crate::questions::open_decision(&q.question))
                 .count()
         }),
         s.steps
@@ -203,35 +249,96 @@ impl Shell {
         self.discover(cx);
         cx.notify();
     }
-    fn local_machine(&self, t: Theme, grouped: bool, cx: &Context<Self>) -> Div {
-        let selected = &self.machines.selected;
-        let local = self.model.as_ref().map(|m| {
+    fn local_decision_count(&self) -> Option<String> {
+        self.model.as_ref().map(|m| {
             tally(m.active_projects().flat_map(|(i, repo)| {
                 [
-                    (!m.unreadable_questions.contains(&repo.root)).then(|| self.waiting_count(i)),
+                    (!m.unreadable_questions.contains(&repo.root))
+                        .then(|| self.open_decision_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
                     self.pull_count(i),
                     Some(self.go_count(i)),
                 ]
             }))
-        });
+        })
+    }
 
+    fn local_decisions(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let count = self.local_decision_count();
+        let actionable = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
+        let label = count
+            .as_deref()
+            .map_or_else(|| "Needs you".into(), |n| format!("{n} needs you"));
+        #[cfg(test)]
+        let hit = label.clone();
+        kit::group(t)
+            .relative()
+            .child(
+                kit::standalone_rail_button(
+                    t,
+                    "local-decisions",
+                    label,
+                    actionable,
+                    self.compact_bar(),
+                )
+                .child("Needs you")
+                .when_some(count, |b, n| {
+                    let ink = if actionable { t.needs_you } else { t.muted };
+                    b.child(t.pill(ink).px(px(5.)).child(n))
+                })
+                .map(crate::hit!(hit))
+                .map(crate::hit!("Local decisions"))
+                .when(actionable, |b| {
+                    b.border_color(rgb(t.control_border()))
+                        .on_click(cx.listener(|s, _, w, cx| s.open_all_local_decisions(w, cx)))
+                        .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                            if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                s.open_all_local_decisions(w, cx);
+                            }
+                        }))
+                }),
+            )
+            .children(self.revision_marker(t, cx))
+            .children(self.revision_card(t, cx))
+    }
+
+    fn local_machine(&self, t: Theme, grouped: bool, cx: &Context<Self>) -> Div {
+        let selected = &self.machines.selected;
+        let local = self.local_decision_count();
+        let open_decisions =
+            selected.is_none() && local.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
         #[cfg(test)]
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        let anchor = if grouped { div() } else { kit::group(t).p_0() };
-        let local_tab = anchor.child(
-            kit::rail_tab(
-                t,
-                "machine-local",
-                "Local".into(),
-                grouped && selected.is_none(),
-                grouped,
-                self.compact_bar(),
+        let compact = self.compact_bar();
+        let (anchor, tab) = if grouped {
+            (
+                div(),
+                kit::rail_tab(
+                    t,
+                    "machine-local",
+                    "Local".into(),
+                    selected.is_none(),
+                    true,
+                    compact,
+                ),
             )
-            .when(!grouped, |b| b.role(gpui::Role::Label))
-            .when_some(
+        } else {
+            (
+                kit::group(t).p_0(),
+                kit::standalone_rail_button(
+                    t,
+                    "machine-local",
+                    "Local".into(),
+                    open_decisions,
+                    compact,
+                ),
+            )
+        };
+        let local_tab = anchor.child(
+            tab.when_some(
                 self.picker
                     .machine_focus
                     .as_ref()
@@ -253,6 +360,16 @@ impl Shell {
             .map(crate::hit!(local_label))
             .when(selected.is_some(), |b| {
                 b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
+            })
+            .when(open_decisions, |b| {
+                b.aria_label("Local decisions across all projects")
+                    .on_click(cx.listener(|s, _, w, cx| s.open_all_local_decisions(w, cx)))
+                    .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                        if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            s.open_all_local_decisions(w, cx);
+                        }
+                    }))
             }),
         );
         local_tab
@@ -261,9 +378,17 @@ impl Shell {
             .children(self.revision_card(t, cx))
     }
     pub(crate) fn machine_grouped(&self) -> bool {
-        self.machines.selected.is_some() || !self.machines.routes.is_empty()
+        self.machines.legacy_ui()
+            && (self.machines.selected.is_some() || !self.machines.routes.is_empty())
     }
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.machines.legacy_ui() {
+            self.legacy_machine_bar(t, cx)
+        } else {
+            self.local_decisions(t, cx)
+        }
+    }
+    fn legacy_machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let grouped = self.machine_grouped();
         let local = self.local_machine(t, grouped, cx);
@@ -859,13 +984,20 @@ impl Shell {
                 )),
             ));
         }
+        let split = self.split_visible();
+        // When Decisions is beside Home its machine chrome and controls still belong to it.
+        let home_only =
+            !self.machines.menu && !split && session.is_some_and(|s| s.home_visible(split));
+        let triage = session.is_some_and(Session::reading_triage);
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx))
+            .when(!home_only, |root| {
+                root.child(self.machine_strip(name, t, cx))
+            })
             .children(self.revision_line(name, t, cx));
         let body = self.machine_body(root, name, t, window, cx);
-        if self.machines.menu {
+        if self.machines.menu || home_only || triage {
             return body;
         }
         body.when(
@@ -882,7 +1014,15 @@ impl Shell {
     fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
         let session = self.machines.session();
         let state = session.map_or(State::Offline, |s| s.state);
-        let retry = if state == State::Connected && !session.is_some_and(Session::ticket_failure) {
+        let triage = session.is_some_and(Session::reading_triage);
+        let failed = session.is_some_and(|s| {
+            if triage {
+                s.triage.failed || !s.triage.missing_projects().is_empty()
+            } else {
+                s.ticket_failure()
+            }
+        });
+        let retry = if state == State::Connected && !failed {
             "Refresh"
         } else {
             "Retry"
@@ -895,6 +1035,7 @@ impl Shell {
             .flex_1()
             .text_color(rgb(t.muted));
         let status = match session {
+            _ if triage => div().flex_1(),
             Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
                 let source = tickets::source(s, t, now).flex_1();
                 if state == State::Connected {
@@ -919,24 +1060,28 @@ impl Shell {
             .bg(rgb(t.wash(t.identity, 12)))
             .map(crate::hit!("machine strip"))
             .child(
-                line(format!("Actions apply to {name} only."))
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(t.identity)),
+                line(if triage {
+                    format!("Viewing {name}")
+                } else {
+                    format!("Actions apply to {name} only.")
+                })
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
-            .child({
+            .when(self.machines.legacy_ui(), |strip| {
                 let label = self.pairing_label(name);
-                kit::secondary(t, "pair-machine", label.into(), kit::State::Rest)
-                    .on_key_down(kit::tab_key)
-                    .map(crate::hit!(label))
-                    .on_click(cx.listener({
-                        let recording = name.to_owned();
-                        move |shell, _, _, cx| {
+                let recording = name.to_owned();
+                strip.child(
+                    kit::secondary(t, "pair-machine", label.into(), kit::State::Rest)
+                        .on_key_down(kit::tab_key)
+                        .map(crate::hit!(label))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.pairing_open(&recording);
                             cx.notify();
-                        }
-                    }))
+                        })),
+                )
             })
             .when(state != State::Refreshing, |d| {
                 d.child(
@@ -955,6 +1100,8 @@ impl Shell {
         }
         if let Some(s) = self.machines.session_mut() {
             s.retry_document();
+            s.refresh_home();
+            s.triage.next = None;
         }
         self.machines.visit();
         self.discover(cx);
@@ -1033,7 +1180,7 @@ impl Shell {
             s,
             name,
             t,
-            place.view.unwrap_or(super::Finder::Board),
+            place.view.unwrap_or(super::Finder::Home),
             cx,
         );
         if split || active {
@@ -1320,6 +1467,25 @@ impl Machines {
         list
     }
 }
+fn question_recovery(phase: Phase, q: &Card) -> Option<(&'static str, Click)> {
+    match phase {
+        Phase::Retryable => Some(("Send again", Click::Retry)),
+        Phase::Changed | Phase::Refused
+            if crate::questions::waiting(&q.question)
+                || q.question.header.status == docket_core::question::State::Answered =>
+        {
+            Some(("Review question", Click::Review))
+        }
+        Phase::Draft
+        | Phase::Sent
+        | Phase::Unknown
+        | Phase::Retiring
+        | Phase::Confirmed
+        | Phase::Changed
+        | Phase::Refused => None,
+    }
+}
+
 impl Shell {
     fn illustrated_question(
         &self,
@@ -1359,6 +1525,7 @@ impl Shell {
         cx: &Context<Shell>,
     ) -> Div {
         let online = s.fresh(&key, &q.version);
+        let repeated = project_counts(s, s.prefs.page.project.as_deref())[0] > 1;
         let d = self.machines.answers.find(&key);
         let interactive = online
             && d.is_none_or(|draft| {
@@ -1396,29 +1563,15 @@ impl Shell {
                     cx,
                 ));
             }
-            let action = match d.phase {
-                Phase::Retryable if online => Some(("Send again", Click::Retry)),
-                Phase::Changed | Phase::Refused
-                    if online
-                        && (crate::questions::waiting(&q.question)
-                            || q.question.header.status
-                                == docket_core::question::State::Answered) =>
-                {
-                    Some(("Review question", Click::Review))
-                }
-                Phase::Draft
-                | Phase::Sent
-                | Phase::Unknown
-                | Phase::Retiring
-                | Phase::Confirmed
-                | Phase::Retryable
-                | Phase::Changed
-                | Phase::Refused => None,
-            };
-            if let Some((label, action)) = action {
+            if online && let Some((label, action)) = question_recovery(d.phase, q) {
                 let q = Reviewed::Question(Box::new(q.clone()));
-                return card.child(row().child(
-                    kit::primary(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
+                let button = if repeated {
+                    kit::secondary
+                } else {
+                    kit::primary
+                };
+                return card.child(row().justify_end().child(
+                    button(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
                         move |shell, _, _, cx| {
                             shell.far_click(&key, &q, action.clone(), cx);
                         },
@@ -1442,17 +1595,20 @@ impl Shell {
             resend,
             dismiss: false,
             online,
+            remote_repeated: Some(repeated),
         };
         let reviewed = Reviewed::Question(Box::new(q.clone()));
-        card.child(Shell::answer_controls(
+        let (fields, footer) = Shell::desk_answer_sections(
             &q.question,
             t,
             cx,
             inputs,
             self.machines
-                .far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+                .desk_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+            None,
             move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
-        ))
+        );
+        card.child(fields).child(footer)
     }
 }
 

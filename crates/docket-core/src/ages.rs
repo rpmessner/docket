@@ -32,7 +32,7 @@ pub enum IdleBasis {
     Created,
 }
 
-/// Shared Timeline and owner queue. An owner reaffirmation resets idleness
+/// Owner triage queue. An owner reaffirmation resets idleness
 /// even before the commit, without guessing idle days for other untracked files.
 pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
     ages.retain(|a| a.ticket.status() != Status::Closed);
@@ -128,6 +128,15 @@ fn complete_log(root: &Path) -> Option<String> {
 }
 
 fn log(root: &Path, revisions: &[&str]) -> Option<String> {
+    ticket_log(root, "%x00%cs", revisions, ["tickets/*.md"])
+}
+
+fn ticket_log(
+    root: &Path,
+    format: &str,
+    revisions: &[&str],
+    paths: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Option<String> {
     // Full-context hunks give us both HEAD bytes and historical frontmatter,
     // without a git show or a dirty check per ticket.
     let Ok(output) = Repository::checkout_git(root)
@@ -135,7 +144,7 @@ fn log(root: &Path, revisions: &[&str]) -> Option<String> {
             "-c",
             "diff.suppressBlankEmpty=false",
             "log",
-            "--format=%x00%cs",
+            &format!("--format={format}"),
             "--no-color",
             "--no-renames",
             "--no-ext-diff",
@@ -146,7 +155,8 @@ fn log(root: &Path, revisions: &[&str]) -> Option<String> {
             "-U1000000",
         ])
         .args(revisions)
-        .args(["--", "tickets/*.md"])
+        .arg("--")
+        .args(paths)
         .output()
     else {
         return None;
@@ -161,6 +171,10 @@ fn log(root: &Path, revisions: &[&str]) -> Option<String> {
 }
 
 fn postimage(patch: &str) -> String {
+    patch_image(patch, '+')
+}
+
+fn patch_image(patch: &str, side: char) -> String {
     let mut text = String::new();
     let mut added = false;
     for line in patch
@@ -170,8 +184,8 @@ fn postimage(patch: &str) -> String {
         if added && line.starts_with('\\') {
             text.pop();
         }
-        added = line.starts_with([' ', '+']);
-        if let Some(content) = line.strip_prefix([' ', '+']) {
+        added = line.starts_with([' ', side]);
+        if let Some(content) = line.strip_prefix([' ', side]) {
             text.push_str(content);
             text.push('\n');
         }
@@ -224,6 +238,79 @@ fn histories(log: &str) -> BTreeMap<&str, History<'_>> {
         }
     }
     files
+}
+
+/// First-parent Git positions for the current closures of the requested tickets.
+/// The committer clock interleaves projects; position preserves order within one
+/// project even if several commits share a second or its clock went backwards.
+/// Uncommitted closures have no position.
+#[must_use]
+pub fn closure_order(repo: &Repository, days: &[&str]) -> BTreeMap<String, (i64, usize)> {
+    let candidates: BTreeMap<_, _> = repo
+        .list(Some("closed"), None)
+        .into_iter()
+        .filter(|ticket| ticket.ticket_type != crate::TicketType::Epic)
+        .filter_map(|ticket| {
+            let day = ticket.closed.as_deref()?;
+            days.contains(&day).then_some((ticket.id.as_str(), day))
+        })
+        .collect();
+    closure_order_for(&repo.root, &candidates)
+}
+
+/// Read only Git history, using the caller's snapshot of current closures.
+#[must_use]
+pub fn closure_order_for(
+    root: &Path,
+    candidates: &BTreeMap<&str, &str>,
+) -> BTreeMap<String, (i64, usize)> {
+    if candidates.is_empty() {
+        return BTreeMap::new();
+    }
+    let log = ticket_log(
+        root,
+        "%x00%ct",
+        &[
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "-G^(closed|status):",
+            "--ignore-missing",
+            "HEAD",
+        ],
+        candidates.keys().map(|id| format!("tickets/{id}.md")),
+    );
+    let mut clocks = BTreeMap::<&str, i64>::new();
+    let mut out = BTreeMap::new();
+    for (index, commit) in log
+        .as_deref()
+        .unwrap_or_default()
+        .split('\0')
+        .skip(1)
+        .enumerate()
+    {
+        let Some(line) = commit.lines().next() else {
+            continue;
+        };
+        let Ok(at) = line.parse::<i64>() else {
+            continue;
+        };
+        for (id, patch) in patches(commit) {
+            let Some(&day) = candidates.get(id).filter(|_| !out.contains_key(id)) else {
+                continue;
+            };
+            let closed_on_day = |mark| {
+                parse(&patch_image(patch, mark)).is_ok_and(|ticket| {
+                    ticket.status() == Status::Closed && ticket.closed.as_deref() == Some(day)
+                })
+            };
+            if closed_on_day('+') && !closed_on_day('-') {
+                let latest = clocks.entry(day).or_insert(at);
+                *latest = at.min(*latest);
+                out.insert(id.to_owned(), (*latest, usize::MAX.saturating_sub(index)));
+            }
+        }
+    }
+    out
 }
 
 /// Project a note or status date onto the same calendar as `Repository::ages`.
@@ -317,6 +404,72 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn closure_order_follows_closes_not_numbers_or_later_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let output = Repository::checkout_git(root)
+                .args([
+                    "-c",
+                    "user.name=Example",
+                    "-c",
+                    "user.email=example@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .env("GIT_COMMITTER_DATE", "2026-12-28T14:00:00Z")
+                .env("GIT_AUTHOR_DATE", "2026-12-28T14:00:00Z")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+        };
+        git(&["init", "--initial-branch=main"]);
+        fs::create_dir(root.join("tickets")).unwrap();
+        let write = |id: &str, closed: bool, title: &str| {
+            let mut ticket = include_str!("../tests/fixtures/complete.ticket")
+                .replace("test-1", id)
+                .replace("Read me", title);
+            if closed {
+                ticket = ticket
+                    .replace("status: open", "status: closed")
+                    .replace("closed: null", "closed: 2026-12-28")
+                    .replace("close_reason: null", "close_reason: Shipped");
+            }
+            fs::File::create(root.join("tickets").join(format!("{id}.md")))
+                .unwrap()
+                .write_all(ticket.as_bytes())
+                .unwrap();
+        };
+        let commit = |message| {
+            git(&["add", "tickets"]);
+            git(&["commit", "-m", message]);
+        };
+        write("test-1", false, "First ticket");
+        write("test-9", false, "Ninth ticket");
+        commit("Seed tickets");
+        write("test-9", true, "Ninth ticket");
+        commit("Close ninth");
+        git(&["switch", "-c", "close-first"]);
+        write("test-1", true, "First ticket");
+        commit("Close first");
+        git(&["switch", "main"]);
+        git(&["merge", "--no-ff", "-m", "Merge the close", "close-first"]);
+        write("test-9", true, "Edited ninth title");
+        commit("Edit the older closure");
+        write("test-2", true, "Not committed");
+        let repo = Repository::load(root).unwrap();
+        let order = closure_order(&repo, &["2026-12-28"]);
+        let mut ids: Vec<_> = order.into_iter().collect();
+        ids.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
+        assert_eq!(
+            ids.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            ["test-1", "test-9"]
+        );
+    }
 
     #[test]
     fn only_a_single_commit_defers_to_note_or_creation() {

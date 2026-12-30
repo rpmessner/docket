@@ -286,11 +286,20 @@ fn graph_capture() {
 }
 
 #[test]
-fn graph_counts_follow_board_order_with_done() {
+fn graph_counts_follow_the_shared_status_order() {
     for width in [658., 1198.] {
         let mut s = graph(width);
         s.draw();
-        let order = ["Blocked", "Ready", "Building", "Done"].map(|label| {
+        let order = [
+            "Building",
+            "Finishing up",
+            "On deck",
+            "Blocked",
+            "Stuck",
+            "Done",
+            "Needs your approval",
+        ]
+        .map(|label| {
             let b = s.bounds(&format!("Graph count {label}"));
             (label, b.left())
         });

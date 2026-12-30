@@ -8,7 +8,7 @@ mod epic;
 struct CopyIcon {
     id: String,
     theme: Theme,
-    tip_left: f32,
+    with_id: bool,
 }
 
 #[derive(IntoElement)]
@@ -53,7 +53,7 @@ impl RenderOnce for RailNumber {
         let group = if with_id {
             "rail-number"
         } else {
-            "board-number"
+            "card-number"
         };
         div()
             .id(SharedString::from(format!("rail-number-{id}")))
@@ -82,24 +82,8 @@ impl RenderOnce for RailNumber {
                         .child(id.clone()),
                 )
             })
-            .child(CopyIcon {
-                id,
-                theme,
-                tip_left: if with_id { -112. } else { 0. },
-            })
+            .child(CopyIcon { id, theme, with_id })
     }
-}
-
-pub(super) fn timeline_copy(id: &str, shown: bool, theme: Theme) -> Div {
-    div()
-        .flex_none()
-        .map(crate::hit!(format!("Number area {id}")))
-        .when(!shown, |d| d.opacity(0.))
-        .child(CopyIcon {
-            id: id.to_owned(),
-            theme,
-            tip_left: 0.,
-        })
 }
 
 impl RenderOnce for CopyIcon {
@@ -152,7 +136,13 @@ impl RenderOnce for CopyIcon {
                     crate::kit::State::Rest,
                     move |_, _, cx| copy(cx),
                 )
-                .tip_at(self.tip_left, -42.),
+                .map(|tool| {
+                    if self.with_id {
+                        tool.tip_at(-112., -42.)
+                    } else {
+                        tool.tip_above_end()
+                    }
+                }),
             )
     }
 }
@@ -164,16 +154,16 @@ struct Number {
     theme: Theme,
 }
 
-pub(super) fn board_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
+pub(super) fn breadcrumb_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
     Number {
         id: id.to_owned(),
-        presentation: Presentation::Board,
+        presentation: Presentation::Breadcrumb,
         theme,
     }
 }
 
 enum Presentation {
-    Board,
+    Breadcrumb,
     Tile {
         selected: bool,
     },
@@ -208,7 +198,7 @@ pub(crate) fn tile_copy(id: &str, selected: bool, theme: Theme) -> impl IntoElem
 }
 
 pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme) -> Stateful<Div> {
-    if id.is_empty() || id == crate::board::UNASSIGNED {
+    if id.is_empty() {
         return row;
     }
     row.group("ticket-number").child(Number {
@@ -278,7 +268,7 @@ impl Presentation {
     fn uses_icon(&self) -> bool {
         matches!(
             self,
-            Self::Board
+            Self::Breadcrumb
                 | Self::Tile { .. }
                 | Self::PullHeaderIcon
                 | Self::ListOverlay { compact: true, .. }
@@ -287,10 +277,10 @@ impl Presentation {
 
     fn style(&self, d: Stateful<Div>, t: Theme) -> Stateful<Div> {
         match self {
-            Self::Board => d
+            Self::Breadcrumb => d
                 .focusable()
                 .opacity(0.)
-                .group_hover("board-number", |d| d.opacity(1.)),
+                .group_hover("card-number", |d| d.opacity(1.)),
             Self::Tile { selected } => d.focusable().when(!selected, |d| {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
@@ -377,7 +367,7 @@ impl RenderOnce for Number {
                 !header_icon
                     && !matches!(
                         self.presentation,
-                        Presentation::Board | Presentation::Tile { .. }
+                        Presentation::Breadcrumb | Presentation::Tile { .. }
                     ),
                 |row| {
                     let overlay = matches!(self.presentation, Presentation::ListOverlay { .. });

@@ -16,7 +16,7 @@ pub use withdrawal::Withdrawal;
 mod keep;
 mod triage;
 pub use batch::GoReceipt;
-pub use triage::{Triage, TriageReceipt};
+pub use triage::{Triage, TriageReceipt, WindowTriageUndo};
 
 enum Proposal {
     Required,
@@ -57,6 +57,7 @@ impl Repository {
             title,
             ticket_type: crate::TicketType::Task,
             record: crate::ticket::Record::new(crate::Status::Open, ""),
+            column_move: None,
             priority: 2,
             parent,
             blocked_by: Vec::new(),

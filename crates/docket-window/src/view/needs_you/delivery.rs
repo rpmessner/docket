@@ -4,7 +4,7 @@ use gpui::{Div, ElementId, Stateful, Window, div, prelude::*, rgb};
 use std::path::Path;
 
 impl Shell {
-    pub(super) fn delivery_count(&self) -> usize {
+    pub(in crate::view) fn delivery_count(&self) -> usize {
         self.ledger_checkouts()
             .map(|(_, checkout)| {
                 self.answer_deliveries(&checkout.root)

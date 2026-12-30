@@ -129,6 +129,15 @@ fn harbor_session(width: f32, appearance: Appearance) -> Session {
     s.shell.update(&mut s.app, |shell, cx| {
         shell.model = Some(model);
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+        shell.terminals.insert(
+            "harbor-4k2.3".into(),
+            docket_core::herdr::Build {
+                terminal: "t5".into(),
+                turn: docket_core::herdr::Turn::Error,
+                gate: None,
+                usage_limit: None,
+            },
+        );
         cx.notify();
     });
     s.app.run_until_parked();
@@ -332,9 +341,9 @@ fn child_rows_align_titles_with_a_shared_status_column() {
         let sample_x = u32::from(row0.left()).saturating_add(40);
         assert_row_hairlines(&mut s, width, &ordered, sample_x);
 
-        s.assert_ink("Children harbor-4k2.3 Stalled", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Children harbor-4k2.3 Stuck", |t| t.wash(t.needs_you, 15));
         s.assert_ink("Children harbor-4k2.4 Blocked", |t| t.wash(t.colors[2], 15));
-        s.assert_ink("Children harbor-4k2.5 Ready", |t| t.wash(t.colors[1], 15));
+        s.assert_ink("Children harbor-4k2.5 On deck", |t| t.wash(t.colors[1], 15));
         s.assert_ink("Children harbor-4k2.1 Done", |t| t.wash(t.closed, 15));
 
         // Dragging across a child title copies text without navigating away.
@@ -354,66 +363,27 @@ fn child_rows_align_titles_with_a_shared_status_column() {
 fn reader_footer_aligns_actions_right_with_uniform_gap() {
     use gpui::px;
 
-    // 658px single-pane reader: the actions fit in one flush-right cluster.
-    {
-        let mut s = harbor_session(658., Dark);
+    for (width, gutter) in [(760., 16.), (1198., 10.)] {
+        let mut s = harbor_session(width, Dark);
         let footer = s.bounds("reader footer");
         let status = s.bounds("reader Approved");
         let chat = s.bounds("Chat about this");
-        let park = s.bounds("Move to Backlog");
-        let menu = s.bounds("Approval");
-        let pause = s.bounds("Pause");
+        let first = s.bounds("Do first");
+        let menu = s.bounds("More actions for harbor-4k2");
 
         assert!(status.right() < chat.left());
-        assert!((chat.center().y - park.center().y).abs() <= px(1.));
-        assert!((park.center().y - menu.center().y).abs() <= px(1.));
-        // hit! measures inside each button's 1px border, so an 8px gap_2 reads as 10px.
-        let gap_chat_park = park.left() - chat.right();
-        let gap_park_menu = menu.left() - park.right();
-        assert!(
-            (gap_chat_park - gap_park_menu).abs() <= px(1.),
-            "658px: uneven gaps around Chat ({gap_chat_park:?}) vs Approval ({gap_park_menu:?})"
-        );
-        assert!(
-            (gap_chat_park - px(10.)).abs() <= px(1.),
-            "658px: expected 8px gap (+2px borders = 10px), got {gap_chat_park:?}"
-        );
-        assert!((pause.center().y - menu.center().y).abs() <= px(1.));
-        assert!((pause.left() - menu.right() - gap_park_menu).abs() <= px(1.));
-        assert!((footer.right() - pause.right() - px(17.)).abs() <= px(1.));
-    }
-
-    // 1198px split reader: Chat aligns on row 1, with the approval and pause actions on row 2.
-    {
-        let mut s = harbor_session(1198., Dark);
-        let footer = s.bounds("reader footer");
-        let status = s.bounds("reader Approved");
-        let chat = s.bounds("Chat about this");
-        let park = s.bounds("Move to Backlog");
-        let menu = s.bounds("Approval");
-        let pause = s.bounds("Pause");
-
-        assert!(status.right() < chat.left());
-        assert!((status.center().y - chat.center().y).abs() <= px(1.));
-        assert!(chat.bottom() <= park.top());
-        assert!((park.center().y - menu.center().y).abs() <= px(1.));
-        assert!(
-            (chat.right() - pause.right()).abs() <= px(1.),
-            "1198px: Chat {chat:?} should share right edge with Pause {pause:?}"
-        );
-        assert!(
-            (footer.right() - pause.right() - px(11.)).abs() <= px(1.),
-            "1198px: Pause {pause:?} should align flush right inside footer {footer:?}"
-        );
-        assert!(
-            (menu.left() - park.right() - px(10.)).abs() <= px(1.),
-            "1198px: Move to Backlog {park:?} and Approval {menu:?} should have 8px gap (+2px borders)"
-        );
-        assert!(
-            menu.size.width >= px(130.),
-            "1198px: Approval should keep standard 132px width, got {:?}",
-            menu.size.width
-        );
+        assert!((status.center().y - menu.center().y).abs() <= px(1.));
+        assert!((chat.center().y - first.center().y).abs() <= px(1.));
+        assert!((first.center().y - menu.center().y).abs() <= px(1.));
+        // The hit bounds are inside the keys' borders, but ⋯ has none.
+        assert!((first.left() - chat.right() - px(6.)).abs() <= px(1.));
+        assert!((menu.left() - first.right() - px(5.)).abs() <= px(1.));
+        assert!((footer.right() - menu.right() - px(gutter)).abs() <= px(1.));
+        assert!(!s.visible("Pause harbor-4k2"));
+        assert!(!s.visible("Move to Backlog harbor-4k2"));
+        s.hit("More actions for harbor-4k2");
+        s.bounds("Pause harbor-4k2");
+        s.bounds("Move to Backlog harbor-4k2");
     }
 }
 
@@ -532,10 +502,9 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
         let footer = s.bounds("reader footer");
         let receipt = s.bounds("reader Approved through epic harbor-4k2");
         let chat = s.bounds("Chat about this");
-        let park = s.bounds("Move to Backlog");
-        let menu = s.bounds("Approval");
-        let pause = s.bounds("Pause");
-        for cell in [receipt, chat, park, menu, pause] {
+        let menu = s.bounds("More actions for harbor-4k2.5");
+        let first = s.bounds("Do first");
+        for cell in [receipt, chat, menu, first] {
             assert!(
                 footer.left() <= cell.left()
                     && cell.right() <= footer.right()
@@ -544,12 +513,12 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
                 "width={width}: {cell:?} escaped footer {footer:?}"
             );
         }
-        assert!(park.right() <= menu.left());
-        assert!((park.center().y - menu.center().y).abs() <= px(1.));
+        assert!(first.right() <= menu.left());
+        assert!((first.center().y - menu.center().y).abs() <= px(1.));
         assert!(
-            (footer.right() - pause.right() - px(if width < 800. { 17. } else { 11. })).abs()
+            (footer.right() - menu.right() - px(if width < 800. { 16. } else { 10. })).abs()
                 <= px(1.),
-            "width={width}: Pause {pause:?} not flush right in {footer:?}"
+            "width={width}: actions not flush right in {footer:?}"
         );
     }
 
@@ -563,9 +532,9 @@ fn reader_footer_handles_inherited_approval_and_locked_build() {
     });
     s.draw();
     let footer = s.bounds("reader footer");
-    let lock = s.bounds("Both actions are locked during a build.");
-    let pause = s.bounds("Pause");
+    let lock = s.bounds("Actions are locked during a build.");
+    let menu = s.bounds("More actions for harbor-4k2");
     assert!(footer.left() <= lock.left() && lock.right() <= footer.right());
     assert!(footer.top() <= lock.top() && lock.bottom() <= footer.bottom());
-    assert!((footer.right() - pause.right() - px(11.)).abs() <= px(1.));
+    assert!((footer.right() - menu.right() - px(10.)).abs() <= px(1.));
 }

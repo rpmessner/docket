@@ -5,7 +5,7 @@ use crate::{
     capacity::Limits,
     herdr::{self, Snapshot, Terminal},
     slots::{
-        Job, JobKind, Lending, Occupied, ProjectSlots, Size, SlotSettings,
+        Job, JobKind, Lending, Occupied, ProjectSlots, Size, Slot, SlotSettings,
         history::{Event, WaitLine},
         lifecycle::State,
     },
@@ -325,6 +325,7 @@ fn sight(bounds: Bounds, world: &World) -> Sight {
             size: Size::Medium,
             go_at: "2026-12-19T08:00:00Z".parse().unwrap(),
             unblocks: 0,
+            first: None,
         };
         match ticket.access {
             Access::Ready if ticket.terminal.is_some() => staying.push(job()),
@@ -367,6 +368,65 @@ fn sight(bounds: Bounds, world: &World) -> Sight {
         done,
         reports,
         built,
+    }
+}
+
+#[test]
+fn first_preserves_a_hungry_projects_slot_and_never_starts_paused_work() {
+    let bounds = Bounds {
+        total: 3,
+        tickets: &["one-1", "one-2", "two-1", "two-2"],
+        projects: &["one", "two"],
+        ..TWO
+    };
+    // The review bucket is also where the production reader places an
+    // owner-paused ticket: finishing asks only, never a new start.
+    for paused in 0..bounds.tickets.len() {
+        for top in 0..bounds.tickets.len() {
+            let mut world = World {
+                tickets: vec![
+                    Ticket {
+                        access: Access::Ready,
+                        ..Ticket::default()
+                    };
+                    bounds.tickets.len()
+                ],
+                ticks: 0,
+                history: None,
+            };
+            world.tickets[paused].access = Access::Review;
+            let mut sight = sight(bounds, &world);
+            for job in sight.startable.iter_mut().chain(&mut sight.review) {
+                job.first = (job.ticket == bounds.tickets[top]).then_some(1);
+            }
+            let result = read(bounds, &world, &[], &sight, Command::Capacity(None)).unwrap();
+            assert_eq!(result.granted.len(), 3);
+            assert!(
+                !result
+                    .granted
+                    .iter()
+                    .any(|grant| grant.ticket == bounds.tickets[paused])
+            );
+            for project in ["one", "two"] {
+                assert_eq!(
+                    result
+                        .granted
+                        .iter()
+                        .filter(|grant| grant.project == project && grant.slot == Slot::Guaranteed)
+                        .count(),
+                    1
+                );
+            }
+            if top != paused {
+                assert!(
+                    result
+                        .granted
+                        .iter()
+                        .any(|grant| grant.ticket == bounds.tickets[top]
+                            && grant.slot == Slot::Guaranteed)
+                );
+            }
+        }
     }
 }
 

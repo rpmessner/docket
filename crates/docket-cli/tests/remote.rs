@@ -719,6 +719,61 @@ mod tests {
         tmp
     }
 
+    #[test]
+    fn home_has_its_own_versioned_read() {
+        let tmp = sample();
+        let root = tmp.path();
+        let overview = read(root, &[]);
+        assert_eq!(overview.home_version, Some(1));
+        let page: remote::HomeSnapshot =
+            serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"home"}"#)).unwrap();
+        assert_eq!(page.v, 1);
+        assert_eq!(page.store, overview.store);
+        assert_eq!(page.scope, "All projects");
+        assert_eq!(page.work[0].project, "sample project");
+    }
+
+    #[test]
+    fn triage_has_its_own_versioned_read() {
+        let tmp = sample();
+        let root = tmp.path();
+        let overview = read(root, &[]);
+        assert_eq!(overview.triage_version, Some(1));
+        let triage: remote::TriageSnapshot =
+            serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"triage"}"#)).unwrap();
+        assert_eq!(triage.store, overview.store);
+        let page = triage.page.unwrap();
+        assert_eq!(
+            page.in_turn
+                .iter()
+                .map(|card| card.id.as_str())
+                .collect::<Vec<_>>(),
+            ["app-1"]
+        );
+        assert_eq!(
+            (page.first.len(), page.paused.len(), page.unreadable.len()),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn triage_reports_a_missing_checkout_without_erasing_readable_work() {
+        let tmp = sample();
+        let root = tmp.path();
+        let harbor = root.join("sample project");
+        let missing = root.join("unavailable");
+        writeln!(
+            File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = [{harbor:?}, {missing:?}]",
+        )
+        .unwrap();
+        let triage: remote::TriageSnapshot =
+            serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"triage"}"#)).unwrap();
+        let page = triage.page.unwrap();
+        assert_eq!(page.unreadable, ["unavailable"]);
+        assert_eq!(page.in_turn.first().unwrap().id, "app-1");
+    }
+
     mod far_work;
 
     #[cfg(unix)]

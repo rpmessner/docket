@@ -254,13 +254,6 @@ impl Repository {
         if ticket.status() == crate::Status::Closed {
             return Err(invalid(store, "Ticket already closed."));
         }
-        if r.op == "close_stale"
-            && self.tickets.values().any(|child| {
-                child.parent.as_deref() == Some(id) && child.status() != crate::Status::Closed
-            })
-        {
-            return Err(invalid(store, "Close open children first."));
-        }
         let (action, reason) = match (r.op.as_str(), &r.args) {
             ("mark_go", Args::Empty {})
                 if ticket.is_backlogged() && !self.conflicts.contains(id) =>
@@ -295,10 +288,6 @@ impl Repository {
                 (Triage::Park, reason.trim())
             }
             ("bring_back", Args::Empty {}) if ticket.is_backlogged() => (Triage::BringBack, ""),
-            ("still_wanted", Args::Empty {}) => (Triage::StillWanted, ""),
-            ("close_stale", Args::Empty {}) if self.finished_epic(id).is_none() => {
-                (Triage::CloseStale, "")
-            }
             _ => return Err(bad()),
         };
         if action == Triage::Park && self.go_source(id).is_some() {

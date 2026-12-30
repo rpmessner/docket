@@ -7,7 +7,7 @@ mod recorded;
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::{buttons, stub};
 
-fn fixture(width: u16, height: f32) -> Session {
+pub(super) fn fixture(width: u16, height: f32) -> Session {
     project(width, height, "docket-dnc", |_| {})
 }
 
@@ -113,7 +113,7 @@ fn check_fill_continues_through_view_run() {
     }
 }
 
-fn show(s: &mut Session, states: &[&str], long: bool) {
+pub(super) fn show(s: &mut Session, states: &[&str], long: bool) {
     s.shell.update(&mut s.app, |shell, cx| {
         buttons::seed(
             &mut shell.pulls,
@@ -207,9 +207,7 @@ fn first_read_and_remote_have_no_local_actions() {
     s.draw();
     s.hit("Pull requests");
     s.draw();
-    assert!(
-        s.visible("Send back for a fix") && !s.visible("Approve") && !s.visible("approval slot")
-    );
+    assert!(s.visible("Send back") && !s.visible("Approve") && !s.visible("approval slot"));
 }
 
 fn check_labels(s: &mut Session, state: &str) {

@@ -2,7 +2,6 @@ use super::*;
 
 mod advisory;
 pub(super) mod screenshots;
-pub(super) mod timeline;
 use crate::pulls::tests::{SAMPLE, stub};
 
 fn capture(s: &mut Session, width: u32, view: &str) {
@@ -45,7 +44,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
             ),
         );
         stub(s.dir.path(), &format!("printf '%s' '{sample}'"));
-        s.hit("question badge");
+        s.open_fixture_question();
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
         });
@@ -118,152 +117,6 @@ fn assert_covered_approvals(recorded: &str) {
     );
 }
 
-fn mixed_timeline(window: f32) -> Session {
-    use jiff::ToSpan;
-    use std::fmt::Write as _;
-    let mut s = Session::sized(window, 720.);
-    let root = s.dir.path().join("alpha");
-    let today: jiff::civil::Date = docket_core::status::today().parse().expect("today");
-    for (id, days, title) in [
-        (
-            "test-1",
-            0_i32,
-            "Keep the weather station connected when the network changes",
-        ),
-        ("test-1.1", 1, "Update the weather station instructions"),
-        ("test-2", 10, "Record overnight temperatures"),
-        ("test-3", 40, "Add a rainfall chart to the monthly report"),
-    ] {
-        let mut text = include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
-            .replace("test-1", id)
-            .replace("Read me", title)
-            .replace(
-                "2026-12-12",
-                &today.checked_sub(days.days()).expect("date").to_string(),
-            );
-        if days == 40 {
-            writeln!(
-                text,
-                "\n## Notes\n- {} owner: still wanted",
-                today.checked_sub(12.days()).expect("note date")
-            )
-            .expect("note");
-        }
-        fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(root.join(format!("tickets/{id}.md")))
-            .expect("ticket")
-            .write_all(text.as_bytes())
-            .expect("write");
-    }
-    s.shell.update(&mut s.app, |shell, _| {
-        let mut model = Model::default();
-        model.add_repo(docket_core::Repository::load(&root).expect("load"));
-        shell.model = Some(model);
-    });
-    s.draw();
-    s.hit("Timeline");
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.selected = Some("test-1".into());
-    });
-    s.draw();
-    s
-}
-
-#[test]
-fn timeline_one_day_at_midpoint() {
-    let mut s = mixed_timeline(830.);
-    let position = s.bounds("timeline scale").center();
-    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position,
-        ..Default::default()
-    }));
-    // Zoom 40 → 20 → 10 → 5 → 2 days.
-    for _ in 0..4 {
-        s.dispatch(PlatformInput::Scroll(ScrollEvent {
-            position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
-            ..Default::default()
-        }));
-        s.draw();
-    }
-    capture(&mut s, 830, "two-days");
-    assert!(!s.visible("test-3 created"));
-    s.bounds("Idle");
-    let marker = s.bounds("test-1.1 created").center();
-    assert_eq!(marker.x, position.x);
-    assert!(s.bounds("test-1.1 track").contains(&marker));
-}
-
-#[test]
-fn timeline_rows() {
-    // Single panels lose 14px; at the 1198px split the frame uses 12px.
-    for (width, window, inner) in [(658, 658., 644), (830, 830., 816), (1198, 1843., 1186)] {
-        let mut s = mixed_timeline(window);
-        assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), inner);
-        capture(&mut s, width, "timeline");
-        for key in ["Commit", "Idle", "No activity", "• Event"] {
-            s.bounds(key);
-        }
-        let row = s.bounds("test-1");
-        // Row actions reserve their width at rest, so the title ends before them.
-        assert!(s.bounds("test-1 title").right() <= s.bounds("test-1 Still wanted").left());
-        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position: row.center(),
-            ..Default::default()
-        }));
-        s.draw();
-        let buttons = s.bounds("test-1 Close as stale");
-        let scale = s.bounds("timeline scale");
-        assert!(buttons.right() <= scale.right());
-        assert!(s.bounds("test-1 title").right() < s.bounds("test-1 Still wanted").left());
-        assert!(buttons.bottom() < s.bounds("test-1 track").top());
-        assert_eq!(s.bounds("test-1"), row);
-        for id in ["test-1", "test-1.1", "test-2", "test-3"] {
-            let track = s.bounds(&format!("{id} track"));
-            let marker = s.bounds(&format!("{id} created")).center();
-            assert_eq!(track.left(), scale.left());
-            assert_eq!(track.right(), scale.right());
-            assert_eq!(marker.y, track.center().y);
-            assert!((track.left()..=track.right()).contains(&marker.x));
-        }
-        assert_eq!(s.bounds("test-1 created").right(), scale.right());
-        assert_eq!(s.bounds("test-3 created").left(), scale.left());
-    }
-}
-
-#[test]
-fn timeline_scroll_returns_after_changing_ticket_tabs() {
-    let mut s = Session::sized(1198., 480.);
-    let root = s.dir.path().join("alpha");
-    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
-    for i in 2..=24 {
-        let id = format!("test-{i}");
-        fs::File::create_new(root.join(format!("tickets/{id}.md")))
-            .expect("ticket")
-            .write_all(template.replace("test-1", &id).as_bytes())
-            .expect("write");
-    }
-    s.shell.update(&mut s.app, |shell, cx| {
-        let mut model = Model::default();
-        model.add_repo(docket_core::Repository::load(&root).expect("repo"));
-        assert!(shell.install(model, std::time::Instant::now(), cx));
-    });
-    s.hit("Timeline");
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.scroll.timeline.set_offset(point(px(0.), px(-90.)));
-    });
-    s.draw();
-    let before = s.state().scroll.timeline;
-    assert!(before[1] < 0.);
-    s.hit("Board");
-    s.hit("Timeline");
-    capture(&mut s, 1198, "timeline-return");
-    assert_eq!(s.state().scroll.timeline, before);
-}
-
 #[test]
 fn selected_epic_survives_reload_while_another_tab_is_visible() {
     let mut s = Session::sized(1198., 520.);
@@ -318,4 +171,47 @@ fn graph_camera_returns_after_changing_ticket_tabs() {
         (after.epic, after.zoom, after.pan),
         (before.epic, before.zoom, before.pan)
     );
+}
+
+pub(super) fn check_ellipsis(s: &mut Session, title: gpui::Bounds<gpui::Pixels>) {
+    let theme = s.window_theme();
+    check_dots(s, title, theme.foreground, theme.background);
+}
+
+pub(super) fn check_dots(
+    s: &mut Session,
+    title: gpui::Bounds<gpui::Pixels>,
+    foreground: u32,
+    background: u32,
+) {
+    let png = s.shell.update(&mut s.app, |shell, _| {
+        shell.scale = 1.;
+        shell.shot().unwrap()
+    });
+    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    // Count the solid part of each dot (over two-thirds ink coverage).
+    // The antialiased fringe can bridge dots; light mode reverses contrast.
+    let paper = background.to_be_bytes()[1];
+    let text = foreground.to_be_bytes()[1];
+    let mut dots = 0_u8;
+    let mut inside = false;
+    for x in (u32::from(title.left())..u32::from(title.right())).rev() {
+        let ink = (u32::from(title.top())..u32::from(title.bottom()))
+            .filter(|&y| {
+                let value = frame.get_pixel(x, y).0[0];
+                value.abs_diff(text).saturating_mul(2) < value.abs_diff(paper)
+            })
+            .count();
+        if ink > 4 {
+            break;
+        }
+        if ink > 0 && !inside {
+            dots = dots.saturating_add(1);
+        }
+        inside = ink > 0;
+        if dots == 3 {
+            return;
+        }
+    }
+    panic!("no ellipsis inside {title:?}");
 }

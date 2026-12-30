@@ -191,6 +191,7 @@ fn next_go_projects(s: &Session) -> Vec<String> {
         size: Size::Medium,
         go_at: jiff::Timestamp::UNIX_EPOCH,
         unblocks: 0,
+        first: None,
     });
     rank(
         &jobs,

@@ -6,14 +6,12 @@ use std::{io, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Scroll {
-    pub board: ScrollHandle,
     pub backlog: ScrollHandle,
     pub questions: ScrollHandle,
     pub answer: ScrollHandle,
     pub pulls: ScrollHandle,
     pub pull_card: ScrollHandle,
     pub preview: ScrollHandle,
-    pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
@@ -26,14 +24,12 @@ impl Scroll {
             new
         }
         Self {
-            board: copy(&self.board),
             backlog: copy(&self.backlog),
             questions: copy(&self.questions),
             answer: copy(&self.answer),
             pulls: copy(&self.pulls),
             pull_card: copy(&self.pull_card),
             preview: copy(&self.preview),
-            timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
@@ -45,12 +41,12 @@ fn xy(p: Point<Pixels>) -> [f32; 2] {
 }
 pub(super) fn control(event: Event) -> Option<&'static str> {
     Some(match event {
-        Event::Home => "Board",
+        Event::Home => "Home",
         Event::Close => "Close",
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
-        Event::ShowTimeline => "Timeline",
+        Event::ShowTriage => "Triage",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
@@ -94,6 +90,8 @@ impl Shell {
         } else if state == State::Questions && self.desk.answers != crate::answered::State::Waiting
         {
             "Answered".into()
+        } else if state == State::Dashboard && self.home_finder() {
+            "Home".into()
         } else {
             format!("{state:?}")
         }
@@ -152,8 +150,7 @@ impl Shell {
             return state;
         }
         let graph = self.screen.graph();
-        let overview =
-            graph || (self.finder() == State::Dashboard && !self.graph.projects().is_empty());
+        let overview = graph;
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
@@ -174,7 +171,7 @@ impl Shell {
             layout: format!("{:?}", self.desk.layout),
             all_projects: self.all_projects(),
             split_basis_points: self.divider.share,
-            tickets: format!("{:?}", self.finder()),
+            tickets: self.screen_name(self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
             decisions: self.decision_screen_name(),
             close_to: self.reader_return(),
@@ -246,9 +243,9 @@ impl Shell {
     }
     fn scroll_state(&self) -> docket_wire::Scroll {
         docket_wire::Scroll {
-            board: xy(self.scroll.board.offset()),
+            // Old control clients still expect this retired field.
+            board: [0., 0.],
             questions: xy(self.scroll.questions.offset()),
-            timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
             // Wire compatibility: the old horizontal request strip is gone.
@@ -263,8 +260,10 @@ impl Shell {
                 return None;
             }
             self.selected.clone()
-        } else if self.finder() == State::Dashboard && self.graph.board_epic().is_some() {
-            self.graph.board_epic().map(str::to_owned)
+        } else if self.home_finder()
+            && let Some((_, epic)) = self.home_epic()
+        {
+            Some(epic.id.clone())
         } else {
             self.repo()?.get(self.selected.as_deref()?)?.parent.clone()
         }
@@ -334,9 +333,8 @@ impl Shell {
             return;
         };
         let card_live = self.open_build.card_live(self.live.as_ref());
-        if self.finder() == State::Dashboard {
-            self.graph.prepare_board(repo, card_live.as_deref());
-        } else if self.screen.graph()
+        self.graph.saved_columns = self.saved_columns_view();
+        if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
                 repo,
                 self.live.as_ref(),
@@ -359,6 +357,13 @@ impl Shell {
         ) {
             return self.decision_transition(event, target);
         }
+        let target = if event == Event::ShowGraph && target.is_none() && self.home_finder() {
+            self.home_epic()
+                .map(|(repo, epic)| (repo.root.clone(), epic.id.clone()))
+                .and_then(|(root, id)| self.target_project(&root).then_some(id))
+        } else {
+            target
+        };
         if event == Event::Pick
             && let Some(id) = target.as_deref()
             && self.drawer.links(id)
@@ -384,7 +389,7 @@ impl Shell {
                 | Event::ShowBacklog
                 | Event::ShowGraph
                 | Event::ShowList
-                | Event::ShowTimeline
+                | Event::ShowTriage
                 | Event::Pick
                 | Event::Toggle
                 | Event::Next
@@ -397,6 +402,18 @@ impl Shell {
             self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
+        if result.is_ok()
+            && matches!(
+                event,
+                Event::Home
+                    | Event::Switch
+                    | Event::ShowList
+                    | Event::ShowBacklog
+                    | Event::ShowTriage
+            )
+        {
+            self.home.epic = None;
+        }
         self.log_transition(
             from,
             event,
@@ -407,14 +424,10 @@ impl Shell {
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
         self.epic_park.leave_for(event);
-        if self.all_projects() && event == Event::Home {
-            self.graph = graph::Viewport::at_map();
-        } else if event == Event::Switch
-            || (event == Event::ShowGraph && target.is_some() && self.graph.board_epic() != target)
-        {
+        if event == Event::Switch {
             self.graph = graph::Viewport::default();
-        } else if event == Event::Home && self.finder() == State::Dashboard {
-            self.graph.reset_board();
+        } else if event == Event::ShowGraph && target.is_some() {
+            self.graph.invalidate();
         } else if event == Event::ShowGraph
             && self.screen.graph()
             && !self.graph.many_epics()
@@ -453,12 +466,6 @@ impl Shell {
                 self.cancel_gesture();
             }
             self.route_graph(event, target, next.to);
-            if event == Event::Switch || (event == Event::ShowTimeline && from.timeline()) {
-                self.time_view = crate::timeline::Viewport::default();
-                self.scroll.timeline = ScrollHandle::default();
-            } else if from.timeline() && !next.to.timeline() {
-                self.time_view = self.time_view.resting();
-            }
             self.screen = next.to;
             for effect in next.effects {
                 match effect {
@@ -486,9 +493,6 @@ impl Shell {
                     Effect::Respond => (),
                 }
             }
-            if matches!(event, Event::Home | Event::ShowGraph) {
-                self.graph.map.transfer_scroll();
-            }
             if event == Event::ShowGraph {
                 self.selected = target.map(str::to_owned).or_else(|| {
                     if from.graph() {
@@ -509,9 +513,9 @@ impl Shell {
                 drop(
                     self.graph
                         .map
-                        .navigate(crate::overview::Event::BoardMap, None),
+                        .navigate(crate::overview::Event::ShowMap, None),
                 );
-            } else if event == Event::ShowGraph && self.graph.many_epics() {
+            } else if event == Event::ShowGraph && (target.is_some() || self.graph.many_epics()) {
                 self.graph.map.graph_tab();
             }
             if self.screen.graph() {
@@ -610,38 +614,26 @@ impl Shell {
                 }
                 return Err("not a Backlog target".into());
             }
-            if self.screen.timeline() && event == Event::Pick {
-                if self.finder_visible() && self.timeline().is_some_and(|chart| chart.contains(id))
-                {
-                    return Ok(());
-                }
-                return Err("not a timeline target".into());
+            if self.screen.triage() && event == Event::Pick {
+                return if self.repo().is_some_and(|repo| repo.get(id).is_some()) {
+                    Ok(())
+                } else {
+                    Err("not a Triage target".into())
+                };
             }
-            let board =
-                self.finder_visible() && self.finder() == State::Dashboard && !self.graph.on_map();
-            if !board
-                || !self.repo().is_some_and(|r| {
-                    let dashboard = self.dashboard(r);
-                    let mode = self.filters().board;
-                    (event == Event::Pick
-                        && mode.visible(docket_core::graph::State::Ready)
-                        && dashboard.handoffs.iter().any(|card| card.ticket.id == id))
-                        || dashboard.lanes.rows.iter().any(|row| {
-                            row.cells
-                                .iter()
-                                .zip(&dashboard.lanes.headers)
-                                .any(|(cell, header)| {
-                                    mode.visible(header.lane.state())
-                                        && if event == Event::ShowGraph {
-                                            cell.count > 0 && row.epic_id == Some(id)
-                                        } else {
-                                            cell.cards.iter().any(|c| c.ticket.id == id)
-                                        }
-                                })
-                        })
-                })
+            if !self.finder_visible()
+                || !self
+                    .repo()
+                    .and_then(|repo| repo.get(id))
+                    .is_some_and(|ticket| {
+                        if event == Event::ShowGraph {
+                            ticket.ticket_type == docket_core::TicketType::Epic
+                        } else {
+                            self.home_finder() && !ticket.is_backlogged()
+                        }
+                    })
             {
-                return Err("not a board target".into());
+                return Err("not a ticket target".into());
             }
         }
         if !self.graph.available(event, target) {
@@ -672,9 +664,10 @@ impl Shell {
                 self.desk.layout.decisions()
             }
             Action::Board
+            | Action::Home
             | Action::Graph(_)
             | Action::List
-            | Action::Timeline
+            | Action::Triage
             | Action::Backlog => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
@@ -732,10 +725,10 @@ impl Shell {
             {
                 return self.decision_transition(Event::Close, None);
             }
-            Action::Board => (Event::Home, None),
+            Action::Board | Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
-            Action::Timeline => (Event::ShowTimeline, None),
+            Action::Triage => (Event::ShowTriage, None),
             Action::Backlog => (Event::ShowBacklog, None),
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
@@ -893,7 +886,7 @@ mod tests {
         let handle = app
             .open_window(size(px(800.), px(600.)), |_, _| shell.clone())
             .expect("headless");
-        for label in [None, Some("Board")] {
+        for label in [None, Some("List")] {
             app.update_window(handle.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
                 let position = label.map_or_else(
@@ -932,7 +925,7 @@ mod tests {
                 }
             })
             .collect();
-        assert_eq!(clicks, [None, Some("Board".into())]);
+        assert_eq!(clicks, [None, Some("List".into())]);
     }
     #[test]
     fn scripted_wire_session_can_only_select_rendered_tickets() {

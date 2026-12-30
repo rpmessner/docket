@@ -21,7 +21,7 @@ pub(crate) struct Page {
 
 enum Load {
     Reading,
-    Ready(Editor),
+    Ready(Box<Editor>),
     Failed(String),
 }
 
@@ -69,7 +69,7 @@ impl Shell {
             let load = cx
                 .background_spawn(async {
                     match Store::open().and_then(|store| store.read()) {
-                        Ok(saved) => Load::Ready(Editor::new(saved, Catalog::discover())),
+                        Ok(saved) => Load::Ready(Box::new(Editor::new(saved, Catalog::discover()))),
                         Err(error) => Load::Failed(error.to_string()),
                     }
                 })

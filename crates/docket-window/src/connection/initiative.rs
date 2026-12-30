@@ -55,6 +55,12 @@ fn action_tooltip(fit: FooterFit, verb: &str, title: &str, summary: String) -> S
     }
 }
 
+#[derive(Clone, Copy)]
+enum Placement {
+    Footer(FooterFit),
+    Home,
+}
+
 struct Coverage {
     label: &'static str,
     action: Option<Event>,
@@ -238,10 +244,10 @@ impl Shell {
         if self.all_projects() || self.checkout_root()? != repo.root {
             return None;
         }
-        let ticket = if self.finder() == crate::State::Dashboard {
-            self.graph
-                .board_epic()
-                .or(self.graph.map.highlight.as_deref())
+        let ticket = if self.home_finder() {
+            self.home_epic()
+                .map(|(_, epic)| epic.id.as_str())
+                .or(self.selected.as_deref())
         } else if self.screen.graph() && self.graph.on_map() {
             self.graph.map.highlight.as_deref()
         } else {
@@ -262,17 +268,55 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let id = self.selected_initiative()?;
-        let root = self.checkout_root()?;
+        let repo = self.repo()?;
+        self.initiative_control(repo, repo.get(id)?, Placement::Footer(fit), t, cx)
+    }
+
+    pub(crate) fn home_epic_coordinator(
+        &self,
+        repo: &Repository,
+        epic: &docket_core::Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.initiative_control(repo, epic, Placement::Home, t, cx)
+    }
+
+    fn initiative_control(
+        &self,
+        repo: &Repository,
+        epic: &docket_core::Ticket,
+        placement: Placement,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let root = repo.root.as_path();
+        let id = epic.id.as_str();
+        let title = &epic.title;
         let link = self.scoped_link(root, id)?;
         let coverage = self.coverage(root, id)?;
-        let title = &self.repo()?.get(id)?.title;
+        let fit = match placement {
+            Placement::Footer(fit) => fit,
+            Placement::Home => FooterFit::LEGACY,
+        };
         let key = (link.main.clone(), id.to_owned());
         let narrow = self.narrow_window();
-        let row = super::footer_action_row(narrow, fit.stacked);
+        let row = match placement {
+            Placement::Footer(_) => super::footer_action_row(narrow, fit.stacked),
+            Placement::Home => div().flex().items_center().flex_wrap().gap_2().min_w_0(),
+        };
         let message =
             |id, text: String| super::message_with_detail(id, text.clone(), text, fit, t, cx);
-        let button =
-            |verb, suffix, state| initiative_button(t, fit, narrow, verb, title, suffix, state);
+        let button = |verb, suffix, state| match placement {
+            Placement::Footer(_) => initiative_button(t, fit, narrow, verb, title, suffix, state),
+            Placement::Home => kit::secondary(
+                t,
+                "home-epic-coordinator",
+                format!("{verb} epic {suffix}"),
+                state,
+            )
+            .aria_label(format!("{verb} {title} {suffix}")),
+        };
         let pending = match self.connections.scoped_pending.get(&key) {
             Some(State::Starting) => Some("Starting"),
             Some(State::Focusing) => Some("Focusing"),
@@ -326,10 +370,19 @@ impl Shell {
                     .tooltip(move |_, cx| cx.new(|_| super::Tip(detail.clone(), t)).into())
                     .map(crate::hit!("scope action"))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        if shell.checkout_root() == Some(&root)
-                            && shell.selected_initiative() == Some(&id)
-                            && shell.scoped_link(&root, &id) == Some(&original)
-                        {
+                        let selected = match placement {
+                            Placement::Footer(_) => {
+                                shell.checkout_root() == Some(&root)
+                                    && shell.selected_initiative() == Some(&id)
+                            }
+                            Placement::Home => {
+                                shell.home_finder()
+                                    && shell.home_epic().is_some_and(|(repo, epic)| {
+                                        repo.root == root && epic.id == id
+                                    })
+                            }
+                        };
+                        if selected && shell.scoped_link(&root, &id) == Some(&original) {
                             shell.initiative_action(&root, &id, &original, event, cx);
                         }
                     })),

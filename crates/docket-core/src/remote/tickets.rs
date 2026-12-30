@@ -29,11 +29,7 @@ pub struct TicketRow {
     pub close_reason: Option<String>,
     pub today: String,
     pub age_days: i32,
-    pub last_commit: Option<String>,
-    pub last_note: Option<String>,
-    pub status_since: Option<String>,
     pub effective_idle_days: Option<i32>,
-    pub idle_basis: Option<String>,
     pub state: String,
     pub stale_claim: bool,
     pub documents: Option<Vec<Document>>,
@@ -142,7 +138,6 @@ impl DocumentRequest {
 
 #[must_use]
 pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<TicketRow> {
-    use crate::ages::IdleBasis;
     let today = crate::status::today();
     let ages = repo.ages_with_live(&today, None, None, live);
     let Ok(ages) = ages else {
@@ -203,18 +198,7 @@ pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<Ti
                 close_reason: t.close_reason.clone(),
                 today: today.clone(),
                 age_days: age.age_days,
-                last_commit: age.last_commit,
-                last_note: age.last_note.map(str::to_owned),
-                status_since: age.status_since,
                 effective_idle_days: age.effective_idle_days,
-                idle_basis: age.idle_basis.map(|basis| {
-                    match basis {
-                        IdleBasis::Commit => "commit",
-                        IdleBasis::Note => "note",
-                        IdleBasis::Created => "created",
-                    }
-                    .into()
-                }),
                 state: match graph::state(repo, t, live) {
                     graph::State::Blocked => "blocked",
                     graph::State::Ready | graph::State::Stalled => "ready",

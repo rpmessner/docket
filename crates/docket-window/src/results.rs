@@ -1,5 +1,5 @@
 //! The Results tab (docket-u0h): a research build's notes, read in place,
-//! commented by section, and finished with Send back or a split Accept.
+//! commented by section, and finished with Send back or Accept.
 //!
 //! Where a research ticket stands lives in docket-core (`question::review`);
 //! this module owns only what the owner is doing in the pane.
@@ -18,32 +18,27 @@ use std::{
 mod view;
 
 docket_fsm::machine! {
-    states { Reading, Composing, Choosing, Finished }
-    events { Comment, Save, Cancel, Remove, Menu, Finish, Leave }
+    states { Reading, Composing, Finished }
+    events { Comment, Save, Cancel, Remove, Finish, Leave }
     effects { OpenComposer, CloseComposer, SaveDraft, RemoveDraft, Publish, ClearReceipt }
     refusals { NothingOpen, Unsaved, Done }
     transitions {
-        Reading | Composing | Choosing + Comment => Composing / [OpenComposer];
+        Reading | Composing + Comment => Composing / [OpenComposer];
         Composing + Save => Reading / [SaveDraft, CloseComposer];
         Composing + Cancel => Reading / [CloseComposer];
-        Choosing + Cancel => Reading;
-        Reading | Choosing + Remove => Reading / [RemoveDraft];
-        Reading + Menu => Choosing;
-        Choosing + Menu => Reading;
-        Reading | Choosing + Finish => Finished / [Publish];
-        Reading | Composing | Choosing + Leave => Reading / [CloseComposer];
+        Reading + Remove => Reading / [RemoveDraft];
+        Reading + Finish => Finished / [Publish];
+        Reading | Composing + Leave => Reading / [CloseComposer];
         Finished + Leave => Reading / [ClearReceipt];
     }
     refuse {
         Finished + Comment => Done;
-        Reading | Choosing + Save => NothingOpen;
+        Reading + Save => NothingOpen;
         Finished + Save => Done;
         Reading + Cancel => NothingOpen;
         Finished + Cancel => Done;
         Composing + Remove => Unsaved;
         Finished + Remove => Done;
-        Composing + Menu => Unsaved;
-        Finished + Menu => Done;
         Composing + Finish => Unsaved;
         Finished + Finish => Done;
     }
@@ -170,41 +165,6 @@ fn comments_label(lead: &str, n: usize) -> String {
         0 => lead.trim_end_matches(" with").to_owned(),
         1 => format!("{lead} 1 comment"),
         n => format!("{lead} {n} comments"),
-    }
-}
-
-pub(crate) fn waiting_for_review(questions: &[Question], ticket: &docket_core::Ticket) -> bool {
-    review::research(ticket) && review::stage(questions, &ticket.id) == review::State::Waiting
-}
-
-pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dashboard<'_>) {
-    if !questions
-        .iter()
-        .any(|q| q.header.kind == docket_core::question::Kind::Review)
-    {
-        return;
-    }
-    for row in &mut board.rows {
-        for (header, cell) in board.headers.iter().zip(&mut row.cells) {
-            if header.lane.state() == docket_core::graph::State::Stalled {
-                continue;
-            }
-            for card in &mut cell.cards {
-                if card.unreadable.is_some() || !review::research(card.ticket) {
-                    continue;
-                }
-                let label = match review::stage(questions, &card.ticket.id) {
-                    review::State::Waiting => {
-                        card.waiting = true;
-                        "results to review"
-                    }
-                    review::State::Revising => "revising after your comments",
-                    review::State::Building | review::State::Accepted => continue,
-                };
-                card.detail = format!("{} \u{b7} {label}", card.ticket.id);
-                card.compact = Some(label.into());
-            }
-        }
     }
 }
 
@@ -588,11 +548,6 @@ impl Shell {
         } else {
             self.results_step(Event::Remove);
         }
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_next(&mut self, cx: &mut Context<Self>) {
-        self.results_step(Event::Menu);
         cx.notify();
     }
 

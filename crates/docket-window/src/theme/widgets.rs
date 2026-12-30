@@ -80,7 +80,7 @@ macro_rules! icons {
 icons! {
     ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
-    Approved => "circle-check", Files => "files", Document => "file-text",
+    Approved => "circle-check", Files => "files", Document => "file-text", Clock => "clock",
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",
@@ -89,11 +89,29 @@ icons! {
     ServerOff => "server-off",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
-    Plus => "plus", Minus => "minus",
+    Plus => "plus", Minus => "minus", Pause => "pause",
     Clipboard => "clipboard", Scissors => "scissors", Info => "info",
 }
 
 impl Theme {
+    pub(crate) fn filter(self, label: &'static str, active: bool) -> gpui::Stateful<Div> {
+        crate::kit::control(
+            self,
+            label,
+            label.into(),
+            crate::kit::Kind::Secondary,
+            self.accent,
+            active.into(),
+        )
+        .tab_stop(false)
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(6.))
+        .text_size(px(11.5))
+        .when(!active, |d| d.text_color(rgb(self.muted)))
+        .when(active, |d| d.border_color(rgb(self.accent)))
+    }
+
     pub(crate) fn pill(self, color: u32) -> Div {
         div()
             .flex()

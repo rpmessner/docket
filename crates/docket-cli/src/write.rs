@@ -21,7 +21,7 @@ pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::P
     let root = Repository::discover(&std::env::current_dir()?)?;
     let owner = args.options.contains_key("--owner");
     let needs_main = match args.cmd.path {
-        "go" | "triage" | "pause" | "resume" => owner,
+        "go" | "triage" | "pause" | "resume" | "first" => owner,
         "check" => owner && args.options.contains_key("--clean-go"),
         "park-unmarked" | "instruction abandon" | "instruction list" | "instruction outcome" => {
             true
@@ -146,7 +146,7 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
                 .unwrap_or(main.as_os_str())
                 .to_string_lossy();
             let next = format!(
-                "The owner sees 'Review {name}' in the docket window, right of the machine tabs on the Local tab. Check with docket repo status."
+                "The owner sees 'Review {name}' in the docket window's top bar. Check with docket repo status."
             );
             return output::repo_status("Requested", Some(&next), args.json)
                 .map_err(CliError::Stdout);
@@ -269,7 +269,9 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("give one ticket id").into());
     };
     if args.cmd.path == "release" {
+        let at = jiff::Timestamp::now();
         repo.release(id)?;
+        crate::board_events::warn(id, crate::board_events::release_hold(root, id, at));
         return output::json(id).map_err(CliError::Stdout);
     }
     let reason = options
@@ -293,10 +295,68 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         recheck,
         &docket_core::coordinator::Config::read()?.repos,
     )?;
+    crate::board_events::warn(id, crate::board_events::record_hold(root, id, &hold));
     output::json(&hold).map_err(CliError::Stdout)
 }
 
+fn first(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    use docket_core::first::Move;
+    if !args.options.contains_key("--owner") {
+        return Err(crate::refusal(
+            docket_core::consumer_contract::RefusalCode::OwnerOnly,
+            "Only the owner may change First. Use --owner.",
+        )
+        .into());
+    }
+    let [id, movement] = args.words.as_slice() else {
+        return Err(usage("use first <id> (add|earlier|later|remove) --owner").into());
+    };
+    let movement = match *movement {
+        "add" => Move::Add,
+        "earlier" => Move::Earlier,
+        "later" => Move::Later,
+        "remove" => Move::Remove,
+        _ => return Err(usage("choose add, earlier, later or remove").into()),
+    };
+    let config = docket_core::coordinator::Config::read()?;
+    let receipt = Repository::move_first(
+        root,
+        id,
+        movement,
+        &config.repos,
+        Some(docket_core::Role::Owner),
+    )?;
+    if args.json {
+        #[derive(serde::Serialize)]
+        struct Receipt<'a> {
+            ticket: &'a str,
+            place: Option<usize>,
+            total: Option<usize>,
+            resumed: bool,
+        }
+        let position = receipt.position();
+        output::json(&Receipt {
+            ticket: id,
+            place: position.map(|p| p.0),
+            total: position.map(|p| p.1),
+            resumed: receipt.resumed(),
+        })
+    } else if let Some((place, total)) = receipt.position() {
+        let prefix = if receipt.resumed() { "Resumed. " } else { "" };
+        writeln!(
+            io::stdout().lock(),
+            "{prefix}{id}: First: {place} of {total}."
+        )
+    } else {
+        writeln!(io::stdout().lock(), "Removed {id} from First.")
+    }
+    .map_err(CliError::Stdout)
+}
+
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "first" {
+        return first(root, &args);
+    }
     if matches!(args.cmd.path, "pause" | "resume") {
         return pause_or_resume(root, &args);
     }

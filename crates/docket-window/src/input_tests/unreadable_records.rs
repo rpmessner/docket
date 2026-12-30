@@ -65,16 +65,16 @@ fn session(width: f32, broken_question: bool) -> Session {
 }
 
 #[test]
-fn unreadable_hold_has_one_blocked_card_and_a_reader_notice() {
+fn unreadable_hold_has_one_blocked_card_and_the_same_reader_reason() {
     for width in [1198., 658.] {
         let mut s = session(width, false);
-        assert!(s.visible("board test-1.1 · Held · state unknown"));
-        assert!(s.visible("Hold unreadable test-1.1"));
-        assert!(s.visible("test-1.2"));
-        s.hit("test-1.1");
+        s.graph();
+        assert!(s.visible("Graph node test-1.1 Blocked"));
+        s.open_fixture_ticket("test-1.1");
         s.draw();
-        assert!(s.visible("reader unreadable record"));
-        assert!(!s.visible("Approval"));
+        assert!(s.visible("Reader status Blocked"));
+        assert!(s.visible("reader status reason"));
+        assert!(!s.visible("reader footer"));
         assert!(
             !s.app
                 .update(|cx| cx.global::<TextTargets>().0.contains_key("No blockers"))

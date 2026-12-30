@@ -647,23 +647,6 @@ fn install_with_limits(s: &mut Session, mut model: Model) {
     });
     s.draw();
 }
-fn timeline_click(s: &mut Session, id: &str, action: &str) {
-    let row = s.bounds(id);
-    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: row.center(),
-        ..Default::default()
-    }));
-    s.draw();
-    let target = format!("{id} {action}");
-    let button = s.bounds(&target);
-    assert!(row.contains(&button.center()));
-    assert!(button.right() <= row.right());
-    let before = s.state().ticket_selection;
-    s.hit(&target);
-    assert_eq!(s.state().tickets, "Timeline");
-    assert_eq!(s.state().ticket_selection, before);
-}
-
 fn approve_epic(root: &Path) {
     docket_core::Repository::load(root)
         .unwrap()
@@ -924,271 +907,53 @@ fn new_decision_batch() {
 }
 
 #[test]
-fn triage() {
-    if !isolated("triage") {
+fn triage_undo_restores_work_without_replaying_a_message_grant() {
+    use docket_core::{Repository, Status};
+    if !isolated("triage_undo_restores_work_without_replaying_a_message_grant") {
         return;
     }
-    let mut s = Session::open();
-    approve_epic(&s.dir.path().join("alpha"));
-    fs::OpenOptions::new()
-        .append(true)
-        .open(s.dir.path().join("alpha/tickets/test-1.md"))
-        .expect("parent")
-        .write_all(b"\n## Notes\n- 2026-12-12 owner: still wanted\n")
-        .expect("note");
-    reload_override(&mut s);
-    s.hit("Timeline");
-    let path = s.dir.path().join("alpha/tickets/test-1.1.md");
-    let ticket = || fs::read_to_string(&path).expect("ticket");
-    let original = ticket();
-    timeline_click(&mut s, "test-1", "Close as stale");
-    timeline_click(&mut s, "test-1", "Confirm close");
-    timeline_click(&mut s, "test-1", "Dismiss");
-    assert_eq!(
-        messages(),
-        "send --json --if working t99 [docket] ready: test-1.1\n"
-    );
-    assert!(
-        fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
-            .expect("parent")
-            .contains("status: open")
-    );
-    for (label, action, expected) in [
-        ("Still wanted", "still-wanted", "owner: still wanted"),
-        ("Move to Backlog", "park", "status: deferred"),
-        ("Close as stale", "close-stale", "close_reason: \"stale\""),
-    ] {
-        timeline_click(&mut s, "test-1.1", label);
-        if action == "park" {
-            assert_eq!(ticket(), original);
-            timeline_click(&mut s, "test-1.1", "Park");
-        }
-        if action == "close-stale" {
-            assert_eq!(ticket(), original);
-            timeline_click(&mut s, "test-1.1", "Confirm close");
-        }
-        assert!(ticket().contains(expected), "{action}: {}", ticket());
-        reload_override(&mut s);
-        assert_eq!(
-            messages()
-                .lines()
-                .filter(|l| *l
-                    == format!("send --json --if working t99 [docket] triage: test-1.1 {action}"))
-                .count(),
-            1
-        );
-        let track = s.bounds("test-1.1 track");
-        let undo = s.bounds("test-1.1 Undo");
-        assert!(undo.top() > track.bottom());
-        timeline_click(&mut s, "test-1.1", "Undo");
-        assert_eq!(ticket(), original);
-        reload_override(&mut s);
-    }
-    assert_eq!(
-        messages().lines().filter(|l| l.contains("triage:")).count(),
-        6
-    );
-    assert_eq!(
-        messages()
-            .lines()
-            .filter(|l| l.ends_with("test-1.1 undo"))
-            .count(),
-        3
-    );
-}
-
-#[test]
-fn triage_build_refusal() {
-    if !isolated("triage_build_refusal") {
-        return;
-    }
-    for live in [false, true] {
-        let mut s = Session::open();
-        let root = s.dir.path().join("alpha");
-        approve_epic(&root);
-        if live {
-            fs::File::create_new(env::temp_dir().join("build")).expect("live build");
-        } else {
-            fs::File::create_new(env::temp_dir().join("offline")).expect("offline");
-            docket_core::Repository::write(&root, |repo| {
-                let mut ticket = repo.get("test-1.1").expect("child").clone();
-                ticket.transition(docket_core::status::Event::Start, "");
-                Ok(ticket)
-            })
-            .expect("start");
-        }
-        reload_override(&mut s);
-        let path = root.join("tickets/test-1.1.md");
-        let before = fs::read(&path).expect("before");
-        s.hit("Timeline");
-        timeline_click(&mut s, "test-1.1", "Close as stale");
-        timeline_click(&mut s, "test-1.1", "Confirm close");
-        timeline_click(&mut s, "test-1.1", "Dismiss");
-        assert_eq!(fs::read(&path).expect("after"), before);
-        assert_eq!(messages(), "");
-    }
-}
-
-#[test]
-fn triage_stale_claim() {
-    if !isolated("triage_stale_claim") {
-        return;
-    }
-    let mut s = Session::open();
+    let mut s = Session::sized(1600., 1000.);
     let root = s.dir.path().join("alpha");
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").expect("child").clone();
-        ticket.transition(docket_core::status::Event::Start, "");
-        Ok(ticket)
-    })
-    .expect("claim");
-    reload_override(&mut s);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.live = Some(std::collections::BTreeSet::new());
-    });
-    s.hit("Timeline");
-    timeline_click(&mut s, "test-1.1", "Close as stale");
-    timeline_click(&mut s, "test-1.1", "Confirm close");
-    assert!(
-        fs::read_to_string(root.join("tickets/test-1.1.md"))
-            .expect("ticket")
-            .contains("close_reason: \"stale\"")
-    );
-    assert_eq!(
-        messages(),
-        "send --json --if working t99 [docket] triage: test-1.1 close-stale\n"
-    );
-}
-
-#[test]
-fn triage_stays_in_its_checkout_and_leaves_the_reader_alone() {
-    for width in [548., 1198., 1400.] {
-        let mut s = Session::sized(width, 689.);
-        approve_epic(&s.dir.path().join("alpha"));
-        s.hit("Timeline");
-        if width > 860. {
-            s.hit("test-1");
-            assert_eq!(s.state().decisions, "Ticket");
-        }
-        timeline_click(&mut s, "test-1.1", "Still wanted");
-        s.bounds("test-1.1 Undo");
-        s.hit("beta");
-        s.bounds("test-1.1 Still wanted");
-        s.hit("alpha");
-        timeline_click(&mut s, "test-1.1", "Undo");
-        s.bounds("test-1.1 Still wanted");
-    }
-}
-
-#[test]
-fn timeline_tab_order_at_both_widths() {
-    for width in [1198., 658.] {
-        let mut s = Session::sized(width, 897.);
-        s.hit("Timeline");
-        s.draw();
-        check_timeline_tabs(&mut s);
-    }
-}
-
-fn check_timeline_tabs(s: &mut Session) {
-    for id in ["test-1", "test-1.1"] {
-        let title = s.bounds(&format!("{id} title"));
-        for label in [
-            "Still wanted",
-            "Move to Backlog",
-            "Close as stale",
-            "Copy number",
-        ] {
-            s.list_key("tab");
-            s.draw();
-            s.bounds(&format!("Tooltip {label}"));
-            // Focus reveals the actions in reserved space: the title does not move.
-            let shown = s.bounds(&format!("{id} title"));
-            assert_eq!(shown, title);
-            for action in ["Still wanted", "Move to Backlog", "Close as stale"] {
-                assert!(s.bounds(&format!("{id} {action}")).left() > shown.right());
-            }
-        }
-    }
-}
-
-#[test]
-fn timeline_tab_after_switch() {
-    let mut s = Session::sized(1198., 897.);
-    for tab in ["List", "Graph", "Backlog tab"] {
-        s.hit(tab);
-        s.draw();
-        s.hit("Timeline");
-        s.draw();
-        check_timeline_tabs(&mut s);
-    }
-}
-
-#[test]
-fn timeline_tab_after_resize() {
-    let mut s = Session::sized(658., 897.);
-    s.hit("Timeline");
-    s.draw();
-    assert!(!s.visible("Divider"));
-    s.app
-        .update_window(s.handle.into(), |_, w, cx| {
-            w.resize(gpui::size(gpui::px(1198.), gpui::px(897.)));
-            w.bounds_changed(cx);
-        })
+    let id = "test-5";
+    let mut ticket = fs::File::create_new(root.join("tickets/test-5.md")).unwrap();
+    ticket
+        .write_all(super::COMPLETE.replace("test-1", id).as_bytes())
         .unwrap();
-    s.draw();
-    let x = s.bounds("Divider").center().x;
-    check_timeline_tabs(&mut s);
-    s.list_key("f6");
-    s.list_key("left");
-    assert_eq!(s.bounds("Divider").center().x, x - gpui::px(10.));
-}
-
-#[test]
-fn triage_tab_order() {
-    let mut s = Session::sized(520., 620.);
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.navigate(crate::Event::ShowTimeline, cx);
-    });
-    s.draw();
-    let row = s.bounds("test-1");
-    for label in [
-        "Still wanted",
-        "Move to Backlog",
-        "Close as stale",
-        "Copy number",
+    let go_dir = root.join(".git/docket/go");
+    fs::create_dir_all(go_dir.join("history")).unwrap();
+    fs::File::create_new(go_dir.join("history").join(id))
+        .unwrap()
+        .write_all(br#"{"id":"test-5","quote":"Check the ramp","terminal":"t1","at":"2026-12-01T00:00:00Z"}"#)
+        .unwrap();
+    for (action, confirm) in [
+        ("Move to Backlog", "Park"),
+        ("Close as stale", "Confirm close"),
     ] {
-        s.list_key("tab");
-        s.draw();
-        assert_eq!(row, s.bounds("test-1"));
-        let tip = s.bounds(&format!("Tooltip {label}"));
-        let track = s.bounds("test-1 track");
+        fs::File::create(go_dir.join(id))
+            .unwrap()
+            .write_all(br#"{"by":"owner_request","at":"2026-12-01T00:00:00Z"}"#)
+            .unwrap();
+        reload_override(&mut s);
         assert!(
-            tip.bottom() <= track.top() || tip.right() <= track.left(),
-            "{label} {tip:?} {track:?}"
+            Repository::load(&root)
+                .unwrap()
+                .get(id)
+                .unwrap()
+                .owner_request()
+                .is_some()
         );
+        s.hit("Triage");
+        s.hit("Triage card test-5");
+        s.row_action(id, action);
+        s.hit(&format!("{id} {confirm}"));
+        assert!(!go_dir.join(id).exists());
+        s.hit("test-5 Undo");
+        let restored = Repository::load(&root).unwrap();
+        let ticket = restored.get(id).unwrap();
+        assert_eq!(ticket.status(), Status::Open);
+        assert_eq!(restored.go_approver(id), Some(id));
+        assert!(ticket.owner_request().is_none());
     }
-}
-
-#[test]
-fn narrow_triage() {
-    let mut s = Session::sized(520., 620.);
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.navigate(crate::Event::ShowTimeline, cx);
-    });
-    s.draw();
-    s.list_key("tab");
-    s.draw();
-    s.list_key("enter");
-    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").expect("key"),
-    }));
-    s.draw();
-    assert!(
-        fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
-            .expect("parent")
-            .contains("owner: still wanted")
-    );
 }
 
 #[test]
@@ -1518,8 +1283,8 @@ fn history_restores_map_scroll_and_graph_camera() {
     if !isolated("history_restores_map_scroll_and_graph_camera") {
         return;
     }
-    let mut s = board_fixture(1198., 20);
-    s.hit("Cross-blocked");
+    let mut s = map_fixture(1198., 20);
+    s.filter_fixture_graph("Cross-blocked");
     s.hit("tile-test-2");
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
     s.side(Back);
@@ -1529,7 +1294,7 @@ fn history_restores_map_scroll_and_graph_camera() {
     s.graph();
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
     s.hit("Epic map");
-    s.hit("All");
+    s.filter_fixture_graph("All");
     let visits = s.state().history_length;
     let offset = wheel_map(&mut s);
     let tile = (5..=20)
@@ -1599,8 +1364,9 @@ fn graph_first_history() {
     assert_eq!(s.state().zoom, zoom);
     s.side(Forward);
     assert_eq!(s.state().epic, first.epic);
-    s.hit("Board");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.hit("Home");
+    assert_eq!(s.state().tickets, "Home");
+    assert_eq!(s.state().graph_mode, None);
 }
 
 #[test]
@@ -1646,8 +1412,8 @@ fn graph_first() {
         assert_eq!(s.state().zoom, before.zoom);
         assert_eq!(s.state().pan, before.pan);
         s.hit("Epic map");
-        s.hit("Board");
-        assert!(s.visible("tile-test-2"));
+        s.hit("Home");
+        assert_eq!(s.state().tickets, "Home");
         s.graph();
         assert_eq!(s.state().epic, before.epic);
         assert_eq!(s.state().zoom, before.zoom);
@@ -1691,7 +1457,7 @@ fn graph_arrows_count_only_reachable_epics() {
     assert!(s.visible(&format!("2 of {}", reached.len())));
     assert!(first);
     s.hit("Epic map");
-    s.hit("Active");
+    s.filter_fixture_graph("Active");
     for i in 1..=6 {
         assert_eq!(s.visible(&format!("tile-test-{i}")), matches!(i, 1 | 5));
     }
@@ -1704,7 +1470,7 @@ fn graph_arrows_stop_at_category_ends() {
     }
     for width in [658., 1198.] {
         let mut s = map_fixture(width, 5);
-        s.hit("Active");
+        s.filter_fixture_graph("Active");
         s.hit("tile-test-1");
         for (id, arrow, key) in [
             ("test-1", "Previous epic", "left"),
@@ -1726,7 +1492,7 @@ fn graph_arrows_stop_at_category_ends() {
         s.hit("Previous epic");
         assert_eq!(s.state().epic.as_deref(), Some("test-1"));
         s.hit("Epic map");
-        s.hit("All");
+        s.filter_fixture_graph("All");
         s.hit("tile-test-2");
         s.hit("1 of 1");
         assert!(s.visible("Only epic in this category"));
@@ -1778,7 +1544,7 @@ fn epic_map() {
             assert_eq!(small.state().epic, Some(format!("test-{count}")));
             small.list_key("escape");
             assert_eq!(small.state().graph_mode.as_deref(), Some("map"));
-            small.hit("Active");
+            small.filter_fixture_graph("Active");
             resume_graph(&mut small);
             small.graph();
             assert_reset(&mut small);
@@ -1791,210 +1557,8 @@ fn epic_map() {
         // Undo parks the 17 tasks, so the Active map no longer scrolls.
         assert_eq!(s.state().backlog_by_repo[&root], 18);
         let mut active = map_fixture(width, 20);
-        active.hit("Active");
+        active.filter_fixture_graph("Active");
         scroll_map(&mut active);
-    }
-}
-
-#[test]
-fn board_map() {
-    if !isolated("board_map") {
-        return;
-    }
-    for width in [1198., 658., 480.] {
-        let mut s = board_fixture(width, 20);
-        assert_reset(&mut s);
-        for i in 1..=20 {
-            assert!(s.visible(&format!("tile-test-{i}")), "{width} {i}");
-        }
-        for (label, id) in [
-            ("Active", 1),
-            ("Cross-blocked", 2),
-            ("Idle", 3),
-            ("Finished", 4),
-            ("All", 1),
-        ] {
-            s.hit(label);
-            assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
-            assert!(s.visible(&format!("tile-test-{id}")));
-            assert_eq!(
-                s.visible("tile-test-2"),
-                matches!(label, "All" | "Cross-blocked")
-            );
-        }
-        // All has enough rows for this offset in both tile layouts.
-        let offset = wheel_map(&mut s);
-        s.graph();
-        s.hit("Epic map");
-        assert_eq!(s.state().map_scroll, Some(offset));
-        s.hit("Board");
-        assert_eq!(s.state().map_scroll, Some(offset));
-        // Graph's shorter rows may hit the bottom before Board does. That
-        // layout clamp must not overwrite the owner's position on return.
-        s.hit("Active");
-        let offset = wheel_map(&mut s);
-        s.graph();
-        s.hit("Epic map");
-        s.hit("Board");
-        assert_eq!(s.state().map_scroll, Some(offset));
-        s.hit("Cross-blocked");
-        s.graph();
-        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
-        s.hit("Board");
-        s.hit("tile-test-2");
-        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        s.hit("Blocked only");
-        assert!(s.visible("test-2.1"));
-        s.hit("Blocked only");
-        s.graph();
-        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        s.hit("Board");
-        assert!(s.visible("test-2.1"));
-        s.list_key("escape");
-        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
-        s.list_key("tab");
-        s.list_key("enter");
-        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        s.hit("Epic map");
-        s.hit("List");
-        reload_override(&mut s);
-        s.hit("Board");
-        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
-        s.hit("Board");
-        assert_reset(&mut s);
-        for n in [1, 2] {
-            let mut small = board_fixture(width, n);
-            assert!(small.visible("test-1.1"));
-            assert_eq!(small.visible("test-2.1"), n == 2);
-            small.hit("Board");
-            assert_reset(&mut small);
-            small.hit("tile-test-1");
-            assert!(!small.visible("test-2.1"));
-        }
-    }
-}
-
-fn add_unassigned_board_task(tickets: &Path) {
-    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
-    fs::File::create_new(tickets.join("test-5.md"))
-        .expect("unassigned ticket")
-        .write_all(
-            task.replace("test-1.1", "test-5")
-                .replace("parent: test-1", "parent: null")
-                .as_bytes(),
-        )
-        .expect("unassigned task");
-}
-
-#[test]
-fn board_section_headings_share_the_outer_left_edge() {
-    for width in [658., 1198.] {
-        let mut s = board_fixture(width, 4);
-        add_unassigned_board_task(&s.dir.path().join("alpha/tickets"));
-        reload_override(&mut s);
-        s.hit("Board");
-        s.hit("All");
-        s.draw();
-        // The probe is inside the All chip's 1 px border.
-        let left = s.bounds("All").left() - gpui::px(1.);
-        let headings = [
-            "Active",
-            "Cross-blocked",
-            "Idle",
-            "Finished",
-            "Outside epics",
-        ];
-        let edges = headings.map(|name| s.bounds(&format!("Board heading {name}")).left());
-        assert_eq!(edges, [left; 5], "{width}px: {headings:?}");
-    }
-}
-
-#[test]
-fn board_finished_and_unassigned() {
-    if !isolated("board_finished_and_unassigned") {
-        return;
-    }
-    let mut s = board_fixture(658., 4);
-    let tickets = s.dir.path().join("alpha/tickets");
-    let template = fs::read_to_string(tickets.join("test-4.1.md")).expect("done");
-    for i in 2..=6 {
-        fs::File::create_new(tickets.join(format!("test-4.{i}.md")))
-            .expect("ticket")
-            .write_all(
-                template
-                    .replace("test-4.1", &format!("test-4.{i}"))
-                    .as_bytes(),
-            )
-            .expect("task");
-    }
-    add_unassigned_board_task(&tickets);
-    reload_override(&mut s);
-    s.graph();
-    s.hit("Epic map");
-    s.hit("tile-test-2");
-    let last = s.state().epic;
-    assert_ne!(last.as_deref(), Some("test-1"));
-    s.hit("Board");
-    s.hit("Active");
-    s.hit("tile-@none");
-    assert!(s.visible("test-5"));
-    assert!(!s.visible("test-1.1"));
-    s.graph();
-    assert_eq!(s.state().epic, last);
-    s.side(gpui::NavigationDirection::Back);
-    assert!(s.visible("test-5"));
-    s.graph();
-    assert_eq!(s.state().epic, last);
-    s.hit("Board");
-    s.hit("Finished");
-    s.hit("tile-test-4");
-    assert!(!s.visible("View all"));
-    s.hit("Show Done");
-    s.hit("View all");
-    assert_eq!(s.state().screen, "List");
-    s.shell.update(&mut s.app, |shell, _| {
-        assert!(!shell.list_contains("test-1.1"));
-        for i in 1..=6 {
-            assert!(shell.list_contains(&format!("test-4.{i}")));
-        }
-    });
-    s.hit("Board");
-    assert_eq!(s.state().epic.as_deref(), Some("test-4"));
-    assert!(s.visible("View all"));
-}
-
-#[test]
-fn board_after_graph_link() {
-    if !isolated("board_after_graph_link") {
-        return;
-    }
-    for width in [1198., 658.] {
-        let mut s = map_fixture(width, 5);
-        s.hit("needs-test-2-test-1.1");
-        s.hit("Board");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
-        assert!(s.visible("tile-test-1"));
-        assert!(!s.visible("needs-test-2-test-1.1"));
-        assert!(!s.visible("graph-back"));
-        s.graph();
-        s.hit("graph-back");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
-        s.hit("Cross-blocked");
-        s.hit("needs-test-2-test-1.1");
-        s.hit("Board");
-        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-        assert!(s.visible("test-1.1"));
-        assert!(!s.visible("test-2.1"));
-        s.graph();
-        s.list_key("escape");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
-        s.hit("needs-test-2-test-1.1");
-        s.hit("Board");
-        s.list_key("escape");
-        assert!(s.visible("tile-test-2"));
-        s.graph();
-        assert!(!s.visible("graph-back"));
-        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
     }
 }
 
@@ -2010,7 +1574,7 @@ fn epic_links() {
         s.list_key("escape");
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
         add_map_blockers(&mut s);
-        s.hit("Cross-blocked");
+        s.filter_fixture_graph("Cross-blocked");
         assert!(!s.visible("needs-test-2-port-1"));
         s.hit("more-test-2");
         s.hit("needs-test-2-port-1");
@@ -2026,7 +1590,7 @@ fn epic_links() {
         s.hit("graph-back");
         assert!(s.visible("needs-test-2-port-1"));
         assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
-        s.hit("Active");
+        s.filter_fixture_graph("Active");
         s.hit("needs-test-5-test-2.1");
         assert_eq!(s.state().epic.as_deref(), Some("test-2"));
         s.hit("needs-test-2-test-1.1");
@@ -2037,7 +1601,7 @@ fn epic_links() {
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-5"));
         assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
         for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
-            s.hit(filter);
+            s.filter_fixture_graph(filter);
             s.hit(tile);
             // Focus a source outside the filter without changing the return map.
             s.shell.update(&mut s.app, |shell, _| {
@@ -2206,84 +1770,18 @@ pub(super) fn harbor_board(width: f32) -> Session {
         shell.live = Some(["test-1.2".into(), "test-1.3".into()].into());
     });
     s.draw();
-    s.hit("Board");
+    s.hit("Home");
     s
 }
 
-#[test]
-fn board_epic_park_reviews_counts_then_undo_restores_the_group() {
-    if !isolated("board_epic_park_reviews_counts_then_undo_restores_the_group") {
-        return;
-    }
-    for width in [1198., 658.] {
-        let mut s = harbor_board(width);
-        let root = s.dir.path().join("alpha");
-        let read = || docket_core::Repository::load(&root).unwrap();
-        s.hit("park epic test-1");
-        for text in [
-            "7 tickets move with this epic.",
-            "1 separately approved ticket stays approved.",
-            "2 builds already running are not stopped.",
-        ] {
-            assert!(s.visible(text), "{width}: {text}");
-        }
-        s.hit("confirm park epic test-1");
-        assert_eq!(read().backlog().len(), 8);
-        assert_eq!(read().go_source("test-1.8").unwrap().id, "test-1.8");
-        reload_override(&mut s);
-        assert!(!s.visible("tile-test-1"));
-        s.hit("undo-epic-park");
-        assert!(read().backlog().is_empty());
-        assert_eq!(read().go_source("test-1.7").unwrap().id, "test-1");
-        assert_eq!(read().go_source("test-2").unwrap().id, "test-2");
-    }
-}
-
-#[test]
-fn board_epic_park_escape_returns_keyboard_focus_to_the_action() {
-    if !isolated("board_epic_park_escape_returns_keyboard_focus_to_the_action") {
-        return;
-    }
-    let mut s = harbor_board(658.);
+pub(super) fn park_harbor(s: &mut Session) {
+    use docket_core::{Repository, Role};
     let root = s.dir.path().join("alpha");
-    s.hit("park epic test-1");
-    assert!(s.visible("confirm park epic test-1"));
-    s.list_key("escape");
-    assert!(!s.visible("confirm park epic test-1"));
-    assert!(s.visible("park epic test-1"), "{:?}", s.state());
-    s.app
-        .update_window(s.handle.into(), |_, w, cx| {
-            assert!(s.shell.read(cx).epic_park.row_focused(&root, "test-1", w));
-        })
-        .unwrap();
-    s.list_key("enter");
-    assert!(s.visible("confirm park epic test-1"), "{:?}", s.state());
-    s.list_key("enter");
-    assert_eq!(
-        docket_core::Repository::load(&root)
-            .unwrap()
-            .backlog()
-            .len(),
-        8
-    );
-}
-
-#[test]
-fn board_epic_park_stale_undo_keeps_the_group_parked() {
-    if !isolated("board_epic_park_stale_undo_keeps_the_group_parked") {
-        return;
-    }
-    let mut s = harbor_board(1198.);
-    let root = s.dir.path().join("alpha");
-    s.hit("park epic test-1");
-    s.hit("confirm park epic test-1");
-    reload_override(&mut s);
-    docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
-    s.hit("undo-epic-park");
-    assert!(s.visible("Couldn’t restore the epic. Review the current Backlog."));
-    let repo = docket_core::Repository::load(&root).unwrap();
-    assert_eq!(repo.backlog().len(), 8);
-    assert!(repo.get("test-1.4").unwrap().body.contains("Review later"));
+    let repo = Repository::load(&root).unwrap();
+    let live = ["test-1.2".into(), "test-1.3".into()].into();
+    let preview = repo.preview_epic_park("test-1", Some(&live)).unwrap();
+    Repository::park_reviewed_epic(&root, &preview, Some(&live), Role::Owner).unwrap();
+    reload_override(s);
 }
 
 #[test]
@@ -2294,9 +1792,7 @@ fn backlog_epic_card_brings_back_only_unchanged_members() {
     for width in [1198., 658.] {
         let mut s = harbor_board(width);
         let root = s.dir.path().join("alpha");
-        s.hit("park epic test-1");
-        s.hit("confirm park epic test-1");
-        reload_override(&mut s);
+        park_harbor(&mut s);
         s.hit("Backlog tab");
         assert!(s.visible("backlog group test-1 count 7"));
         assert!(s.visible("backlog row test-1.4"));
@@ -2328,11 +1824,11 @@ fn type_hierarchy() {
         for (name, theme) in [("dark", Theme::default()), ("light", light)] {
             let mut s = board_fixture(width, 5);
             for (view, target) in [
-                ("Board", "tile-test-1"),
+                ("Home", "Home Building 0"),
                 ("Work approvals", "read go test-1.1"),
                 ("Backlog tab", "read backlog test-3.1"),
             ] {
-                if width < 860. && view != "Board" {
+                if width < 860. && view != "Home" {
                     s.hit(if view == "Work approvals" {
                         "Decisions"
                     } else {
@@ -2364,7 +1860,7 @@ fn type_hierarchy() {
 
 fn resume_graph(s: &mut Session) {
     let before = s.state();
-    s.hit("Board");
+    s.hit("Home");
     reload_override(s);
     s.graph();
     if before.graph_mode.as_deref() == Some("map") && s.state().epic.is_some() {
@@ -2400,7 +1896,7 @@ fn check_map(s: &mut Session) {
         ("All", 1),
         ("Active", 1),
     ] {
-        s.hit(label);
+        s.filter_fixture_graph(label);
         assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
         assert!(s.visible(&format!("tile-test-{id}")));
         assert_eq!(
@@ -2475,15 +1971,27 @@ fn scroll_map(s: &mut Session) {
     assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
     assert_eq!(s.state().map_scroll, Some(offset));
     resume_graph(s);
-    s.list_key("tab");
-    s.list_key("tab");
+    for _ in 0..12 {
+        s.list_key("tab");
+        let on_tile = s
+            .app
+            .update_window(s.handle.into(), |_, w, _| {
+                w.context_stack()
+                    .iter()
+                    .any(|context| context.contains("EpicTile"))
+            })
+            .unwrap();
+        if on_tile {
+            break;
+        }
+    }
     s.list_key("enter");
     assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
     let epic = s.state().epic;
     s.graph();
     assert_eq!(s.state().epic, epic);
     s.hit("Epic map");
-    s.hit("Idle");
+    s.filter_fixture_graph("Idle");
     s.graph();
     assert_eq!(s.state().epic, epic);
     assert_eq!(s.state().graph_filter.as_deref(), Some("idle"));
@@ -2785,28 +2293,6 @@ fn covered_coordinator_warning() {
     s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
     s.bounds("Start repo coordinator + chat");
     assert!(!s.visible("global-focus"));
-}
-
-#[test]
-fn compact_board() {
-    if !isolated("compact_board") {
-        return;
-    }
-    fs::File::create(env::temp_dir().join("global-ended")).unwrap();
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 689.);
-        stub(s.dir.path(), "echo '[]'");
-        reload(&mut s, None);
-        watch_shot(&mut s, &format!("board-{width}"));
-        let card = s.bounds("test-1.1");
-        assert!(card.top() < gpui::px(243.), "{card:?}");
-        assert_eq!(card.left(), gpui::px(26.)); // 7px frame + 16px inset + 3px stripe
-        assert!(card.size.width > gpui::px(600.));
-        s.bounds("Blocked (0)");
-        s.bounds("Building (0)");
-        s.bounds("Start repo coordinator + chat");
-        assert!(!s.visible("global-resume"));
-    }
 }
 
 #[test]
@@ -3416,8 +2902,7 @@ fn catch_up_once() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
-    s.hit("test-1.1");
-    s.hit("Approval");
+    s.open_fixture_ticket("test-1.1");
     s.hit("Approve");
     reload(&mut s, None);
     assert_eq!(
@@ -3772,8 +3257,7 @@ fn replaced_coordinator() {
     let root = s.dir.path().join("alpha");
     coordinator_at(&root);
     reload_override(&mut s);
-    s.hit("test-1.1");
-    s.hit("Approval");
+    s.open_fixture_ticket("test-1.1");
     s.hit("Approve");
     reload_override(&mut s);
     reload_override(&mut s);
@@ -3787,8 +3271,8 @@ fn replaced_coordinator() {
 }
 
 #[test]
-fn closed_dependant_labels_its_open_blocker_in_review() {
-    if !isolated("closed_dependant_labels_its_open_blocker_in_review") {
+fn closed_dependant_does_not_prove_its_open_blocker_is_in_review() {
+    if !isolated("closed_dependant_does_not_prove_its_open_blocker_is_in_review") {
         return;
     }
     let mut s = Session::sized(1198., 689.);
@@ -3808,12 +3292,12 @@ fn closed_dependant_labels_its_open_blocker_in_review() {
     .unwrap();
     reload(&mut s, Some("t99"));
     s.graph();
-    assert!(s.visible("node test-1.1 in review"));
+    assert!(s.visible("Graph node test-1.1 On deck"));
     watch_shot(&mut s, "review-graph");
-    s.hit("Board");
+    s.hit("Home");
     s.draw();
-    assert!(s.visible("board test-1.1 · in review"));
-    watch_shot(&mut s, "review-board");
+    assert!(s.visible("Home On deck 1"));
+    watch_shot(&mut s, "review-home");
 }
 
 #[test]
@@ -3824,7 +3308,7 @@ fn go_wording_on_graph_and_reader() {
     for width in [658., 1198.] {
         for (mark, label, action) in [
             (Some("test-1"), "Approved via test-1", "Approve separately"),
-            (Some("test-1.1"), "Approved", "Remove Go"),
+            (Some("test-1.1"), "Approved", "Remove approval"),
             (None, "", "Approve"),
         ] {
             let mut s = Session::sized(width, 689.);
@@ -3838,37 +3322,35 @@ fn go_wording_on_graph_and_reader() {
             }
             reload(&mut s, Some("t99"));
             s.graph();
-            for status in ["Approved", "Approved via test-1"] {
-                assert_eq!(
-                    s.visible(&format!("node test-1.1 {status}")),
-                    label == status
-                );
-            }
-            s.hit("test-1.1");
+            let status = if mark.is_some() {
+                "On deck"
+            } else {
+                "Needs your approval"
+            };
+            assert!(s.visible(&format!("Graph node test-1.1 {status}")));
+            s.open_fixture_ticket("test-1.1");
             s.draw();
             for status in ["Approved", "Approved via test-1"] {
                 let header = status.replace("via", "through epic");
                 assert_eq!(s.visible(&format!("reader {header}")), label == status);
             }
-            s.hit("Approval");
-            s.draw();
-            assert!(s.visible("Move to Backlog"));
-            for button in ["Approve separately", "Remove Go", "Approve"] {
-                assert_eq!(s.visible(button), action == button);
+            assert_eq!(s.visible("Approve"), action == "Approve");
+            s.hit("More actions for test-1.1");
+            assert!(s.visible("Move to Backlog test-1.1"));
+            for item in ["Approve separately", "Remove approval"] {
+                assert_eq!(s.visible(&format!("{item} test-1.1")), action == item);
             }
             if mark == Some("test-1") {
                 watch_shot(&mut s, &format!("inherited-{width}"));
-                s.hit(action);
-                s.draw();
-                s.hit("Approval");
-                s.draw();
-                assert!(s.visible("Remove Go"));
+                s.hit("Approve separately test-1.1");
+                s.hit("More actions for test-1.1");
+                assert!(s.visible("Remove approval test-1.1"));
                 let mut repo = docket_core::Repository::load(&root).unwrap();
                 let owner = Some(docket_core::Role::Owner);
                 repo.edit_go("test-1", false, owner).unwrap();
                 assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
                 repo.edit_go("test-1", true, owner).unwrap();
-                s.hit("Remove Go");
+                s.hit("Remove approval test-1.1");
                 s.draw();
                 assert!(s.visible("reader Approved through epic test-1"));
                 assert!(!s.visible("Approve"));
@@ -3892,13 +3374,10 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
         .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
         .unwrap();
     reload(&mut s, Some("t99"));
-    s.hit("Board");
-    if s.visible("tile-test-1") {
-        s.hit("tile-test-1");
-    }
-    let text = "board test-1.1 · No coordinator handoff recorded";
+    s.hit("Home");
+    let text = "Home Finishing up 1";
     s.bounds(text);
-    s.bounds("1 stalled");
+    assert!(!s.visible("stalled chip"));
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").unwrap().clone();
         ticket.labels.push("design".into());
@@ -3910,13 +3389,14 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
         s.state().pickup_by_repo[&root]["test-1.1"].pickup,
         "needs_design"
     );
-    assert!(!s.visible(text));
-    assert!(!s.visible("1 stalled"));
+    // Pickup still guards the design; the ended turn is not itself a stall.
+    s.bounds(text);
+    assert!(!s.visible("stalled chip"));
 }
 
 #[test]
-fn unreported_turn_on_go_and_board() {
-    if !isolated("unreported_turn_on_go_and_board") {
+fn unreported_turn_on_go() {
+    if !isolated("unreported_turn_on_go") {
         return;
     }
     fs::File::create(env::temp_dir().join("build")).unwrap();
@@ -3937,23 +3417,8 @@ fn unreported_turn_on_go_and_board() {
         s.hit("Work approvals");
         let state = s.state();
         watch_shot(&mut s, &format!("go-{width}"));
-        if width < 800. {
-            s.hit("Tickets");
-        }
-        s.hit("Board");
-        if s.visible("tile-test-1") {
-            s.hit("tile-test-1");
-        }
-        watch_shot(&mut s, &format!("board-{width}"));
         assert_eq!(state.pickup_by_repo[&root]["test-1.1"].pickup, "turn_ended");
         assert_eq!(state.stalled_by_repo[&root], 1);
-        let repo = docket_core::Repository::load(&root).unwrap();
-        let board = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, _, building, stalled, _] = &board.lanes.headers;
-        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 1));
-        s.bounds("board test-1.1 · No coordinator handoff recorded");
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);
@@ -4663,7 +4128,11 @@ fn two_tickets_one_build() {
     reload(&mut s, Some("t99"));
     s.bounds("1 running");
     s.bounds("Limit: 8");
-    assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
+    assert!(s.visible("Home Building 2"));
+    assert_eq!(
+        s.bounds("Home card test-1.1").origin.x,
+        s.bounds("Home card test-2").origin.x
+    );
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s.bounds("building test-1.1");
@@ -4693,70 +4162,18 @@ fn check_limit_prompt(s: &mut Session, width: f32) {
     s.hit(label);
 }
 
-fn check_slot_card_copy(s: &mut Session, width: f32) {
-    let copy = s.bounds("Copy number test-1.42");
-    let (id, title) = s.app.update(|cx| {
-        let text = &cx.global::<super::TextTargets>().0;
-        (
-            text["test-1.42"].bounds(),
-            text["Export the weekly report"].bounds(),
-        )
-    });
-    assert!(
-        title.top() > id.top() && u32::from(title.top()) <= u32::from(id.top()).saturating_add(22),
-        "{width}px: title {title:?} should start on the line after the ticket ID {id:?}"
-    );
-    if width < 800. {
-        assert!(
-            copy.top() < id.top() && copy.left() > title.left(),
-            "narrow Copy {copy:?} belongs beside the marks, above the ID {id:?}"
-        );
-    } else {
-        assert!(copy.left() >= id.right() && copy.top() < title.top());
-    }
-    let selection = s.state().ticket_selection;
-    s.copy_number("test-1.42");
-    assert_eq!(s.state().ticket_selection, selection);
-}
-
 fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     let mut full = Model::read(config);
     full.limits.global = Some(1);
     install_with_limits(s, full);
-    s.hit("Board");
-    s.hit("tile-test-1");
-    if width > 1000. {
-        s.hit("Hide decisions");
+    s.hit("Home");
+    for lane in ["Home Blocked 2", "Home On deck 1", "Home Building 1"] {
+        s.bounds(lane);
     }
-    let [blocked, ready, slot, building] =
-        ["Blocked (1)", "Ready (1)", "Slot wait (1)", "Building (1)"].map(|label| s.bounds(label));
-    assert!(blocked.right() < ready.left());
-    assert!(ready.right() < slot.left());
-    assert!(slot.right() < building.left());
-    assert_eq!(s.bounds("test-1.42").right(), slot.right());
-    assert_eq!(s.bounds("test-2").right(), blocked.right());
-    let reason = if width < 800. {
-        "Slot wait"
-    } else {
-        "Waiting for a slot"
-    };
-    s.bounds(&format!("board test-1.42 · {reason}"));
     pickup_shot(s, width, "full");
-    check_slot_card_copy(s, width);
-    s.hit("Blocked only");
-    s.bounds("test-2");
-    assert!(!s.visible("test-1.42"));
-    assert!(!s.visible("Slot wait (1)"));
-    s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
-    pickup_shot(s, width, "board");
-    assert!(!s.visible("Slot wait (0)"));
-    assert!(!s.visible("Slot wait (1)"));
-    s.bounds("board test-1.42 · Builds: set limit");
-    assert_eq!(s.bounds("test-1.42").origin.x, s.bounds("test-2").origin.x);
-    if width > 1000. {
-        s.hit("Show decisions");
-    }
+    pickup_shot(s, width, "home");
+    s.bounds("Home On deck 1");
 }
 
 #[test]
@@ -5007,9 +4424,8 @@ fn stale_claim_go() {
         shell.live = Some(docket_core::herdr::live_tickets().expect("listing"));
     });
     reload(&mut s, Some("t99"));
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.draw();
-    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
@@ -5104,8 +4520,7 @@ fn busy_queue() -> Session {
     stub(s.dir.path(), "echo '[]'");
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
-    s.hit("test-1.1");
-    s.hit("Approval");
+    s.open_fixture_ticket("test-1.1");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "");
@@ -5391,8 +4806,7 @@ fn marked() -> Session {
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, Some("t99"));
-    s.hit("test-1.1");
-    s.hit("Approval");
+    s.open_fixture_ticket("test-1.1");
     s.hit("Approve");
     s
 }
@@ -5530,9 +4944,8 @@ fn queue() {
             .success()
     );
     reload(&mut s, Some("t99"));
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.draw();
-    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));

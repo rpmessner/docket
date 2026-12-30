@@ -4,6 +4,7 @@ mod action;
 mod add;
 mod decisions;
 mod focus;
+mod home;
 mod issue_chat;
 mod link;
 mod outcomes;
@@ -12,6 +13,7 @@ mod signed_approval;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod triage;
 mod view;
 mod visual;
 pub(crate) use visual::{Gallery, Source};
@@ -79,10 +81,12 @@ impl TicketPlace {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum Finder {
-    Board,
+    #[serde(alias = "Board", alias = "board")]
+    Home,
     List,
     Graph,
-    Timeline,
+    #[serde(alias = "Timeline")]
+    Triage,
     Backlog,
 }
 
@@ -145,8 +149,6 @@ struct Session {
     filtering: bool,
     document: Option<view::Document>,
     layout: crate::desk::State,
-    map: crate::overview::Overview,
-    map_project: Option<String>,
     filters: crate::list::Filters,
     decision_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
@@ -172,6 +174,8 @@ struct Session {
     received: Option<SystemTime>,
     data: Option<Overview>,
     allocation: Option<docket_core::slots::reading::Allocation>,
+    home: home::Reader,
+    triage: triage::Reader,
     ages: BTreeMap<(String, &'static str), SystemTime>,
     revision: revision::Track,
 }
@@ -190,8 +194,6 @@ impl Session {
             filtering: false,
             document: None,
             layout: crate::desk::State::NarrowTickets,
-            map: crate::overview::Overview::at_map(),
-            map_project: None,
             filters: crate::list::Filters::default(),
             decision_scroll: ScrollHandle::default(),
             reader_scroll: ScrollHandle::default(),
@@ -217,6 +219,8 @@ impl Session {
             received: None,
             data: None,
             allocation: None,
+            home: home::Reader::default(),
+            triage: triage::Reader::default(),
             ages: BTreeMap::new(),
             revision: revision::Track::default(),
         }
@@ -236,7 +240,9 @@ impl Session {
                 Effect::Invalidate => {
                     self.outcomes = outcomes::Track::default();
                     self.invalidate_document();
+                    self.invalidate_home();
                     self.generation = self.generation.wrapping_add(1);
+                    self.triage.next = None;
                     self.lost.get_or_insert_with(SystemTime::now);
                     self.next = Instant::now();
                 }
@@ -289,6 +295,9 @@ impl Session {
     fn showing_tickets(&self) -> bool {
         !self.layout.narrow() || self.prefs.page.tickets.active().is_some()
     }
+    fn reading_triage(&self) -> bool {
+        self.prefs.page.tickets.active() == Some(Finder::Triage)
+    }
     fn needs_tickets(&self) -> bool {
         self.showing_tickets()
             && self.data.as_ref().is_some_and(|data| {
@@ -300,10 +309,22 @@ impl Session {
     }
 
     fn install(&mut self, mut data: Overview) {
+        if data.home_version != Some(1)
+            || self.data.as_ref().is_none_or(|old| old.store != data.store)
+        {
+            self.home = home::Reader::default();
+        }
         if data.allocation_version != Some(1)
             || self.data.as_ref().is_none_or(|old| old.store != data.store)
         {
             self.allocation = None;
+        }
+        if self
+            .data
+            .as_ref()
+            .is_none_or(|old| old.store != data.store || old.triage_version != data.triage_version)
+        {
+            self.triage = triage::Reader::default();
         }
         let now = SystemTime::now();
         if let Some(key) = &self.prefs.page.project {
@@ -387,9 +408,18 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 }
 
 #[derive(Clone, Default)]
+enum WindowSurface {
+    #[default]
+    Local,
+    #[cfg(test)]
+    Legacy,
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Machines {
     #[cfg(test)]
     pub(crate) image_fixture: BTreeMap<String, Vec<u8>>,
+    surface: WindowSurface,
     signed_approvals: signed_approval::SignedApprovals,
     answers: decisions::Answers,
     chats: BTreeMap<issue_chat::Key, crate::issue_chat::Request>,
@@ -409,6 +439,20 @@ pub(super) struct Machines {
 }
 
 impl Machines {
+    /// Keep the retired chrome available to the far-view fixtures until its code is removed.
+    pub(crate) fn legacy_ui(&self) -> bool {
+        !matches!(self.surface, WindowSurface::Local)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_legacy_ui(&mut self, legacy: bool) {
+        self.surface = if legacy {
+            WindowSurface::Legacy
+        } else {
+            WindowSurface::Local
+        };
+    }
+
     /// Whether the Rule 1 gate is verified; pairing never opens while it is closed.
     pub(crate) fn signed_gate_enabled(&self) -> bool {
         self.signed_gate().is_enabled()
@@ -495,7 +539,6 @@ impl Machines {
                 gallery.visible = crate::pulls::images::Visibility::default();
             }
             session.tools.detach();
-            session.map = session.map.snapshot();
         }
         copy.add.controls = None;
         copy
@@ -515,7 +558,7 @@ impl Machines {
         let session = self.session()?;
         match pane {
             Pane::Reader => Some(&session.reader_scroll),
-            Pane::Board | Pane::Backlog | Pane::List => Some(&session.scroll),
+            Pane::FarTickets | Pane::Backlog | Pane::List => Some(&session.scroll),
             Pane::Questions | Pane::Pulls | Pane::Go | Pane::Steps => {
                 Some(&session.decision_scroll)
             }
@@ -654,8 +697,7 @@ impl Machines {
 }
 
 impl Shell {
-    pub(super) fn start_machines(&mut self, initial: Option<String>, cx: &Context<Self>) {
-        self.machines.selected = initial;
+    pub(super) fn start_machines(&mut self, cx: &Context<Self>) {
         if let Some(j) = &self.journal {
             self.machines.answers.open(&j.0);
         }
@@ -669,6 +711,8 @@ impl Shell {
         }
         self.discover(cx);
         Self::poll_far_allocation(cx);
+        Self::poll_far_home(cx);
+        Self::poll_far_triage(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -731,9 +775,13 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let Ok(query) = this.update(cx, |s, _| {
+                    let session = s.machines.session()?;
+                    let split = s.split_visible();
+                    if session.home_visible(split) && !split {
+                        return None;
+                    }
                     s.machines.far_approvals()?.capacity.as_ref()?.limit?;
                     let identity = s.machines.current()?;
-                    let session = s.machines.session()?;
                     let data = session.data.as_ref()?;
                     let route = s
                         .machines

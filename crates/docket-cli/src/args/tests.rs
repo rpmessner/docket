@@ -106,7 +106,9 @@ fn cases() -> &'static [(Job, &'static str)] {
 
 const PULL_GATE: &[(Job, &str)] = &[(Job::Write, "pull record-gate URL HEAD pass command")];
 
-const PAUSES: &[(Job, &str)] = &[
+const STEERING: &[(Job, &str)] = &[
+    (Job::Write, "first a-1 add --owner"),
+    (Job::Write, "first a-1 earlier --owner --json"),
     (Job::Write, "pause ID --until OTHER --owner"),
     (Job::Write, "resume ID --owner"),
 ];
@@ -172,6 +174,7 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
 const TICKET_STATE: &[(Job, &str)] = &[
     (Job::Read, "ticket-state"),
     (Job::Read, "ticket-state --all-projects --json"),
+    (Job::Read, "column preview --json"),
 ];
 
 #[test]
@@ -196,6 +199,7 @@ fn capacity_report_accepts_bounds_and_project_totals() {
 const CONNECTION: &[(Job, &str)] = &[
     (Job::Connect, "connect"),
     (Job::Connect, "connect --schema"),
+    (Job::Write, "connect end app-1 --reason retired"),
 ];
 
 #[test]
@@ -207,7 +211,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
         .chain(TICKET_STATE)
-        .chain(PAUSES)
+        .chain(STEERING)
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)
@@ -231,6 +235,7 @@ fn catalog_routes_keep_their_jobs() {
         if !matches!(
             cmd.path,
             "pull"
+                | "column"
                 | "repo"
                 | "dep"
                 | "doc"

@@ -95,7 +95,6 @@ impl Session {
 impl Shell {
     pub(in crate::machines::view) fn enter_machine_page(&mut self, cx: &mut Context<Self>) {
         self.selection.clear();
-        self.machines.set_reader_menu(None);
         let Some(s) = self.machines.session_mut() else {
             return;
         };
@@ -123,7 +122,12 @@ impl Shell {
         e: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        let Some(s) = self.machines.session_mut().filter(|s| s.showing_tickets()) else {
+        let split = self.split_visible();
+        let Some(s) = self
+            .machines
+            .session_mut()
+            .filter(|s| s.showing_tickets() && !s.home_visible(split) && !s.reading_triage())
+        else {
             return;
         };
         let key = &e.keystroke;

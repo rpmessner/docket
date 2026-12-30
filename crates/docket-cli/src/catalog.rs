@@ -289,6 +289,26 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "column",
+        "Read the saved-column migration preview.",
+        "preview",
+        GROUP,
+        &[],
+        ["column preview", "column preview --json"],
+        GROUP_OUT
+    ),
+    command!(
+        Read,
+        "column preview",
+        "Preview the migration to saved ticket columns.",
+        "",
+        "Proposes one column per ticket and lists uncertain cases. Does not save moves or change legacy records.",
+        &[],
+        ["column preview", "column preview --json"],
+        "tickets: one proposal per ticket, with reason and evidence; uncertain: cases to check before switching."
+    ),
+    command!(
+        Read,
         "ticket-state",
         "Read the state of every open ticket.",
         "[--all-projects]",
@@ -364,11 +384,24 @@ pub(crate) static COMMANDS: &[Command] = &[
         Connect,
         "connect",
         "Connect foreman to docket.",
-        "[--schema]",
+        "[--schema] | end <ticket> --reason <text>",
         "Exchange JSON lines over standard input and output. With --schema, print the protocol without connecting.",
         &[("--schema", "", "Print the versioned JSON Schema.")],
         ["connect", "connect --schema"],
         "One JSON message per line, or the JSON Schema."
+    ),
+    command!(
+        Write,
+        "connect end",
+        "End a disconnected Foreman run for manual takeover.",
+        "<ticket> --reason <text>",
+        "Run from the ticket checkout in a live owner or coordinator Herdr terminal, after confirming the Foreman workers have stopped. This ends the ledger run, not its workers. It leaves the ticket and Go unchanged.",
+        &[("--reason", "TEXT", "Record why the run ended.")],
+        [
+            "connect end app-1 --reason 'Foreman retired'",
+            "connect end app-1 --reason 'Taking over by hand' --json"
+        ],
+        "Ended run ID."
     ),
     command!(
         Read,
@@ -436,7 +469,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ages",
         "List ticket age and idle days, longest idle first.",
         "[options]",
-        "Includes closed tickets. Age counts days since created; idle counts days\nsince the last commit to the ticket file. Sorting and --idle-over use\nthat raw idle value. Unknown idle sorts last.\nEFFECTIVE (effective_idle_days) is the Timeline idle count. With one\ncommit it counts from the last note or, without a note, creation.\nBASIS (idle_basis) is commit, note or created.\nJSON also adds age_days, idle_days, last_commit, commits, last_note (last dated\nNotes bullet), status_since, ready and dirty (file differs from HEAD).\nUnavailable facts are null, including Git facts for shallow or untracked\ntickets. An imported status without a known start has no status_since.",
+        "Includes closed tickets. Age counts days since created; idle counts days\nsince the last commit to the ticket file. Sorting and --idle-over use\nthat raw idle value. Unknown idle sorts last.\nEFFECTIVE (effective_idle_days) is the triage idle count. With one\ncommit it counts from the last note or, without a note, creation.\nBASIS (idle_basis) is commit, note or created.\nJSON also adds age_days, idle_days, last_commit, commits, last_note (last dated\nNotes bullet), status_since, ready and dirty (file differs from HEAD).\nUnavailable facts are null, including Git facts for shallow or untracked\ntickets. An imported status without a known start has no status_since.",
         &[
             STATUS,
             (
@@ -1311,7 +1344,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--reason",
             "text",
-            "Record why the launcher refused to start."
+            "Record why the launcher refused to start. On a scheduled card this is a public reason."
         )],
         [
             "slot launch-failed app-1 42",
@@ -1415,6 +1448,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "first",
+        "Change the machine-wide First order without changing approval.",
+        "<id> (add|earlier|later|remove) --owner",
+        "Add puts a ticket or epic at the end of First and clears its own pause. Earlier and later move one place at a time. Run in the ticket's main checkout.",
+        &[("--owner", "", "Required.")],
+        ["first app-1 add --owner", "first app-1 earlier --owner"],
+        "Ticket ID, First place and total (null if removed), and whether it resumed."
+    ),
+    command!(
+        Write,
         "pause",
         "Pause new builds for a ticket or epic without changing approval.",
         "<id> [--until <ticket-id>] --owner",
@@ -1440,14 +1483,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|instruction:<id>|condition:<auth|quota|harness>|until:<timestamp>|parked-repo:<absolute-main-checkout>|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] [--recheck <command>] [--reset-at <timestamp>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nFor an owner stop, use instruction:<id> (12 lowercase hex digits). This creates no step and has no time limit. Run docket release <ticket-id> on resume.\nFor a machine condition the coordinator clears itself, use condition:auth, condition:quota or condition:harness with --recheck and/or --reset-at (UTC RFC 3339 ending in Z). Docket records the recheck and reports clearable once --reset-at passes.\nTo wait for a date, use until:<timestamp> with a future UTC RFC 3339 timestamp, such as until:2099-01-01T00:00:00Z. At that time the hold reports as clearable; run docket release <ticket-id> to lift it.\nFor a parked project, use parked-repo:<absolute-main-checkout> with the exact path from docket coordinator --json. This creates no owner step and does not expire. When a coordinator read confirms the project is back, JSON reports ready_to_resume. Run docket release <ticket-id> to lift the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
+        "<id> --reason <text> [--waits-on owner|instruction:<id>|condition:<auth|quota|harness>|until:<timestamp>|machine:<name>|parked-repo:<absolute-main-checkout>|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] [--recheck <command>] [--reset-at <timestamp>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nFor an owner stop, use instruction:<id> (12 lowercase hex digits). This creates no step and has no time limit. Run docket release <ticket-id> on resume.\nFor a machine condition the coordinator clears itself, use condition:auth, condition:quota or condition:harness with --recheck and/or --reset-at (UTC RFC 3339 ending in Z). Docket records the recheck and reports clearable once --reset-at passes.\nTo wait for a date, use until:<timestamp> with a future UTC RFC 3339 timestamp, such as until:2099-01-01T00:00:00Z. At that time the hold reports as clearable; run docket release <ticket-id> to lift it.\nTo wait for a named machine, use machine:<name> with the exact name from hc machine ls. It does not expire; run docket release <ticket-id> to lift it.\nFor a parked project, use parked-repo:<absolute-main-checkout> with the exact path from docket coordinator --json. This creates no owner step and does not expire. When a coordinator read confirms the project is back, JSON reports ready_to_resume. Run docket release <ticket-id> to lift the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner, instruction:<id>, condition:<auth|quota|harness>, until:<UTC RFC 3339 timestamp>, parked-repo:<absolute-main-checkout>, a ticket, question or step ID, or a GitHub pull request URL."
+                "owner, instruction:<id>, condition:<auth|quota|harness>, until:<UTC RFC 3339 timestamp>, machine:<name>, parked-repo:<absolute-main-checkout>, a ticket, question or step ID, or a GitHub pull request URL."
             ),
             (
                 "--recheck",
@@ -1970,20 +2013,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         } else {
             "Unavailable. Rebuild with default features."
         },
-        "[--machine <name> | --swipe-log]",
+        "[--swipe-log]",
         "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
-        &[
-            (
-                "--machine",
-                "NAME",
-                "Open a new window on this Herdr machine instead of Local."
-            ),
-            (
-                "--swipe-log",
-                "",
-                "Print up to 32 recent Mac swipe records without opening a window."
-            )
-        ],
+        &[(
+            "--swipe-log",
+            "",
+            "Print up to 32 recent Mac swipe records without opening a window."
+        )],
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."
     ),
@@ -2047,7 +2083,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "board | list | graph [board epic ID] | questions | timeline | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nBoard or Graph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID (use @none for No project on Board).\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "home (alias: board) | list | graph [epic ID] | questions | triage | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID.\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

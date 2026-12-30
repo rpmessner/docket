@@ -1,10 +1,14 @@
 //! One inline reason editor; each checkout keeps its own action receipts.
 use crate::{Shell, editor::Editor, theme::Theme};
-use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
+use docket_core::{
+    Decision as ApprovalDecision, Repository, Role, Triage, TriageReceipt, WindowTriageUndo,
+    question::delivery::Wake,
+};
 use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    sync::Arc,
     time::Instant,
 };
 
@@ -59,27 +63,17 @@ docket_fsm::machine! {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn park_and_close_require_their_own_inline_confirmation() {
-        for row in TABLE {
-            for &from in row.from {
-                let effect = |e| step(from, row.event).is_ok_and(|s| s.effects.contains(&e));
-                assert_eq!(
-                    effect(Effect::Postpone),
-                    from == State::Reason && row.event == Event::Park
-                );
-                assert_eq!(
-                    effect(Effect::Notify),
-                    from == State::Locked && matches!(row.event, Event::BringBack | Event::MarkGo)
-                );
-                assert_eq!(
-                    effect(Effect::Finish),
-                    from == State::Confirming && row.event == Event::Confirm
-                );
-            }
+#[derive(Clone)]
+enum Receipt {
+    Ordinary(Box<TriageReceipt>),
+    Triage(Arc<WindowTriageUndo>),
+}
+
+impl Receipt {
+    fn undo(&self, root: &std::path::Path) -> Result<(), docket_core::RepositoryError> {
+        match self {
+            Self::Ordinary(saved) => saved.undo(root, Role::Owner),
+            Self::Triage(saved) => saved.undo(root, Role::Owner),
         }
     }
 }
@@ -104,18 +98,19 @@ pub(crate) fn action_column() -> Div {
 pub(crate) enum Place {
     Epic,
     Go,
-    Timeline,
     Backlog,
+    Triage,
 }
-use Place::{Backlog, Timeline};
+use Place::Backlog;
 
 #[derive(Clone)]
 struct Decision {
     state: State,
     id: String,
-    receipt: Option<TriageReceipt>,
+    receipt: Option<Receipt>,
     approved_title: Option<String>,
     message: String,
+    attempted: Option<Triage>,
 }
 #[derive(Default, Clone)]
 pub(super) struct Panel {
@@ -165,7 +160,12 @@ impl Shell {
         event: Event,
         cx: &mut Context<Self>,
     ) {
-        let Some(repo) = self.ticket_repos().into_iter().find(|r| r.root == key.0) else {
+        let repos = if key.1 == Place::Triage {
+            self.triage_sources().collect()
+        } else {
+            self.ticket_repos()
+        };
+        let Some(repo) = repos.into_iter().find(|r| r.root == key.0) else {
             return;
         };
         // A build may start while the reader's optional reason is being typed.
@@ -187,6 +187,7 @@ impl Shell {
                 receipt: None,
                 approved_title: None,
                 message: String::new(),
+                attempted: None,
             });
         if row.id != id && row.state == State::Writing {
             return;
@@ -215,6 +216,7 @@ impl Shell {
             Some(Effect::Restore) => None,
             Some(Effect::Edit | Effect::Notify) | None => return,
         };
+        row.attempted = edit;
         let receipt = row.receipt.clone();
         let reason = if edit == Some(Triage::Park) {
             self.backlog
@@ -230,12 +232,16 @@ impl Shell {
         key: (PathBuf, Place),
         id: String,
         edit: Option<Triage>,
-        receipt: Option<TriageReceipt>,
+        receipt: Option<Receipt>,
         reason: String,
         reviewed: Option<docket_core::Ticket>,
         cx: &Context<Self>,
     ) {
         let (root, place) = key.clone();
+        let unapproved = place == Place::Triage
+            && reviewed
+                .as_ref()
+                .is_some_and(|ticket| matches!(ticket.decision(), ApprovalDecision::Undecided));
         cx.spawn(async move |this, cx| {
             let target = root.clone();
             let ticket = id.clone();
@@ -245,25 +251,24 @@ impl Shell {
                     match edit {
                         Some(a) => {
                             let seen = reviewed.as_ref().ok_or("Ticket no longer available.")?;
-                            Repository::record_triage(
-                                &target,
-                                &ticket,
-                                a,
-                                &reason,
-                                Some(seen),
-                                Role::Owner,
-                            )
-                            .map(|(ticket, saved)| {
+                            let written = if place == Place::Triage {
+                                Repository::record_window_triage(&target, seen, a, &reason, Role::Owner)
+                                    .map(|(ticket, saved)| (ticket, saved.map(|r| Receipt::Triage(Arc::new(r)))))
+                            } else {
+                                Repository::record_triage(&target, &ticket, a, &reason, Some(seen), Role::Owner)
+                                    .map(|(ticket, saved)| (ticket, Some(Receipt::Ordinary(Box::new(saved)))))
+                            };
+                            written.map(|(ticket, saved)| {
                                 if a == Triage::MarkGo {
                                     crate::jev::after_go(&target);
                                 }
-                                (Some(saved), ticket.is_backlogged())
+                                (saved, ticket.is_backlogged())
                             })
                             .map_err(|e| crate::go::approval_error(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
-                            .undo(&target, Role::Owner)
+                            .undo(&target)
                             .map(|()| (None, false))
                             .map_err(|e| crate::go::approval_error(&e)),
                     }
@@ -274,8 +279,8 @@ impl Shell {
                     return;
                 };
                 let outcome = match result {
-                    Ok((Some(_), _)) => Event::Saved,
-                    Ok((None, _)) => Event::Restored,
+                    Ok(_) if edit.is_some() => Event::Saved,
+                    Ok(_) => Event::Restored,
                     Err(_) => Event::Error,
                 };
                 let Ok(end) = step(row.state, outcome) else {
@@ -287,15 +292,17 @@ impl Shell {
                         row.receipt = saved;
                         row.approved_title = approved_title;
                         row.message = match edit {
+                            Some(Triage::Park) if unapproved => "Parked in Backlog. Approve it to bring it back.",
                             Some(Triage::Park) => "Parked in Backlog",
                             Some(Triage::BringBack) if parked => {
                                 "Still in Backlog: no approved epic. Choose Approve to bring it back."
                             }
                             Some(Triage::BringBack) => "Using epic approval",
                             Some(Triage::MarkGo) => "Approved",
+                            Some(Triage::CloseStale) if unapproved => "Closed as stale. Undo moves it to Backlog.",
                             Some(Triage::CloseStale) => "Closed as stale",
                             Some(Triage::CloseFinished) => "Epic closed",
-                            Some(Triage::StillWanted) => "Still wanted",
+                            Some(Triage::StillWanted) => "Note saved",
                             None => "",
                         }
                         .into();
@@ -305,7 +312,7 @@ impl Shell {
                                 || other.id != id
                                 || other.state == State::Writing
                         });
-                        s.triage.last_write = Some(Instant::now());
+                        s.last_write = Some(Instant::now());
                         let address = s.model.as_ref().and_then(|m| m.coordinator(&root));
                         Self::wake(&root, address, Wake::Triage(id, edit), cx);
                     }
@@ -420,7 +427,7 @@ impl Shell {
                     id,
                     "Park",
                     Event::Park,
-                    matches!(place.1, Place::Go | Timeline),
+                    matches!(place.1, Place::Go | Place::Triage),
                     t,
                     cx,
                 ))
@@ -461,6 +468,7 @@ impl Shell {
             )
         };
         button
+            .when(place.1 == Place::Epic, |b| b.tab_stop(true))
             .when(place.1 == Backlog, |b| {
                 b.focusable()
                     .tab_stop(true)
@@ -523,6 +531,28 @@ impl Shell {
         self.finished_controls(repo, id, true, t, cx)
     }
 
+    pub(crate) fn begin_close_epic(&mut self, root: PathBuf, id: &str, cx: &mut Context<Self>) {
+        self.park_event((root, Place::Epic), id, Event::Close, cx);
+    }
+
+    pub(crate) fn epic_confirmation(
+        &self,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let place = (repo.root.as_path(), Place::Epic);
+        let row = self.parked_row(place).filter(|row| row.id == id)?;
+        if row.state == State::Reason {
+            self.park_field(id, place, t, cx)
+        } else if row.state == State::Confirming {
+            self.finished_controls(repo, id, false, t, cx)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn finished_controls(
         &self,
         repo: &Repository,
@@ -538,38 +568,27 @@ impl Shell {
             .filter(|r| r.id == id)
             .map(|r| r.state);
         let button = |label, event| Self::row_button(place, id, label, event, !with_count, t, cx);
-        // Leave the center of a compact map tile available for opening the epic.
-        let line = div()
-            .flex()
-            .justify_between()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_xs();
+        let line = div().flex().items_center().gap_2().text_xs();
         let label = format!("Finished · {count} closed");
         match state {
             Some(State::Writing | State::Done) => None,
-            // The text gets the card width (min_w_0) and wraps; the decision pair sits below it.
             Some(State::Confirming) => Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_xs()
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .map(crate::hit!(format!("close confirmation {id}")))
-                            .child("Close epic? Undo reopens without restoring approval."),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button("Confirm", Event::Confirm))
-                            .child(button("Cancel", Event::Cancel)),
-                    ),
+                line.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .map(crate::hit!(format!("close confirmation {id}")))
+                        .child("Close epic? Undo reopens without restoring approval."),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .self_start()
+                        .gap_2()
+                        .child(button("Cancel", Event::Cancel))
+                        .child(button("Confirm", Event::Confirm)),
+                ),
             ),
             _ if !with_count => {
                 use crate::{menu::row, theme::Icon};
@@ -591,6 +610,8 @@ impl Shell {
             _ => Some(
                 line.child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_color(rgb(t.closed))
                         .map(crate::hit!(label.clone()))
                         .child(label),
@@ -620,7 +641,7 @@ impl Shell {
         if row.state == State::Done && row.receipt.is_some() {
             let id = row.id.clone();
             let key = (place.0.to_owned(), place.1);
-            if place.1 == Timeline {
+            if place.1 == Place::Triage {
                 return Some(crate::go::receipts::row(
                     format!("{id} Undo"),
                     row.message.clone(),
@@ -650,11 +671,7 @@ impl Shell {
             State::Writing => Some(line.child("Saving…")),
             State::Failed | State::Done => {
                 let id = &row.id;
-                let message = if place.1 == Timeline {
-                    row.message.clone()
-                } else {
-                    format!("{id} · {}", row.message)
-                };
+                let message = format!("{id} · {}", row.message);
                 if place.1 == Backlog && row.state == State::Failed {
                     line = line
                         .rounded_md()
@@ -680,7 +697,7 @@ impl Shell {
                         id,
                         "Dismiss",
                         Event::Cancel,
-                        matches!(place.1, Place::Go | Timeline),
+                        place.1 == Place::Go,
                         t,
                         cx,
                     ));
@@ -697,18 +714,184 @@ impl Shell {
             | State::Uncertain => None,
         }
     }
-    pub(crate) fn timeline_park(
+    pub(super) fn triage_backlog_actions(
         &self,
         repo: &Repository,
-        id: &str,
+        ticket: &docket_core::Ticket,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let key = (repo.root.as_path(), Timeline);
-        self.parked_row(key).filter(|r| r.id == id)?;
-        self.park_field(id, key, t, cx)
-            .or_else(|| self.park_message(key, t, cx))
+        use crate::{menu::row, theme::Icon};
+        let key = (repo.root.as_path(), Place::Triage);
+        let id = &ticket.id;
+        let row = self.parked_row(key).filter(|row| &row.id == id);
+        if row.is_some_and(|row| {
+            matches!(
+                row.state,
+                State::Reason | State::Confirming | State::Writing | State::Failed
+            )
+        }) {
+            return None;
+        }
+        if ticket.is_backlogged() {
+            if repo.can_use_epic_approval(ticket) {
+                return Some(div().child(Self::row_button(
+                    key,
+                    id,
+                    "Bring back",
+                    Event::BringBack,
+                    true,
+                    t,
+                    cx,
+                )));
+            }
+            let (root, target) = (repo.root.clone(), id.clone());
+            return Some(
+                div().child(
+                    crate::kit::primary(
+                        t,
+                        "triage-bring-back",
+                        "Bring back".into(),
+                        crate::kit::State::Rest,
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.triage_backlog_reader(&root, &target, cx);
+                    })),
+                ),
+            );
+        }
+        if ticket.status() == docket_core::Status::Closed {
+            return None;
+        }
+        let (root, target) = (repo.root.clone(), id.clone());
+        let park = row::Item::action("Move to Backlog", Icon::Archive, move |s, w, cx| {
+            s.begin_park(&root, Place::Triage, &target, t, w, cx);
+        });
+        let (root, target) = (repo.root.clone(), id.clone());
+        let close = row::Item::action("Close as stale", Icon::Error, move |s, _, cx| {
+            s.park_event((root.clone(), Place::Triage), &target, Event::Close, cx);
+        })
+        .danger();
+        Some(div().children(row::footer_menu(
+            "triage-page",
+            id,
+            vec![park, close],
+            t,
+            cx,
+        )))
     }
+
+    pub(super) fn triage_backlog_notice(
+        &self,
+        repo: &Repository,
+        ticket: &docket_core::Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let key = (repo.root.as_path(), Place::Triage);
+        let id = &ticket.id;
+        let row = self.parked_row(key).filter(|row| &row.id == id)?;
+        let cancel = || Self::row_button(key, id, "Cancel", Event::Cancel, true, t, cx);
+        match row.state {
+            State::Reason => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(self.park_field(id, key, t, cx))
+                    .child(cancel()),
+            ),
+            State::Confirming => Some(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(format!("Close {} as stale?", ticket.title)),
+                    )
+                    .child(cancel())
+                    .child(Self::row_button(
+                        key,
+                        id,
+                        "Confirm close",
+                        Event::Confirm,
+                        true,
+                        t,
+                        cx,
+                    )),
+            ),
+            State::Failed => {
+                let (root, target, edit) = (repo.root.clone(), id.clone(), row.attempted);
+                let retry = crate::kit::secondary(
+                    t,
+                    "triage-retry-backlog",
+                    "Try again".into(),
+                    crate::kit::State::Rest,
+                )
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip("Review the change and try again".into(), t))
+                        .into()
+                })
+                .on_click(cx.listener(move |s, _, w, cx| match edit {
+                    Some(Triage::Park) => s.begin_park(&root, Place::Triage, &target, t, w, cx),
+                    Some(Triage::CloseStale) => {
+                        s.park_event((root.clone(), Place::Triage), &target, Event::Close, cx);
+                    }
+                    Some(Triage::BringBack) => {
+                        s.park_event((root.clone(), Place::Triage), &target, Event::BringBack, cx);
+                    }
+                    None => s.park_event((root.clone(), Place::Triage), &target, Event::Undo, cx),
+                    Some(Triage::CloseFinished | Triage::MarkGo | Triage::StillWanted) => (),
+                }));
+                Some(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child("Couldn't save that. Nothing changed.")
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(t.muted))
+                                        .child(row.message.clone()),
+                                ),
+                        )
+                        .child(cancel())
+                        .child(retry),
+                )
+            }
+            State::Idle
+            | State::Writing
+            | State::Done
+            | State::Locked
+            | State::Asking
+            | State::Asked
+            | State::Unreachable
+            | State::Uncertain => self.park_message(key, t, cx),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity_backlog(repo: &Repository) -> BTreeSet<String> {
+        groups::plan(repo, repo.backlog())
+            .into_iter()
+            .flat_map(|group| {
+                group
+                    .parked
+                    .map(|epic| epic.id.clone())
+                    .into_iter()
+                    .chain(group.rows.into_iter().map(|(row, _)| row.ticket.id.clone()))
+            })
+            .collect()
+    }
+
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let focus = self.backlog.focus.get_or_init(|| cx.focus_handle()).clone();
         let desk = self.desk_focus.clone();
@@ -767,7 +950,7 @@ impl Shell {
         let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
         if empty {
             panel = panel.child(div().px_4().py_3().child(
-                "Nothing is parked here. Choose Move to Backlog in Work approvals or Timeline to park a ticket.",
+                "Nothing is parked here. Choose Move to Backlog in Work approvals or Triage to park a ticket.",
             ));
         }
         panel.child(crate::scroll_cue::wrap(
@@ -950,6 +1133,31 @@ impl Shell {
                 t,
                 cx,
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn park_and_close_require_their_own_inline_confirmation() {
+        for row in TABLE {
+            for &from in row.from {
+                let effect = |e| step(from, row.event).is_ok_and(|s| s.effects.contains(&e));
+                assert_eq!(
+                    effect(Effect::Postpone),
+                    from == State::Reason && row.event == Event::Park
+                );
+                assert_eq!(
+                    effect(Effect::Notify),
+                    from == State::Locked && matches!(row.event, Event::BringBack | Event::MarkGo)
+                );
+                assert_eq!(
+                    effect(Effect::Finish),
+                    from == State::Confirming && row.event == Event::Confirm
+                );
+            }
         }
     }
 }

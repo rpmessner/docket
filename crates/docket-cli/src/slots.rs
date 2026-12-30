@@ -6,13 +6,14 @@ use docket_core::question::delivery::Wake;
 use docket_core::{
     Repository, Status,
     capacity::{BuildSettings, Limits},
+    column::{Actor, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
     herdr::{self, BuildObservation, Snapshot},
     pickup::Pickup,
     slots::{
         Job, JobKind, Occupied, SlotSettings,
         collision::{self, PullRoster, RosterMark, Target},
-        history::{History, MachineLock, NoticeResult, WaitLine},
+        history::{Event as SlotEvent, History, MachineLock, NoticeResult, WaitLine},
         inputs, notice,
         reading::{
             self, Action, Allocation, CollisionProject, Reading, Refusal, ReportNeed, Seen, Usage,
@@ -403,13 +404,13 @@ impl Machine {
         reader: &'a Repository,
         config: &Config,
         pulls: &(impl Fn(&Path) -> Pulls + Sync),
-        history: &io::Result<History>,
+        history: Option<&History>,
         poll: Option<&mut poll::Poll>,
     ) -> io::Result<(Vec<Project<'a>>, BTreeMap<String, CollisionProject>)> {
         // Reconciliation may require a fresh forge read. The unlocked history is
         // only a hint; the actual rank and observation check use the locked read.
-        let (previous, history_len) = history.as_ref().map_or_else(
-            |_| (Cow::default(), None),
+        let (previous, history_len) = history.map_or_else(
+            || (Cow::default(), None),
             |history| match poll {
                 Some(poll) => poll.before_git(history).map_or_else(
                     |_| (Cow::default(), None),
@@ -479,7 +480,7 @@ impl Machine {
             Read {
                 snapshot: herdr::snapshot,
                 pulls: pull_source,
-                history: machine_history(),
+                data_dir: docket_platform::data_dir(),
                 poll: None,
                 notify: |lines: &[WaitLine]| self.notify(reader, config, lines),
             },
@@ -502,7 +503,7 @@ impl Machine {
         let Read {
             snapshot,
             pulls,
-            history,
+            data_dir,
             mut poll,
             notify,
         } = source;
@@ -518,12 +519,14 @@ impl Machine {
         {
             built.insert(ticket.to_owned());
         }
+        let store = data_dir.map(|dir| (History::new(&dir), dir));
+        let history = store.iter().map(|(history, _)| history).next();
         let (mut projects, collision) =
-            self.prepare_projects(reader, config, &pulls, &history, poll.as_deref_mut())?;
+            self.prepare_projects(reader, config, &pulls, history, poll.as_deref_mut())?;
         // The snapshot is taken under the lock, so readers see builds in order.
-        let locked = history.and_then(|history| {
+        let locked = store.and_then(|(history, dir)| {
             let lock = history.lock(lock_wait)?;
-            Ok((history, lock))
+            Ok((dir, history, lock))
         });
         let Ok(mut snapshot) = snapshot() else {
             return Ok((None, reader_facts(projects), Slots::Unranked));
@@ -534,7 +537,10 @@ impl Machine {
         let mut offered = BTreeSet::new();
         let slots = match locked {
             Err(error) => Slots::Paused(error),
-            Ok((history, lock)) => {
+            Ok((dir, history, lock)) => {
+                let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
+                let first = docket_core::first::List::read_settled(&dir, &sources)?;
+                let first = first.places(&sources);
                 for project in &mut projects {
                     project.facts.pauses = project
                         .repo
@@ -547,8 +553,10 @@ impl Machine {
                     foreman: offer.is_some(),
                 };
                 let mut input =
-                    RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
-                input.observe_foreman_in_snapshot(&mut snapshot)?;
+                    RankInput::new(&projects, &snapshot, settings, &built, collision.clone())
+                        .with_first(&first);
+                self.observe_foreman(&dir, reader, &mut input, &mut snapshot, request.foreman)?;
+                let (foreman_grants, observed_at) = (input.managed.clone(), Timestamp::now());
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
                     None => history.read_replay().map(|lines| {
@@ -565,6 +573,14 @@ impl Machine {
                     Ok(Err(refusal)) => Slots::Refused(refusal),
                     Ok(Ok(reading)) => match append_rank(&history, &lock, reading) {
                         Ok(reading) => {
+                            apply_board_lines(
+                                self,
+                                reader,
+                                &reading.lines,
+                                &foreman_grants,
+                                action,
+                                observed_at,
+                            );
                             if let Some(offer) = offer {
                                 offered =
                                     offer_grants(offer, &projects, &snapshot, &reading.granted)?;
@@ -585,6 +601,34 @@ impl Machine {
             }
         }
         Ok((Some(snapshot), reader_facts(projects), slots))
+    }
+
+    fn observe_foreman(
+        &self,
+        data: &Path,
+        reader: &Repository,
+        input: &mut RankInput,
+        snapshot: &mut Snapshot,
+        foreman: bool,
+    ) -> io::Result<()> {
+        let ledger = crate::connect::Ledger::read_in(data)?;
+        input.observe_foreman_in_snapshot(snapshot, &ledger);
+        if !foreman && crate::connect::connected_in(data)? {
+            input.foreman_projects.extend(
+                self.others
+                    .iter()
+                    .filter_map(|(_, repo)| repo.prefix().map(str::to_owned)),
+            );
+            if self.reader_root.is_some()
+                && let Some(prefix) = reader.prefix()
+            {
+                input.foreman_projects.insert(prefix.to_owned());
+            }
+            input
+                .foreman_resumes
+                .extend(ledger.resumable().map(str::to_owned));
+        }
+        Ok(())
     }
 
     /// The project whose ticket prefix this is, by its configured root.
@@ -626,6 +670,77 @@ impl Machine {
     }
 }
 
+fn apply_board_lines(
+    machine: &Machine,
+    reader: &Repository,
+    lines: &[WaitLine],
+    foreman_grants: &BTreeMap<String, usize>,
+    action: Option<Action<'_>>,
+    observed_at: Timestamp,
+) {
+    for line in lines {
+        let reported_grant = line.admission.as_ref().map(|pin| pin.id).or(line.grant_id);
+        let is_offer =
+            reported_grant.is_some() && reported_grant == foreman_grants.get(&line.ticket).copied();
+        let queued_fix = matches!(action, Some(Action::Ask { ticket, job: JobKind::FixRound }) if ticket == line.ticket);
+        let effect = match line.event {
+            SlotEvent::Started if !line.continued && !is_offer => BoardSlot::Pickup,
+            SlotEvent::LaunchFailed => {
+                let Some(reason) = line.launch_failure_reason.as_deref() else {
+                    continue;
+                };
+                BoardSlot::Failed(reason)
+            }
+            SlotEvent::Waiting if queued_fix && line.job == JobKind::FixRound => {
+                BoardSlot::QueueFix
+            }
+            SlotEvent::Startable
+            | SlotEvent::Waiting
+            | SlotEvent::Granted
+            | SlotEvent::Started
+            | SlotEvent::Freed
+            | SlotEvent::Lapsed
+            | SlotEvent::Left
+            | SlotEvent::Seen
+            | SlotEvent::Collision
+            | SlotEvent::Redeemed
+            | SlotEvent::Revoked
+            | SlotEvent::OwnerPaused => continue,
+        };
+        let Some(root) = machine.root_of(reader, &line.project) else {
+            continue;
+        };
+        let result = (|| {
+            let root = Repository::main_checkout(&root)?;
+            let Some(mut card) = crate::board_events::Card::load(&root, &line.ticket)? else {
+                return Ok(());
+            };
+            match effect {
+                BoardSlot::Pickup => card.pickup(Actor::Coordinator, observed_at),
+                BoardSlot::Failed(reason) => {
+                    let reason = reason.replace(char::is_control, " ");
+                    card.wait(Actor::Coordinator, &reason, observed_at)
+                }
+                BoardSlot::QueueFix => card.apply(
+                    ColumnEvent::QueueFix,
+                    Actor::Worker,
+                    ColumnRun::Idle,
+                    None,
+                    observed_at,
+                ),
+            }
+        })();
+        // A failed card write cannot un-consume a grant or free its slot.
+        crate::board_events::warn(&line.ticket, result);
+    }
+}
+
+enum BoardSlot<'a> {
+    Pickup,
+    Failed(&'a str),
+    QueueFix,
+}
+
 fn append_rank(history: &History, lock: &MachineLock, mut reading: Reading) -> io::Result<Reading> {
     history.append(&reading.lines)?;
     if let Some(evidence) = reading.capacity_snapshot.take() {
@@ -644,11 +759,7 @@ fn offer_grants(
     let mut offered = BTreeSet::new();
     let live = snapshot.live_build_turns();
     for grant in grants {
-        if !matches!(
-            grant.job,
-            JobKind::New | JobKind::DesignRound | JobKind::AfterPick | JobKind::Resume
-        ) || live.contains_key(&grant.ticket)
-        {
+        if !reading::foreman_start(grant.job, true) || live.contains_key(&grant.ticket) {
             continue;
         }
         if let Some(project) = projects
@@ -707,7 +818,7 @@ fn launch_worktree_error(
 struct Read<'a, Observe, PullSource, Notify> {
     snapshot: Observe,
     pulls: PullSource,
-    history: io::Result<History>,
+    data_dir: io::Result<PathBuf>,
     poll: Option<&'a mut poll::Poll>,
     notify: Notify,
 }
@@ -770,6 +881,8 @@ struct RankInput {
     live_builds: BTreeMap<String, Option<BuildObservation>>,
     running: Vec<Occupied>,
     managed: BTreeMap<String, usize>,
+    foreman_projects: BTreeSet<String>,
+    foreman_resumes: BTreeSet<String>,
     owner_stopped: BTreeSet<String>,
     startable: Vec<Job>,
     specified: BTreeSet<String>,
@@ -965,6 +1078,8 @@ impl RankInput {
             live_builds: snapshot.live_build_turns(),
             running: running_slots(snapshot),
             managed: BTreeMap::new(),
+            foreman_projects: BTreeSet::new(),
+            foreman_resumes: BTreeSet::new(),
             owner_stopped,
             startable,
             specified,
@@ -978,16 +1093,32 @@ impl RankInput {
         }
     }
 
-    fn observe_foreman_in_snapshot(&mut self, snapshot: &mut Snapshot) -> io::Result<()> {
+    fn with_first(mut self, places: &BTreeMap<String, usize>) -> Self {
+        for job in self
+            .startable
+            .iter_mut()
+            .chain(&mut self.staying)
+            .chain(&mut self.review)
+            .chain(&mut self.approvable)
+        {
+            job.first = places.get(&job.ticket).copied();
+        }
+        self
+    }
+
+    fn observe_foreman_in_snapshot(
+        &mut self,
+        snapshot: &mut Snapshot,
+        ledger: &crate::connect::Ledger,
+    ) {
         let observed = self.running.len();
-        self.observe_foreman(&crate::connect::Ledger::read()?);
+        self.observe_foreman(ledger);
         snapshot.builds.extend(
             self.running
                 .iter()
                 .skip(observed)
                 .map(|build| build.ticket.clone()),
         );
-        Ok(())
     }
 
     fn observe_foreman(&mut self, ledger: &crate::connect::Ledger) {
@@ -1012,6 +1143,18 @@ impl RankInput {
         self.startable.retain(available);
         self.staying.retain(available);
         self.review.retain(available);
+        // A manual handoff is evidence of a prior build even if no slot
+        // reader saw it running. Its existing Go only covers finishing asks.
+        let handoffs = ledger.manual_handoffs();
+        self.built
+            .extend(handoffs.keys().map(|ticket| (*ticket).to_owned()));
+        let manual = |job: &mut Job| {
+            handoffs
+                .get(job.ticket.as_str())
+                .is_some_and(|since| job.go_at <= *since)
+        };
+        self.review.extend(self.startable.extract_if(.., manual));
+        self.review.extend(self.staying.extract_if(.., manual));
     }
 
     fn seen<'a>(
@@ -1054,6 +1197,10 @@ impl RankInput {
             reading::ManagedRuns {
                 consumed: Some(&self.managed),
                 coordinator: request.foreman,
+                priority: (!self.foreman_projects.is_empty()).then_some(reading::ForemanPriority {
+                    projects: &self.foreman_projects,
+                    resumes: &self.foreman_resumes,
+                }),
             },
         )?;
         // Only the window's read shows forecasts; a coordinator's never does.

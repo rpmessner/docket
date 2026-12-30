@@ -187,17 +187,6 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
                 "LimitClear",
             ][..],
         ),
-        (
-            "triage",
-            "docket-dnc.42.21",
-            "docket-dnc.37",
-            &[
-                "Tooltip Still wanted",
-                "Tooltip Move to Backlog",
-                "Tooltip Close as stale",
-                "Tooltip Copy number",
-            ][..],
-        ),
     ] {
         let mut s = Session::sized(width, 1150.);
         fixture(&mut s, page);
@@ -218,13 +207,7 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
             s.draw();
             assert_eq!(rest, measure(&mut s), "{page} hover {width}");
         }
-        let focused = |s: &mut Session, key: &str| {
-            if page == "triage" {
-                s.visible(key)
-            } else {
-                matches_focus(s, key)
-            }
-        };
+        let focused = |s: &mut Session, key: &str| matches_focus(s, key);
         for (index, key) in order.iter().enumerate() {
             if index == 0 {
                 for _ in 0..60 {
@@ -262,9 +245,12 @@ fn connected_timer_bounds() {
     let folder = std::env::var_os("DOCKET_CONNECTED_SHOTS").map(PathBuf::from);
     let mut running_width = None;
     for width in [1728_u16, 658, 820, 880, 1198, 1440] {
-        for page in ["board", "go"] {
+        for page in ["list", "go"] {
             let mut s = Session::sized(f32::from(width), 900.);
             fixture(&mut s, page);
+            if page == "list" {
+                s.hit("List");
+            }
             s.shell.update(&mut s.app, |shell, _| {
                 shell.machines.studio_footer(page == "go");
             });
@@ -307,7 +293,7 @@ fn connected_timer_bounds() {
                         "{page} {width}: pill should hug the text"
                     );
                 }
-                labels.extend(if page == "board" {
+                labels.extend(if page == "list" {
                     ["Resume coordinator", "Start a new one"]
                 } else {
                     ["candidate label", "Use this one"]
@@ -323,7 +309,7 @@ fn connected_timer_bounds() {
                 );
                 if let Some(folder) = &folder
                     && matches!(seconds, 9 | 3600)
-                    && matches!((width, page), (658 | 880, "go") | (820 | 1198, "board"))
+                    && matches!((width, page), (658 | 880, "go") | (820 | 1198, "list"))
                 {
                     capture(
                         &mut s,
@@ -340,7 +326,7 @@ fn machine_strip_stays_put_as_timers_tick() {
     for width in [658_u16, 1198] {
         for offline in [false, true] {
             let mut s = Session::sized(f32::from(width), 1100.);
-            fixture(&mut s, "board");
+            fixture(&mut s, "list");
             let mut baseline = None;
             for seconds in [0, 9, 10, 59, 60, 600, 3600, 604_800] {
                 s.shell.update(&mut s.app, |shell, _| {
@@ -369,13 +355,70 @@ fn machine_strip_stays_put_as_timers_tick() {
 }
 
 #[test]
-fn studio_board_uses_the_local_map_and_footer() {
+fn offline_triage_names_the_paused_blocker_without_repeating_the_footer_heading() {
+    use docket_core::ticket_state::{
+        self, Cause, Facts, Wait,
+        blocked::{Target, TicketRef},
+    };
+    let mut s = Session::sized(1600., 1000.);
+    let (repo, _) = seed(&s, "0");
+    let pauses = repo.root.join(".git/docket/pause");
+    fs::create_dir_all(&pauses).unwrap();
+    let blocker_id = "docket-dnc.37.18";
+    fs::File::create_new(pauses.join(blocker_id)).unwrap().write_all(
+        br#"{"ticket":"docket-dnc.37.18","by":"owner","at":"2026-12-27T12:30:00Z","until":null}"#,
+    ).unwrap();
+    let repo = Repository::load(&repo.root).unwrap();
+    let blocker = TicketRef {
+        project: Some(&repo.root),
+        id: blocker_id,
+    };
+    let now = jiff::Timestamp::now();
+    let mut page = docket_core::triage::Page::read(&[&repo], None, now, |_, ticket| {
+        let waits = ticket.id == "docket-dnc.37.17";
+        let facts = Facts {
+            approved: true,
+            blocker: waits.then_some(Wait {
+                cause: Cause::Ticket { id: blocker_id },
+                explanation: "Waiting for another ticket",
+                since: None,
+            }),
+            ..Facts::default()
+        };
+        (
+            ticket_state::decide(&facts, now),
+            None,
+            waits
+                .then_some(Target::Ticket { ticket: blocker })
+                .into_iter()
+                .collect(),
+        )
+    });
+    let first = page.in_turn.remove(0);
+    page.first.push(first);
+    let snapshot =
+        docket_core::remote::TriagePage::read(&page, jiff::civil::Date::ZERO, vec![], |_| None);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.triage_reader_fixture(snapshot);
+    });
+    s.draw();
+    assert!(s.visible(
+        "Triage card note Waits for Show platform changes on the departure board · Paused"
+    ));
+    assert!(s.visible("Triage footer row Show platform changes on the departure board · Paused"));
+    assert!(!s.visible(
+        "Triage footer row Waits for Show platform changes on the departure board · Paused"
+    ));
+}
+
+#[test]
+fn studio_list_keeps_the_remote_footer() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 1100.);
         fixture(&mut s, "board");
         s.draw();
-        assert!(s.visible("map group Active"));
-        assert!(!s.visible("Search tickets"));
+        s.hit("List");
+        assert!(s.visible("Search tickets"));
         assert!(
             s.bounds("Actions apply to studio_mac only.").center().y >= s.bounds("Refresh").top()
         );
@@ -388,56 +431,6 @@ fn studio_board_uses_the_local_map_and_footer() {
                 .contains(&s.bounds("Focus").center())
         );
         assert!(!s.visible("Coordinator: studio_mac/t42"));
-        s.hit("Finished");
-        assert!(!s.visible("tile-docket-dnc.37"));
-        s.hit("All");
-        s.hit("tile-docket-dnc.37");
-        assert!(s.visible("Open project-a docket-dnc.37.17"));
-        assert!(!s.visible("Open project-a docket-dnc.38.17"));
-        s.hit("Epic map");
-        assert!(s.visible("tile-docket-dnc.38"));
-        s.shell
-            .update(&mut s.app, |shell, _| shell.machines.studio_groups());
-        s.draw();
-        let mut bottom = s.bounds("map group Active").bottom();
-        for (group, id) in [("Cross-blocked", 40), ("Idle", 41), ("Finished", 42)] {
-            let heading = s.bounds(&format!("map group {group}"));
-            assert!(heading.top() >= bottom);
-            let tile = s.bounds(&format!("tile-docket-dnc.{id}"));
-            assert!(tile.top() >= heading.bottom());
-            bottom = tile.bottom();
-        }
-        s.hit("Cross-blocked");
-        assert!(s.visible("tile-docket-dnc.40") && !s.visible("tile-docket-dnc.41"));
-    }
-}
-
-#[test]
-fn small_boards_use_local_layout() {
-    for width in [658., 1198.] {
-        for page in ["empty", "0", "1", "2"] {
-            let mut s = Session::sized(width, 1200.);
-            fixture(&mut s, page);
-            s.draw();
-            assert!(!s.visible("Search tickets"), "{page} at {width}");
-            if page == "empty" {
-                assert!(s.visible("No open work."));
-                s.hit("Blocked only");
-                s.hit("Clear filters");
-                assert!(s.visible("No open work."));
-                continue;
-            }
-            let tile = if page == "0" {
-                "tile-@none"
-            } else {
-                "tile-docket-dnc.37"
-            };
-            assert_eq!(s.visible("tile-docket-dnc.38"), page == "2");
-            s.hit(tile);
-            assert!(s.visible("Open project-a docket-dnc.37.17"));
-            s.hit("Epic map");
-            assert!(s.visible(tile));
-        }
     }
 }
 
@@ -462,7 +455,6 @@ fn studio_layout() {
             ("board", Event::Home),
             ("list", Event::ShowList),
             ("graph", Event::ShowGraph),
-            ("triage", Event::ShowTimeline),
             ("backlog", Event::ShowBacklog),
             ("questions", Event::ShowQuestions),
             ("steps", Event::ShowSteps),
@@ -551,8 +543,6 @@ fn studio_views() {
         ("go", 1198, 1084., "More actions for docket-dnc.38.20"),
         ("limits", 658, 993., "Repo (docket)-+"),
         ("limits", 1198, 930., "Repo (docket)-+"),
-        ("triage", 658, 1041., "docket-dnc.42.21 Still wanted"),
-        ("triage", 1198, 997., "docket-dnc.42.21 Still wanted"),
     ] {
         let mut s = Session::sized(f32::from(width), height);
         fixture(&mut s, page);
@@ -564,13 +554,6 @@ fn studio_views() {
         }
         if page == "limits" {
             s.hit("build indicator");
-        }
-        if page == "triage" {
-            let position = s.bounds("docket-dnc.42.21").center();
-            s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position,
-                ..Default::default()
-            }));
         }
         s.draw();
         if let Some(dir) = std::env::var_os("DOCKET_STUDIO_SHOTS") {
@@ -608,7 +591,7 @@ fn signed_far_approval_destination_shots() {
             cx.notify();
         });
         s.draw();
-        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        assert!(s.visible("PR approval is available on desktop."));
         shot(&mut s, "setup", width);
 
         s.shell.update(&mut s.app, |shell, cx| {

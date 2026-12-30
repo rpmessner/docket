@@ -62,6 +62,7 @@ mod tests {
     struct Row {
         id: String,
         backlog: bool,
+        column: String,
         state: Option<String>,
         reason: Option<String>,
         cause: Option<Cause>,
@@ -162,6 +163,63 @@ mod tests {
         report
     }
 
+    #[derive(Deserialize)]
+    struct Preview {
+        tickets: Vec<PreviewRow>,
+        uncertain: Vec<PreviewUncertain>,
+    }
+
+    #[derive(Deserialize)]
+    struct PreviewRow {
+        id: String,
+        column: String,
+    }
+
+    #[derive(Deserialize)]
+    struct PreviewUncertain {
+        id: String,
+    }
+
+    fn read_json<T: serde::de::DeserializeOwned>(home: &Path, root: &Path, args: &[&str]) -> T {
+        let out = docket(home, root).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    impl Preview {
+        fn rows(&self) -> Vec<(&str, &str)> {
+            self.tickets
+                .iter()
+                .map(|r| (r.id.as_str(), r.column.as_str()))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn previews_closed_and_deferred_work_without_settling_pauses() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let a = root.join("alpha");
+        project(&a, "alpha");
+        extra_ticket(&a, "alpha-1", "task", "null", "", "");
+        let pause = a.join(".git/docket/pause/alpha-1");
+        fs::create_dir_all(pause.parent().unwrap()).unwrap();
+        let record =
+            r#"{"ticket":"alpha-1","until":"alpha-3","by":"owner","at":"2026-12-25T00:00:00Z"}"#;
+        write(&pause, record);
+        let report: Preview = read_json(root, &a, &["column", "preview", "--json"]);
+        assert_eq!(
+            report.rows(),
+            [
+                ("alpha-1", "ready"),
+                ("alpha-2", "backlog"),
+                ("alpha-3", "done")
+            ]
+        );
+        assert_eq!(fs::read_to_string(pause).unwrap(), record);
+        assert_eq!(fs::read_dir(a.join("tickets")).unwrap().count(), 3);
+    }
+
     #[test]
     fn lists_each_open_ticket_in_one_or_all_projects_on_a_cold_herdr_read() {
         let temp = tempfile::tempdir().unwrap();
@@ -192,6 +250,7 @@ mod tests {
                 Row {
                     id: "alpha-1".into(),
                     backlog: false,
+                    column: "backlog".into(),
                     state: Some("needs_approval".into()),
                     reason: None,
                     cause: Some(Cause::Owner),
@@ -203,6 +262,7 @@ mod tests {
                 Row {
                     id: "alpha-2".into(),
                     backlog: true,
+                    column: "backlog".into(),
                     state: None,
                     reason: None,
                     cause: None,
@@ -235,6 +295,106 @@ mod tests {
         write(
             &go.join(id),
             r#"{"at":"2026-12-25T00:00:00Z","by":"owner"}"#,
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn holds_group_by_known_machine_without_changing_tracked_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let checkout = root.join("demo-public-project");
+        project(&checkout, "demo");
+        for n in 4..=6 {
+            extra_ticket(&checkout, &format!("demo-{n}"), "task", "null", "", "");
+        }
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&checkout)
+                .envs(support::sandbox(root))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            out.stdout
+        };
+        git(&["add", "docket.toml", "tickets"]);
+        git(&[
+            "-c",
+            "user.name=Demo",
+            "-c",
+            "user.email=demo@example.invalid",
+            "commit",
+            "-qm",
+            "Public tickets",
+        ]);
+        executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
+if [ "$*" = 'machine ls --json' ]; then
+    printf '%s\n' '{"machines":[{"name":"demo_mac","id":"mac-id","state":"disconnected"}]}'
+    exit 0
+fi
+exit 1
+"#,
+            0o700,
+        );
+        let hold = |id, reason, target| {
+            let mut command = docket(root, &checkout);
+            command
+                .env("HC_TERMINAL_ID", "t42")
+                .args(["hold", id, "--reason", reason]);
+            if let Some(target) = target {
+                command.args(["--waits-on", target]);
+            }
+            command.output().unwrap()
+        };
+        let unknown = hold("demo-4", "Run the checks", Some("machine:unknown"));
+        assert_eq!(unknown.status.code(), Some(2));
+        assert!(!checkout.join(".git/docket/hold/demo-4").exists());
+        let created = hold("demo-4", "Run the checks", Some("machine:demo_mac"));
+        assert!(created.status.success(), "{created:?}");
+        let stored: docket_core::pickup::Hold =
+            serde_json::from_slice(&fs::read(checkout.join(".git/docket/hold/demo-4")).unwrap())
+                .unwrap();
+        assert_eq!(stored.waits_on, "rescope");
+        assert_eq!(stored.reason, "Run the checks");
+        assert!(
+            hold("demo-5", "Check the export", Some("machine:demo_mac"))
+                .status
+                .success()
+        );
+        assert!(hold("demo-6", "Confirm the layout", None).status.success());
+        let page = state(root, &checkout, false).blocked;
+        let groups: Vec<_> = page
+            .causes
+            .iter()
+            .map(|g| (g.category.as_str(), g.label.as_str(), g.holds_up))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("dates_and_machines", "demo_mac", 2),
+                ("other_reasons", "Confirm the layout", 1)
+            ]
+        );
+        assert_eq!(git(&["status", "--porcelain"]), b"");
+        assert!(
+            docket(root, &checkout)
+                .args(["release", "demo-4"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(git(&["status", "--porcelain"]), b"");
+        assert!(hold("demo-4", "Wait for a draft", None).status.success());
+        assert!(
+            state(root, &checkout, false)
+                .blocked
+                .causes
+                .iter()
+                .any(|g| g.category == "other_reasons" && g.label == "Wait for a draft")
         );
     }
 
@@ -326,6 +486,33 @@ mod tests {
         assert_eq!(fs::read_to_string(expired).unwrap(), hold);
     }
 
+    fn home_order(root: &Path, project: Option<&Path>) -> Vec<(String, Option<usize>)> {
+        use docket_core::remote::{HomeRequest, HomeSnapshot};
+        use std::process::Stdio;
+        let mut child = docket(root, root)
+            .args(["remote", "snapshot", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(
+            child.stdin.take().unwrap(),
+            &HomeRequest {
+                v: 1,
+                read: "home".into(),
+                project: project.map(|p| p.to_str().unwrap().into()),
+            },
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let page: HomeSnapshot = serde_json::from_slice(&output.stdout).unwrap();
+        page.start_order
+            .into_iter()
+            .map(|card| (card.id, card.rank))
+            .collect()
+    }
+
     #[test]
     fn on_deck_previews_grants_in_machine_order_without_making_them() {
         let temp = tempfile::tempdir().unwrap();
@@ -380,6 +567,11 @@ mod tests {
             ticket(state(root, &a, false), "alpha-1").deck,
             Some(Deck::Queued { place: 2 })
         );
+        assert_eq!(
+            home_order(root, None),
+            [("beta-1".into(), Some(1)), ("alpha-1".into(), Some(2))]
+        );
+        assert_eq!(home_order(root, Some(&a)), [("alpha-1".into(), Some(2))]);
         let history = root.join(".local/share/docket/wait-history.jsonl");
         assert!(!history.exists(), "a preview must not grant a slot");
         let granted = docket(root, &a)
@@ -456,6 +648,89 @@ mod tests {
             &home.join("docket/config.toml"),
             format!("repos = [{root:?}]\nnotifications = false\n"),
         );
+    }
+
+    #[test]
+    fn column_preview_preserves_unmarked_reviews_and_distinguishes_legacy_go_waits() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        extra_ticket(&root, "alpha-4", "epic", "null", "", "");
+        extra_ticket(&root, "alpha-4.1", "task", "alpha-4", "", "");
+        fs::remove_file(root.join(".git/docket/go/alpha-4.1")).unwrap();
+        extra_ticket(&root, "alpha-5", "task", "null", "alpha-1", "");
+        extra_ticket(&root, "alpha-6", "task", "null", "", "");
+        extra_ticket(&root, "alpha-7", "task", "null", "", "");
+        fs::remove_file(root.join(".git/docket/go/alpha-7")).unwrap();
+        extra_ticket(&root, "alpha-8", "task", "null", "", "");
+        let holds = root.join(".git/docket/hold");
+        fs::create_dir(&holds).unwrap();
+        write(
+            &holds.join("alpha-6"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait for the owner","waits_on":"owner"}"#,
+        );
+        write(
+            &holds.join("alpha-8"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Confirm the window opened","waits_on":"until:2026-12-26T01:00:00Z","recheck":{"reset_at":"2026-12-26T01:00:00Z"}}"#,
+        );
+        let pause = root.join(".git/docket/pause");
+        fs::create_dir(&pause).unwrap();
+        write(
+            &pause.join("alpha-4.1"),
+            r#"{"ticket":"alpha-4.1","until":null,"by":"owner","at":"2026-12-26T00:00:00Z"}"#,
+        );
+        executable::install(
+            &home.join("hc"),
+            r#"#!/bin/sh
+case "$*" in
+  'ls --json') printf '%s\n' '{"terminals":[{"address":"t7","state":"live"}]}' ;;
+  'get t7 --json') printf '%s\n' '{"address":"t7","state":"live","labels":{"ticket":"alpha-7"},"status":{"state":"working"}}' ;;
+  'ls --all --json') printf '%s\n' '{"terminals":[]}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            0o755,
+        );
+        write(
+            &home.join("listing.json"),
+            r#"[{"number":1,"title":"Fixture","url":"https://github.com/example/alpha/pull/1","headRefName":"feat/alpha-1-fixture","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}]"#,
+        );
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nexec /usr/bin/cat \"$HOME/listing.json\"\n",
+            0o755,
+        );
+        let preview: Preview = read_json(home, &root, &["column", "preview", "--json"]);
+        assert_eq!(
+            preview.rows(),
+            [
+                ("alpha-1", "review"),
+                ("alpha-2", "backlog"),
+                ("alpha-3", "done"),
+                ("alpha-4", "ready"),
+                ("alpha-4.1", "backlog"),
+                ("alpha-5", "blocked"),
+                ("alpha-6", "blocked"),
+                ("alpha-7", "in_progress"),
+                ("alpha-8", "blocked"),
+            ]
+        );
+        for id in ["alpha-1", "alpha-8"] {
+            assert!(preview.uncertain.iter().any(|r| r.id == id));
+        }
+        assert_eq!(
+            ticket(state(home, &root, false), "alpha-1").column,
+            "backlog",
+            "a proposal is not saved"
+        );
+        write(
+            &root.join("tickets/alpha-1.column.json"),
+            r#"{"from":"backlog","column":"ready","cause":"schedule","actor":"owner","at":"2026-12-29T00:00:00Z"}"#,
+        );
+        let saved: Preview = read_json(home, &root, &["column", "preview", "--json"]);
+        assert!(saved.rows().contains(&("alpha-1", "ready")));
+        assert_eq!(ticket(state(home, &root, false), "alpha-1").column, "ready");
     }
 
     #[test]
@@ -600,6 +875,108 @@ mod tests {
             }
         );
         assert_eq!(fs::read(hold_path).unwrap(), hold);
+    }
+
+    #[test]
+    fn fix_round_does_not_inherit_the_preceding_rounds_stage_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let root = home.join("alpha");
+        setup_forge(&home, &root);
+        executable::install(&home.join("gh"), "#!/bin/sh\nprintf '[]\\n'\n", 0o755);
+        executable::install(
+            &home.join("hc"),
+            r#"#!/bin/sh
+case "$1 $2" in
+  'ls --json') printf '%s\n' '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+  'get t1') printf '%s\n' '{"address":"t1","state":"live","labels":{"ticket":"alpha-1"},"status":{"state":"working"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            0o755,
+        );
+        let dir = root.join("builds/alpha-1");
+        fs::create_dir_all(&dir).unwrap();
+        let brief = dir.join("brief-r4.md");
+        let loop_file = dir.join("loop.md");
+        let record = format!(
+            "# Loop: alpha-1\n\n- Build name: alpha-1\n- Tickets: alpha-1\n- Worktree: {worktree}\n- Branch: feat/alpha-1\n- Base SHA: abc1234\n- Model: fixture\n- Coordinator: t2\n- Terminal: t1\n- Stage log: {{\"at\":\"2026-12-26T10:00:00Z\",\"kind\":\"stage\",\"from\":\"review\",\"to\":\"correct\",\"graph\":\"allowed\"}}\n- Fix rounds: 3\n- Brief: {brief}\n- Report: {report}\n",
+            worktree = root.display(),
+            brief = brief.display(),
+            report = dir.join("report-r4.md").display(),
+        );
+        write(&loop_file, &record);
+        let row = || ticket(state(&home, &root, false), "alpha-1");
+        let without_evidence = row();
+        assert_eq!(without_evidence.state.as_deref(), Some("building"));
+        assert_eq!(without_evidence.round, Some(4));
+        assert_eq!(without_evidence.started_at, None);
+        assert_eq!(without_evidence.age_seconds, None);
+
+        let brief_time: jiff::Timestamp = "2026-12-27T11:00:00Z".parse().unwrap();
+        fs::File::create(&brief)
+            .unwrap()
+            .set_modified(brief_time.into())
+            .unwrap();
+        assert_eq!(row().started_at.as_deref(), Some("2026-12-27T11:00:00Z"));
+
+        write(
+            &loop_file,
+            format!(
+                "{record}- Stage log: {{\"at\":\"2026-12-27T12:00:00Z\",\"kind\":\"stage\",\"from\":\"correct\",\"to\":\"correct\",\"graph\":\"allowed\"}}\n"
+            ),
+        );
+        assert_eq!(row().started_at.as_deref(), Some("2026-12-27T12:00:00Z"));
+    }
+
+    #[test]
+    fn review_shows_a_gate_pass_until_a_result_for_its_head() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        let dir = root.join("builds/alpha-1");
+        fs::create_dir_all(&dir).unwrap();
+        let now = jiff::Timestamp::now().round(jiff::Unit::Second).unwrap();
+        let started = now
+            .checked_sub(jiff::SignedDuration::from_mins(12))
+            .unwrap();
+        let entered = now
+            .checked_sub(jiff::SignedDuration::from_hours(3))
+            .unwrap();
+        let head = "a".repeat(40);
+        let other = "b".repeat(40);
+        let log = dir.join("loop.md");
+        let legacy = format!(
+            "# Loop: alpha-1\n\n- Build name: alpha-1\n- Tickets: alpha-1\n- Worktree: {worktree}\n- Branch: feat/alpha-1\n- Base SHA: {other}\n- Coordinator: t2\n- Model: fixture\n- Terminal: t1\n- Brief: {worktree}/builds/alpha-1/brief.md\n- Report: {worktree}/builds/alpha-1/report.md\n- Fix rounds: 0\n- Stage log: {{\"at\":\"{entered}\",\"kind\":\"stage\",\"from\":\"build\",\"to\":\"review\",\"graph\":\"allowed\"}}\n",
+            worktree = root.display(),
+        );
+        let row = || ticket(state(&home, &root, false), "alpha-1");
+        write(&log, &legacy);
+        assert_eq!(row().reason.as_deref(), Some("In review"));
+
+        let result = |check, head, result| {
+            format!(
+                "- Stage log: {{\"at\":\"{now}\",\"kind\":\"check\",\"check\":\"{check}\",\"head\":\"{head}\",\"result\":\"{result}\",\"stage\":\"review\",\"foreman\":\"t2\",\"evidence\":\"gates.json\"}}\n"
+            )
+        };
+        let running = format!(
+            "{legacy}{}- Stage log: {{\"at\":\"{started}\",\"kind\":\"event\",\"event\":\"check-start\",\"check\":\"gate\",\"head\":\"{head}\",\"stage\":\"review\",\"foreman\":\"t2\",\"evidence\":\"gate started\"}}\n{}{}{}",
+            result("gate", head.as_str(), "pass"),
+            result("gate", other.as_str(), "pass"),
+            result("review", head.as_str(), "pass"),
+            result("gate", head.as_str(), "skip"),
+        );
+        write(&log, &running);
+        let answer = row();
+        assert_eq!(answer.state.as_deref(), Some("finishing_up"));
+        assert_eq!(answer.reason.as_deref(), Some("Tests running"));
+        assert_eq!(answer.started_at, Some(started.to_string()));
+
+        for verdict in ["pass", "fail"] {
+            write(&log, format!("{running}{}", result("gate", &head, verdict)));
+            assert_eq!(row().reason.as_deref(), Some("In review"));
+        }
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn pair_button_starts_nothing_while_the_gate_is_closed() {
         s.draw();
         assert!(!s.visible("Start pairing"));
         s.hit("Pull requests");
-        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        assert!(s.visible("PR approval is available on desktop."));
     }
 }
 
@@ -255,6 +255,7 @@ impl Peer for Inbox {
 fn pairing_button_on_local_opens_the_recording_comparison_and_escape_cancels() {
     let mut s = Session::sized(658., 1040.);
     s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.use_legacy_ui(true);
         shell.pairing.root = Some(s.dir.path().join("trust"));
         shell.pairing.peer = Arc::new(Inbox);
     });
@@ -299,6 +300,10 @@ fn pairing_button_opens_by_keyboard() {
 fn pairing_button_collapses_only_when_projects_overflow() {
     let mut s = Session::sized(1198., 826.);
     s.ask(None);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.use_legacy_ui(true);
+        cx.notify();
+    });
     s.draw();
     assert!(s.visible("Pairing") && !s.visible("⇆"));
     assert_eq!(s.bounds("Pairing").size.width, gpui::px(68.));
@@ -347,6 +352,7 @@ fn pairing_button_collapses_only_when_projects_overflow() {
 fn pairing_button_without_a_request_or_pairing_opens_nothing() {
     let mut s = Session::sized(658., 1040.);
     s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.use_legacy_ui(true);
         shell.pairing.root = Some(s.dir.path().join("trust"));
     });
     s.draw();
@@ -360,9 +366,11 @@ fn compare_recording_capture_fixture_uses_the_recording_direction_copy() {
     // The approved recording picture: "Recording · this machine" and "confirm on this machine".
     let mut s = Session::sized(658., 1040.);
     s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.use_legacy_ui(true);
         shell.pairing.root = Some(s.dir.path().join("trust"));
         shell.pairing.peer = Arc::new(Inbox);
     });
+    s.draw();
     s.hit("Pairing");
     s.draw();
     let text = s.shell.update(&mut s.app, |shell, _| {
@@ -383,6 +391,7 @@ fn capture_pairing_recording_evidence() {
     std::fs::create_dir_all(dir).unwrap();
     let mut s = Session::sized(658., 1040.);
     s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.use_legacy_ui(true);
         if let Some(model) = shell.model.as_mut() {
             model.theme =
                 crate::theme::Theme::default().resolve(Some(docket_platform::Appearance::Light));
@@ -390,6 +399,7 @@ fn capture_pairing_recording_evidence() {
         shell.pairing.root = Some(s.dir.path().join("trust"));
         shell.pairing.peer = Arc::new(Inbox);
     });
+    s.draw();
     s.hit("Pairing");
     s.shell.update(&mut s.app, |shell, _| {
         shell.pairing.fire(crate::pairing::Event::PeerConfirmed);

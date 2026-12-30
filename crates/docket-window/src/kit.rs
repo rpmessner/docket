@@ -5,7 +5,12 @@ use gpui::{
 };
 
 mod navigation;
-pub(crate) use navigation::{LinkArrow, heading_disclosure, list_disclosure, navigation_link};
+#[cfg(test)]
+pub(crate) use navigation::list_disclosure;
+pub(crate) use navigation::{
+    LinkArrow, button_face, flat_button, heading_disclosure, inline_link, navigation_link,
+    scroll_pane,
+};
 
 type Button = Stateful<Div>;
 pub(crate) fn tab_key(e: &gpui::KeyDownEvent, w: &mut gpui::Window, cx: &mut gpui::App) {
@@ -318,26 +323,6 @@ pub(crate) fn status_receipt(label: String, color: u32, icon: Option<Icon>) -> D
         .when_some(icon, |d, glyph| d.child(glyph.draw(14., color)))
         .child(label)
 }
-pub(crate) fn secondary_with_icon(
-    t: Theme,
-    id: impl Into<ElementId>,
-    icon: Icon,
-    label: String,
-    state: State,
-) -> Button {
-    control_body(
-        t,
-        id,
-        label,
-        Kind::Secondary,
-        t.accent,
-        state,
-        |d, label| {
-            d.child(icon.draw(13., t.muted))
-                .child(div().min_w_0().truncate().child(label))
-        },
-    )
-}
 pub(crate) fn named_link(t: Theme, id: impl Into<ElementId>, label: String, icon: Icon) -> Button {
     div()
         .flex()
@@ -377,6 +362,17 @@ pub(crate) fn preview(t: Theme, id: impl Into<ElementId>, name: String, content:
         .focus_visible(|s| ring(s, t))
 }
 
+pub(crate) fn select_card(t: Theme, id: impl Into<ElementId>, name: String, face: Div) -> Button {
+    face.id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .focus_visible(move |d| ring(d, t))
+        .hover(move |d| d.border_color(rgb(t.accent)))
+}
+
 pub(crate) fn group(t: Theme) -> Div {
     div()
         .flex()
@@ -390,7 +386,7 @@ pub(crate) fn choice_group(t: Theme) -> Div {
     group(t).bg(rgb(t.well))
 }
 
-fn arrows(d: Button, first: bool, last: bool) -> Button {
+pub(crate) fn arrows(d: Button, first: bool, last: bool) -> Button {
     d.on_key_down(move |e, w, cx| {
         if e.keystroke.modifiers.modified() {
             return;
@@ -553,6 +549,30 @@ pub(crate) fn menu_item(face: Div, id: impl Into<ElementId>, caption: String) ->
         .aria_label(caption)
 }
 
+pub(crate) fn menu_choice(
+    t: Theme,
+    label: &'static str,
+    highlighted: bool,
+    checked: bool,
+) -> Button {
+    let face = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(32.))
+        .rounded_md()
+        .cursor_pointer()
+        .when(highlighted, |d| d.bg(rgb(t.wash(t.accent, 15))))
+        .child(
+            div()
+                .w(px(16.))
+                .when(checked, |d| d.child(Icon::Check.draw(16., t.accent))),
+        )
+        .child(label);
+    menu_item(face, label, label.into())
+}
+
 pub(crate) fn menu_panel(t: Theme) -> Div {
     div()
         .occlude()
@@ -593,11 +613,7 @@ fn menu_row_view(
         .px(px(8.))
         .gap(px(9.))
         .rounded(px(5.))
-        .when(disabled, |d| {
-            d.cursor_default()
-                .opacity(0.45)
-                .text_color(rgb(t.foreground))
-        })
+        .when(disabled, |d| d.cursor_default().text_color(rgb(t.muted)))
         .when(!disabled, |d| {
             d.cursor_pointer().when(selected, |d| {
                 d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
@@ -744,6 +760,28 @@ pub(crate) fn page_tab(t: Theme, slot: Div, id: impl Into<ElementId>, selected: 
         .focus_visible(|s| ring(s, t))
 }
 
+pub(crate) fn underline_tab(t: Theme, label: &'static str, selected: bool, ink: u32) -> Button {
+    div()
+        .id(label)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(28.))
+        .px_2()
+        .border_b_2()
+        .border_color(rgb(if selected { ink } else { t.chrome }))
+        .text_color(rgb(if selected { t.foreground } else { t.muted }))
+        .role(Role::Tab)
+        .aria_selected(selected)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .focus_visible(move |d| ring(d, t))
+        .hover(|d| d.text_color(rgb(t.foreground)))
+        .map(crate::hit!(label))
+        .child(label)
+}
+
 /// A composite tab can contain marks, counts and status text. Only the
 /// selected tab participates in Tab traversal; its list handles arrows.
 pub(crate) fn rail_tab(
@@ -823,9 +861,25 @@ fn link(button: Button, t: Theme, state: State) -> Button {
     })
 }
 
+pub(crate) fn standalone_rail_button(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    enabled: bool,
+    compact: bool,
+) -> Button {
+    let button = rail_tab(t, id, label, false, enabled, compact);
+    if enabled {
+        button.role(Role::Button).tab_stop(true)
+    } else {
+        button.role(Role::Label)
+    }
+}
+
 enum TipAnchor {
     Below,
     Offset(f32, f32),
+    AboveEnd,
 }
 
 #[derive(IntoElement)]
@@ -843,6 +897,10 @@ impl Tool {
     /// Pin both pointer and keyboard tips relative to the button, clear of adjacent content.
     pub(crate) fn tip_at(mut self, left: f32, top: f32) -> Self {
         self.tip_anchor = Some(TipAnchor::Offset(left, top));
+        self
+    }
+    pub(crate) fn tip_above_end(mut self) -> Self {
+        self.tip_anchor = Some(TipAnchor::AboveEnd);
         self
     }
     pub(crate) fn tip_below(mut self) -> Self {
@@ -930,6 +988,7 @@ impl RenderOnce for Tool {
                             Some(TipAnchor::Offset(left, top)) => {
                                 tip.left(px(left)).top(px(top)).w(px(144.))
                             }
+                            Some(TipAnchor::AboveEnd) => tip.right_0().top(px(-42.)).w(px(108.)),
                             Some(TipAnchor::Below) | None => tip.right_0().top(px(34.)),
                         })
                         .child(cx.new(|_| crate::connection::Tip(name.into(), t))),

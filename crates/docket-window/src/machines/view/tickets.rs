@@ -1,11 +1,15 @@
 //! The checkout key is opaque. All ticket rendering works on remote rows only.
-mod board;
+mod home;
 mod navigation;
 mod reader;
+mod triage;
 use super::super::{Finder, Selection, State};
 use super::{Session, Shell, Theme, age, line, row, stack};
-use crate::kit;
-use crate::view::panes::{decision_tab, group};
+use crate::{
+    kit,
+    menu::row::{Item, trailing_desk_footer},
+    view::panes::{decision_tab, group},
+};
 use docket_core::{
     graph::State as Work,
     remote::{Kind, Project, TicketRow},
@@ -14,10 +18,10 @@ use gpui::{Div, div, prelude::*, px, rgb};
 pub(in crate::machines) use navigation::Document;
 
 const TABS: [(Finder, &str); 5] = [
-    (Finder::Board, "Board"),
+    (Finder::Home, "Home"),
     (Finder::List, "List"),
     (Finder::Graph, "Graph"),
-    (Finder::Timeline, "Timeline"),
+    (Finder::Triage, "Triage"),
     (Finder::Backlog, "Backlog"),
 ];
 
@@ -93,7 +97,7 @@ pub(super) fn panes(root: Div, s: &Session, t: Theme, cx: &Context<Shell>) -> Di
         let mut next = page.clone();
         next.tickets.decisions = !tickets;
         if tickets {
-            next.tickets.view.get_or_insert(Finder::Board);
+            next.tickets.view.get_or_insert(Finder::Home);
         }
         bar = bar
             .child(decision_tab(t, label, active == tickets, badge).on_click(
@@ -109,7 +113,6 @@ pub(super) struct View<'a> {
     machine: &'a str,
     t: Theme,
     finder: Finder,
-    slot_waits: std::collections::BTreeSet<(&'a str, &'a str)>,
     cx: &'a Context<'a, Shell>,
 }
 
@@ -122,42 +125,13 @@ impl<'a> View<'a> {
         finder: Finder,
         cx: &'a Context<'a, Shell>,
     ) -> Self {
-        let mut slot_waits = std::collections::BTreeSet::new();
-        if finder == Finder::Board {
-            for p in scoped(s) {
-                // Only a confirmed wait from the far ledger overrides the ticket state.
-                // Absence from the pickup queue can have several unrelated causes.
-                if p.sections.go.error.is_some() {
-                    continue;
-                }
-                for work in p.sections.go.rows.iter().flatten() {
-                    if matches!(&work.ledger,Some(docket_core::remote::Ledger::InHand(label,_)) if label=="Waiting for a slot")
-                    {
-                        slot_waits.insert((p.key.as_str(), work.id.as_str()));
-                    }
-                }
-            }
-        }
         Self {
             shell,
             s,
             machine,
             t,
             finder,
-            slot_waits,
             cx,
-        }
-    }
-
-    fn row_status(&self, project: &Project, item: &TicketRow) -> (&'static str, Work) {
-        if item.state == "ready"
-            && self
-                .slot_waits
-                .contains(&(project.key.as_str(), item.id.as_str()))
-        {
-            ("Blocked", Work::Blocked)
-        } else {
-            status(item)
         }
     }
 
@@ -209,6 +183,12 @@ impl<'a> View<'a> {
 
     pub(super) fn render(&self, root: Div, split: bool) -> Div {
         let mut page = root.gap_0().child(self.tabs());
+        if self.finder == Finder::Home {
+            return self.home(page);
+        }
+        if self.finder == Finder::Triage {
+            return self.triage(page);
+        }
         let machine = self.machine;
         let projects = scoped(self.s);
         if projects.is_empty() {
@@ -243,28 +223,6 @@ impl<'a> View<'a> {
                     "Couldn't read tickets on {machine}: {reason}. Retry."
                 )));
             }
-        }
-        if self.finder == Finder::Board
-            && (split || selected.is_none())
-            && let Some(board) = self.epic_board(&projects)
-        {
-            return page.child(board);
-        }
-        if self.finder == Finder::Timeline
-            && (split || selected.is_none())
-            && self.s.prefs.page.project.is_some()
-            && let Some(project) = projects.first()
-            && project.sections.approvals.is_some()
-            && let Some(rows) = project
-                .sections
-                .tickets
-                .as_ref()
-                .and_then(|section| section.rows.as_ref())
-        {
-            return page.child(
-                self.shell
-                    .far_timeline(rows, &self.s.scroll, self.t, self.cx),
-            );
         }
         let list = || {
             crate::scroll_cue::wrap(
@@ -374,25 +332,13 @@ impl<'a> View<'a> {
         let mut list = stack().p_2().min_h_0().child(self.search());
         match self.finder {
             Finder::List => {
-                list = list.child(Shell::list_controls(
+                list = list.child(self.shell.list_controls(
                     self.t,
                     &self.s.filters,
-                    &crate::list::COLUMNS,
+                    Some(&crate::list::COLUMNS),
                     false,
                     self.cx,
                 ));
-            }
-            Finder::Board => {
-                let done = projects
-                    .iter()
-                    .filter_map(|p| p.sections.tickets.as_ref()?.rows.as_ref())
-                    .flatten()
-                    .filter(|r| r.state == "closed")
-                    .count();
-                let bar = self
-                    .t
-                    .board_heading(self.s.filters.board, done, false, self.cx);
-                list = list.child(bar);
             }
             Finder::Graph => {
                 let mut bar = row().flex_wrap();
@@ -415,7 +361,7 @@ impl<'a> View<'a> {
                 }
                 list = list.child(bar);
             }
-            Finder::Timeline | Finder::Backlog => {}
+            Finder::Home | Finder::Triage | Finder::Backlog => {}
         }
         for p in projects {
             let Some(section) = &p.sections.tickets else {
@@ -432,9 +378,6 @@ impl<'a> View<'a> {
             if self.finder == Finder::List {
                 self.s.filters.select_remote(&mut items, |r| status(r).1);
             }
-            if self.finder == Finder::Board {
-                items.retain(|r| self.s.filters.board.visible(self.row_status(p, r).1));
-            }
             if projects.len() > 1 {
                 list = list.child(row().child(self.t.mark(&p.name)).child(p.name.clone()));
             }
@@ -445,13 +388,9 @@ impl<'a> View<'a> {
                 continue;
             }
             match self.finder {
-                Finder::Board => list = list.child(self.board(p, &items)),
-                Finder::Timeline => {
-                    items.sort_by_key(|r| (std::cmp::Reverse(r.effective_idle_days), r.priority));
-                    list = list.child(self.cards(p, &items));
-                }
                 Finder::Graph => list = list.child(self.graph(p, &items)),
                 Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
+                Finder::Home | Finder::Triage => {}
             }
         }
         list
@@ -459,9 +398,9 @@ impl<'a> View<'a> {
 
     fn includes(&self, item: &TicketRow) -> bool {
         match self.finder {
+            Finder::Home | Finder::Triage => false,
             Finder::Backlog => item.status == "deferred",
-            Finder::Timeline => matches!(item.status.as_str(), "open" | "in_progress"),
-            Finder::Board | Finder::List | Finder::Graph => item.status != "deferred",
+            Finder::List | Finder::Graph => item.status != "deferred",
         }
     }
 
@@ -471,38 +410,11 @@ impl<'a> View<'a> {
         }
         let m = self.machine;
         match self.finder {
-            Finder::Board => format!("No tickets on this board on {m}."),
             Finder::List => format!("No tickets on {m}."),
             Finder::Graph => format!("No tickets to graph on {m}."),
-            Finder::Timeline => format!("No open work on the timeline on {m}."),
             Finder::Backlog => format!("Nothing in Backlog on {m}."),
+            Finder::Home | Finder::Triage => String::new(),
         }
-    }
-
-    fn board(&self, p: &Project, items: &[&TicketRow]) -> Div {
-        let mut lanes = div().flex().gap_2().flex_none();
-        for state in crate::list::COLUMNS {
-            let lane: Vec<_> = items
-                .iter()
-                .copied()
-                .filter(|item| self.row_status(p, item).1 == state)
-                .collect();
-            if let Some(first) = lane.first() {
-                let ink = self.t.color(state);
-                let heading = self
-                    .t
-                    .lane_title(self.row_status(p, first).0, lane.len(), ink)
-                    .flex_none();
-                lanes = lanes.child(
-                    stack()
-                        .flex_1()
-                        .min_w(px(210.))
-                        .child(heading)
-                        .child(self.cards(p, &lane)),
-                );
-            }
-        }
-        lanes
     }
 
     fn graph(&self, p: &Project, items: &[&TicketRow]) -> Div {
@@ -541,12 +453,6 @@ impl<'a> View<'a> {
     }
 
     fn cards(&self, p: &Project, items: &[&TicketRow]) -> Div {
-        let span = items
-            .iter()
-            .map(|r| r.age_days)
-            .max()
-            .unwrap_or_default()
-            .max(1);
         let mut cards = stack().flex_none();
         for item in items {
             let mut next = self.s.prefs.page.clone();
@@ -560,9 +466,6 @@ impl<'a> View<'a> {
             let label = format!("Open {} {}", p.key, item.id);
             cards = cards.child(
                 self.card(p, item)
-                    .when(self.finder == Finder::Timeline, |d| {
-                        d.child(crate::timeline::Timeline::far_track(item, span, self.t))
-                    })
                     .map(crate::hit!(label.clone()))
                     .id(gpui::SharedString::from(label))
                     .cursor_pointer()
@@ -572,28 +475,45 @@ impl<'a> View<'a> {
                         }
                     })),
             );
-            if self.finder == Finder::Backlog
-                && item.backlogged == Some(true)
-                && self.s.prefs.page.project.as_ref() == Some(&p.key)
-                && let Some(target) = self.shell.machines.work_control(&item.id)
-            {
-                cards = cards.child(row().justify_end().child(target.button(
-                    "Bring back",
-                    "bring_back",
-                    self.t,
-                    self.cx,
-                )));
-            }
         }
         cards
     }
 
+    fn backlog_actions(&self, project: &Project, item: &TicketRow) -> Div {
+        let target = (item.backlogged == Some(true)
+            && self.s.prefs.page.project.as_ref() == Some(&project.key))
+        .then(|| self.shell.machines.work_control(&item.id))
+        .flatten();
+        let label = if item.ticket_type == "epic" {
+            "Bring back epic"
+        } else {
+            "Bring back"
+        };
+        let primary = target.map(|target| {
+            div()
+                .id("bring-back-hit")
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(target.button(label, "bring_back", self.t, self.cx))
+        });
+        trailing_desk_footer(
+            &format!("far-backlog-{}", project.key),
+            &item.id,
+            div().children(primary),
+            vec![Item::copy(&item.id)],
+            None,
+            self.t,
+            self.cx.weak_entity(),
+        )
+        .w(px(160.))
+        .flex_none()
+    }
+
     fn card(&self, project: &Project, item: &TicketRow) -> Div {
         let t = self.t;
-        let (label, state) = self.row_status(project, item);
+        let (label, state) = status(item);
         let ink = t.color(state);
         // Unlike Local's virtual list, these cards are laid out in full each frame.
-        let pane = crate::selection::Pane::Board;
+        let pane = crate::selection::Pane::FarTickets;
         let line = |text| super::text_line(pane, self.cx, text);
         if self.finder == Finder::List {
             return row()
@@ -617,16 +537,20 @@ impl<'a> View<'a> {
             .rounded_md()
             .bg(rgb(t.surface))
             .flex_none()
-            .when(self.finder == Finder::Board, |el| {
-                el.gap_0().border_l_2().border_color(rgb(ink))
-            })
             .child(
                 row()
                     .child(t.state_mark(state))
                     .child(t.pill(ink).child(pane.plain(self.cx, label)))
                     .child(line(item.id.clone()))
                     .child(div().flex_1())
-                    .child(pane.plain(self.cx, format!("P{}", item.priority))),
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("priority {}", item.id)))
+                            .child(pane.plain(self.cx, format!("P{}", item.priority))),
+                    )
+                    .when(self.finder == Finder::Backlog, |d| {
+                        d.child(self.backlog_actions(project, item))
+                    }),
             )
             .child(line(item.title.clone()).text_size(px(14.)));
         if !item.blocked_by.is_empty() {
@@ -645,21 +569,6 @@ impl<'a> View<'a> {
                     edge.status.as_deref().unwrap_or("Unavailable")
                 )));
             }
-        }
-        if self.finder == Finder::Timeline {
-            let idle = item.effective_idle_days.map_or_else(
-                || "Idle time unknown".into(),
-                |d| {
-                    format!(
-                        "Idle {d} days · {}",
-                        item.idle_basis.as_deref().unwrap_or("unknown source")
-                    )
-                },
-            );
-            card = card.child(
-                line(format!("{} → {} · {idle}", item.created, item.today))
-                    .text_color(rgb(t.muted)),
-            );
         }
         card
     }

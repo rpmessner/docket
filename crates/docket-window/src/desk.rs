@@ -81,7 +81,6 @@ pub(super) struct RepoView {
     finder: navigation::State,
     epic: Option<String>,
     graph: crate::graph::Viewport,
-    timeline: crate::timeline::Viewport,
     list: gpui::UniformListScrollHandle,
     scroll: crate::control::Scroll,
     desk: Desk,
@@ -297,7 +296,6 @@ impl Shell {
                 finder,
                 epic: finder.graph().then(|| self.selected.clone()).flatten(),
                 graph: take(&mut self.graph),
-                timeline: take(&mut self.time_view),
                 list: take(&mut self.list_scroll),
                 scroll,
                 desk,
@@ -319,7 +317,6 @@ impl Shell {
             self.screen = view.finder;
             self.selected = view.epic;
             self.graph = view.graph;
-            self.time_view = view.timeline;
             self.list_scroll = view.list;
             self.scroll = view.scroll;
             self.desk = view.desk;
@@ -524,8 +521,18 @@ impl Shell {
             Event::Wide
         });
     }
+    pub(super) fn saved_columns_view(&self) -> bool {
+        self.saved_board
+            && self.machines.selected.is_none()
+            && !self.watched()
+            && (self.home_finder() || self.screen.list() || self.screen.graph())
+    }
+    pub(super) fn board_page(&self) -> bool {
+        self.saved_columns_view() && self.settings.is_none() && self.home_finder()
+    }
     pub(super) fn decisions_visible(&self) -> bool {
-        !self.desk.layout.reading() && (self.desk.layout.split() || self.desk.layout.decisions())
+        !self.desk.layout.reading()
+            && (self.desk.layout.decisions() || (self.desk.layout.split() && !self.board_page()))
     }
     pub(super) fn questions_visible(&self) -> bool {
         self.decisions_visible()
@@ -544,7 +551,7 @@ impl Shell {
         if self.machines.selected.is_some() {
             return !self.narrow_window() && self.machines.split();
         }
-        !self.watched() && self.desk.layout.split()
+        !self.watched() && !self.board_page() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {
         if self.desk.layout.decisions() {
@@ -571,7 +578,9 @@ impl Shell {
         }
     }
     pub(super) fn decision_width(&self) -> u32 {
-        if self.split_visible() {
+        if self.board_page() {
+            self.single_width().min(638)
+        } else if self.split_visible() {
             u32::from(self.size.width)
                 .saturating_sub(self.split_x())
                 .saturating_sub(Theme::SPLIT_TRIM + Theme::BORDERS)

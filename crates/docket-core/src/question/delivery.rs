@@ -392,6 +392,42 @@ pub(crate) fn pull_outcome(
     )
 }
 
+/// Why an offered run needs the coordinator's attention.
+#[derive(Clone, Copy, Debug)]
+pub enum ForemanOfferProblem {
+    Disconnected,
+    Refused,
+}
+
+/// # Errors
+/// Rejects invalid tickets and reports an unavailable route or paste.
+pub fn foreman_offer_problem(
+    route: &crate::coordinator::Route,
+    ticket: &str,
+    problem: ForemanOfferProblem,
+) -> Result<(), DeliveryError> {
+    if !crate::valid_id(ticket) {
+        return Err(DeliveryError::Invalid("invalid wake identifier".into()));
+    }
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
+    let line = match problem {
+        ForemanOfferProblem::Disconnected => format!(
+            "[docket] Foreman disconnected before claiming {ticket}. The offer is still open; do not start a second build. See docket show {ticket}."
+        ),
+        ForemanOfferProblem::Refused => format!(
+            "[docket] Foreman refused to start {ticket}. It no longer holds a slot. See docket show {ticket}."
+        ),
+    };
+    deliver(
+        address.to_owned(),
+        line,
+        route.notice_suffix(),
+        Caller::Omit,
+    )
+}
+
 /// The grant notice's route line. Its fields are checked before any Herdr contact.
 fn grant_line(
     ticket: &str,

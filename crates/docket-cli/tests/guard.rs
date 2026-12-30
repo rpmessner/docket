@@ -58,6 +58,7 @@ mod tests {
             facts.data,
             [
                 "approvals",
+                "first.json",
                 "pulls",
                 "remote",
                 "requests.json",
@@ -80,6 +81,7 @@ mod tests {
                 "capacity order",
                 "capacity set",
                 "check",
+                "first",
                 "go",
                 "model-defaults set",
                 "park",

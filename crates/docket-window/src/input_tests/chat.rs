@@ -78,7 +78,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
         s.shell
             .update(&mut s.app, |shell, _| shell.set_split(Some(47)).unwrap());
         s.draw();
-        s.hit("Board");
+        s.hit("Home");
         if page == "step-1198" {
             s.hit("Your steps");
         }
@@ -97,8 +97,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
             .update(&mut s.app, |shell, _| shell.set_split(Some(72)).unwrap());
         s.draw();
     }
-    s.hit("Board");
-    s.hit("tile-docket-dnc.37");
+    s.hit("List");
     s.hit(ID);
     s.bounds("reader panel");
     s
@@ -112,7 +111,12 @@ fn unsupported_launcher_hides_chat_on_the_review_cards() {
 
     for page in ["pull-1198", "question-1198", "step-1198"] {
         let mut s = fixture(page, 1198, 900.);
-        s.bounds("Chat about this");
+        let chat = if page == "question-1198" {
+            "Open chat"
+        } else {
+            "Chat about this"
+        };
+        s.bounds(chat);
         s.shell.update(&mut s.app, |shell, cx| {
             let model = shell.model.as_mut().unwrap();
             model.routing.coordinator_start = Some(launcher.clone());
@@ -121,7 +125,7 @@ fn unsupported_launcher_hides_chat_on_the_review_cards() {
         });
         s.app.run_until_parked();
         s.draw();
-        assert!(!s.visible("Chat about this"), "{page}");
+        assert!(!s.visible(chat), "{page}");
         s.bounds("Issue chat unavailable.");
         s.bounds("Install coordinator-start with --issue support, then reopen Docket.");
         s.shell.update(&mut s.app, |shell, _| {
@@ -304,8 +308,8 @@ fn start_and_focus_chat(declared: bool) {
     assert!(!s.visible("Issue chat unavailable."));
     save(bin.join("offline"), "").unwrap();
     s.bounds("Chat about this");
-    // Keep the existing keyboard order (Close, Move, Approval), then Chat.
-    for _ in 0..4 {
+    // Chat remains reachable after Close in the ticket reader.
+    for _ in 0..2 {
         super::kit::key(&mut s, "tab");
     }
     super::kit::key(&mut s, "enter");

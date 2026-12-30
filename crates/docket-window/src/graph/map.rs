@@ -3,18 +3,17 @@ mod links;
 use crate::overview::{Effect, Event, Item, Overview, State};
 use docket_core::{
     Repository,
+    column::Column,
     graph::{self, EpicGroup},
 };
 use gpui::{Div, div, prelude::*, rgb};
 use std::collections::BTreeMap;
 
-// The map can hide the graph Escape will reopen. Board's No project
-// tile also hides a real epic, which the next Graph click must resume.
+// The map can hide the graph Escape will reopen.
 pub(crate) struct MapPosition {
     map: Overview,
     current: Option<String>,
     parked: Option<String>,
-    board_only: bool,
 }
 
 impl Viewport {
@@ -24,38 +23,17 @@ impl Viewport {
             ..Self::default()
         }
     }
-    pub(crate) fn reset_board(&mut self) {
-        if self.board_has_map() {
-            self.map = Overview::at_map();
-            self.board_only = false;
-        } else {
-            *self = Self::at_map();
-        }
-    }
-    pub(super) fn board_has_map(&self) -> bool {
-        self.projects().iter().filter(|p| p.id.is_some()).count() >= 3
-    }
     pub(crate) fn current_epic(&self) -> Option<String> {
         self.diagram().map(|d| d.id.clone())
     }
     pub(crate) fn on_map(&self) -> bool {
         self.map.on_map()
     }
-    pub(crate) fn board_epic(&self) -> Option<&str> {
-        if self.on_map() {
-            None
-        } else if self.board_only {
-            Some(crate::board::UNASSIGNED)
-        } else {
-            self.parked_epic.as_deref()
-        }
-    }
     pub(crate) fn map_position(&self) -> MapPosition {
         MapPosition {
             map: self.map.snapshot(),
             current: self.current_epic(),
             parked: self.parked_epic.clone(),
-            board_only: self.board_only,
         }
     }
     pub(crate) fn restore_map(&mut self, position: &MapPosition) {
@@ -63,7 +41,6 @@ impl Viewport {
         self.selected = None;
         self.map = position.map.snapshot();
         self.parked_epic.clone_from(&position.parked);
-        self.board_only = position.board_only;
         if let Some(index) = self
             .diagrams()
             .iter()
@@ -87,34 +64,69 @@ impl Viewport {
                 {
                     drop(s.transition(event, None));
                     cx.notify();
-                } else if e.keystroke.key == "escape" && !s.divider.dragging() {
-                    if s.screen.graph() {
-                        drop(s.graph_back());
-                    } else if s.cancel_epic_park(cx) {
-                        cx.stop_propagation();
-                        return;
-                    } else if !s.graph.on_map() {
-                        drop(s.epic_map(None, None));
-                    }
+                } else if e.keystroke.key == "escape"
+                    && !s.desk.layout.reading()
+                    && !s.divider.dragging()
+                {
+                    drop(s.graph_back());
                     cx.notify();
-                } else if e.keystroke.key == "tab" {
+                } else if e.keystroke.key == "tab" && !s.desk.layout.reading() {
                     if e.keystroke.modifiers.shift {
                         window.focus_prev(cx);
                     } else {
                         window.focus_next(cx);
                     }
                     let g = &s.graph;
-                    if s.screen.graph() {
+                    if !s.all_projects() {
                         g.map.reveal_tile(g.diagrams(), window, s.ticket_width());
-                    } else if g.on_map() && !s.all_projects() {
-                        s.reveal_board_overview(window);
-                    } else {
-                        g.map.reveal_tile(g.projects(), window, s.ticket_width());
                     }
                     cx.notify();
                 }
             }))
     }
+}
+
+pub(super) fn saved_summary(
+    mut summary: graph::Summary,
+    repo: &Repository,
+    id: &str,
+    columns: impl Iterator<Item = Column>,
+) -> graph::Summary {
+    summary.closed = 0;
+    summary.total = 0;
+    summary.ready = 0;
+    summary.go = 0;
+    let mut working = false;
+    for column in columns {
+        summary.total = summary.total.saturating_add(1);
+        match column {
+            Column::Done => summary.closed = summary.closed.saturating_add(1),
+            Column::Ready => summary.ready = summary.ready.saturating_add(1),
+            Column::InProgress | Column::Review => working = true,
+            Column::Backlog | Column::Blocked => (),
+        }
+    }
+    summary.blockers.retain(|blocker| {
+        repo.get(&blocker.ticket)
+            .is_none_or(|ticket| ticket.column() != Column::Done)
+    });
+    let epic = repo.get(id).map(docket_core::Ticket::column);
+    summary.group = if epic == Some(Column::Done) {
+        EpicGroup::Finished
+    } else if summary.ready > 0
+        || working
+        || matches!(
+            epic,
+            Some(Column::Ready | Column::InProgress | Column::Review)
+        )
+    {
+        EpicGroup::Active
+    } else if !summary.blockers.is_empty() {
+        EpicGroup::CrossBlocked
+    } else {
+        EpicGroup::Idle
+    };
+    summary
 }
 
 impl Shell {
@@ -154,7 +166,28 @@ impl Shell {
             .px_4();
         let mut empty = true;
         for repo in self.ticket_repos() {
-            let mut tiles = crate::board::projects(repo, self.live.as_ref());
+            let mut tiles = graph::dashboard::projects(repo, self.live.as_ref());
+            if self.saved_columns_view() {
+                let mut child_columns = BTreeMap::<&str, Vec<Column>>::new();
+                for ticket in repo.list(None, None) {
+                    if let Some(parent) = ticket.parent.as_deref() {
+                        child_columns
+                            .entry(parent)
+                            .or_default()
+                            .push(ticket.column());
+                    }
+                }
+                for tile in &mut tiles {
+                    if let Some(id) = tile.id.as_deref() {
+                        tile.summary = saved_summary(
+                            tile.summary.clone(),
+                            repo,
+                            id,
+                            child_columns.get(id).into_iter().flatten().copied(),
+                        );
+                    }
+                }
+            }
             tiles.retain(|p| p.id.is_some() && map.includes(p.summary.group));
             if tiles.is_empty() {
                 continue;
@@ -173,17 +206,24 @@ impl Shell {
                         |p, selected| {
                             div()
                                 .child(
-                                    graph_tile(
-                                        &p.summary,
-                                        p.id(),
-                                        p.title.clone(),
-                                        100,
-                                        selected,
-                                        t,
-                                    )
+                                    (if self.saved_columns_view() {
+                                        graph_tile(
+                                            &p.summary,
+                                            p.id(),
+                                            p.title.clone(),
+                                            100,
+                                            selected,
+                                            t,
+                                            repo.get(p.id()).map(docket_core::Ticket::column),
+                                        )
+                                    } else {
+                                        p.content(t, None, selected)
+                                    })
                                     .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
                                 )
-                                .children(self.finished_action(repo, p.id(), t, cx))
+                                .when(!self.saved_columns_view(), |tile| {
+                                    tile.children(self.finished_action(repo, p.id(), t, cx))
+                                })
                         },
                         &repo.root,
                         self.ticket_width(),
@@ -215,24 +255,18 @@ impl Shell {
         filter: Option<&str>,
         epic: Option<&str>,
     ) -> Result<(), String> {
-        let board = self.finder() == crate::State::Dashboard;
-        if !(board || self.screen.graph()) || !self.finder_visible() {
-            return Err("Open Board or Graph first.".into());
+        if !self.screen.graph() || !self.finder_visible() {
+            return Err("Open Graph first.".into());
         }
         let g = &mut self.graph;
         let index = epic
             .map(|id| {
-                if board {
-                    g.projects().iter().position(|p| p.id() == id)
-                } else {
-                    g.diagrams().iter().position(|d| d.id == id)
-                }
-                .ok_or("Unknown epic.")
+                g.diagrams()
+                    .iter()
+                    .position(|d| d.id == id)
+                    .ok_or("Unknown epic.")
             })
             .transpose()?;
-        if board {
-            g.map.load(g.projects().len());
-        }
         let (event, group) = g.map.request(filter, index.is_some())?;
         let index = index.unwrap_or(g.current);
         self.move_graph(event, index, group, None)
@@ -245,30 +279,19 @@ impl Shell {
         group: Option<EpicGroup>,
         source: Option<&str>,
     ) -> Result<(), String> {
-        let board = self.finder() == crate::State::Dashboard;
         let width = self.ticket_width();
         self.begin_visit();
         let (mode, next) = self.graph.map.navigate(event, group)?;
         if self.screen.document() {
             self.transition(super::Nav::Close, None)?;
         }
-        if matches!(
-            self.screen,
-            crate::State::GraphReading | crate::State::Reading
-        ) {
+        if self.screen == crate::State::GraphReading {
             self.transition(super::Nav::Close, None)?;
         }
         self.cancel_gesture();
         let g = &mut self.graph;
         g.dismiss_batch();
         g.playback = super::motion::Playback::default();
-        if board {
-            g.board_only = false;
-            if !g.board_has_map() {
-                g.parked_epic = None;
-            }
-            self.scroll.board = gpui::ScrollHandle::default();
-        }
         for effect in next.effects {
             match effect {
                 Effect::ClearLinks | Effect::Rewind => (), // Applied by Overview.
@@ -284,23 +307,33 @@ impl Shell {
                     self.selected = g.diagram().map(|d| d.id.clone());
                 }
                 Effect::Fit => {
-                    if board {
-                        let id = g.projects().get(index).map(Item::id);
-                        if id == Some(crate::board::UNASSIGNED) && g.board_has_map() {
-                            // No project has no graph. Keep the last real epic and camera.
-                            g.board_only = true;
-                            continue;
-                        }
-                        g.parked_epic = id.map(str::to_owned);
-                    } else {
-                        g.current = index;
-                        self.selected = g.diagram().map(|d| d.id.clone());
-                    }
+                    g.current = index;
+                    self.selected = g.diagram().map(|d| d.id.clone());
                     g.open_epic_camera();
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl Item for graph::dashboard::Project {
+    fn id(&self) -> &str {
+        self.id.as_deref().unwrap_or_default()
+    }
+    fn group(&self) -> EpicGroup {
+        self.summary.group
+    }
+    fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
+        graph_tile(
+            &self.summary,
+            self.id(),
+            self.title.clone(),
+            100,
+            selected,
+            t,
+            None,
+        )
     }
 }
 
@@ -327,6 +360,7 @@ impl Item for Diagram {
             self.light,
             selected,
             t,
+            self.saved_column,
         )
         .children(counts.row(&self.id, t))
     }
@@ -338,6 +372,7 @@ fn graph_tile(
     light: u64,
     selected: bool,
     t: Theme,
+    column: Option<Column>,
 ) -> Div {
     let finished = summary.group == EpicGroup::Finished;
     let mut heading = div()
@@ -357,13 +392,17 @@ fn graph_tile(
                 .opacity(opacity),
         );
     }
-    heading = heading.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .map(crate::hit!(format!("tile title {id}")))
-            .child(title),
-    );
+    heading = heading
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(crate::hit!(format!("tile title {id}")))
+                .child(title),
+        )
+        .when_some(column, |heading, col| {
+            heading.child(t.pill(crate::home::column_ink(col, t)).child(col.label()))
+        });
     let id_row = div()
         .flex()
         .items_center()
@@ -386,10 +425,14 @@ fn graph_tile(
             )
             .child(id_row)
     } else {
-        let counts = format!(
-            "{}/{} done · {} ready · {} approved",
-            summary.closed, summary.total, summary.ready, summary.go
+        let mut counts = format!(
+            "{}/{} done · {} ready",
+            summary.closed, summary.total, summary.ready
         );
+        if column.is_none() {
+            use std::fmt::Write as _;
+            let _format = write!(counts, " · {} approved", summary.go);
+        }
         div().flex().flex_col().gap_1().child(heading).child(
             div()
                 .flex()

@@ -4,13 +4,18 @@ use docket_core::{
     Repository, RepositoryError, Status,
     ask::{Outcome, Scope},
     capacity::{BuildSettings, Limits},
+    column::{Actor, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
     pickup::HoldKind,
-    question::{self, Action, DesignOptions, Draft, Kind, Questions},
+    question::{
+        self, Action, DesignOptions, Draft, Kind, Questions,
+        delivery::{self, ForemanOfferProblem},
+    },
     slots::reading::Live,
     status::{Event, today},
 };
 use docket_wire::connect::{AnswerOutcome, FinishOutcome, Question, RefusalCode, Request};
+use jiff::Timestamp;
 use std::{io, path::PathBuf, process::Command, time::Duration};
 
 pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<docket_wire::connect::FromDocket>> {
@@ -86,7 +91,14 @@ pub(super) fn claim(run: &Run) -> Result<(), Refused> {
             refusal.code = RefusalCode::OutOfDate;
         }
         refusal
-    })
+    })?;
+    if let Some(mut card) =
+        crate::board_events::Card::load(&run.root, &run.ticket).map_err(board_refusal)?
+    {
+        card.pickup(Actor::Foreman, Timestamp::now())
+            .map_err(board_refusal)?;
+    }
+    Ok(())
 }
 
 fn claimable(config: &Config, repo: &Repository, ticket: &str) -> io::Result<()> {
@@ -106,6 +118,17 @@ fn claimable(config: &Config, repo: &Repository, ticket: &str) -> io::Result<()>
         return Err(refused("The offered ticket is no longer startable."));
     }
     Ok(())
+}
+
+pub(super) fn notify_offer(run: &Run, problem: ForemanOfferProblem) {
+    let Ok(config) = Config::read() else { return };
+    let snapshot = docket_core::herdr::coordinator_snapshot();
+    let route = config.resolve(&run.root, &snapshot);
+    drop(delivery::foreman_offer_problem(
+        &route,
+        &run.ticket,
+        problem,
+    ));
 }
 
 pub(super) fn stop_reason(run: &Run) -> Option<String> {
@@ -135,6 +158,13 @@ pub(super) fn file(
             let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, &merge.pull)
                 .map_err(pull_refusal)?;
             let answer = merge_answer(&live, &merge.commit, false);
+            if live.head == merge.commit
+                && matches!(live.state, crate::pull::RunPullState::Open)
+                && let Some(mut card) = crate::board_events::Card::load(&run.root, &run.ticket)
+                    .map_err(board_refusal)?
+            {
+                card.handoff(Timestamp::now()).map_err(board_refusal)?;
+            }
             let approved = answer.as_ref().is_some_and(Answer::covers_pin);
             Ok((
                 Filed::Merge {
@@ -206,6 +236,13 @@ fn file_question(
         .map_err(repo_refusal)?
     {
         Outcome::Filed(question) | Outcome::Reused(question) => {
+            let id = &question.header.id;
+            if let Some(mut card) =
+                crate::board_events::Card::load(&run.root, &run.ticket).map_err(board_refusal)?
+            {
+                card.wait(Actor::Foreman, &question_wait(id), Timestamp::now())
+                    .map_err(board_refusal)?;
+            }
             Ok(Filed::Question(question.header.id))
         }
         Outcome::Pull(url) => Err(Refused::new(
@@ -218,6 +255,41 @@ fn file_question(
         )),
         Outcome::Refused(reason) => Err(Refused::new(RefusalCode::Unavailable, reason)),
     }
+}
+
+fn question_wait(id: &str) -> String {
+    format!("Waiting for the owner to answer {id}.")
+}
+
+pub(super) fn board_answer(run: &Run, id: &str) -> Result<(), RepositoryError> {
+    let Some(mut card) = crate::board_events::Card::load(&run.root, &run.ticket)? else {
+        return Ok(());
+    };
+    let cleared = format!("Owner response received for {id}.");
+    if card.last().actor() == Actor::Foreman
+        && card.last().public_reason() == Some(question_wait(id).as_str())
+    {
+        card.apply(
+            ColumnEvent::ClearWait,
+            Actor::Docket,
+            ColumnRun::Idle,
+            Some(&cleared),
+            Timestamp::now(),
+        )?;
+    }
+    // The ready receipt also identifies an ack replay after clearing the wait.
+    if card.last().actor() == Actor::Docket && card.last().public_reason() == Some(cleared.as_str())
+    {
+        card.pickup(Actor::Foreman, Timestamp::now())?;
+    }
+    Ok(())
+}
+
+pub(super) fn board_failure(run: &Run, reason: &str) -> Result<(), RepositoryError> {
+    if let Some(mut card) = crate::board_events::Card::load(&run.root, &run.ticket)? {
+        card.wait(Actor::Foreman, reason, Timestamp::now())?;
+    }
+    Ok(())
 }
 
 pub(super) struct Answer {
@@ -373,6 +445,14 @@ pub(super) fn finish<'a>(
             ));
         }
     }
+    if outcome == FinishOutcome::Failed {
+        let reason = if run.has_started() {
+            "The Foreman run failed. Check its report before retrying."
+        } else {
+            "Foreman could not launch this run. Check Foreman before retrying."
+        };
+        board_failure(run, reason).map_err(board_refusal)?;
+    }
     edit(run, |_repo, ticket| {
         if ticket.status() != Status::Closed {
             if matches!(outcome, FinishOutcome::Merged | FinishOutcome::Done) {
@@ -425,6 +505,10 @@ fn pull_refusal(reason: docket_core::pull::receipt::Verdict) -> Refused {
 
 fn invalid(error: impl std::fmt::Display) -> Refused {
     Refused::new(RefusalCode::Invalid, error.to_string())
+}
+
+fn board_refusal(error: impl std::fmt::Display) -> Refused {
+    Refused::new(RefusalCode::Unavailable, error.to_string())
 }
 
 fn repo_refusal(error: RepositoryError) -> Refused {

@@ -194,6 +194,10 @@ pub(super) struct Feed {
     advisory: BTreeMap<(String, String, String), bool>,
     pub(super) path: Option<OsString>,
 }
+pub(super) struct PullOutage {
+    pub(super) age: Option<i64>,
+}
+
 impl Feed {
     pub(super) fn finished(&mut self, url: &str) {
         for cache in self
@@ -280,6 +284,16 @@ impl Feed {
             self.requested = Some(Trigger::Switch);
         }
     }
+    pub(super) fn head_branch(&self, root: &Path, url: &str, head: &str) -> Option<&str> {
+        self.listings
+            .get(root)?
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|row| row.url == url && row.head_ref_oid == head)
+            .map(|row| row.head_ref_name.as_str())
+    }
+
     pub(super) fn checked(&self, root: &Path) -> bool {
         self.listings
             .get(root)
@@ -315,6 +329,58 @@ impl Feed {
             }
         }
         reviews
+    }
+    pub(super) fn ticket_status_pull<'a>(
+        &'a self,
+        repo: &Repository,
+        id: &str,
+        hold: Option<&str>,
+    ) -> (docket_core::ticket_state::Pull<'a>, Option<jiff::Timestamp>) {
+        use docket_core::ticket_state::{MergeClock, Pull as Evidence};
+        use forge::merge_info::TicketDecision;
+        let Some(cache) = self.listings.get(&repo.root) else {
+            return (Evidence::None, None);
+        };
+        let Some(rows) = cache.rows.as_deref() else {
+            return (Evidence::None, None);
+        };
+        let Some(row) = hold
+            .and_then(|url| rows.iter().find(|row| row.url == url))
+            .or_else(|| {
+                rows.iter().find(|row| {
+                    let [branch, title, _, files] = &row.sources.ordered;
+                    branch
+                        .iter()
+                        .chain(title)
+                        .chain(files)
+                        .any(|ticket| ticket == id)
+                })
+            })
+        else {
+            return (Evidence::None, None);
+        };
+        let evidence = match row.current_merge_info().map(|info| &info.status) {
+            Some(TicketDecision::Waiting) => Evidence::Waiting { url: &row.url },
+            Some(TicketDecision::Blocked(ticket)) => Evidence::Blocked { ticket },
+            Some(TicketDecision::Approved(at)) => Evidence::Ready {
+                clock: MergeClock::Owner(*at),
+                conflict: row.readiness()
+                    == docket_core::owner_ops::pull_listing::Readiness::Conflicts,
+            },
+            Some(TicketDecision::Exempt) => Evidence::Ready {
+                clock: MergeClock::Exempt(row.created_at.parse().into_iter().next()),
+                conflict: row.readiness()
+                    == docket_core::owner_ops::pull_listing::Readiness::Conflicts,
+            },
+            None | Some(TicketDecision::Other) => Evidence::None,
+        };
+        let as_of = cache.error.as_ref().and_then(|_| {
+            let age = jiff::SignedDuration::try_from(cache.last_read()?.elapsed())
+                .into_iter()
+                .next()?;
+            jiff::Timestamp::now().checked_sub(age).into_iter().next()
+        });
+        (evidence, as_of)
     }
     pub(super) fn branch_pull(&self, root: &Path, id: &str) -> Option<u64> {
         let rows = self.listings.get(root)?.rows.as_ref()?;
@@ -355,6 +421,14 @@ impl Feed {
             };
             (p.url.as_str(), p.number, p.title.as_str(), key)
         }))
+    }
+    pub(super) fn home_pull_outage(&self, root: &Path) -> Option<PullOutage> {
+        let cache = self.listings.get(root)?;
+        cache.error.as_ref()?;
+        let age = cache
+            .last_read()
+            .and_then(|last| i64::try_from(last.elapsed().as_secs()).into_iter().next());
+        Some(PullOutage { age })
     }
     pub(crate) fn ledger_pull_error(&self, root: &Path) -> Option<&str> {
         self.listings.get(root)?.error.as_deref()
@@ -497,6 +571,19 @@ impl Shell {
     }
 
     pub(super) fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+        self.fetch_pulls_in(trigger, None, cx);
+    }
+
+    pub(super) fn retry_home_pulls(&mut self, scope: &[PathBuf], cx: &mut Context<Self>) {
+        self.fetch_pulls_in(Trigger::Manual, Some(scope), cx);
+    }
+
+    fn fetch_pulls_in(
+        &mut self,
+        trigger: Trigger,
+        home_scope: Option<&[PathBuf]>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(model) = &self.model else { return };
         let desk_all = self.all_projects() && self.desk_open_pulls();
         let all = self.combined_pull_queue() || desk_all;
@@ -512,11 +599,15 @@ impl Shell {
                 trigger
             };
             if !repo.lists_pulls()
-                || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
                 || (trigger == Trigger::Manual
-                    && !all
-                    && self.decision_root() != Some(repo.root.as_path()))
+                    && !home_scope.map_or_else(
+                        || {
+                            (!desk_all || !model.parked.contains(&repo.root))
+                                && (all || self.decision_root() == Some(repo.root.as_path()))
+                        },
+                        |scope| scope.contains(&repo.root) && !model.parked.contains(&repo.root),
+                    ))
             {
                 continue;
             }
@@ -1115,13 +1206,11 @@ impl Shell {
             }) => (None, None),
         };
         let outcome = approval.deliver(config, root, route);
-        let receipt = name.map_or(Receipt::Local, |name| {
-            if outcome.sent {
-                Receipt::Sent(name)
-            } else {
-                Receipt::Failed(name)
-            }
-        });
+        let receipt = match (name, outcome.sent, outcome.failure.is_some()) {
+            (Some(name), true, _) => Receipt::Sent(name),
+            (Some(name), false, true) => Receipt::Failed(name),
+            _ => Receipt::Local,
+        };
         PullNoticeOutcome {
             receipt,
             fix: None,

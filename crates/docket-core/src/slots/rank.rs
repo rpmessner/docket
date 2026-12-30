@@ -7,9 +7,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-/// Decision 9, highest first after the P0 check. Later tiers also order work inside the finishing tier.
-pub const TIERS: [Tier; 8] = [
+/// Highest first. The P0 check sits between First and Unblocker.
+pub const TIERS: [Tier; 9] = [
     Tier::Finishing,
+    Tier::First,
     Tier::Unblocker,
     Tier::UnblockCount,
     Tier::ProjectOrder,
@@ -29,6 +30,13 @@ fn by(tier: Tier, a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
     let (x, y) = (a.job, b.job);
     match tier {
         Tier::Finishing => y.kind.finishing().cmp(&x.kind.finishing()),
+        Tier::First if x.kind.finishing() && y.kind.finishing() => Ordering::Equal,
+        Tier::First => match (x.first, y.first) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        },
         Tier::Unblocker => (y.unblocks > 0).cmp(&(x.unblocks > 0)),
         Tier::UnblockCount => y.unblocks.cmp(&x.unblocks),
         Tier::ProjectOrder => a.place.cmp(&b.place),
@@ -40,9 +48,15 @@ fn by(tier: Tier, a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
 }
 
 fn deciding(a: &Candidate<'_>, b: &Candidate<'_>) -> Option<Tier> {
-    ((a.job.priority == 0) != (b.job.priority == 0))
-        .then_some(Tier::Priority)
-        .or_else(|| TIERS.into_iter().find(|tier| by(*tier, a, b).is_ne()))
+    for tier in TIERS {
+        if tier == Tier::Unblocker && (a.job.priority == 0) != (b.job.priority == 0) {
+            return Some(Tier::Priority);
+        }
+        if by(tier, a, b).is_ne() {
+            return Some(tier);
+        }
+    }
+    None
 }
 
 fn order(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
@@ -63,8 +77,8 @@ const fn guaranteed_under(cap: Option<usize>) -> bool {
 /// again. Pass 1 serves each unparked, unpaused project with a waiting job and
 /// nothing granted or running, longest since its last build start first
 /// (never started counts as longest). Pass 2 fills the remaining free slots
-/// under each project's cap. P0 comes before [`TIERS`] when ranking jobs within
-/// a project for its guarantee and when ranking jobs for the shared pass.
+/// under each project's cap. Both passes use [`TIERS`] when comparing jobs;
+/// First cannot change which projects get their guarantees.
 /// With lending on the shared pass may use every free slot; with lending off
 /// it stops at the shared limit.
 #[must_use]

@@ -182,8 +182,13 @@ trait RecordReplay {
         state: super::Receipt,
         event: super::Response,
     ) -> Result<bool, DeliveryError>;
-    fn replay(self, root: &Path, route: &Route, stale: bool)
-    -> Result<Option<Wake>, DeliveryError>;
+    fn replay(
+        self,
+        root: &Path,
+        route: &Route,
+        stale: bool,
+        branch: Option<&str>,
+    ) -> Result<Option<Wake>, DeliveryError>;
 }
 
 impl RecordReplay for Record {
@@ -228,8 +233,17 @@ impl RecordReplay for Record {
         root: &Path,
         route: &Route,
         stale: bool,
+        branch: Option<&str>,
     ) -> Result<Option<Wake>, DeliveryError> {
         use super::{Receipt, Response};
+        if let Subject::Approval(url, ..) = &self.subject
+            && docket_core::foreman::owns_pull(root, url, branch).map_err(|err| {
+                DeliveryError::Refused(format!("Cannot check foreman's runs: {err}"))
+            })?
+        {
+            self.apply(root, Receipt::Waiting, Response::Retire)?;
+            return Ok(None);
+        }
         let repo = Repository::load(root).map_err(|e| DeliveryError::Invalid(e.to_string()))?;
         let Some(mut notice) = self.subject.notice(&repo).filter(|_| !stale) else {
             self.apply(root, Receipt::Waiting, Response::Retire)?;
@@ -301,7 +315,7 @@ impl RecordReplay for Record {
 fn replay_round(
     root: &Path,
     config: &docket_core::coordinator::Config,
-    records: Vec<(Record, bool)>,
+    records: Vec<(Record, bool, Option<String>)>,
 ) -> Vec<Result<Option<Wake>, DeliveryError>> {
     let snapshot = docket_core::herdr::snapshot();
     if let Err(error) = &snapshot {
@@ -311,7 +325,7 @@ fn replay_round(
     let pull = config.resolve_pull(root, &snapshot);
     records
         .into_iter()
-        .map(|(record, stale)| {
+        .map(|(record, stale, branch)| {
             // An unwatched approval goes to the repo coordinator, like its first paste.
             let route = if matches!(record.subject, Subject::Approval(_, _, false)) {
                 &routes.repo
@@ -321,7 +335,7 @@ fn replay_round(
                     .ticket()
                     .map_or(&pull, |id| routes.ticket(Some(id)))
             };
-            record.replay(root, route, stale)
+            record.replay(root, route, stale, branch.as_deref())
         })
         .collect()
 }
@@ -390,7 +404,7 @@ impl Receipts {
         repo: &Repository,
         model: &crate::model::Model,
         pulls: &crate::pulls::Feed,
-    ) -> Vec<(Record, bool)> {
+    ) -> Vec<(Record, bool, Option<String>)> {
         let mut records = Vec::new();
         let root = &repo.root;
         for row in &book.other {
@@ -422,7 +436,12 @@ impl Receipts {
             if !stale && address.is_none() && row.subject.notice(repo).is_some() {
                 continue;
             }
-            records.push((row.clone(), stale));
+            let branch = if let Subject::Approval(url, head, _) = &row.subject {
+                pulls.head_branch(root, url, head).map(str::to_owned)
+            } else {
+                None
+            };
+            records.push((row.clone(), stale, branch));
         }
         records
     }

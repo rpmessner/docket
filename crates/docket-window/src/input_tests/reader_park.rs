@@ -16,7 +16,7 @@ fn write(path: &Path, text: &str) {
 // The reader open on the long-title ticket, as the reader header tests see it.
 pub(super) fn fixture_for_reveal(width: f32) -> Session {
     let mut s = timetable(width, 900., TITLE);
-    s.hit(ID);
+    s.open_fixture_ticket(ID);
     s.draw();
     s
 }
@@ -102,8 +102,8 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
     });
     s.draw();
-    s.hit("Board");
-    s.hit("tile-docket-dnc.37");
+    s.hit("Home");
+    s.focus_fixture_epic("docket-dnc.37");
     s
 }
 
@@ -145,16 +145,13 @@ fn check_route(route: &str) {
             s.reveal(route, "›");
         }
         s.hit(route);
-        if route == "Board" {
-            s.hit("tile-test-1");
-        }
         if route == "Work approvals" && mark.is_some() {
             s.hit(&format!("expand {CHILD}"));
         }
         s.hit(&target);
         s.bounds(status);
-        assert!(!s.visible("approval overlay"));
-        s.hit("Move to Backlog");
+        assert!(!s.visible(&format!("row menu {CHILD}")));
+        s.row_action(CHILD, "Move to Backlog");
         if mark.is_none() {
             s.list_key("enter");
         }
@@ -168,7 +165,7 @@ fn check_route(route: &str) {
             s.draw();
         }
         s.bounds("reader Backlog");
-        assert!(!s.visible("Move to Backlog"));
+        assert!(!s.visible(&format!("More actions for {CHILD}")));
         if mark.is_some() {
             s.hit("Undo");
             assert!(!load().get(CHILD).unwrap().is_backlogged());
@@ -180,10 +177,6 @@ fn check_route(route: &str) {
     }
 }
 
-#[test]
-fn from_board() {
-    check_route("Board");
-}
 #[test]
 fn from_list() {
     check_route("List");
@@ -245,9 +238,6 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
         }
         _ => {
             s.hit(route);
-            if route == "Board" {
-                s.hit("tile-test-1");
-            }
             CHILD
         }
     }
@@ -255,15 +245,7 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
 
 #[test]
 fn reader_returns_to_origin() {
-    for route in [
-        "Board",
-        "List",
-        "Graph",
-        "Timeline",
-        "Backlog",
-        "Work approvals",
-        "Questions",
-    ] {
+    for route in ["List", "Graph", "Backlog", "Work approvals", "Questions"] {
         for width in [658., 1198.] {
             let mut s = Session::sized(width, 720.);
             let target = open_from(&mut s, route);
@@ -282,10 +264,10 @@ fn reader_returns_to_origin() {
                 s.hit(target);
                 let panel = s.bounds("reader panel");
                 if route == "Backlog" {
-                    s.hit("Approval");
-                    let menu = s.bounds("approval overlay");
-                    assert!(panel.left() <= menu.left() && menu.right() <= panel.right());
-                    s.list_key("escape");
+                    let approve = s.bounds("Approve");
+                    assert!(panel.left() <= approve.left() && approve.right() <= panel.right());
+                    let more = format!("More actions for {CHILD}");
+                    assert!(!s.visible(&more) || !panel.contains(&s.bounds(&more).center()));
                 }
                 if escape {
                     s.list_key("escape");
@@ -311,7 +293,6 @@ fn reader_returns_to_origin() {
                 );
                 assert_eq!(after.scroll.list, before.scroll.list);
                 assert_eq!(after.scroll.board, before.scroll.board);
-                assert_eq!(after.scroll.timeline, before.scroll.timeline);
                 assert_eq!(after.scroll.questions, before.scroll.questions);
                 assert_eq!((after.pan, after.zoom), (before.pan, before.zoom));
                 assert_eq!(s.bounds(target), row);
@@ -341,7 +322,7 @@ fn reader_list_search_keeps_keyboard_navigation() {
 #[test]
 fn reader_keyboard_at_scroll_extremes() {
     use super::kit::key;
-    for route in ["Board", "List"] {
+    for route in ["Home", "List"] {
         for width in [658., 1198.] {
             for at_end in [false, true] {
                 let mut s = timetable(width, 550., TITLE);
@@ -349,7 +330,7 @@ fn reader_keyboard_at_scroll_extremes() {
                     s.hit("List");
                     s.type_search(ID);
                 }
-                s.hit(ID);
+                s.open_fixture_ticket(ID);
                 s.bounds("reader panel");
                 if at_end {
                     s.shell.update(&mut s.app, |shell, _| {
@@ -366,13 +347,14 @@ fn reader_keyboard_at_scroll_extremes() {
                     }
                 }
                 assert!(s.visible("Tooltip Close"), "{route} {width}");
-                for k in ["tab", "tab", "enter"] {
+                for k in ["tab", "tab", "tab", "down"] {
                     key(&mut s, k);
                 }
-                assert!(s.visible("approval overlay"), "{route} {width}");
+                let menu = format!("row menu {ID}");
+                assert!(s.visible(&menu), "{route} {width}");
                 key(&mut s, "escape");
-                assert!(!s.visible("approval overlay"));
-                for k in ["shift-tab", "shift-tab", "space"] {
+                assert!(!s.visible(&menu));
+                for k in ["shift-tab", "shift-tab", "shift-tab", "space"] {
                     key(&mut s, k);
                 }
                 assert!(!s.visible("reader panel"), "{route} {width}");
@@ -386,13 +368,14 @@ fn reader_keyboard_at_scroll_extremes() {
 }
 
 #[test]
-fn keyboard_parks_without_opening_approval() {
+fn keyboard_parks_from_ticket_menu() {
     let mut s = timetable(658., 900., TITLE);
-    s.hit(ID);
+    s.open_fixture_ticket(ID);
     s.scroll_at(300., -300.);
     s.draw();
     assert!(s.state().scroll.drawer[1] < 0.);
-    for k in ["tab", "tab", "enter"] {
+    s.hit(&format!("More actions for {ID}"));
+    for k in ["down", "enter"] {
         super::kit::key(&mut s, k);
     }
     s.bounds("reader Backlog");
@@ -403,9 +386,10 @@ fn keyboard_parks_without_opening_approval() {
 #[test]
 fn unknown_build_state_locks_the_direct_button() {
     let mut s = Session::sized(658., 900.);
-    s.hit(CHILD);
+    s.open_fixture_ticket(CHILD);
     s.bounds("Build state unknown");
-    s.hit("Move to Backlog");
+    s.hit("Approve");
+    s.row_action(CHILD, "Move to Backlog");
     assert!(!s.visible("backlog Park test-1.1"));
     s.bounds("reader Not decided");
 }
@@ -434,8 +418,8 @@ fn closed_reader_has_no_actions() {
     s.hit("Done");
     s.hit(CHILD);
     s.bounds("reader body");
-    assert!(!s.visible("Move to Backlog"));
-    assert!(!s.visible("Approval"));
+    assert!(!s.visible("Approve"));
+    assert!(!s.visible(&format!("More actions for {CHILD}")));
 }
 
 #[test]
@@ -445,9 +429,9 @@ fn approval_remains_reachable_in_a_short_split() {
     s.shell
         .update(&mut s.app, |shell, _| shell.divider.share = 9900);
     s.draw();
-    s.hit(ID);
-    s.hit("Approval");
-    let menu = s.bounds("approval overlay");
+    s.open_fixture_ticket(ID);
+    s.hit(&format!("More actions for {ID}"));
+    let menu = s.bounds(&format!("row menu {ID}"));
     assert!(
         menu.bottom() <= s.bounds("build indicator").top(),
         "{menu:?}"
@@ -499,7 +483,7 @@ fn reader_bookends() {
                 .update(&mut s.app, |shell, _| shell.divider.share = 9900);
             s.draw();
         }
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         s.draw();
         let close = s.bounds("Close");
         let body = s.bounds("reader viewport");
@@ -556,14 +540,13 @@ fn reader_header_wraps() {
                     .update(&mut s.app, |shell, _| shell.divider.share = 9900);
                 s.draw();
             }
-            s.hit(ID);
+            s.open_fixture_ticket(ID);
             s.draw();
             let body = s.bounds("reader body");
             let close = s.bounds("Close");
             let status = s.bounds("reader Approved");
-            let park = s.bounds("Move to Backlog");
-            let menu = s.bounds("Approval");
-            let pause = s.bounds("Pause");
+            let first = s.bounds("Do first");
+            let menu = s.bounds(&format!("More actions for {ID}"));
             let (number, heading) = s.app.update(|cx| {
                 let layouts = &cx.global::<super::TextTargets>().0;
                 (layouts[ID].clone(), layouts[title].clone())
@@ -583,9 +566,8 @@ fn reader_header_wraps() {
                 (header, close),
                 (body, heading),
                 (footer, status),
-                (footer, park),
+                (footer, first),
                 (footer, menu),
-                (footer, pause),
             ] {
                 assert!(
                     row.left() <= cell.left()
@@ -595,17 +577,13 @@ fn reader_header_wraps() {
                     "{cell:?} vs {row:?}"
                 );
             }
-            assert!(park.size.width >= px(108.) && menu.size.width >= px(130.));
-            assert!(park.right() <= menu.left());
+            assert!(first.right() <= menu.left());
             // The key's 3px bottom edge puts the center of its measured interior 1px higher.
-            assert_eq!(park.center().y + px(1.), menu.center().y);
+            assert_eq!(first.center().y + px(1.), menu.center().y);
             if minimum {
                 assert!(body.size.width <= px(268.));
-                assert!(status.bottom() <= park.top());
-            } else {
-                assert!(status.right() <= park.left() || status.bottom() <= park.top());
             }
-            assert!(menu.right() <= pause.left() || menu.bottom() <= pause.top());
+            assert!(status.right() <= first.left() || status.bottom() <= first.top());
         }
     }
 }
@@ -623,8 +601,8 @@ fn reader_park_captures() {
     ] {
         let mut s = timetable(width, height, title);
         if name.starts_with("reader") {
-            s.hit(ID);
-            assert!(s.visible("Approval"));
+            s.open_fixture_ticket(ID);
+            assert!(s.visible(&format!("More actions for {ID}")));
         }
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: gpui::point(gpui::px(2.), gpui::px(2.)),

@@ -4,6 +4,15 @@ use docket_core::{
     remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
 };
 use std::time::{Duration, Instant, SystemTime};
+
+#[test]
+fn a_saved_remote_timeline_view_opens_on_triage() {
+    let saved = r#"{"view":"Timeline","selection":null}"#;
+    let place: super::TicketPlace = serde_json::from_str(saved).unwrap();
+    assert_eq!(place.active(), Some(super::Finder::Triage));
+    assert_eq!(serde_json::to_value(place).unwrap()["view"], "Triage");
+}
+
 fn route(id: &str) -> Machine {
     Machine {
         name: "work_mac".into(),
@@ -18,6 +27,8 @@ fn route(id: &str) -> Machine {
 fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         ticket_version: Some(1),
+        home_version: None,
+        triage_version: None,
         signed_approval_version: None,
         revision: None,
         v: 1,
@@ -434,6 +445,7 @@ impl Machines {
     }
 
     pub(crate) fn strip_fixture_with_state(&mut self, names: &[&str], state: &str) {
+        self.use_legacy_ui(true);
         self.observe(Some(
             names
                 .iter()
@@ -451,6 +463,7 @@ impl Machines {
     }
 
     pub(crate) fn fixture(&mut self, mode: &str, questions: Vec<Question>) {
+        self.use_legacy_ui(true);
         let mut machine = route("core");
         if mode == "offline" {
             machine.state = "unreachable".into();
@@ -512,6 +525,18 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn triage_reader_fixture(&mut self, page: remote::TriagePage) {
+        self.selected = Some("work_mac".into());
+        self.fixture("ready", vec![]);
+        self.routes.first_mut().unwrap().name = "Boathouse".into();
+        self.selected = Some("Boathouse".into());
+        let session = self.session_mut().unwrap();
+        session.data.as_mut().unwrap().triage_version = Some(1);
+        session.prefs.page.tickets.view = Some(super::Finder::Triage);
+        session.triage.finish(Some(page), SystemTime::UNIX_EPOCH);
+        session.state = State::Offline;
+    }
+
     pub(crate) fn studio_footer(&mut self, choose: bool) {
         let s = self.session_mut().unwrap();
         let c = s
@@ -560,34 +585,6 @@ impl Machines {
         }
     }
 
-    pub(crate) fn studio_groups(&mut self) {
-        let session = self.session_mut().unwrap();
-        let project = session.data.as_mut().unwrap().projects.first_mut().unwrap();
-        let rows = project
-            .sections
-            .tickets
-            .as_mut()
-            .unwrap()
-            .rows
-            .as_mut()
-            .unwrap();
-        for row in rows {
-            match row.parent.as_deref() {
-                Some("docket-dnc.42") => {
-                    row.state = "closed".into();
-                    row.status = "closed".into();
-                }
-                Some("docket-dnc.40" | "docket-dnc.41") => {
-                    row.state = "blocked".into();
-                    row.approved_by = None;
-                    if row.parent.as_deref() == Some("docket-dnc.40") {
-                        row.blocked_by = vec!["docket-dnc.37.17".into()];
-                    }
-                }
-                _ => (),
-            }
-        }
-    }
     pub(crate) fn studio(&mut self, repo: &docket_core::Repository, builds: &[String], page: &str) {
         self.selected = Some("work_mac".into());
         self.fixture("ready", vec![]);
@@ -633,7 +630,6 @@ impl Machines {
             } else {
                 row.age_days.min(4)
             });
-            row.status_since = Some(row.created.clone());
         }
         p.sections.tickets = Some(tickets);
         s.prefs.page.project = Some(p.key.clone());
@@ -644,16 +640,38 @@ impl Machines {
             _ => super::Tab::Go,
         };
         s.prefs.page.tickets.view = match page {
-            "board" => Some(super::Finder::Board),
+            "board" => Some(super::Finder::Home),
             "list" | "reader" => Some(super::Finder::List),
             "graph" => Some(super::Finder::Graph),
-            "triage" => Some(super::Finder::Timeline),
             "backlog" => Some(super::Finder::Backlog),
             _ => None,
         };
         data.projects.push(other);
     }
 }
+#[test]
+fn saved_board_visits_open_home_in_both_history_directions() {
+    let mut prefs: super::Preferences = serde_json::from_str(
+        r#"{
+        "pins": [],
+        "page": {"project": "north", "tab": "Questions", "tickets": {"view": "List"}},
+        "back": [{"project": "north", "tab": "Questions", "tickets": {"view": "Board"}}],
+        "forward": [{"project": null, "tab": "Questions", "tickets": {"view": "Board"}}]
+    }"#,
+    )
+    .unwrap();
+    assert!(prefs.go(true));
+    assert_eq!(prefs.page.tickets.active(), Some(super::Finder::Home));
+    assert_eq!(prefs.page.project.as_deref(), Some("north"));
+    assert!(prefs.go(false));
+    assert!(prefs.go(false));
+    assert_eq!(prefs.page.tickets.active(), Some(super::Finder::Home));
+    assert!(prefs.page.project.is_none());
+    let saved = serde_json::to_string(&prefs).unwrap();
+    assert!(saved.contains("Home"));
+    assert!(!saved.contains("Board"));
+}
+
 impl super::Shell {
     pub(crate) fn status_followup_far_fixture(
         &mut self,
