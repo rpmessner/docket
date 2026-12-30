@@ -296,6 +296,18 @@ pub fn binding_stops(items: &[Item]) -> Vec<&Item> {
         .collect()
 }
 
+/// Whether a card's wait target names a stop still binding on that ticket.
+/// # Errors
+/// Reports unreadable instruction notes rather than treating them as a stop.
+pub fn binding_stop_target(ticket: &Ticket, target: &str) -> Result<bool, String> {
+    let Some(id) = target.strip_prefix("instruction:") else {
+        return Ok(false);
+    };
+    Ok(binding_stops(&read_ticket(ticket)?)
+        .iter()
+        .any(|item| item.id == id))
+}
+
 /// The status read for one ticket.
 #[must_use]
 pub fn rows(items: &[Item]) -> Vec<StatusRow> {

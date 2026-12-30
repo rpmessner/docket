@@ -17,7 +17,7 @@ pub(super) struct Evidence {
 
 pub(super) struct Placement<'a> {
     pub(super) column: Column,
-    pub(super) reason: &'static str,
+    pub(super) reason: &'a str,
     pub(super) pull: Option<&'a str>,
     pub(super) uncertain: Option<&'static str>,
 }

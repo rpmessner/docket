@@ -962,9 +962,6 @@ impl RankInput {
             ..Self::default()
         };
         for project in projects {
-            input
-                .owner_stopped
-                .extend(project.facts.confirmed_owner_stops().cloned());
             input.done.extend(retired_builds(project));
             input.board_jobs(project, &zone);
         }
@@ -976,6 +973,17 @@ impl RankInput {
         let unblocks = BTreeMap::new();
         for ticket in project.repo.list(None, None) {
             let id = &ticket.id;
+            if ticket.column() == Column::Blocked
+                && project.facts.ended_or_absent(id)
+                && ticket
+                    .column_move()
+                    .and_then(docket_core::column::Move::wait_target)
+                    .is_some_and(|target| {
+                        docket_core::instruction::binding_stop_target(ticket, target) == Ok(true)
+                    })
+            {
+                self.owner_stopped.insert(id.clone());
+            }
             if project.facts.terminal(ticket) {
                 self.built.insert(id.clone());
             }
@@ -1026,6 +1034,7 @@ impl RankInput {
     fn observe_foreman(&mut self, ledger: &crate::connect::Ledger) {
         self.managed = ledger.consumed();
         for (ticket, project) in ledger.active() {
+            self.owner_stopped.remove(ticket);
             self.working.insert(ticket.to_owned());
             self.live_builds.entry(ticket.to_owned()).or_insert(None);
             if !self.running.iter().any(|build| build.ticket == ticket) {

@@ -3410,6 +3410,136 @@ esac
         );
     }
 
+    fn schedule(home: &Path, root: &Path) -> String {
+        use docket_core::column::{Actor, Change, Event, Run};
+        let id = create(home, root, &[]).id;
+        docket_core::Repository::move_column(
+            root,
+            &id,
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::Schedule,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+        id
+    }
+
+    #[derive(Deserialize)]
+    struct InstructionId {
+        id: String,
+    }
+
+    fn stop_card(home: &Path, root: &Path, ticket: &str) -> String {
+        let stop: InstructionId = serde_json::from_slice(&ok(
+            home,
+            root,
+            &[
+                "instruction",
+                "new",
+                ticket,
+                "--stop",
+                "--round",
+                "1",
+                "--terminal",
+                "t42",
+                "--text",
+                "Wait here",
+                "--json",
+            ],
+        ))
+        .unwrap();
+        ok(
+            home,
+            root,
+            &[
+                "column",
+                "wait",
+                ticket,
+                "--waits-on",
+                &format!("instruction:{}", stop.id),
+                "--reason",
+                "Wait here",
+            ],
+        );
+        stop.id
+    }
+
+    fn resume_card(home: &Path, root: &Path, ticket: &str, stop: &str) {
+        for state in ["acting", "done"] {
+            ok(
+                home,
+                root,
+                &[
+                    "instruction",
+                    "stop",
+                    ticket,
+                    stop,
+                    state,
+                    "--evidence",
+                    "Stopped",
+                ],
+            );
+        }
+        let resume: InstructionId = serde_json::from_slice(&ok(
+            home,
+            root,
+            &["instruction", "resume", ticket, "--json"],
+        ))
+        .unwrap();
+        for state in ["acting", "done"] {
+            ok(
+                home,
+                root,
+                &[
+                    "instruction",
+                    "outcome",
+                    ticket,
+                    &resume.id,
+                    state,
+                    "--evidence",
+                    "Resumed",
+                ],
+            );
+        }
+        ok(home, root, &["column", "clear", ticket]);
+    }
+
+    #[test]
+    fn a_saved_stop_releases_an_occupied_slot_and_requeues_it_as_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = schedule(&home, &home);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        ok(&home, &home, &["slot", "self", &first]);
+        let next = schedule(&home, &home);
+        let occupied = read(&home, &home);
+        assert_eq!((occupied.running, occupied.free), (Some(1), Some(0)));
+        assert!(occupied.granted.is_empty());
+
+        let stop = stop_card(&home, &home, &first);
+        let stopped = read(&home, &home);
+        assert_eq!((stopped.running, stopped.free), (Some(0), Some(0)));
+        assert_eq!(stopped.paused, [first.as_str()]);
+        assert_eq!(stopped.next, [next.as_str()]);
+        let next_id = stopped.granted[0].id;
+
+        resume_card(&home, &home, &first, &stop);
+        let resumed = read(&home, &home);
+        assert!(resumed.paused.is_empty());
+        assert_eq!(tickets(&resumed.granted), [next.as_str()]);
+        assert_eq!(resumed.granted[0].id, next_id);
+        assert_eq!(resumed.waiting[0].ticket, first);
+        assert_eq!(resumed.waiting[0].job, "resume");
+    }
+
     const STOP_INSTRUCTION: &str = "instruction:f960114c3a07";
 
     fn hold(home: &Path, root: &Path, ticket: &str, waits_on: &str) {

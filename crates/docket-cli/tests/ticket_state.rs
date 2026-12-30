@@ -817,6 +817,32 @@ esac
     }
 
     #[test]
+    fn migration_keeps_a_binding_instruction_on_the_blocked_card() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("alpha");
+        project(&root, "alpha");
+        let path = root.join("tickets/alpha-1.md");
+        let mut body = fs::read_to_string(&path).unwrap();
+        body.push_str("\n## Notes\n\n- 2026-12-25 owner: [instruction f960114c3a07 stop round 1 terminal t42] Wait here\n");
+        fs::remove_file(&path).unwrap();
+        write(&path, &body);
+        fs::create_dir_all(root.join(".git/docket/hold")).unwrap();
+        write(
+            &root.join(".git/docket/hold/alpha-1"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait here","waits_on":"instruction:f960114c3a07"}"#,
+        );
+        for _ in 0..2 {
+            let repo = docket_core::Repository::load(&root).unwrap();
+            let card = repo.get("alpha-1").unwrap();
+            assert_eq!(card.column(), docket_core::column::Column::Blocked);
+            let saved = card.column_move().unwrap();
+            assert_eq!(saved.wait_target(), Some("instruction:f960114c3a07"));
+            assert_eq!(saved.public_reason(), Some("Wait here"));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
+    }
+
+    #[test]
     fn automatic_board_move_is_saved_once() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();

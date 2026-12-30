@@ -56,6 +56,36 @@ fn board_checkout(root: &Path) -> Result<Option<Cow<'_, Path>>, RepositoryError>
     Ok(None)
 }
 
+fn placement_for<'a>(
+    ticket: &crate::Ticket,
+    main: &Path,
+    observations: &'a evidence::Evidence,
+    owner_step: Option<&'a str>,
+    previous: Option<&'a PreviousWait>,
+) -> (evidence::Placement<'a>, Option<&'a str>) {
+    let stop = previous.filter(|wait| {
+        ticket.status() != crate::Status::Closed
+            && crate::instruction::binding_stop_target(ticket, &wait.waits_on) == Ok(true)
+    });
+    let wait = owner_step
+        .map(|step| (step, "Waiting for the owner step"))
+        .or_else(|| stop.map(|wait| (wait.waits_on.as_str(), wait.reason.as_str())));
+    wait.map_or_else(
+        || (observations.placement(ticket, main), None),
+        |(target, reason)| {
+            (
+                evidence::Placement {
+                    column: Column::Blocked,
+                    reason,
+                    pull: None,
+                    uncertain: None,
+                },
+                Some(target),
+            )
+        },
+    )
+}
+
 impl Repository {
     /// Check for a cutover record in a main checkout without opening the repository.
     #[must_use]
@@ -129,15 +159,12 @@ impl Repository {
             let mut moves = BTreeMap::new();
             let mut uncertain = BTreeMap::new();
             for ticket in current.tickets.values().filter(|ticket| ticket.on_board()) {
-                let target = owner_asks.get(&ticket.id).map(String::as_str);
-                let placement = target.map_or_else(
-                    || observations.placement(ticket, &main),
-                    |_| evidence::Placement {
-                        column: Column::Blocked,
-                        reason: "Waiting for the owner step",
-                        pull: None,
-                        uncertain: None,
-                    },
+                let (placement, target) = placement_for(
+                    ticket,
+                    &main,
+                    &observations,
+                    owner_asks.get(&ticket.id).map(String::as_str),
+                    previous_waits.get(&ticket.id),
                 );
                 if let Some(reason) = placement.uncertain {
                     uncertain.insert(ticket.id.clone(), reason.to_owned());
