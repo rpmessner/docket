@@ -74,7 +74,12 @@ impl Shell {
             expected: ticket.column_move().cloned(),
             targets: COLUMNS
                 .into_iter()
-                .filter(|&to| owner_event(from, to, is_epic, blocked).is_some())
+                .filter(|&to| {
+                    owner_event(from, to, is_epic, blocked).is_some_and(|event| {
+                        ticket.schedulable()
+                            || !matches!(event, Event::Schedule | Event::ScheduleBlocked)
+                    })
+                })
                 .collect(),
         }
     }

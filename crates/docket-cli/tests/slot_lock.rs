@@ -74,7 +74,7 @@ mod tests {
         out.stdout
     }
 
-    /// A project at `root` with one Go ticket, whose id is returned.
+    /// A project at `root` with one scheduled card, whose id is returned.
     fn project(home: &Path, root: &Path, prefix: &str) -> String {
         std::fs::create_dir_all(root).unwrap();
         assert!(
@@ -98,7 +98,26 @@ mod tests {
             ],
         );
         let id = serde_json::from_slice::<Created>(&made).unwrap().id;
-        ok(home, root, &["go", &id, "--owner"]);
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        // Migrate before installing the handshaking observer. The next Herdr
+        // scan is the slot read, not the project's one-time column import.
+        drop(Repository::load(root).unwrap());
+        Repository::move_column(
+            root,
+            &id,
+            None,
+            Change {
+                cause: Event::Schedule,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
         id
     }
 

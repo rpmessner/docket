@@ -142,12 +142,21 @@ impl Ticket {
             && !self.labels.iter().any(|label| label == "wayfinder:map")
     }
 
+    /// Decision cards track decisions, not work that can be scheduled for a build.
+    #[must_use]
+    pub const fn schedulable(&self) -> bool {
+        !matches!(self.ticket_type, TicketType::Decision)
+    }
+
     /// The board column, independent of Go and all legacy or live projections.
     #[must_use]
     pub const fn column(&self) -> crate::column::Column {
+        use crate::column::Column;
         match &self.column_move {
-            Some(saved) => saved.column(),
-            None => crate::column::Column::Backlog,
+            Some(saved) if self.schedulable() || !matches!(saved.column(), Column::Ready) => {
+                saved.column()
+            }
+            Some(_) | None => Column::Backlog,
         }
     }
 

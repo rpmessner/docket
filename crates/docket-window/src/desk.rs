@@ -522,10 +522,7 @@ impl Shell {
         });
     }
     pub(super) fn saved_columns_view(&self) -> bool {
-        let repos = self.ticket_repos();
-        (self.saved_board || (!repos.is_empty() && repos.iter().all(|repo| repo.board_active())))
-            && !self.watched()
-            && (self.home_finder() || self.screen.list() || self.screen.graph())
+        !self.watched() && (self.home_finder() || self.screen.list() || self.screen.graph())
     }
     pub(super) fn board_page(&self) -> bool {
         self.saved_columns_view() && self.settings.is_none() && self.home_finder()

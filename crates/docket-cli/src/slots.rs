@@ -969,6 +969,9 @@ fn classify(
     ticket: &docket_core::Ticket,
     specified: &mut BTreeSet<String>,
 ) -> Option<(Bucket, JobKind)> {
+    if !ticket.schedulable() {
+        return None;
+    }
     let terminal = project.facts.terminal(ticket);
     let bucket = match project.facts.base_pickup(ticket) {
         Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
@@ -1025,6 +1028,7 @@ fn classify(
 
 fn classify_card(project: &Project<'_>, ticket: &docket_core::Ticket) -> Option<(Bucket, JobKind)> {
     if !ticket.on_board()
+        || !ticket.schedulable()
         || ticket
             .blocked_by
             .iter()

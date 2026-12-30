@@ -5,7 +5,6 @@ mod capacity;
 mod catalog;
 mod check;
 mod checkins;
-mod column_preview;
 mod connect;
 mod consumer_contract;
 mod doc;
@@ -157,7 +156,6 @@ fn warns_about_window(path: &str) -> bool {
             | "repo review-routing"
             | "contract"
             | "ticket-state"
-            | "column preview"
             | "connect"
             | "connect end"
     ) && !path.starts_with("ui ")
@@ -307,8 +305,6 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("column ") {
         let root = write::checkout(&args, input)?;
         match args.cmd.path {
-            "column preview" => column_preview::run(&root, args.json)?,
-            "column switch" => column_preview::switch(&root, &args)?,
             "column wait" | "column clear" => board_events::command::run(&root, &args)?,
             _ => return Err(usage("unknown column command").into()),
         }

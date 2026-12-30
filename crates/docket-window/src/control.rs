@@ -714,8 +714,7 @@ impl Shell {
             Action::Board | Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
-            Action::Triage => (Event::ShowTriage, None),
-            Action::Backlog => (Event::ShowBacklog, None),
+            Action::Triage | Action::Backlog => return Err("Use the board.".into()),
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);

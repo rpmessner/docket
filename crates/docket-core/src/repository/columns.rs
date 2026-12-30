@@ -2,7 +2,6 @@ mod cutover;
 
 use super::{Repository, RepositoryError, invalid, io};
 use crate::column::{Actor, Change, Event, Move};
-pub use cutover::CutoverRow;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -116,6 +115,12 @@ impl Repository {
             let mut moved = change
                 .apply(ticket.column(), pull)
                 .map_err(|e| invalid(&path, e))?;
+            if !ticket.schedulable()
+                && (moved.column() == crate::column::Column::Ready
+                    || moved.cause() == Event::ScheduleBlocked)
+            {
+                return Err(invalid(&path, "decision cards cannot be scheduled"));
+            }
             if let Some(target) = wait_target {
                 moved
                     .set_wait_target(target)

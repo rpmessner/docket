@@ -97,7 +97,6 @@ struct Shell {
     journal: Option<journal::Journal>,
     scroll: control::Scroll,
     home: home::Home,
-    saved_board: bool,
     size: gpui::Size<gpui::Pixels>,
     scale: f32,
     appearance: Option<docket_platform::Appearance>,
@@ -293,7 +292,6 @@ impl Shell {
         Self {
             started,
             alerts: alerts::Alerts::desktop(),
-            saved_board: env::var_os("DOCKET_SAVED_BOARD").is_some_and(|value| value == "1"),
             active,
             chats: issue_chat::Chats::startup(&docket_platform::expand_home("~".into())),
             ..Self::empty(journal)
@@ -322,7 +320,6 @@ impl Shell {
             journal,
             scroll: control::Scroll::default(),
             home: home::Home::default(),
-            saved_board: false,
             size: gpui::Size::default(),
             scale: 1.,
             appearance: None,

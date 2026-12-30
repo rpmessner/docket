@@ -64,8 +64,6 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["graph", "back"] => Action::GraphBack,
         ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
-        ["triage"] => Action::Triage,
-        ["backlog"] => Action::Backlog,
         ["pulls"] => Action::Pulls,
         ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),

@@ -4,8 +4,7 @@ use docket_core::{Repository, column::Column};
 use std::path::Path;
 
 fn board() -> Session {
-    let (mut shell, dir) = Session::fixture_shell();
-    shell.saved_board = true;
+    let (shell, dir) = Session::fixture_shell();
     Session::with_shell(shell, dir, 972., 595.)
 }
 
@@ -79,8 +78,8 @@ fn review_desk_overlays_the_same_four_columns_at_972() {
 }
 
 #[test]
-fn switching_a_project_opens_the_board_without_cards_for_grouping_tickets() {
-    use docket_core::{CutoverRow, Role};
+fn loading_a_project_opens_the_board_without_cards_for_grouping_tickets() {
+    use docket_core::column::{Actor, Change, Event, Run};
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     let map = COMPLETE
@@ -93,20 +92,19 @@ fn switching_a_project_opens_the_board_without_cards_for_grouping_tickets() {
     for id in ["test-1", "test-2"] {
         fs::File::create_new(root.join(format!("tickets/{id}.column.json"))).expect("old column").write_all(br#"{"from":"ready","column":"blocked","cause":"wait","actor":"coordinator","at":"2026-12-29T00:00:00Z","public_reason":"Old planning wait"}"#).expect("write column");
     }
-    let repo = Repository::load(&root).expect("legacy repo");
-    repo.switch_to_board(
-        &[CutoverRow {
-            id: "test-1.1",
-            column: Column::Ready,
-            reason: "Scheduled",
-            target: None,
-            pull: None,
-            dependency: false,
-        }],
-        jiff::Timestamp::now(),
-        Role::Owner,
+    Repository::move_column(
+        &root,
+        "test-1.1",
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
     )
-    .expect("switch fixture");
+    .expect("schedule card");
     let model = shell.model.as_mut().expect("model");
     let project = model
         .repos
@@ -135,19 +133,39 @@ fn the_review_desk_closes_from_the_header_row() {
 }
 
 #[test]
-fn combining_projects_keeps_the_review_desk_closed() {
-    let mut s = board();
-    s.shell.update(&mut s.app, |shell, _| {
-        assert!(matches!(
-            shell
-                .request(Request::Send(docket_wire::Action::AllProjects))
-                .0,
-            docket_wire::Reply::State(_)
-        ));
-    });
-    s.draw();
-    assert!(s.state().all_projects);
-    assert!(!s.visible("Review desk overlay"));
+fn home_shows_the_same_columns_at_both_widths_in_every_scope() {
+    for (width, height) in [(972., 595.), (1642., 685.)] {
+        let (shell, dir) = Session::fixture_shell();
+        let mut s = Session::with_shell(shell, dir, width, height);
+        for all_projects in [false, true] {
+            if all_projects {
+                s.shell.update(&mut s.app, |shell, _| {
+                    assert!(matches!(
+                        shell
+                            .request(Request::Send(docket_wire::Action::AllProjects))
+                            .0,
+                        docket_wire::Reply::State(_)
+                    ));
+                    assert!(matches!(
+                        shell.request(Request::Send(docket_wire::Action::Home)).0,
+                        docket_wire::Reply::State(_)
+                    ));
+                });
+                s.draw();
+            }
+            assert_eq!(s.state().all_projects, all_projects);
+            let left = s.bounds("Column Backlog").left();
+            let right = s.bounds("Column Done").right();
+            for label in ["Ready", "In progress", "Review", "Blocked"] {
+                let bounds = s.bounds(&format!("Column {label}"));
+                assert!(bounds.left() > left && bounds.right() < right, "{label}");
+                assert!(bounds.size.width > px(150.), "{label} at {width}");
+            }
+            assert!(!s.visible("Triage"));
+            assert!(!s.visible("Backlog tab"));
+            assert!(!s.visible("Review desk overlay"));
+        }
+    }
 }
 
 #[test]

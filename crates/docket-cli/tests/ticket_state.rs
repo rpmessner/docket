@@ -729,6 +729,176 @@ esac
     }
 
     #[test]
+    fn automatic_board_move_preserves_review_but_does_not_schedule_legacy_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        for id in [
+            "alpha-4", "alpha-5", "alpha-6", "alpha-7", "alpha-8", "alpha-9",
+        ] {
+            extra_ticket(&root, id, "task", "null", "", "");
+        }
+        fs::remove_file(root.join(".git/docket/go/alpha-6")).unwrap();
+        let retired = root.join("builds/alpha-8");
+        fs::create_dir_all(&retired).unwrap();
+        write(
+            &retired.join("loop.md"),
+            concat!(
+                "# Loop: alpha-8 (factory blueprint pilot)\n\n",
+                "- Stage log: {\"at\":\"2026-12-26T00:00:00Z\",\"kind\":\"stage\",\"from\":\"close-out\",\"to\":\"end\",\"reason\":\"build retired\",\"evidence\":\"retire --keep\"}\n",
+            ),
+        );
+        executable::install(
+            &home.join("hc"),
+            concat!(
+                "#!/bin/sh\ncase \"$*\" in\n",
+                " 'ls --json') echo '{\"terminals\":[{\"address\":\"t7\",\"state\":\"live\"}]}' ;;\n",
+                " 'get t7 --json') echo '{\"address\":\"t7\",\"state\":\"live\",\"labels\":{\"ticket\":\"alpha-9\"},\"status\":{\"state\":\"working\"}}' ;;\n",
+                " 'ls --all'*) echo '{\"terminals\":[]}' ;;\n",
+                " *) exit 1 ;;\nesac\n",
+            ),
+            0o755,
+        );
+        let holds = root.join(".git/docket/hold");
+        fs::create_dir(&holds).unwrap();
+        write(
+            &holds.join("alpha-4"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait for the owner","waits_on":"owner"}"#,
+        );
+        let pauses = root.join(".git/docket/pause");
+        fs::create_dir(&pauses).unwrap();
+        write(
+            &pauses.join("alpha-5"),
+            r#"{"ticket":"alpha-5","until":null,"by":"owner","at":"2026-12-26T00:00:00Z"}"#,
+        );
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nexec /usr/bin/cat \"$HOME/listing.json\"\n",
+            0o755,
+        );
+        write(
+            &home.join("listing.json"),
+            r#"[{"number":1,"title":"Fixture","url":"https://github.com/example/alpha/pull/1","headRefName":"feat/alpha-1-fixture","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}]"#,
+        );
+        let report = state(home, &root, false);
+        let rows: std::collections::BTreeMap<_, _> = report
+            .projects
+            .into_iter()
+            .flat_map(|p| p.tickets)
+            .map(|row| (row.id, row.column))
+            .collect();
+        for (id, column) in [
+            ("alpha-1", "review"),
+            ("alpha-2", "backlog"),
+            ("alpha-3", "done"),
+            ("alpha-4", "backlog"),
+            ("alpha-5", "backlog"),
+            ("alpha-6", "backlog"),
+            ("alpha-7", "backlog"),
+            ("alpha-8", "backlog"),
+            ("alpha-9", "in_progress"),
+        ] {
+            assert_eq!(rows.get(id).map(String::as_str), Some(column), "{id}");
+        }
+        let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(ready.is_empty(), "{ready:?}");
+    }
+
+    #[test]
+    fn automatic_board_move_is_saved_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        let seed = root.join("tickets/.board-cutover.json");
+        drop(state(home, &root, false));
+        assert!(seed.is_file(), "opening the project did not save the move");
+        let first = fs::read(&seed).unwrap();
+        drop(state(home, &root, false));
+        assert_eq!(fs::read(&seed).unwrap(), first);
+    }
+
+    #[test]
+    fn all_projects_saves_columns_for_every_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let alpha = home.join("alpha");
+        let beta = home.join("beta");
+        project(&alpha, "alpha");
+        project(&beta, "beta");
+        fs::create_dir_all(home.join("docket")).unwrap();
+        write(
+            &home.join("docket/config.toml"),
+            format!("repos = [{alpha:?}, {beta:?}]\nnotifications = false\n"),
+        );
+        let report = state(home, &alpha, true);
+        assert_eq!(report.projects.len(), 2);
+        for (root, project) in [alpha, beta].iter().zip(report.projects) {
+            assert!(
+                root.join("tickets/.board-cutover.json").is_file(),
+                "{root:?}"
+            );
+            assert_eq!(project.tickets.len(), 3);
+            assert_eq!(
+                project
+                    .tickets
+                    .iter()
+                    .filter(|row| row.column == "done")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn decision_bookmarks_cannot_enter_ready_or_get_slots() {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        extra_ticket(&root, "alpha-4", "decision", "null", "", "");
+        assert_eq!(
+            ticket(state(home, &root, false), "alpha-4").column,
+            "backlog"
+        );
+        let entered_ready = Repository::move_column(
+            &root,
+            "alpha-4",
+            None,
+            Change {
+                cause: Event::Schedule,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        );
+        assert!(entered_ready.is_err(), "a decision card can enter Ready");
+        // A saved Ready move from an older window still cannot start a decision.
+        experimentally_ready(&root, "alpha-4");
+        let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(ready.is_empty(), "{ready:?}");
+        fs::create_dir_all(home.join("docket")).unwrap();
+        write(
+            &home.join("docket/config.toml"),
+            format!("repos = [{root:?}]\nnotifications = false\n[builds]\nglobal = 1\n"),
+        );
+        executable::install(
+            &home.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o755,
+        );
+        let capacity: serde_json::Value = read_json(home, &root, &["capacity", "--json"]);
+        assert_eq!(capacity["next"], serde_json::json!([]));
+        assert_eq!(capacity["granted"], serde_json::json!([]));
+    }
+
+    #[test]
     fn board_switch_requires_fresh_owner_resolutions_and_keeps_live_work_and_receipts() {
         use docket_core::pull::receipt::Store;
         let temp = tempfile::tempdir().unwrap();

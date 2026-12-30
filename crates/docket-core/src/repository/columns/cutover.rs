@@ -1,13 +1,10 @@
+mod evidence;
+
 use super::{Move, Repository, RepositoryError, invalid, io, path, read};
 use crate::column::Column;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{
-    borrow::Cow,
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{borrow::Cow, collections::BTreeMap, fs, path::Path};
 
 const FILE: &str = "tickets/.board-cutover.json";
 
@@ -16,17 +13,15 @@ const FILE: &str = "tickets/.board-cutover.json";
 pub(super) struct Seed {
     at: Timestamp,
     moves: BTreeMap<String, Move>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    uncertain: BTreeMap<String, String>,
 }
 
-/// One reviewed proposal, with the owner's resolution applied to any uncertainty.
-#[derive(Debug)]
-pub struct CutoverRow<'a> {
-    pub id: &'a str,
-    pub column: Column,
-    pub reason: &'a str,
-    pub target: Option<&'a str>,
-    pub pull: Option<&'a str>,
-    pub dependency: bool,
+fn publish(file: &Path, seed: &Seed) -> Result<(), RepositoryError> {
+    let mut text =
+        serde_json::to_string_pretty(seed).map_err(|error| invalid(file, error.to_string()))?;
+    text.push('\n');
+    Repository::publish(file, &text, false, "", || Ok(()))
 }
 
 fn seed(main: &Path) -> Result<Option<Seed>, RepositoryError> {
@@ -82,6 +77,76 @@ impl Repository {
         Ok(seed(&main)?.map(|seed| seed.at) == self.board_at)
     }
 
+    /// Save columns before exposing an old project to any board reader. Linked
+    /// worktrees share the main checkout's records; snapshots without Git are read-only.
+    pub(in crate::repository) fn migrate_columns(root: &Path) -> Result<(), RepositoryError> {
+        let Some(main) = board_checkout(root)? else {
+            return Ok(());
+        };
+        let file = main.join(FILE);
+        if fs::symlink_metadata(&file).is_ok() {
+            return Ok(());
+        }
+        let before = Self::local_snapshot(&main, None, None)?;
+        if before.board_active() {
+            return Ok(());
+        }
+        let observations = evidence::read(&before);
+        Self::with_common_store_lock(&main, |_| {
+            if seed(&main)?.is_some() {
+                return Ok(());
+            }
+            let current = Self::local_snapshot(&main, None, None)?;
+            if before.hashes != current.hashes
+                || current.tickets.values().any(|ticket| {
+                    before.get(&ticket.id).and_then(crate::Ticket::column_move)
+                        != ticket.column_move()
+                })
+            {
+                return Err(invalid(
+                    &file,
+                    "tickets changed during the board migration; retry",
+                ));
+            }
+            let at = Timestamp::now();
+            let mut moves = BTreeMap::new();
+            let mut uncertain = BTreeMap::new();
+            for ticket in current.tickets.values().filter(|ticket| ticket.on_board()) {
+                let placement = observations.placement(ticket, &main);
+                if let Some(reason) = placement.uncertain {
+                    uncertain.insert(ticket.id.clone(), reason.to_owned());
+                }
+                if ticket.column_move().map_or(Column::Backlog, Move::column) == placement.column {
+                    continue;
+                }
+                if ticket.column_move().is_some_and(|saved| saved.at() >= at) {
+                    return Err(invalid(
+                        &file,
+                        "cannot migrate a column move dated in the future",
+                    ));
+                }
+                let saved = Move::cutover(
+                    placement.column,
+                    at,
+                    placement.reason,
+                    None,
+                    placement.pull,
+                    false,
+                )
+                .map_err(|error| invalid(&file, error))?;
+                moves.insert(ticket.id.clone(), saved);
+            }
+            publish(
+                &file,
+                &Seed {
+                    at,
+                    moves,
+                    uncertain,
+                },
+            )
+        })
+    }
+
     pub(in crate::repository) fn load_board(&mut self) -> Result<(), RepositoryError> {
         let Some(main) = board_checkout(&self.root)? else {
             return Ok(());
@@ -103,76 +168,5 @@ impl Repository {
             };
         }
         Ok(())
-    }
-
-    /// Atomically publish the seed and the mode together in the main checkout. Existing
-    /// sidecars and the records for questions, receipts and running builds are not changed.
-    /// # Errors
-    /// Refuses a changed ticket snapshot, an already switched project or an invalid seed.
-    pub fn switch_to_board(
-        &self,
-        rows: &[CutoverRow<'_>],
-        at: Timestamp,
-        crate::Role::Owner: crate::Role,
-    ) -> Result<PathBuf, RepositoryError> {
-        let main = Self::main_checkout(&self.root)?;
-        let file = main.join(FILE);
-        if main != self.root {
-            return Err(invalid(&file, "switch in the main checkout"));
-        }
-        Self::with_store(&main, |_| {
-            let current = Self::local_snapshot(&main, None, None)?;
-            if self.board_active() || current.board_active() {
-                return Err(invalid(&file, "the project already uses the board"));
-            }
-            if self.hashes != current.hashes
-                || self.list(None, None).iter().any(|old| {
-                    current.get(&old.id).and_then(crate::Ticket::column_move) != old.column_move()
-                })
-            {
-                return Err(invalid(&file, "tickets changed; run column preview again"));
-            }
-            let expected: std::collections::BTreeSet<_> = current
-                .tickets
-                .values()
-                .filter(|ticket| ticket.on_board())
-                .map(|ticket| ticket.id.as_str())
-                .collect();
-            let proposed: std::collections::BTreeSet<_> = rows.iter().map(|row| row.id).collect();
-            if expected != proposed || proposed.len() != rows.len() {
-                return Err(invalid(
-                    &file,
-                    "the proposal must name each card exactly once",
-                ));
-            }
-            let mut moves = BTreeMap::new();
-            for row in rows {
-                let previous = current.get(row.id).and_then(crate::Ticket::column_move);
-                if previous.map_or(Column::Backlog, Move::column) == row.column {
-                    continue;
-                }
-                if previous.is_some_and(|saved| saved.at() >= at) {
-                    return Err(invalid(
-                        &file,
-                        "wait until the cutover is newer than the saved move",
-                    ));
-                }
-                let saved = Move::cutover(
-                    row.column,
-                    at,
-                    row.reason,
-                    row.target,
-                    row.pull,
-                    row.dependency,
-                )
-                .map_err(|error| invalid(&file, error))?;
-                moves.insert(row.id.to_owned(), saved);
-            }
-            let mut text = serde_json::to_string_pretty(&Seed { at, moves })
-                .map_err(|error| invalid(&file, error.to_string()))?;
-            text.push('\n');
-            Self::publish(&file, &text, false, "", || Ok(()))?;
-            Ok(file)
-        })
     }
 }
