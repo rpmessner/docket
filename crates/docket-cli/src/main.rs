@@ -1,5 +1,6 @@
 mod ages;
 mod args;
+mod board_events;
 mod capacity;
 mod catalog;
 mod check;
