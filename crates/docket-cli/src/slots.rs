@@ -196,9 +196,10 @@ fn project_facts(
     ))
 }
 
-/// Every configured project, loaded. The reader's own checkout stands in for
-/// its project; a reader that is not configured joins as an unlisted project.
+/// Every configured project, loaded. An unlisted reader joins as another project.
+/// A linked worktree uses its main checkout's ticket files for the slot read.
 pub(super) struct Machine {
+    reader_main: Option<Repository>,
     others: Vec<(PathBuf, Repository)>,
     /// Configured roots that did not load. They keep their guaranteed slot, with no work.
     unread: Vec<PathBuf>,
@@ -218,11 +219,21 @@ impl Machine {
         config: &Config,
         mut load: impl FnMut(&Path) -> Result<Repository, docket_core::RepositoryError>,
     ) -> io::Result<Self> {
+        // A linked worktree has a .git file, not a directory. Never fall back
+        // to its copy of the tickets if the main checkout cannot be read.
+        let reader_main = if reader.root.join(".git").is_file() {
+            let main = Repository::main_checkout(&reader.root).map_err(io::Error::other)?;
+            Some(load(&main).map_err(io::Error::other)?)
+        } else {
+            None
+        };
         let mut machine = Self {
+            reader_main,
             others: Vec::new(),
             unread: Vec::new(),
             reader_root: None,
         };
+        let reader = machine.reader_main.as_ref().unwrap_or(reader);
         let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
         if let Some(prefix) = reader.prefix() {
             seen.insert(prefix.to_owned(), reader.root.clone());
@@ -267,9 +278,16 @@ impl Machine {
         Ok(machine)
     }
 
+    pub(super) fn reader_repo<'a>(&'a self, reader: &'a Repository) -> &'a Repository {
+        self.reader_main.as_ref().unwrap_or(reader)
+    }
+
     /// Every project's optional cap, by root.
     pub(super) fn caps(&self, reader: &Repository) -> BTreeMap<PathBuf, u32> {
-        let reader_cap = reader.repo_limit.map(|cap| (self.reader(reader), cap));
+        let reader = self.reader_repo(reader);
+        let reader_cap = reader
+            .repo_limit
+            .map(|cap| (self.reader_path(reader).to_owned(), cap));
         self.others
             .iter()
             .filter_map(|(root, repo)| Some((root.clone(), repo.repo_limit?)))
@@ -277,10 +295,10 @@ impl Machine {
             .collect()
     }
 
-    fn reader(&self, reader: &Repository) -> PathBuf {
+    fn reader_path<'a>(&'a self, reader: &'a Repository) -> &'a Path {
         self.reader_root
-            .clone()
-            .unwrap_or_else(|| reader.root.clone())
+            .as_deref()
+            .unwrap_or_else(|| self.reader_repo(reader).root.as_path())
     }
 
     /// The rank's settings: the configured projects, plus the reader when it
@@ -290,8 +308,9 @@ impl Machine {
         reader: &Repository,
         settings: &BuildSettings,
     ) -> io::Result<SlotSettings> {
+        let reader = self.reader_repo(reader);
         let mut settings = settings.clone();
-        let root = self.reader(reader);
+        let root = self.reader_path(reader).to_owned();
         if reader.board_active() {
             settings.parked.remove(&root);
         }
@@ -333,7 +352,8 @@ impl Machine {
         holds: HoldRead,
     ) -> io::Result<Vec<Project<'a>>> {
         // Each project's facts may wait on its forge for open pulls; read them side by side.
-        let repos: Vec<(&Path, &Repository)> = std::iter::once((reader.root.as_path(), reader))
+        let reader = self.reader_repo(reader);
+        let repos: Vec<(&Path, &Repository)> = std::iter::once((self.reader_path(reader), reader))
             .chain(
                 self.others
                     .iter()
@@ -490,6 +510,7 @@ impl Machine {
             mut poll,
             notify,
         } = source;
+        let reader = self.reader_repo(reader);
         let (coordinator, action, lock_wait, offer) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT, None),
             Reader::Foreman(offer) => (None, None, LOCK_WAIT, Some(offer)),
@@ -615,8 +636,8 @@ impl Machine {
 
     /// The project whose ticket prefix this is, by its configured root.
     fn root_of(&self, reader: &Repository, prefix: &str) -> Option<PathBuf> {
-        if reader.prefix() == Some(prefix) {
-            return Some(self.reader(reader));
+        if self.reader_repo(reader).prefix() == Some(prefix) {
+            return Some(self.reader_path(reader).to_owned());
         }
         self.others
             .iter()
