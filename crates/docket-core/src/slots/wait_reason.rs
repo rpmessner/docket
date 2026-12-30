@@ -1,10 +1,9 @@
-//! Slot waits (docs/specs/build-slots.md, decision 26): a hold whose reason speaks of a build
-//! slot, the build limit or a capacity state is refused, because docket shows slot waits itself.
+//! Slot waits are recorded by the allocator; a manual card wait cannot replace them.
 
-/// The refusal for a hold reason that is a slot wait.
-pub(crate) const REFUSAL: &str = "This hold is a slot wait. Docket shows slot waits itself: leave the ticket as waiting for a slot.";
+pub(crate) const REFUSAL: &str =
+    "This is a slot wait. Keep the card scheduled; Docket shows its place in the slot line.";
 
-/// Whether a hold reason speaks of a build slot, the build limit or a capacity state.
+/// Whether a reason describes a build-slot wait rather than a blocker.
 #[must_use]
 pub(crate) fn is_slot_wait(reason: &str) -> bool {
     let lowered = reason.to_lowercase();

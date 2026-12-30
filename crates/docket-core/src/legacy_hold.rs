@@ -1,8 +1,4 @@
 //! Codec for historical wait records used during the board migration.
-pub mod kind;
-pub mod retention;
-pub(crate) mod slot_wait;
-
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::OnceLock};
 
@@ -103,58 +99,6 @@ impl<'a> HoldKind<'a> {
             _ => None,
         }
     }
-
-    #[must_use]
-    pub const fn event(self) -> kind::Event {
-        match self {
-            Self::Owner => kind::Event::Owner,
-            Self::Ask => kind::Event::Ask,
-            Self::Rescope | Self::Machine(_) => kind::Event::Rescope,
-            Self::Instruction => kind::Event::Instruction,
-            Self::Ticket => kind::Event::Ticket,
-            Self::Pull => kind::Event::Pull,
-            Self::Condition(_) => kind::Event::Condition,
-            Self::Until(_) => kind::Event::Until,
-            Self::ParkedRepo(_) => kind::Event::ParkedRepo,
-        }
-    }
-
-    fn effects(self) -> &'static [kind::Effect] {
-        match kind::step(kind::State::Unheld, self.event()) {
-            Ok(next) => next.effects,
-            Err(_) => &[],
-        }
-    }
-
-    #[must_use]
-    pub fn owner(self) -> HoldOwner {
-        if self.effects().contains(&kind::Effect::OwnerWait) {
-            HoldOwner::Owner
-        } else {
-            HoldOwner::Coordinator
-        }
-    }
-
-    #[must_use]
-    pub fn requires_recheck(self) -> bool {
-        self.effects().contains(&kind::Effect::RequireRecheck)
-    }
-
-    #[must_use]
-    pub const fn condition(self) -> Option<ConditionKind> {
-        match self {
-            Self::Condition(kind) => Some(kind),
-            Self::Owner
-            | Self::Instruction
-            | Self::Rescope
-            | Self::Ticket
-            | Self::Ask
-            | Self::Pull
-            | Self::Until(_)
-            | Self::Machine(_)
-            | Self::ParkedRepo(_) => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -181,13 +125,6 @@ impl Recheck {
             .as_deref()
             .is_none_or(|s| s.ends_with('Z') && s.parse::<jiff::Timestamp>().is_ok());
         command_ok && reset_ok
-    }
-
-    #[must_use]
-    pub fn reset_passed(&self, now: jiff::Timestamp) -> bool {
-        self.reset_at
-            .as_deref()
-            .is_some_and(|s| s.parse::<jiff::Timestamp>().is_ok_and(|at| at <= now))
     }
 }
 
@@ -229,50 +166,4 @@ pub fn ask_id(id: &str) -> bool {
             }
             _ => false,
         }
-}
-
-impl Hold {
-    #[must_use]
-    pub fn kind(&self) -> Option<HoldKind<'_>> {
-        HoldKind::parse(&self.waits_on)
-    }
-
-    #[must_use]
-    pub fn condition(&self) -> Option<ConditionKind> {
-        self.kind().and_then(HoldKind::condition)
-    }
-
-    #[must_use]
-    pub fn is_clearable_at(&self, now: jiff::Timestamp) -> bool {
-        let Some(hold_kind) = self.kind() else {
-            return false;
-        };
-        let Ok(entered) = kind::step(kind::State::Unheld, hold_kind.event()) else {
-            return false;
-        };
-        let event = if self.recheck.as_ref().is_some_and(|r| r.reset_passed(now)) {
-            kind::Event::ResetPassed
-        } else {
-            kind::Event::ResetPending
-        };
-        kind::step(entered.to, event)
-            .is_ok_and(|next| next.effects.contains(&kind::Effect::ReportClearable))
-    }
-
-    pub fn populate_derived(&mut self, now: jiff::Timestamp) {
-        self.owner = self.kind().map(HoldKind::owner);
-        self.clearable = self
-            .kind()
-            .filter(|k| k.requires_recheck())
-            .map(|_| self.is_clearable_at(now));
-    }
-
-    #[must_use]
-    pub fn instruction(&self) -> &str {
-        if ask_id(&self.waits_on) {
-            self.ask_text.as_deref().unwrap_or(&self.waits_on)
-        } else {
-            &self.reason
-        }
-    }
 }
