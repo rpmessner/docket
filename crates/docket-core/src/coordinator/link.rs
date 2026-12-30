@@ -66,6 +66,8 @@ pub struct Link {
     pub ended: Option<Ended>,
     /// A unique, replaceable shell for the window's Resume action; never a notice destination.
     pub stopped: Option<String>,
+    /// The selected live, stopped, or most recent ended project coordinator was launched by Docket in agy.
+    pub agy: bool,
     pub main: PathBuf,
     pub route: Route,
     /// Navigation only; never a notice destination or coordinator candidate.
@@ -116,6 +118,35 @@ impl Link {
             step(State::Offline, Event::BareShell).map_or(State::Offline, |s| s.to)
         } else {
             self.state(failed)
+        }
+    }
+
+    fn observe_session_history(&mut self, snapshot: &Snapshot, initiative: Option<&str>) {
+        if matches!(self.observation, Event::Empty | Event::Fallback)
+            && let Some((address, terminal)) = snapshot
+                .finished
+                .iter()
+                .filter(|(_, t)| t.scope() == initiative && labelled(t) && belongs(t, &self.main))
+                .max_by_key(|(_, t)| t.finished_ms)
+            && let (Some(exit), Some(when)) = (terminal.exit_code, terminal.finished_ms)
+            // agy handles Herdr's hang-up and may exit successfully after saving its conversation.
+            && (matches!(exit, 129 | 143) || (exit == 0 && herdr::agy_coordinator::owns(terminal, &self.main)))
+        {
+            self.ended = Some(Ended {
+                address: address.clone(),
+                exit,
+                when,
+            });
+            self.observation = Event::Hangup;
+        }
+        if initiative.is_none() {
+            self.agy = self
+                .route
+                .own_address()
+                .or(self.stopped.as_deref())
+                .and_then(|address| snapshot.terminals.get(address))
+                .or_else(|| snapshot.finished.get(&self.ended.as_ref()?.address))
+                .is_some_and(|t| herdr::agy_coordinator::owns(t, &self.main));
         }
     }
 
@@ -317,6 +348,7 @@ impl Config {
             observation: Event::Unavailable,
             ended: None,
             stopped: None,
+            agy: false,
         };
         let Ok(snapshot) = snapshot else {
             return link;
@@ -389,22 +421,7 @@ impl Config {
         if verified && initiative.is_none() {
             link.stopped = link.stopped_terminal(snapshot);
         }
-        if matches!(link.observation, Event::Empty | Event::Fallback)
-            && let Some((address, terminal)) = snapshot
-                .finished
-                .iter()
-                .filter(|(_, t)| t.scope() == initiative && labelled(t) && belongs(t, &link.main))
-                .max_by_key(|(_, t)| t.finished_ms)
-            && let (Some(exit @ (129 | 143)), Some(when)) =
-                (terminal.exit_code, terminal.finished_ms)
-        {
-            link.ended = Some(Ended {
-                address: address.clone(),
-                exit,
-                when,
-            });
-            link.observation = Event::Hangup;
-        }
+        link.observe_session_history(snapshot, initiative);
         link
     }
 
