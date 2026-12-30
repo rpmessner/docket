@@ -876,6 +876,35 @@ pub(crate) fn standalone_rail_button(
     }
 }
 
+#[derive(IntoElement)]
+pub(crate) struct TipAboveButton(pub(crate) Button, pub(crate) &'static str, pub(crate) Theme);
+
+impl RenderOnce for TipAboveButton {
+    fn render(self, w: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let Self(button, text, t) = self;
+        let hover = w.use_keyed_state("tip-above-button", cx, |_, _| false);
+        let shown = *hover.read(cx);
+        button
+            .relative()
+            .on_hover(move |over, _, cx| {
+                hover.update(cx, |shown, cx| {
+                    *shown = *over;
+                    cx.notify();
+                });
+            })
+            .when(shown, |d| {
+                d.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .bottom_full()
+                        .right_0()
+                        .mb_3()
+                        .child(cx.new(|_| crate::connection::Tip(text.into(), t))),
+                ))
+            })
+    }
+}
+
 enum TipAnchor {
     Below,
     Offset(f32, f32),
