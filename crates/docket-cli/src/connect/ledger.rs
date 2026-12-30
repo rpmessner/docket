@@ -340,6 +340,11 @@ impl Ledger {
         };
         let declined = step.effects.contains(&Effect::Settle);
         if declined {
+            actions::board_failure(
+                run,
+                "Foreman refused the launch. Check the connection before retrying.",
+            )
+            .map_err(io::Error::other)?;
             run.finished = Some(Finished {
                 outcome: FinishOutcome::Failed,
                 at: Timestamp::now(),
@@ -472,16 +477,20 @@ impl Ledger {
         else {
             return Ok(());
         };
-        if let FromDocket::Answer { run, ask, .. } = self.records.outbox.remove(index)
-            && let Some(run) = self.records.runs.get_mut(&run)
-            && run.waiting.as_ref() == Some(&ask)
+        if let Some(FromDocket::Answer { run, ask, .. }) = self.records.outbox.get(index)
+            && let Some(run) = self.records.runs.get_mut(run)
+            && run.waiting.as_ref() == Some(ask)
             && let Ok(step) = run::step(run.state, Event::AnswerDelivered)
         {
+            if let Some(Filed::Question(id)) = run.asks.get(ask) {
+                actions::board_answer(run, id).map_err(io::Error::other)?;
+            }
             if step.effects.contains(&Effect::ClearAsk) {
                 run.waiting = None;
             }
             run.state = step.to;
         }
+        self.records.outbox.remove(index);
         self.save()
     }
 
@@ -629,6 +638,10 @@ impl Ledger {
 }
 
 impl Run {
+    pub(super) fn has_started(&self) -> bool {
+        !self.stage.is_empty()
+    }
+
     fn apply(&mut self, frame: &FromForeman) -> Result<Option<FromDocket>, Refused> {
         let event = match frame {
             FromForeman::Progress { .. } => Event::Progress,
