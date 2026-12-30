@@ -199,26 +199,10 @@ fn harbor_fixture(width: f32, height: f32, appearance: Appearance) -> (Session, 
     init_git(&harbor, "harbor");
     init_git(&beacon, "beacon");
 
-    let mut h_repo = docket_core::Repository::load(&harbor).expect("load harbor");
-    h_repo
-        .edit_go("harb-1", true, Some(docket_core::Role::Owner))
-        .expect("go harb-1");
-    let harb_2 = h_repo.get("harb-2").cloned();
-    docket_core::Repository::record_triage(
-        &harbor,
-        "harb-2",
-        docket_core::Triage::Park,
-        "Wait for next release",
-        harb_2.as_ref(),
-        docket_core::Role::Owner,
-    )
-    .expect("park harb-2");
-    let h_repo = docket_core::Repository::load(&harbor).expect("reload harbor");
-
-    let mut b_repo = docket_core::Repository::load(&beacon).expect("load beacon");
-    b_repo
-        .edit_go("beac-1", true, Some(docket_core::Role::Owner))
-        .expect("go beac-1");
+    super::schedule_card(&harbor, "harb-1.1");
+    super::schedule_card(&beacon, "beac-1.1");
+    let h_repo = docket_core::Repository::load(&harbor).expect("load harbor");
+    let b_repo = docket_core::Repository::load(&beacon).expect("load beacon");
 
     let mut shell = Shell::empty(None);
     let mut model = Model {
@@ -408,18 +392,10 @@ fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, temp
         theme: Theme::default().resolve(Some(appearance)).pinned(),
         ..Model::default()
     };
-    let mut repo = docket_core::Repository::load(&root).unwrap();
     for id in ["atlas-1.1", "atlas-1.2"] {
-        repo.edit_go(id, true, Some(docket_core::Role::Owner))
-            .unwrap();
+        super::schedule_card(&root, id);
     }
-    for id in ["atlas-2.1", "atlas-2.2"] {
-        if repo.open_ticket(id).is_some() {
-            repo.edit_go(id, true, Some(docket_core::Role::Owner))
-                .unwrap();
-        }
-    }
-    model.add_repo(repo);
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
     let mut shell = Shell::empty(None);
     shell.model = Some(model);
     shell.live = Some(BTreeSet::from(["atlas-1.3".to_owned()]));

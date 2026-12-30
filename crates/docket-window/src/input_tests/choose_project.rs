@@ -1,8 +1,8 @@
 use super::*;
-use docket_core::{Repository, Role, question::Action, steps::Steps};
+use docket_core::{Repository, question::Action, steps::Steps};
 
 fn fixture(width: f32, populated: bool) -> Session {
-    let mut s = Session::sized(width, 820.);
+    let mut s = Session::sized(width, 820.).on_list();
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     let (store, id) = s.ask(None);
@@ -11,11 +11,7 @@ fn fixture(width: f32, populated: bool) -> Session {
         .unwrap()
         .question;
     let mut model = Model::default();
-    for (name, ready, approved, steps, answers) in [
-        ("alpha", 2usize, 9, 5, 3),
-        ("beta", 1, 1, 1, 1),
-        ("gamma", 0, 0, 0, 0),
-    ] {
+    for (name, steps, answers) in [("alpha", 5, 3), ("beta", 1, 1), ("gamma", 0, 0)] {
         let root = s.dir.path().join(name);
         let tickets = root.join("tickets");
         fs::create_dir_all(&tickets).unwrap();
@@ -24,22 +20,11 @@ fn fixture(width: f32, populated: bool) -> Session {
                 fs::remove_file(tickets.join(format!("{id}.md"))).unwrap();
             }
         }
-        if populated && ready > 0 {
+        if populated && steps > 0 {
             fs::File::create(root.join("docket.toml"))
                 .unwrap()
                 .write_all(b"prefix='test'\n")
                 .unwrap();
-            for n in (2..).take(ready.saturating_add(approved)) {
-                fs::File::create_new(tickets.join(format!("test-{n}.md")))
-                    .unwrap()
-                    .write_all(COMPLETE.replace("test-1", &format!("test-{n}")).as_bytes())
-                    .unwrap();
-            }
-            let mut repo = Repository::load(&root).unwrap();
-            for n in (2..).take(approved) {
-                repo.edit_go(&format!("test-{n}"), true, Some(Role::Owner))
-                    .unwrap();
-            }
             let store = Steps::open(&root).unwrap();
             for n in 0..steps {
                 store
@@ -52,6 +37,7 @@ fn fixture(width: f32, populated: bool) -> Session {
                     )
                     .unwrap();
             }
+            model.steps.insert(root.clone(), store.list().unwrap());
             model.questions.insert(
                 root.clone(),
                 (0..answers)
@@ -72,9 +58,7 @@ fn fixture(width: f32, populated: bool) -> Session {
     s.draw();
     s.hit("Project picker");
     s.hit("All projects");
-    if width > 1000. {
-        s.hit("Backlog");
-    }
+    s.hit("Decisions");
     s
 }
 
@@ -84,15 +68,15 @@ fn hidden_decisions_share_the_narrow_tab_total() {
         let mut s = fixture(1198., populated);
         s.hit("Hide decisions");
         assert!(!s.visible("decision total 0"));
-        assert_eq!(s.visible("decision total 9"), populated);
+        assert_eq!(s.visible("decision total 6"), populated);
         if populated {
-            let badge = s.bounds("decision total 9");
+            let badge = s.bounds("decision total 6");
             let tool = s.bounds("Show decisions");
             assert!(badge.left() >= tool.left() && badge.right() <= tool.right() - px(36.));
             assert!(badge.top() >= tool.top() && badge.bottom() <= tool.bottom());
         }
         s.hit("Show decisions");
-        assert!(!s.visible("decision total 9"));
+        assert!(!s.visible("decision total 6"));
     }
 }
 
@@ -101,34 +85,26 @@ fn choose_project_tabs() {
     for width in [658., 1198.] {
         let mut s = fixture(width, true);
         if width < 1000. {
-            s.bounds("decision total 9");
+            s.bounds("decision total 6");
         }
-        s.bounds("repo 0 needs you 7");
-        s.bounds("repo 1 needs you 2");
+        s.bounds("repo 0 needs you 5");
+        s.bounds("repo 1 needs you 1");
         s.hit("Project picker");
-        s.bounds("All projects badge 9");
+        s.bounds("All projects badge 6");
         s.hit("All projects");
-        s.assert_desk_count(9);
+        s.assert_desk_count(6);
         s.bounds("Your steps 6");
-        s.bounds("Go approvals 3");
         assert!(!s.visible("Questions 0"));
         s.hit("Done");
         assert!(!s.visible("Questions 4"));
         for (label, tab, first, second) in [
             ("Your steps", "steps", "5 steps", "1 step"),
-            (
-                "Work approvals",
-                "approvals",
-                "2 ready · 9 approved",
-                "1 ready · 1 approved",
-            ),
             ("Answered", "answered", "3 answers", "1 answer"),
         ] {
             s.hit(label);
             assert!(s.state().all_projects);
             s.bounds(match label {
                 "Your steps" => "Choose a project to see your steps.",
-                "Work approvals" => "Choose a project to review work approvals.",
                 _ => "Choose a project to see answered questions.",
             });
             s.bounds("choice mark alpha");
@@ -154,7 +130,7 @@ fn choose_project_tabs() {
 
 #[test]
 fn chooser_keyboard() {
-    for label in ["Your steps", "Work approvals", "Answered"] {
+    for label in ["Your steps", "Answered"] {
         for (width, project, key) in [
             (658., "alpha", "enter"),
             (658., "beta", "space"),
@@ -180,32 +156,10 @@ fn chooser_keyboard() {
 }
 
 #[test]
-fn approved_only_is_reachable_without_a_pending_badge() {
-    let mut s = fixture(658., true);
-    let mut repo = Repository::load(&s.dir.path().join("beta")).unwrap();
-    repo.edit_go("test-3", true, Some(Role::Owner)).unwrap();
-    let mut model = Model::default();
-    model.add_repo(repo);
-    s.shell
-        .update(&mut s.app, |shell, _| shell.model = Some(model));
-    s.draw();
-    assert!(!s.visible("desk queue tab"));
-    s.hit("Done");
-    s.bounds("Go approvals 2");
-    s.hit("Work approvals");
-    s.hit("choose beta 0 ready · 2 approved");
-    s.bounds("Approved 2");
-}
-
-#[test]
 fn chooser_empty() {
     let mut s = fixture(658., false);
     for (label, message) in [
         ("Your steps", "No open steps in any project."),
-        (
-            "Work approvals",
-            "No work awaiting approval or approved in any project.",
-        ),
         ("Answered", "No answered questions in any project."),
     ] {
         assert!(!s.visible("desk queue tab"));

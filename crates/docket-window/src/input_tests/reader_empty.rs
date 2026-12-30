@@ -1,6 +1,6 @@
 use super::{COMPLETE, Model, Request, Session};
 use crate::theme::Theme;
-use docket_core::{Repository, Role::Owner};
+use docket_core::{Repository, steps::Steps};
 use docket_platform::Appearance::{self, Dark, Light};
 use std::{fs, io::Write, path::Path};
 
@@ -111,8 +111,7 @@ fn harbor_repo(root: &Path) -> Repository {
     );
     write(&docs.join("plan.md"), "# Plan\n\nRoll out pier updates.\n");
 
-    let mut repo = Repository::load(root).unwrap();
-    repo.edit_go("harbor-4k2", true, Some(Owner)).unwrap();
+    super::schedule_card(root, "harbor-4k2.3");
     Repository::load(root).unwrap()
 }
 
@@ -388,7 +387,7 @@ fn reader_footer_aligns_actions_right_with_uniform_gap() {
 }
 
 #[test]
-fn partial_blockers_owner_hold_and_unavailable_foreign_blocker() {
+fn partial_blockers_owner_step_and_unavailable_foreign_blocker() {
     let mut s = harbor_session(1198., Dark);
     let read_texts = |s: &mut Session| {
         s.app
@@ -419,23 +418,27 @@ fn partial_blockers_owner_hold_and_unavailable_foreign_blocker() {
     assert!(!unblocks_only.contains("No blockers"), "{unblocks_only:?}");
     assert!(s.visible("Unblocks harbor-4k2.4 status"));
 
-    // Owner hold on harbor-4k2.5 (no blockers) omits "No blockers".
+    // A saved wait on a real owner step omits "No blockers".
     let root = s.dir.path().join("harbor");
-    let repo = Repository::load(&root).unwrap();
-    repo.hold(
-        "harbor-4k2.5",
-        "Play the boarding chime on Pier 3 and confirm the announcement is audible on the deck.",
-        "owner",
-        "t99",
-        &[],
-    )
-    .unwrap();
+    let instruction =
+        "Play the boarding chime on Pier 3 and confirm the announcement is audible on the deck.";
+    let step = Steps::open(&root)
+        .unwrap()
+        .create(
+            Some("harbor-4k2.5"),
+            instruction,
+            "Report what you heard.",
+            None,
+            "t99",
+        )
+        .unwrap();
+    super::wait_for_step(&root, "harbor-4k2.5", instruction, &step.id);
     let held_repo = Repository::load(&root).unwrap();
-    assert!(held_repo.owner_hold("harbor-4k2.5", None).is_some());
     s.shell.update(&mut s.app, |shell, cx| {
         if let Some(model) = shell.model.as_mut() {
             model.repos.clear();
             model.add_repo(held_repo);
+            model.steps.insert(root.clone(), vec![step]);
         }
         shell.refresh_drawer();
         cx.notify();

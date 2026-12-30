@@ -21,24 +21,17 @@ fn fixture(width: u16, state: &str) -> Session {
     }
     model.routes = model.routing.links(&snapshot);
     if state == "attention" {
-        let crate::model::Health::Readable(repo) = &mut model.repos.first_mut().unwrap().health
-        else {
-            panic!("expected a readable fixture")
-        };
         for id in ["docket-lib.3.17", "docket-lib.4.17", "docket-lib.5.17"] {
-            repo.edit_go(id, true, Some(docket_core::Role::Owner))
-                .unwrap();
+            crate::input_tests::schedule_card(&root, id);
         }
+        model.repos[0] = docket_core::Repository::load(&root).unwrap().into();
     } else if state == "missing" {
         for title in ["Restore the harbour map", "Show tide times", "Add a legend"] {
             let ticket = docket_core::Repository::write(&root, |repo| {
                 crate::input_tests::proposed_task(repo, title.into(), None)
             })
             .unwrap();
-            docket_core::Repository::load(&root)
-                .unwrap()
-                .edit_go(&ticket.id, true, Some(docket_core::Role::Owner))
-                .unwrap();
+            crate::input_tests::schedule_card(&root, &ticket.id);
         }
         model.repos.clear();
         model.add_repo(docket_core::Repository::load(&root).unwrap());
@@ -61,7 +54,8 @@ fn fixture(width: u16, state: &str) -> Session {
         dir,
         f32::from(width),
         if width == 658 { 580. } else { 684. },
-    );
+    )
+    .on_list();
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     if state == "missing" {

@@ -261,7 +261,7 @@ fn scene_with(
         .resolve(Some(appearance))
         .pinned();
     shell.model = Some(model);
-    let mut s = Session::with_shell(shell, dir, width, 780.);
+    let mut s = Session::with_shell(shell, dir, width, 780.).on_list();
     s.app.run_until_parked();
     s.draw();
     s.shell.update(&mut s.app, |shell, _| {
@@ -447,7 +447,7 @@ fn results_button_shows_in_the_queue_while_a_review_waits() {
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     shell.model = Some(model);
     let mut plain = Session::with_shell(shell, dir, 1198., 780.);
-    plain.draw();
+    plain.click_target("Open Review desk");
     assert!(!plain.visible("Research results"));
     drop(c.root);
 }

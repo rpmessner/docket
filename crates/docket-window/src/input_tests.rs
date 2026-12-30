@@ -660,6 +660,42 @@ fn decision_route(label: &str) -> Option<(&'static str, &'static str, Option<&'s
     }
 }
 
+fn schedule_card(root: &std::path::Path, id: &str) -> docket_core::column::Move {
+    use docket_core::column::{Actor, Change, Event, Run};
+    docket_core::Repository::move_column(
+        root,
+        id,
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap_or_else(|error| panic!("schedule {id}: {error}"))
+}
+
+fn wait_for_step(root: &std::path::Path, id: &str, reason: &str, step: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    let scheduled = schedule_card(root, id);
+    docket_core::Repository::move_wait_column(
+        root,
+        id,
+        &scheduled,
+        Change {
+            actor: Actor::Coordinator,
+            cause: Event::Wait,
+            run: Run::Idle,
+            public_reason: Some(reason),
+            at: jiff::Timestamp::now(),
+        },
+        step,
+    )
+    .unwrap_or_else(|error| panic!("wait for {step} on {id}: {error}"));
+}
+
 fn proposed_task(
     repo: &docket_core::Repository,
     title: String,
@@ -675,6 +711,10 @@ fn proposed_task(
 impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)
+    }
+    fn on_list(mut self) -> Self {
+        self.hit("List");
+        self
     }
     fn assert_primary(&mut self, text: &str) {
         let primary = self.app.update(|cx| docket_platform::primary_text(cx));
@@ -842,19 +882,6 @@ impl Session {
         self.draw();
         assert_eq!(self.clipboard().as_deref(), Some(id), "{position:?}");
         assert!(self.visible(&format!("Copied {id}")));
-    }
-    fn reader_action(&mut self, label: &str) {
-        self.shell.update(&mut self.app, |s, _| {
-            s.live = Some(std::collections::BTreeSet::new());
-        });
-        self.draw();
-        if label == "Approve" {
-            self.hit(label);
-        } else {
-            let id = self.state().selection.expect("ticket reader");
-            self.row_action(&id, label);
-        }
-        self.draw();
     }
     fn open_fixture_ticket(&mut self, id: &str) {
         let reply = self.shell.update(&mut self.app, |shell, _| {
@@ -2290,71 +2317,29 @@ fn approve_pull_preserves_open_confirm() {
     );
 }
 #[test]
-fn go_failure_explains_a_busy_checkout_and_can_retry() {
-    let mut s = Session::open();
-    s.ask(None);
-    let lock = s.dir.path().join("alpha/.git/.docket-write-lock");
-    fs::create_dir(&lock).expect("busy");
-    s.open_fixture_ticket("test-1.1");
-    s.draw();
-    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.reader_action("Approve");
-    assert!(
-        s.visible("Not saved. Another write has locked this repo. Try again.")
-            || s.visible("reader error")
-    );
-    s.draw();
-    s.assert_ink("reader error", |t| t.colors[2]);
-    fs::remove_dir(lock).expect("unlock");
-    s.draw();
-    s.reader_action("Approve");
-    assert!(!s.visible("reader error"));
-    s.shell.update(&mut s.app, |shell, _| {
-        assert!(shell.evidence.error.is_none());
-        assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
-    });
-}
+fn board_move_explains_a_busy_checkout_and_can_retry() {
+    use docket_core::column::Column;
 
-#[test]
-fn drawer_go_click_updates_queue_and_logs_both_directions() {
-    let mut session = Session::open();
-    let root = session.dir.path().join("alpha");
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&root)
-            .status()
-            .expect("git")
-            .success()
-    );
-    session.open_fixture_ticket("test-1.1");
-    session.draw();
-    let ready = || {
-        docket_core::Repository::load(&root)
-            .expect("load")
-            .ready_go(None, None)
-            .len()
-    };
-    session.reader_action("Approve");
-    assert_eq!(ready(), 1);
-    session.draw();
-    session.reader_action("Remove approval");
-    assert_eq!(ready(), 0);
-    for name in ["Go", "Ungo"] {
-        assert!(session.records().iter().any(|r| {
-            matches!(&r.detail, Detail::Navigation(t) if t.event == name
-                && t.target.as_deref() == Some("test-1.1") && t.refused.is_none())
-        }));
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let lock = root.join(".git/.docket-write-lock");
+    fs::create_dir(&lock).expect("busy");
+    s.click_target("Column Backlog");
+    saved_board::drag_card(&mut s, "test-1.1", "Ready");
+    let message = "Not saved. Another write has locked this repo. Try again.";
+    for _ in 0..100 {
+        if s.visible(message) {
+            break;
+        }
+        s.wait(10);
+        std::thread::yield_now();
+        s.draw();
     }
-    session.draw();
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.title = "Changed scope".into();
-        Ok(ticket)
-    })
-    .expect("concurrent update");
-    session.reader_action("Approve");
-    assert_eq!(ready(), 0);
+    s.bounds(message);
+    assert_eq!(saved_board::saved(&root, "test-1.1"), Column::Backlog);
+    fs::remove_dir(lock).expect("unlock");
+    saved_board::drag_card(&mut s, "test-1.1", "Ready");
+    saved_board::moved(&mut s, &root, "test-1.1", Column::Ready);
 }
 
 #[test]

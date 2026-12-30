@@ -575,11 +575,7 @@ fn evidence_fixture(width: f32, appearance: docket_platform::Appearance) -> Sess
                 .unwrap();
         }
     }
-    let mut repo = docket_core::Repository::load(&root).unwrap();
-    for id in ["docket-dnc.37", ID] {
-        repo.edit_go(id, true, Some(docket_core::Role::Owner))
-            .unwrap();
-    }
+    super::schedule_card(&root, ID);
     let mut model = Model::default();
     model.limits.global = Some(8);
     model.theme = Theme::default().resolve(Some(appearance)).pinned();

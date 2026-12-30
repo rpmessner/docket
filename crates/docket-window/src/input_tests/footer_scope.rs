@@ -1,7 +1,7 @@
 use super::{COMPLETE, Session};
 use crate::{Shell, model::Model};
 use docket_core::{
-    Repository, Role,
+    Repository,
     coordinator::global::Global,
     herdr::{Build, Snapshot, Turn},
 };
@@ -66,16 +66,13 @@ fn fixture(width: f32) -> Session {
 
 fn fixture_with_title(width: f32, title: &str) -> Session {
     let (shell, dir) = footer_fixture(title);
-    Session::with_shell(shell, dir, width, 684.)
+    Session::with_shell(shell, dir, width, 684.).on_list()
 }
 
 fn footer_fixture(title: &str) -> (Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("docket");
     let mut repo = repo_with_title(&root, "docket", title);
-    for id in ["docket-map.1", "docket-map.2"] {
-        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
-    }
     repo.repo_limit = Some(3);
     let mut model = Model::default();
     model.add_repo(repo);

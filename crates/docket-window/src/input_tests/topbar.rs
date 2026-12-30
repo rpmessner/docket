@@ -62,7 +62,7 @@ fn tickets(dir: &std::path::Path) {
 }
 
 pub(super) fn sample(width: f32) -> Session {
-    let mut s = Session::sized(width, if width < 900. { 826. } else { 835. });
+    let mut s = Session::sized(width, if width < 900. { 826. } else { 835. }).on_list();
     s.ask_named(
         None,
         "The release notes include the new project shortcuts.",
@@ -156,7 +156,7 @@ fn arrows_change_project_and_tab_reaches_picker() {
 #[test]
 fn normal_topbar_only_shows_this_machines_decisions() {
     for (width, height) in [(972., 595.), (1642., 685.)] {
-        let mut s = Session::sized(width, height);
+        let mut s = Session::sized(width, height).on_list();
         s.ask(None);
         s.draw();
         s.bounds("Local decisions");
@@ -179,7 +179,7 @@ fn normal_topbar_only_shows_this_machines_decisions() {
 #[test]
 fn six_waiting_projects_keep_the_last_selection() {
     for width in [480., 520., 658., 1198.] {
-        let mut s = Session::sized(width, 826.);
+        let mut s = Session::sized(width, 826.).on_list();
         s.ask(None);
         let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
         s.shell.update(&mut s.app, |shell, cx| {
@@ -422,7 +422,7 @@ fn request_divider_hides_without_local_requests() {
 
 #[test]
 fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
-    let mut s = Session::sized(1198., 826.);
+    let mut s = Session::sized(1198., 826.).on_list();
     s.ask(None);
     let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
     let long_request = pending_request(
@@ -512,7 +512,7 @@ fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
     for appearance in [Dark, Light] {
         for width in [1198_u16, 658] {
             let (shell, dir) = chips_evidence::fixture_shell();
-            let mut s = Session::with_shell(shell, dir, f32::from(width), 720.);
+            let mut s = Session::with_shell(shell, dir, f32::from(width), 720.).on_list();
             s.shell.update(&mut s.app, |shell, cx| {
                 shell.model.as_mut().unwrap().theme =
                     Theme::default().resolve(Some(appearance)).pinned();
@@ -591,7 +591,7 @@ const OVERFLOW_PROJECT: &str = "form-bench-performance-reports";
 fn one_overflow_fixture() -> Session {
     // Leave room for wider native glyphs without letting the last project fit.
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
-    Session::with_shell(shell, dir, 1000., 720.)
+    Session::with_shell(shell, dir, 1000., 720.).on_list()
 }
 
 #[test]

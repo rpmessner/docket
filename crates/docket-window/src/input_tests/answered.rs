@@ -88,7 +88,6 @@ fn answered_questions_do_not_add_to_open_attention() {
 }
 
 fn seed_harbour_repo(repo_root: &std::path::Path) -> docket_core::Repository {
-    use docket_core::Role;
     let tickets = repo_root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
     let url = "git@github.com:demo/harbour.git";
@@ -158,11 +157,7 @@ fn seed_harbour_repo(repo_root: &std::path::Path) -> docket_core::Repository {
         put(go.join(id), r#"{"by":"owner","at":"2026-12-15T12:00:00Z"}"#);
     }
 
-    let mut repo = docket_core::Repository::load(repo_root).unwrap();
-    for id in ["harbour-3", "harbour-4"] {
-        repo.keep_backlog(id, Some(Role::Owner)).unwrap();
-    }
-    repo
+    docket_core::Repository::load(repo_root).unwrap()
 }
 
 fn seed_harbour_questions(repo_root: &std::path::Path) -> Vec<docket_core::question::Question> {
