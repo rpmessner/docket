@@ -5,6 +5,7 @@ use crate::{
 };
 use docket_core::{
     Decision, Repository, Status, Ticket,
+    column::Column,
     doc::LoopRecord,
     graph::{State as Lane, dashboard::Unreadable as BadRecord},
     pickup::HoldKind,
@@ -33,6 +34,17 @@ pub(crate) const ORDER: [State; 7] = [
 pub(crate) struct StatusLabel(pub(crate) Option<State>);
 
 impl StatusLabel {
+    pub(crate) const fn from_column(column: Column) -> Self {
+        Self(match column {
+            Column::Backlog => None,
+            Column::Ready => Some(State::OnDeck),
+            Column::InProgress => Some(State::Building),
+            Column::Review => Some(State::FinishingUp),
+            Column::Blocked => Some(State::Blocked),
+            Column::Done => Some(State::Done),
+        })
+    }
+
     pub(crate) fn label(self) -> &'static str {
         self.0.map_or("Backlog", State::label)
     }
@@ -91,6 +103,7 @@ impl StatusLabel {
 #[derive(Clone, Debug)]
 pub(crate) struct Display {
     pub(crate) status: StatusLabel,
+    pub(crate) column: Option<Column>,
     pub(crate) reason: Option<String>,
     #[cfg(test)]
     pub(crate) raw_reason: Option<String>,
@@ -157,10 +170,16 @@ impl Display {
         };
         Self {
             status,
+            column: None,
             reason,
             #[cfg(test)]
             raw_reason: answer.reason.map(str::to_owned),
         }
+    }
+
+    pub(crate) fn label(&self) -> &'static str {
+        self.column
+            .map_or_else(|| self.status.label(), Column::label)
     }
 
     #[cfg(test)]
@@ -259,6 +278,29 @@ impl Shell {
             ticket_state::decide(&self.ticket_facts(repo, ticket), now),
             now,
         )
+    }
+
+    pub(crate) fn saved_ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
+        let col = ticket.column();
+        let mut display = self.ticket_display(repo, ticket);
+        let saved = StatusLabel::from_column(col);
+        if display.status != saved {
+            display.reason = None;
+            #[cfg(test)]
+            {
+                display.raw_reason = None;
+            }
+        }
+        if col == Column::Blocked
+            && let Some(reason) = ticket
+                .column_move()
+                .and_then(docket_core::column::Move::public_reason)
+        {
+            display.reason = Some(reason.to_owned());
+        }
+        display.status = saved;
+        display.column = Some(col);
+        display
     }
 
     pub(super) fn ticket_facts<'a>(

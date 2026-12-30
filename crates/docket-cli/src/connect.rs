@@ -94,6 +94,44 @@ pub(super) fn command(args: &crate::Args<'_>) -> io::Result<()> {
     }
 }
 
+#[derive(serde::Serialize)]
+struct EndedRun<'a> {
+    run: &'a str,
+}
+
+pub(super) fn end(args: &crate::Args<'_>) -> Result<(), crate::CliError> {
+    let [ticket] = args.words.as_slice() else {
+        return Err(crate::usage("give one ticket ID").into());
+    };
+    let reason = args
+        .options
+        .get("--reason")
+        .map(|reason| reason.trim())
+        .filter(|reason| !reason.is_empty())
+        .ok_or_else(|| crate::usage("give a nonempty --reason"))?;
+    let refused = || crate::usage("End a run from a live owner or coordinator Herdr terminal.");
+    let address = std::env::var("HC_TERMINAL_ID").map_err(|_missing_or_invalid| refused())?;
+    let snapshot = docket_core::herdr::snapshot()?;
+    let role = snapshot.foreman_end_role(&address).ok_or_else(refused)?;
+    let root = docket_core::Repository::discover(&std::env::current_dir()?)?;
+    let main = docket_core::Repository::main_checkout(&root)?;
+    // Probing connected() would race the next hello. Hold the same exclusive
+    // lock from before the ledger read until after the atomic write.
+    let _connection = connection().map_err(|error| {
+        io::Error::other(format!(
+            "Cannot end a Foreman run unless disconnected: {error}"
+        ))
+    })?;
+    let run =
+        Ledger::read()?.end_disconnected(&main, ticket, &format!("{role} {address}"), reason)?;
+    if args.json {
+        crate::output::json(&EndedRun { run: &run })?;
+    } else {
+        writeln!(io::stdout().lock(), "Ended {run} for {ticket}.")?;
+    }
+    Ok(())
+}
+
 pub(super) fn connected() -> io::Result<bool> {
     let path = docket_platform::data_dir()?.join("connect.lock");
     let lock = match File::open(path) {

@@ -9,7 +9,7 @@ use crate::{
     epic_progress::EpicProgress,
 };
 use docket_core::ticket_state::State as TicketState;
-use docket_core::{TicketType, graph::State};
+use docket_core::{TicketType, column::Column, graph::State};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -26,6 +26,7 @@ enum Sort {
 pub(super) struct Filters {
     query: String,
     status: BTreeSet<TicketState>,
+    columns: Vec<Column>,
     sort: Sort,
 }
 pub(super) const COLUMNS: [State; 4] =
@@ -38,6 +39,7 @@ impl Default for Filters {
                 .into_iter()
                 .filter(|s| *s != TicketState::Done)
                 .collect(),
+            columns: crate::home::BOARD_COLUMNS.to_vec(),
             sort: Sort::Priority,
         }
     }
@@ -87,6 +89,7 @@ impl Filters {
     }
     fn clear(&mut self) {
         self.status = ORDER.into();
+        self.columns = crate::home::BOARD_COLUMNS.to_vec();
         self.query.clear();
     }
     #[cfg(test)]
@@ -118,9 +121,13 @@ impl Filters {
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                self.status
-                    .contains(&row.display.status.0.unwrap_or(TicketState::OnDeck))
-                    && matches_query(&query, &row.id, &row.title)
+                row.display.column.map_or_else(
+                    || {
+                        self.status
+                            .contains(&row.display.status.0.unwrap_or(TicketState::OnDeck))
+                    },
+                    |column| self.columns.contains(&column),
+                ) && matches_query(&query, &row.id, &row.title)
             })
             .collect();
         match self.sort {
@@ -184,7 +191,11 @@ impl Shell {
                     repo.get(id)
                         .is_some_and(|t| t.ticket_type == TicketType::Epic)
                 });
-                let display = self.ticket_display(repo, ticket);
+                let display = if self.saved_columns_view() {
+                    self.saved_ticket_display(repo, ticket)
+                } else {
+                    self.ticket_display(repo, ticket)
+                };
                 if let Some(epic) = epic {
                     progress.entry(epic).or_default().add(display.status.lane());
                 }

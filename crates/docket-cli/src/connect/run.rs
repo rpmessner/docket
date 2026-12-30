@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 docket_fsm::machine! {
     states { Offered, Working, Waiting, Stopping, Finished }
-    events { Progress, Ask, AnswerDelivered, Stop, Finish, Abort, RefuseStart, RefuseAnswer, RefuseStop }
+    events { Progress, Ask, AnswerDelivered, Stop, Finish, Abort, EndDisconnected, RefuseStart, RefuseAnswer, RefuseStop }
     effects { Claim, RecordStage, FileAsk, ClearAsk, SendStop, Settle, DropDelivery }
     refusals { OutOfDate }
     transitions {
@@ -15,6 +15,7 @@ docket_fsm::machine! {
         Offered | Working | Waiting + Stop => Stopping / [SendStop];
         Working | Waiting | Stopping + Finish => Finished / [Settle];
         Offered | Working | Waiting | Stopping + Abort => Finished / [Settle];
+        Offered | Working | Waiting | Stopping + EndDisconnected => Finished / [Settle];
         Offered + RefuseStart => Finished / [Settle, DropDelivery];
         Working + RefuseStart => Working / [DropDelivery];
         Waiting + RefuseStart => Waiting / [DropDelivery];
@@ -29,6 +30,7 @@ docket_fsm::machine! {
         Stopping | Finished + Stop => OutOfDate;
         Offered | Finished + Finish => OutOfDate;
         Finished + Abort => OutOfDate;
+        Finished + EndDisconnected => OutOfDate;
         Finished + RefuseStart => OutOfDate;
         Offered | Working | Stopping | Finished + RefuseAnswer => OutOfDate;
         Offered | Working | Waiting | Finished + RefuseStop => OutOfDate;

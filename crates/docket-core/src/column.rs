@@ -139,6 +139,11 @@ impl Move {
         self.at
     }
 
+    #[must_use]
+    pub fn public_reason(&self) -> Option<&str> {
+        self.public_reason.as_deref()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if destination(self.from, self.cause, self.public_reason.as_deref())? != self.column {
             return Err("saved column does not match the move");
@@ -200,7 +205,9 @@ fn destination(
     Ok(next.to)
 }
 
-fn permits_actor(from: Column, cause: Event, actor: Actor) -> bool {
+/// Whether this actor may request the event. The write still checks the column and run.
+#[must_use]
+pub fn permits_actor(from: Column, cause: Event, actor: Actor) -> bool {
     use Actor as A;
     use Event as E;
     match cause {

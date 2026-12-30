@@ -333,6 +333,7 @@ impl Shell {
             return;
         };
         let card_live = self.open_build.card_live(self.live.as_ref());
+        self.graph.saved_columns = self.saved_columns_view();
         if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
                 repo,

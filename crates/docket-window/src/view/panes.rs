@@ -75,6 +75,25 @@ pub(crate) fn group(t: Theme) -> Div {
         .py_1()
         .bg(rgb(t.chrome))
 }
+fn board_tabs(t: Theme, ready: u32, cx: &Context<Shell>) -> [gpui::Stateful<Div>; 3] {
+    [
+        ("Board", Event::Home),
+        ("List", Event::ShowList),
+        ("Graph", Event::ShowGraph),
+    ]
+    .map(|(label, event)| {
+        let active = event == Event::Home;
+        crate::kit::underline_tab(t, label, active, ready).on_click(cx.listener(
+            move |s, _, _, cx| {
+                s.dismiss_board_epics(cx);
+                if !active {
+                    s.navigate(event, cx);
+                }
+            },
+        ))
+    })
+}
+
 impl Shell {
     fn pane_tab(
         &self,
@@ -98,6 +117,95 @@ impl Shell {
                 }
             }))
     }
+    pub(super) fn board_header(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let project = if self.all_projects() {
+            "All projects".into()
+        } else {
+            self.checkout_root().map_or_else(
+                || "Projects".into(),
+                |root| {
+                    let name = crate::model::name(root);
+                    let mut chars = name.chars();
+                    chars
+                        .next()
+                        .into_iter()
+                        .flat_map(char::to_uppercase)
+                        .chain(chars)
+                        .collect()
+                },
+            )
+        };
+        let pending = self
+            .board_decision_counts()
+            .into_iter()
+            .fold(self.delivery_count(), usize::saturating_add);
+        let ready = t.color(docket_core::graph::State::Ready);
+        let control = crate::home::board_control;
+        row()
+            .h(gpui::px(38.))
+            .px_2()
+            .gap_2()
+            .flex_none()
+            .bg(rgb(t.chrome))
+            .child(
+                control(t, "board-projects", project, t.foreground, true).on_click(cx.listener(
+                    |s, _, w, cx| {
+                        s.dismiss_board_epics(cx);
+                        s.open_picker(Vec::new(), w, cx);
+                    },
+                )),
+            )
+            .children(board_tabs(t, ready, cx))
+            .when(self.machine_grouped(), |header| {
+                header.child(self.machine_bar(t, cx))
+            })
+            .child(div().flex_1().min_w_0())
+            .children(self.request_control(t, cx))
+            .children(self.update_pill(t, cx))
+            .children(self.board_pull_notice(t, cx))
+            .child(self.board_epic_control(t, cx))
+            .child(
+                control(
+                    t,
+                    "board-review",
+                    if pending == 0 {
+                        "Review desk".into()
+                    } else {
+                        format!("{pending} needs you")
+                    },
+                    if pending == 0 { t.foreground } else { ready },
+                    false,
+                )
+                .map(crate::hit!("Open Review desk"))
+                .on_click(cx.listener(|s, _, w, cx| {
+                    s.dismiss_board_epics(cx);
+                    s.cancel_board_move(cx);
+                    if let Some(focus) = s.desk_focus.clone() {
+                        focus.focus(w, cx);
+                    }
+                    if s.desk.layout.decisions() {
+                        drop(s.pane(Pane::Tickets));
+                        cx.notify();
+                    } else {
+                        s.show_needs_you(w, cx);
+                    }
+                })),
+            )
+            .on_key_down(crate::kit::tab_key)
+    }
+
+    pub(super) fn board_decision_counts(&self) -> [usize; 4] {
+        let mut counts = if self.all_projects() {
+            self.all_counts()
+        } else {
+            self.project_counts(self.repo)
+        };
+        if let Some(go) = counts.last_mut() {
+            *go = 0;
+        }
+        counts
+    }
+
     fn decision_badge(&self, t: Theme) -> Option<Div> {
         let n = if self.all_projects() {
             self.all_needs_you()
@@ -150,12 +258,24 @@ impl Shell {
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
         for (label, event, active) in [
-            ("Home", Event::Home, self.home_finder()),
+            (
+                if self.saved_columns_view() {
+                    "Board"
+                } else {
+                    "Home"
+                },
+                Event::Home,
+                self.home_finder(),
+            ),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
             ("Triage", Event::ShowTriage, self.screen.triage()),
             ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {
+            if self.saved_columns_view() && matches!(event, Event::ShowBacklog | Event::ShowTriage)
+            {
+                continue;
+            }
             tabs = tabs.child(
                 tab(t, label, active && !self.desk.step_preview.is_open())
                     .when(self.split_visible() && self.ticket_width() < 600, |tab| {
@@ -573,6 +693,57 @@ impl Shell {
         }
         desk
     }
+    fn board_panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut board = Self::pane_row()
+            .mx(gpui::px(6.))
+            .mt(gpui::px(6.))
+            .overflow_hidden()
+            .child(self.board_view(t, cx));
+        let reading = self.desk.layout.reading();
+        if self.desk.layout.decisions() || reading {
+            let mut desk = stack()
+                .gap_0()
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(gpui::px(640.))
+                .max_w_full()
+                .rounded(gpui::px(8.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(t.border))
+                .bg(rgb(t.background))
+                .shadow_lg();
+            if reading {
+                desk = desk.children(self.repo().map(|repo| self.ticket_reading(t, repo, cx)));
+            } else {
+                desk = desk
+                    .map(crate::hit!("Review desk overlay"))
+                    .child(self.decision_tabs(t, w, cx))
+                    .child(if self.desk.step_preview.is_open() {
+                        self.step_document(t, cx)
+                    } else {
+                        self.decision_body(t, cx)
+                    });
+            }
+            let desk = desk.children(
+                self.modal(t, w, cx)
+                    .or_else(|| self.pull_change_list(t, w, cx)),
+            );
+            board = board.child(
+                div()
+                    .id("board-desk-overlay")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(gpui::rgba(0x0000_0044))
+                    .child(desk),
+            );
+        }
+        board
+    }
+
     pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.desk.decision == State::Steps && self.decisions_visible() {
             self.prepare_step_images(cx);
@@ -580,6 +751,9 @@ impl Shell {
         self.prepare_pull_order(w, cx);
         self.prepare_triage_page(cx);
         self.prepare_defect_pictures(cx);
+        if self.board_page() {
+            return self.board_panes(t, w, cx);
+        }
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let right_active = layout.decisions() || layout.reading();

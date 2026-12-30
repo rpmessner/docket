@@ -55,6 +55,7 @@ fn row(id: &str, state: State, priority: u8, age: i32, changed: i32) -> Row {
                     .into_iter()
                     .find(|&item| StatusLabel(Some(item)).lane() == state),
             ),
+            column: None,
             reason: None,
             raw_reason: None,
         },
