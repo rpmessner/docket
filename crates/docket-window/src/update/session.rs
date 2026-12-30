@@ -14,7 +14,6 @@ const LIMIT: u64 = 1024 * 1024;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct RelaunchSession {
     pub(crate) version: u8,
-    pub(crate) machine: Option<String>,
     pub(crate) all_projects: bool,
     pub(crate) repo: Option<PathBuf>,
     pub(crate) screen: Option<String>,
@@ -129,7 +128,6 @@ impl Shell {
             .or_else(|| self.desk.question.clone());
         RelaunchSession {
             version: 1,
-            machine: self.machines.selected.clone(),
             all_projects: self.all_projects(),
             repo,
             screen,

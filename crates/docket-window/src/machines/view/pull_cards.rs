@@ -53,7 +53,7 @@ fn destination_copy(
 ) -> (String, u32, Face) {
     match face {
         CardFace::Setup => (
-            format!("Pair both windows to approve here. You can still approve on {name}."),
+            format!("PR approval is available on {name}."),
             t.muted,
             Face::Disabled,
         ),
@@ -79,7 +79,7 @@ fn destination_copy(
             Face::Disabled,
         ),
         CardFace::Unpaired => (
-            format!("Pairing ended. Pair both windows again or approve on {name}."),
+            format!("Pairing ended. Approve on {name}."),
             t.needs_you,
             Face::Disabled,
         ),
@@ -120,24 +120,13 @@ fn pull_for_header<'a>(p: &'a Pull, card_face: &CardFace) -> std::borrow::Cow<'a
     }
 }
 
-fn fix_menu(p: &Pull, face: &CardFace, name: &str) -> Vec<Item> {
+fn fix_menu(p: &Pull, face: &CardFace) -> Vec<Item> {
     let why = if p.details.mergeable.as_deref() == Some("CONFLICTING") {
         "Resolve conflicts with the base branch first."
     } else {
         "Checks must pass before approval."
     };
     let mut items = vec![Item::refused("Approve", Icon::Approved, why)];
-    if matches!(face, CardFace::Setup | CardFace::Unpaired) {
-        let recording = name.to_owned();
-        items.push(Item::action(
-            "Pair windows",
-            Icon::Monitor,
-            move |shell, _, cx| {
-                shell.pairing_open(&recording);
-                cx.notify();
-            },
-        ));
-    }
     if *face == CardFace::Unknown {
         items.push(Item::action("Refresh", Icon::Refresh, |shell, _, cx| {
             shell.refresh_machine_view(cx);
@@ -247,7 +236,7 @@ impl Shell {
                 "far-pull",
                 &id,
                 fix,
-                fix_menu(p, &card_face, name),
+                fix_menu(p, &card_face),
                 chat,
                 t,
                 cx.weak_entity(),
@@ -275,12 +264,14 @@ impl Shell {
                 Icon::Left,
                 "Send back is available when there are blockers.",
             )]
+        } else if matches!(card_face, CardFace::Setup | CardFace::Unpaired) {
+            Vec::new()
         } else {
             vec![Item::refused(
                 "Approve",
                 Icon::Approved,
                 match card_face {
-                    CardFace::Setup | CardFace::Unpaired => "Pair both windows to approve here.",
+                    CardFace::Setup | CardFace::Unpaired => "Approve on the recording machine.",
                     CardFace::Unknown => "Waiting to learn whether approval was saved.",
                     CardFace::Ready
                     | CardFace::Busy
@@ -295,7 +286,7 @@ impl Shell {
         card.child(note).child(trailing_desk_footer(
             "far-pull",
             &id,
-            primary,
+            gpui::div().children(primary),
             items,
             chat,
             t,
@@ -311,18 +302,10 @@ impl Shell {
         filled: bool,
         t: Theme,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> Option<gpui::Stateful<Div>> {
         let id = SharedString::from(format!("far-approve-{}-{}", project.key, p.number));
-        match card_face {
-            CardFace::Setup | CardFace::Unpaired => {
-                let recording = name.to_owned();
-                kit::secondary(t, id, "Pair windows".into(), Face::Rest)
-                    .map(crate::hit!("Pair windows"))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.pairing_open(&recording);
-                        cx.notify();
-                    }))
-            }
+        Some(match card_face {
+            CardFace::Setup | CardFace::Unpaired => return None,
             CardFace::Unknown => kit::secondary(t, id, "Refresh".into(), Face::Rest)
                 .on_click(cx.listener(|shell, _, _, cx| shell.refresh_machine_view(cx))),
             CardFace::Ready
@@ -344,7 +327,7 @@ impl Shell {
                     },
                 )
             }
-        }
+        })
     }
 
     fn fill_far_pull_key(&self, pull: &Pull) -> bool {

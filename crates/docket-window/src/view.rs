@@ -459,7 +459,7 @@ impl Shell {
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if s.pairing.open() {
+                if s.pairing_ui_open() {
                     s.pairing_cancel(cx);
                     cx.notify();
                 } else if !s.first_escape(window, cx) {

@@ -172,6 +172,36 @@ fn arrows_change_project_and_tab_reaches_picker() {
 }
 
 #[test]
+fn normal_topbar_only_shows_this_machines_decisions() {
+    for (width, height) in [(972., 595.), (1642., 685.)] {
+        let mut s = Session::sized(width, height);
+        s.ask(None);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.strip_fixture(&["workshop", "tablet"]);
+            shell.machines.use_legacy_ui(false);
+            shell.pairing.state = crate::pairing::State::Start;
+            cx.notify();
+        });
+        s.draw();
+        assert_eq!(s.state().machine, "Local");
+        s.bounds("Local decisions");
+        for retired in [
+            "Local machine",
+            "Machine tabs",
+            "workshop",
+            "tablet",
+            "Add machine",
+            "Pairing",
+            "Start pairing",
+        ] {
+            assert!(!s.visible(retired), "{retired} at {width}×{height}");
+        }
+        s.hit("Local decisions");
+        assert!(s.state().all_projects);
+    }
+}
+
+#[test]
 fn local_only_is_a_status_not_a_tab_stop() {
     let mut s = Session::sized(520., 720.);
     s.shell
