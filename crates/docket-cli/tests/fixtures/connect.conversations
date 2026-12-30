@@ -29,6 +29,36 @@ docket {"type":"ack","id":"f-5"}
 docket {"type":"answer","id":"d-4","run":"run-2","ask":"merge-2","outcome":"approved","text":null,"option":null,"commit":"3333333333333333333333333333333333333333"}
 foreman {"type":"ack","id":"d-4"}
 
+# Prototyping: passes on the work pin, then a separate records round, then install and finish.
+foreman {"type":"ask","id":"f-8","run":"run-4","ask":"work","kind":"merge","content":{"pull":"https://github.com/example/demo/pull/8","commit":"4444444444444444444444444444444444444444","checks":["mix precommit"]}}
+docket {"type":"ack","id":"f-8"}
+docket {"type":"answer","id":"d-8","run":"run-4","ask":"work","outcome":"approved","text":null,"option":null,"commit":"4444444444444444444444444444444444444444"}
+foreman {"type":"ack","id":"d-8"}
+foreman {"type":"ask","id":"f-9","run":"run-4","ask":"records","kind":"merge","content":{"pull":"https://github.com/example/demo/pull/9","commit":"5555555555555555555555555555555555555555","records":true}}
+docket {"type":"ack","id":"f-9"}
+docket {"type":"answer","id":"d-9","run":"run-4","ask":"records","outcome":"approved","text":null,"option":null,"commit":"5555555555555555555555555555555555555555"}
+foreman {"type":"ack","id":"d-9"}
+foreman {"type":"finish","id":"f-10","run":"run-4","outcome":"merged","summary":"Installed and verified.","commit":"4444444444444444444444444444444444444444","after_merge":["task install"]}
+docket {"type":"ack","id":"f-10"}
+
+# A records round cannot merge a pull that also changes code.
+foreman {"type":"ask","id":"f-11","run":"run-5","ask":"records","kind":"merge","content":{"pull":"https://github.com/example/demo/pull/11","commit":"6666666666666666666666666666666666666666","records":true}}
+docket {"type":"ack","id":"f-11"}
+docket {"type":"answer","id":"d-11","run":"run-5","ask":"records","outcome":"unanswered","text":null,"option":null,"commit":"6666666666666666666666666666666666666666"}
+foreman {"type":"ack","id":"d-11"}
+
+# Missing or failed checks in Prototyping: ack only, waiting for the owner.
+foreman {"type":"ask","id":"f-12","run":"run-6","ask":"work","kind":"merge","content":{"pull":"https://github.com/example/demo/pull/12","commit":"7777777777777777777777777777777777777777"}}
+docket {"type":"ack","id":"f-12"}
+
+# Production waits even with passed checks.
+foreman {"type":"ask","id":"f-13","run":"run-7","ask":"work","kind":"merge","content":{"pull":"https://github.com/example/demo/pull/13","commit":"8888888888888888888888888888888888888888","checks":["mix precommit"]}}
+docket {"type":"ack","id":"f-13"}
+
+# Failed install after merging a previously approved work pin leaves the ticket open.
+foreman {"type":"finish","id":"f-14","run":"run-8","outcome":"failed","summary":"Install failed.","commit":"9999999999999999999999999999999999999999"}
+docket {"type":"ack","id":"f-14"}
+
 # Owner stops a run. Unknown runs receive structured refusals.
 docket {"type":"stop","id":"d-5","run":"run-3","reason":"The owner stopped this ticket."}
 foreman {"type":"ack","id":"d-5"}

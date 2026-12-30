@@ -66,6 +66,12 @@ macro_rules! text {
 }
 text!(String, PathBuf);
 
+impl Describe for bool {
+    fn field() -> Node {
+        Node::typed("boolean")
+    }
+}
+
 impl Describe for u32 {
     fn field() -> Node {
         Node {

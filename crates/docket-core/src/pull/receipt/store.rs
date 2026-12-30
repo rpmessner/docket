@@ -38,6 +38,8 @@ pub struct Store<'a> {
     url: &'a str,
     slug: &'a str,
     number: u64,
+    // Only the connection that filed a pass may use it before Git publication.
+    draft_pass: Option<String>,
     // Checkouts that foreign blockers resolve through; `None` reads the coordinator config
     // when a foreign blocker needs it, as `docket ready` does.
     repos: Option<Vec<PathBuf>>,
@@ -223,8 +225,8 @@ fn declares_install(main: &Path) -> io::Result<bool> {
     Ok(!parsed.target.trim().is_empty() && !parsed.install.trim().is_empty())
 }
 
-/// A Foreman merge may close the ticket only when no post-merge step applies.
-/// Unreadable rules retain the ticket for the coordinator instead of assuming a skip.
+/// Without a completion report from Foreman, require a handoff if a post-merge
+/// step applies. Unreadable rules also require a handoff.
 #[must_use]
 pub fn post_merge_required(
     repo: &Repository,
@@ -447,6 +449,7 @@ impl<'a> Store<'a> {
             url,
             slug,
             number,
+            draft_pass: None,
             repos: None,
         })
     }
@@ -695,6 +698,21 @@ impl<'a> Store<'a> {
         gate_record::write(root, &main, &id, self.url, head.oid, outcome, commands)
     }
 
+    /// Save Foreman's attestation using the regular gate record and let this one
+    /// lookup use it at the verified head. Other readers still require Git records.
+    /// # Errors
+    /// The same repository, head and write errors as [`Self::record_gate`].
+    pub fn record_run_gate(
+        &mut self,
+        root: &Path,
+        head: PullHead<'_>,
+        commands: &[&str],
+    ) -> io::Result<()> {
+        self.record_gate(root, head, Outcome::Pass, commands)?;
+        self.draft_pass = Some(head.oid.to_owned());
+        Ok(())
+    }
+
     fn gate_requirement(
         &self,
         head: PullHead<'_>,
@@ -706,6 +724,9 @@ impl<'a> Store<'a> {
         let Ok(records) = gate_record::Records::load(&main, &id) else {
             return Requirement::Unreadable;
         };
+        if self.draft_pass.as_deref() == Some(head.oid) {
+            return Requirement::Satisfied;
+        }
         let result = |oid: &str| {
             records
                 .for_pull(self.url)

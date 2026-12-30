@@ -48,14 +48,14 @@ macro_rules! reference {
 
 macro_rules! messages {
     ($name:ident { $( $variant:ident = $tag:literal {
-        $( $field:ident : $ty:ty ),+ $( ; flatten $embedded:ident : $inner:ty )?
+        $( $(#[$attr:meta])* $field:ident : $ty:ty $(=> $default:literal)? ),+ $( ; flatten $embedded:ident : $inner:ty )?
     } ),+ $(,)? }) => {
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(tag = "type")]
         pub enum $name {
             $(#[serde(rename = $tag)]
             $variant {
-                $($field: $ty,)+
+                $($(#[$attr])* $field: $ty,)+
                 $(#[serde(flatten)] $embedded: $inner,)?
             },)+
         }
@@ -64,7 +64,7 @@ macro_rules! messages {
                 Node::choices(vec![$({
                     let mut node = Node::object();
                     node.tag("type", $tag);
-                    $(node.field::<$ty>(stringify!($field));)+
+                    $(node.property(stringify!($field), <$ty>::field(), !<$ty>::OPTIONAL $(&& !$default)?);)+
                     $(node.variants(<$inner>::variants());)?
                     node
                 }),+])
@@ -114,7 +114,11 @@ messages!(FromForeman {
     Refusal = "refusal" { id: Option<String>, line: Option<u32>, reason: DeliveryRefusalReason },
     Progress = "progress" { id: String, run: String, stage: Vec<String>, note: String },
     Ask = "ask" { id: String, run: String, ask: String; flatten request: Request },
-    Finish = "finish" { id: String, run: String, outcome: FinishOutcome, summary: String, commit: Option<String> },
+    Finish = "finish" {
+        id: String, run: String, outcome: FinishOutcome, summary: String, commit: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after_merge: Vec<String> => true
+    },
 });
 
 macro_rules! requests {
@@ -167,7 +171,11 @@ records!(Picture {
 
 records!(Merge {
     pull: String,
-    commit: String
+    commit: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<String> => true,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    records: bool => true
 });
 
 words!(FinishOutcome {

@@ -531,6 +531,7 @@ struct RunPull<'a> {
     project: &'a str,
     ticket: &'a str,
     initial_pin: Option<&'a str>,
+    checks: &'a [String],
 }
 
 pub(super) enum RunPullState {
@@ -551,6 +552,7 @@ pub(super) fn for_run(
     ticket: &str,
     url: &str,
     initial_pin: Option<&str>,
+    checks: &[String],
 ) -> Result<RunVerdict, Verdict> {
     let lookup = lookup_pull(
         url,
@@ -559,6 +561,7 @@ pub(super) fn for_run(
             project,
             ticket,
             initial_pin,
+            checks,
         }),
         None,
     )?;
@@ -567,6 +570,76 @@ pub(super) fn for_run(
         state: lookup.state,
         approved: is_approved(lookup.reason),
     })
+}
+
+// A records round uses the same guard verdict, but cannot move a work card,
+// retire its holds, or publish gate evidence for any work pull.
+pub(super) fn records_for_run(
+    root: &std::path::Path,
+    url: &str,
+    commit: &str,
+) -> Result<docket_wire::connect::AnswerOutcome, Verdict> {
+    use docket_wire::connect::AnswerOutcome;
+    let store = resolve(url)?;
+    verify_run_checkout(&store, root)?;
+    let fields = if store.has_type_rule() {
+        live_fields(&store)
+    } else {
+        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles,baseRefOid"
+    };
+    let live = read_live(&store, url, fields)?;
+    if live.url != url {
+        return Err(Verdict::WrongPull);
+    }
+    if live.head_ref_oid != commit || matches!(live.state.as_str(), "CLOSED" | "MERGED") {
+        return Ok(AnswerOutcome::OutOfDate);
+    }
+    if live.state != "OPEN" {
+        return Err(Verdict::Unavailable);
+    }
+    if !matches!(
+        reviewed_open_verdict(&store, &live, fields),
+        Ok(Allowed::Records)
+    ) {
+        return Ok(AnswerOutcome::Unanswered);
+    }
+    // The files API reads the PR, not a SHA. Pin both sides of that diff
+    // across pagination, even for projects without typed merge rules.
+    if live.base_ref_oid.is_none() {
+        return Err(Verdict::Unavailable);
+    }
+    if read_live(&store, url, fields)? != live {
+        return Ok(AnswerOutcome::OutOfDate);
+    }
+    Ok(AnswerOutcome::Approved)
+}
+
+fn verify_run_checkout(store: &Store<'_>, root: &std::path::Path) -> Result<(), Verdict> {
+    let tracked = store.tracked_checkout().ok_or(Verdict::WrongPull)?;
+    let main = |path: &std::path::Path| {
+        docket_core::Repository::main_checkout(path).map_err(|_error| Verdict::Unavailable)
+    };
+    if main(tracked)? == main(root)? {
+        Ok(())
+    } else {
+        Err(Verdict::WrongPull)
+    }
+}
+
+fn reviewed_open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed, Refused> {
+    let allowed = open_verdict(store, live, fields)?;
+    // Review skipped as not risky is now risky here. No approval overrides it.
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    if store.review_skipped(head, || {
+        let Ok(facts) = facts_of(store, live, fields) else {
+            return None;
+        };
+        Some(facts)
+    }) {
+        Err(Verdict::ReviewSkipped.into())
+    } else {
+        Ok(allowed)
+    }
 }
 
 fn lookup(url: &str) -> Result<Lookup, Verdict> {
@@ -578,7 +651,7 @@ fn lookup_pull(
     run: Option<&RunPull<'_>>,
     recorded_gate: Option<(&str, Outcome)>,
 ) -> Result<Lookup, Verdict> {
-    let store = resolve(url)?;
+    let mut store = resolve(url)?;
     let fields = live_fields(&store);
     let started = std::time::SystemTime::now();
     let live = read_live(&store, url, fields)?;
@@ -586,34 +659,29 @@ fn lookup_pull(
         return Err(Verdict::WrongPull);
     }
     if let Some(run) = run {
-        let tracked = store.tracked_checkout().ok_or(Verdict::WrongPull)?;
-        let root = docket_core::Repository::main_checkout(run.root)
-            .map_err(|_error| Verdict::Unavailable)?;
-        let tracked = docket_core::Repository::main_checkout(tracked)
-            .map_err(|_error| Verdict::Unavailable)?;
+        verify_run_checkout(&store, run.root)?;
         let ticket =
             docket_core::pull::recorded::branch_ticket_id(&live.head_ref_name, run.project);
-        if tracked != root || ticket.as_deref() != Some(run.ticket) {
+        if ticket.as_deref() != Some(run.ticket) {
             return Err(Verdict::WrongPull);
         }
+    }
+    let mut recorded_gate = recorded_gate;
+    if let Some(run) = run.filter(|run| !run.checks.is_empty())
+        && live.state == "OPEN"
+        && run.initial_pin == Some(live.head_ref_oid.as_str())
+    {
+        let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+        let commands: Vec<_> = run.checks.iter().map(String::as_str).collect();
+        store
+            .record_run_gate(run.root, head, &commands)
+            .map_err(|_error| Verdict::Unavailable)?;
+        recorded_gate = run.initial_pin.map(|pin| (pin, Outcome::Pass));
     }
     let mut blockers = None;
     let mut why = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
-        "OPEN" => match open_verdict(&store, &live, fields).and_then(|allowed| {
-            // docket-n0r.14: review skipped as not risky, now risky here. No approval overrides.
-            let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-            if store.review_skipped(head, || {
-                let Ok(facts) = facts_of(&store, &live, fields) else {
-                    return None;
-                };
-                Some(facts)
-            }) {
-                Err(Refused::Verdict(Verdict::ReviewSkipped))
-            } else {
-                Ok(allowed)
-            }
-        }) {
+        "OPEN" => match reviewed_open_verdict(&store, &live, fields) {
             Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
             Ok(Allowed::Carried { head, at }) => {
                 (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
