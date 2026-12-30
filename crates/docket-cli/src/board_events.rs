@@ -5,7 +5,6 @@ pub(super) mod command;
 use docket_core::{
     Repository, RepositoryError, Status,
     column::{self, Actor, Change, Column, Event, Move, Run},
-    pickup::{Hold, HoldKind},
     pull::receipt::Verdict,
 };
 use jiff::Timestamp;
@@ -21,76 +20,6 @@ pub(super) fn warn(id: &str, result: Result<(), impl std::fmt::Display>) {
             "{id}: board move not saved: {error}"
         ));
     }
-}
-
-pub(super) fn record_hold(root: &Path, id: &str, hold: &Hold) -> Result<(), RepositoryError> {
-    let main = Repository::main_checkout(root)?;
-    let (Some(mut card), Ok(at)) = (Card::load(&main, id)?, hold.at.parse()) else {
-        return Ok(());
-    };
-    let reason = match hold.kind() {
-        Some(HoldKind::Pull) => return card.handoff(at),
-        Some(
-            HoldKind::Ask
-            | HoldKind::Ticket
-            | HoldKind::Condition(_)
-            | HoldKind::Until(_)
-            | HoldKind::Machine(_),
-        ) => format!("Waiting on {}.", hold.waits_on),
-        Some(HoldKind::Owner) => "Waiting for the owner to act.".into(),
-        Some(HoldKind::Instruction) => "Waiting for the owner's instruction to clear.".into(),
-        Some(HoldKind::Rescope) => "Waiting for a decision on scope.".into(),
-        Some(HoldKind::ParkedRepo(_)) => "Waiting for a parked project.".into(),
-        None => return Ok(()),
-    };
-    // The legacy hold still owns its private reason and any recheck command.
-    if matches!(card.last.cause(), Event::PullMerged | Event::ResumeCloseOut) {
-        let url = card.last.pull().unwrap_or_default().to_owned();
-        return card.pull_move(
-            Event::CloseOutWait,
-            Actor::Coordinator,
-            &url,
-            Some("Close-out is blocked. Check the coordinator's install or release instructions."),
-            at,
-        );
-    }
-    card.wait(Actor::Coordinator, &reason, at)
-}
-
-pub(super) fn release_hold(root: &Path, id: &str, at: Timestamp) -> io::Result<()> {
-    let main = Repository::main_checkout(root).map_err(io::Error::other)?;
-    let Some(mut card) = Card::load(&main, id).map_err(io::Error::other)? else {
-        return Ok(());
-    };
-    if card.last.column() != Column::Blocked {
-        return Ok(());
-    }
-    if card.last.cause() == Event::CloseOutWait {
-        let url = card.last.pull().unwrap_or_default().to_owned();
-        return card
-            .pull_move(
-                Event::ResumeCloseOut,
-                Actor::Coordinator,
-                &url,
-                Some(MERGED),
-                at,
-            )
-            .map_err(io::Error::other);
-    }
-    let can_clear = match card.last.actor() {
-        Actor::Coordinator => true,
-        // An open Foreman run clears its own wait on the answer ack. Once it
-        // has ended, the coordinator can report that the failure was resolved.
-        Actor::Foreman => !crate::connect::Ledger::read()?
-            .active()
-            .any(|(ticket, _)| ticket == id),
-        Actor::Owner | Actor::Worker | Actor::Docket => false,
-    };
-    if can_clear {
-        card.apply(Event::ClearWait, Actor::Coordinator, Run::Idle, None, at)
-            .map_err(io::Error::other)?;
-    }
-    Ok(())
 }
 
 const MERGED: &str = "Merged. Finish any required install or release, then close the ticket.";

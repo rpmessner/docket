@@ -45,59 +45,6 @@ pub(super) fn run(repo: &Repository, args: &Args<'_>) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
-pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliError> {
-    use docket_core::Triage;
-    let repo = Repository::load(root)?;
-    if repo.board_active() {
-        return Err(usage("this project uses the board; move the card instead").into());
-    }
-    if args.options.contains_key("--backlog") {
-        if !args.words.is_empty() || args.options.len() != 1 {
-            return Err(usage("use triage --backlog alone").into());
-        }
-        return output::json(&repo.backlog()).map_err(CliError::Stdout);
-    }
-    if args.options.contains_key("--list") {
-        if !args.words.is_empty() || args.options.len() != 1 {
-            return Err(usage("use triage --list alone").into());
-        }
-        let today = status::today();
-        let mut ages = repo
-            .ages_with_live(&today, None, None, output::live_labels(&repo)?.as_ref())
-            .map_err(|error| usage(&error.to_string()))?;
-        docket_core::ages::triage_order(&today, &mut ages);
-        return output::json(&ages).map_err(CliError::Stdout);
-    }
-    if !args.options.contains_key("--owner") {
-        return Err(usage("triage requires --owner").into());
-    }
-    let [id, name] = args.words.as_slice() else {
-        return Err(usage("triage requires a ticket and action").into());
-    };
-    let reason = args.options.get("--reason").copied().unwrap_or_default();
-    if *name == "bring-back-epic" {
-        if !reason.is_empty() {
-            return Err(usage("only park accepts --reason").into());
-        }
-        let result = Repository::bring_back_epic(root, id, None, docket_core::Role::Owner)?;
-        return output::json(&result).map_err(CliError::Stdout);
-    }
-    let action = [
-        Triage::StillWanted,
-        Triage::Park,
-        Triage::BringBack,
-        Triage::CloseStale,
-    ]
-    .into_iter()
-    .find(|a| a.name() == *name)
-    .ok_or_else(|| {
-        usage("expected still-wanted, park, bring-back, bring-back-epic or close-stale")
-    })?;
-    let (ticket, _) =
-        Repository::record_triage(root, id, action, reason, None, docket_core::Role::Owner)?;
-    output::json(&ticket).map_err(CliError::Stdout)
-}
-
 fn table(rows: &[Age<'_>]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if rows.is_empty() {

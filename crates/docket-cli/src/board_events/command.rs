@@ -72,7 +72,10 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         let coordinator_can_clear = matches!(last.actor(), Actor::Owner | Actor::Coordinator)
             || (last.actor() == Actor::Foreman
                 && last.cause() == Event::Wait
-                && last.wait_target().is_none());
+                && last.wait_target().is_none()
+                && !crate::connect::Ledger::read()?
+                    .active()
+                    .any(|(ticket, _)| ticket == *id));
         if last.column() != Column::Blocked || !coordinator_can_clear {
             return Err(usage("the card is not waiting on a coordinator's clearance").into());
         }

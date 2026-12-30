@@ -525,11 +525,7 @@ fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
     let [question] = questions;
     let waiting = card(&machine, &first);
     assert_eq!(waiting.column(), Column::Blocked);
-    let premature = machine
-        .command(&["column", "clear", &first])
-        .output()
-        .unwrap();
-    assert!(!premature.status.success(), "{premature:?}");
+    clear_is_refused(&machine, &first);
     assert_eq!(waiting.wait_target(), Some(question.id.as_str()));
     assert_eq!(card(&machine, &first), waiting);
     assert_eq!(
@@ -1119,40 +1115,48 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 0);
     assert_eq!(capacity.granted.len(), 0);
-    let denied = machine
-        .command(&["column", "clear", &first])
-        .output()
-        .unwrap();
-    assert!(!denied.status.success(), "{denied:?}");
-    for state in ["acting", "done"] {
-        machine.exec(&[
-            "instruction",
-            "stop",
-            &first,
-            &stop_instruction.id,
-            state,
-            "--evidence",
-            "Foreman stopped",
-        ]);
-    }
-    let resume: HasId = machine.read(&["instruction", "resume", &first, "--json"]);
-    for state in ["acting", "done"] {
-        machine.exec(&[
-            "instruction",
-            "outcome",
-            &first,
-            &resume.id,
-            state,
-            "--evidence",
-            "Owner resumed",
-        ]);
-    }
+    clear_is_refused(&machine, &first);
+    finish_stop_instruction(&machine, &first, &stop_instruction.id);
     machine.exec(&["column", "clear", &first]);
     let restarted = peer.next();
     let (_, resumed_run, ticket, _) = start(&restarted);
     assert_eq!(ticket, first);
     assert_ne!(resumed_run, run);
     peer.disconnect();
+}
+
+fn clear_is_refused(machine: &Machine, ticket: &str) {
+    let denied = machine
+        .command(&["column", "clear", ticket])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success(), "{denied:?}");
+}
+
+fn finish_stop_instruction(machine: &Machine, ticket: &str, instruction: &str) {
+    for state in ["acting", "done"] {
+        machine.exec(&[
+            "instruction",
+            "stop",
+            ticket,
+            instruction,
+            state,
+            "--evidence",
+            "Foreman stopped",
+        ]);
+    }
+    let resume: HasId = machine.read(&["instruction", "resume", ticket, "--json"]);
+    for state in ["acting", "done"] {
+        machine.exec(&[
+            "instruction",
+            "outcome",
+            ticket,
+            &resume.id,
+            state,
+            "--evidence",
+            "Owner resumed",
+        ]);
+    }
 }
 
 #[test]

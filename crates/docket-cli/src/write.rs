@@ -16,16 +16,12 @@ use std::{
 
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
-// Go records are shared, but only the checkout being edited gets status changes.
 pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::PathBuf, CliError> {
     let root = Repository::discover(&std::env::current_dir()?)?;
     let owner = args.options.contains_key("--owner");
     let needs_main = match args.cmd.path {
-        "go" | "triage" | "pause" | "resume" | "first" => owner,
         "check" => owner && args.options.contains_key("--clean-go"),
-        "park-unmarked" | "instruction abandon" | "instruction list" | "instruction outcome" => {
-            true
-        }
+        "instruction abandon" | "instruction list" | "instruction outcome" => true,
         _ => false,
     };
     if needs_main {
@@ -85,26 +81,7 @@ fn set_project_type(root: &Path, kind: &str, args: &Args<'_>) -> Result<(), CliE
     .map_err(CliError::Stdout)
 }
 
-pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
-    if matches!(
-        args.cmd.path,
-        "go" | "pause" | "resume" | "hold" | "release" | "first" | "park-unmarked"
-    ) && Repository::load(root)?.board_active()
-    {
-        return Err(usage("this project uses the board; move the card instead").into());
-    }
-    if args.cmd.path == "new"
-        && let Some(quote) = args.options.remove("--owner-request")
-        && !Repository::load(root)?.board_active()
-    {
-        let ticket = Repository::file_request(root, quote, |repo| {
-            new::create(repo, &args.words, args.options, &args.pictures)
-        })?;
-        return filed(&ticket, args.json);
-    }
-    if matches!(args.cmd.path, "park" | "unpark") {
-        return project_parking(root, &args);
-    }
+pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     if let ("close" | "reopen", [id]) = (args.cmd.path, args.words.as_slice()) {
         crate::board_events::verify_manual_status(root, id, args.cmd.path == "close")?;
     }
@@ -117,9 +94,6 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
     if let ("note", [id, text]) = (args.cmd.path, args.words.as_slice()) {
         let ticket = Repository::note(root, id, &note::actor(&args.options)?, text)?;
         return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
-    }
-    if args.cmd.path == "park-unmarked" {
-        return output::json(&Repository::park_unmarked(root)?).map_err(CliError::Stdout);
     }
     if !matches!(args.cmd.path, "init" | "repo request" | "repo withdraw") {
         return change(root, args);
@@ -171,233 +145,8 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
     Repository::init(root, prefix)?;
     output::initialized(prefix, args.json).map_err(CliError::Stdout)
 }
-fn list_holds(
-    repo: &Repository,
-    holds: &BTreeMap<String, docket_core::pickup::Hold>,
-    config: &docket_core::coordinator::Config,
-) -> Result<(), CliError> {
-    use crate::parked_hold::ParkedWait;
-    use docket_core::pickup::HoldKind;
-
-    #[derive(serde::Serialize)]
-    struct Listed<'a> {
-        #[serde(flatten)]
-        hold: &'a docket_core::pickup::Hold,
-        #[serde(flatten)]
-        parked_wait: Option<ParkedWait<'a>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        other_open_ask: Option<&'a String>,
-    }
-    let others = repo.other_open_asks(holds)?;
-    let read_succeeded = holds
-        .values()
-        .any(|hold| matches!(hold.kind(), Some(HoldKind::ParkedRepo(_))))
-        && docket_core::herdr::snapshot().is_ok();
-    let rows: BTreeMap<_, _> = holds
-        .iter()
-        .map(|(id, hold)| {
-            (
-                id,
-                Listed {
-                    hold,
-                    parked_wait: ParkedWait::observe(hold, config, read_succeeded),
-                    other_open_ask: others.get(id),
-                },
-            )
-        })
-        .collect();
-    output::json(&rows).map_err(CliError::Stdout)
-}
-fn pause_or_resume(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
-    if !args.options.contains_key("--owner") {
-        return Err(crate::refusal(
-            docket_core::consumer_contract::RefusalCode::OwnerOnly,
-            "Only the owner may pause or resume work. Use --owner.",
-        )
-        .into());
-    }
-    let [id] = args.words.as_slice() else {
-        return Err(usage("give one ticket or epic ID").into());
-    };
-    let role = Some(docket_core::Role::Owner);
-    if args.cmd.path == "resume" {
-        Repository::resume(root, id, role)?;
-        return if args.json {
-            output::json(id)
-        } else {
-            writeln!(io::stdout().lock(), "Resumed {id}.")
-        }
-        .map_err(CliError::Stdout);
-    }
-    let config = docket_core::coordinator::Config::read()?;
-    let until = args.options.get("--until").copied();
-    let receipt = Repository::pause(root, id, until, &config.repos, role)?;
-    if args.json {
-        output::json(&receipt.record())
-    } else if let Some(target) = until {
-        writeln!(io::stdout().lock(), "Paused {id} until {target} is done.")
-    } else {
-        writeln!(io::stdout().lock(), "Paused {id} until you resume it.")
-    }
-    .map_err(CliError::Stdout)
-}
-
-fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
-    let options = &args.options;
-    let repo = Repository::load(root)?;
-    if args.cmd.path == "hold" && options.contains_key("--list") {
-        if !args.words.is_empty() || options.len() != 1 {
-            return Err(usage("use hold --list without a ticket or reason").into());
-        }
-        let config = docket_core::coordinator::Config::read()?;
-        let holds = repo.active_holds(&config.repos)?;
-        return list_holds(&repo, &holds, &config);
-    }
-    let [id] = args.words.as_slice() else {
-        return Err(usage("give one ticket id").into());
-    };
-    if args.cmd.path == "release" {
-        let at = jiff::Timestamp::now();
-        repo.release(id)?;
-        crate::board_events::warn(id, crate::board_events::release_hold(root, id, at));
-        return output::json(id).map_err(CliError::Stdout);
-    }
-    let reason = options
-        .get("--reason")
-        .ok_or_else(|| usage("hold requires --reason"))?;
-    let by = std::env::var("HC_TERMINAL_ID")
-        .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
-    let target = options.get("--waits-on").copied().unwrap_or("rescope");
-    if target == "owner" {
-        crate::pull::wording::check_instruction(reason, None)?;
-    }
-    let command = options.get("--recheck").map(|s| (*s).to_owned());
-    let reset_at = options.get("--reset-at").map(|s| (*s).to_owned());
-    let recheck = (command.is_some() || reset_at.is_some())
-        .then_some(docket_core::pickup::Recheck { command, reset_at });
-    let hold = repo.hold_with_recheck(
-        id,
-        reason,
-        target,
-        &by,
-        recheck,
-        &docket_core::coordinator::Config::read()?.repos,
-    )?;
-    crate::board_events::warn(id, crate::board_events::record_hold(root, id, &hold));
-    output::json(&hold).map_err(CliError::Stdout)
-}
-
-fn first(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
-    use docket_core::first::Move;
-    if !args.options.contains_key("--owner") {
-        return Err(crate::refusal(
-            docket_core::consumer_contract::RefusalCode::OwnerOnly,
-            "Only the owner may change First. Use --owner.",
-        )
-        .into());
-    }
-    let [id, movement] = args.words.as_slice() else {
-        return Err(usage("use first <id> (add|earlier|later|remove) --owner").into());
-    };
-    let movement = match *movement {
-        "add" => Move::Add,
-        "earlier" => Move::Earlier,
-        "later" => Move::Later,
-        "remove" => Move::Remove,
-        _ => return Err(usage("choose add, earlier, later or remove").into()),
-    };
-    let config = docket_core::coordinator::Config::read()?;
-    let receipt = Repository::move_first(
-        root,
-        id,
-        movement,
-        &config.repos,
-        Some(docket_core::Role::Owner),
-    )?;
-    if args.json {
-        #[derive(serde::Serialize)]
-        struct Receipt<'a> {
-            ticket: &'a str,
-            place: Option<usize>,
-            total: Option<usize>,
-            resumed: bool,
-        }
-        let position = receipt.position();
-        output::json(&Receipt {
-            ticket: id,
-            place: position.map(|p| p.0),
-            total: position.map(|p| p.1),
-            resumed: receipt.resumed(),
-        })
-    } else if let Some((place, total)) = receipt.position() {
-        let prefix = if receipt.resumed() { "Resumed. " } else { "" };
-        writeln!(
-            io::stdout().lock(),
-            "{prefix}{id}: First: {place} of {total}."
-        )
-    } else {
-        writeln!(io::stdout().lock(), "Removed {id} from First.")
-    }
-    .map_err(CliError::Stdout)
-}
-
-fn project_parking(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
-    use docket_core::coordinator::parking::{self, Event};
-    if !args.options.contains_key("--owner") {
-        return Err(usage("Only the owner may park or bring back projects. Use --owner.").into());
-    }
-    let park = args.cmd.path == "park";
-    let change = parking::change(
-        &docket_platform::window_config()?,
-        root,
-        if park { Event::Park } else { Event::BringBack },
-    )?;
-    if change.unparked {
-        let route = change.config.resolve(root, &docket_core::herdr::snapshot());
-        drop(docket_core::question::delivery::Wake::Unparked(change.project()).attempt(&route));
-    }
-    if args.json {
-        output::json(&park)
-    } else if park {
-        writeln!(io::stdout().lock(), "Project parked")
-    } else {
-        writeln!(io::stdout().lock(), "Project active")
-    }
-    .map_err(CliError::Stdout)
-}
-
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
-    if args.cmd.path == "first" {
-        return first(root, &args);
-    }
-    if matches!(args.cmd.path, "pause" | "resume") {
-        return pause_or_resume(root, &args);
-    }
     let options = args.options;
-    if matches!(args.cmd.path, "hold" | "release") {
-        return hold_or_release(root, &Args { options, ..args });
-    }
-    if args.cmd.path == "go" {
-        let role = options
-            .contains_key("--owner")
-            .then_some(docket_core::Role::Owner);
-        if options.contains_key("--migrate") {
-            let files = Repository::migrate_go(root, role)?;
-            if args.json {
-                return output::json(&files).map_err(CliError::Stdout);
-            }
-            for file in files {
-                output::path(Path::new(&file), false).map_err(CliError::Stdout)?;
-            }
-            return Ok(());
-        }
-        let [id] = args.words.as_slice() else {
-            return Err(usage("give one ticket id").into());
-        };
-        let mut repo = Repository::load(root)?;
-        repo.edit_go(id, !options.contains_key("--clear"), role)?;
-        return output::ticket(&existing(&repo, id)?, args.json).map_err(CliError::Stdout);
-    }
     let mut removed = None;
     let mut finished = None;
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {

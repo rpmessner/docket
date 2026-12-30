@@ -165,7 +165,7 @@ fn needs_window(args: &Args<'_>) -> bool {
     matches!(
         args.cmd.path,
         "question new" | "step create" | "instruction abandon"
-    ) || (args.cmd.path == "hold" && !args.options.contains_key("--list"))
+    )
 }
 
 fn agy_session_hook(input: &[String]) -> io::Result<bool> {
@@ -310,9 +310,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
-        && !args.options.contains_key("--migrate")
-        && !args.options.contains_key("--clear");
+    let scores = matches!(args.cmd.path, "update" | "new" | "check");
     let ready = args.cmd.path == "ready";
     let code = command(args, input)?;
     if ready && code == ExitCode::SUCCESS {
@@ -362,9 +360,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 }
                 writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
             }
-        }
-        Job::Write if args.cmd.path == "triage" => {
-            ages::triage(&checkout()?, &args)?;
         }
         Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
             capacity::set(&args)?;
