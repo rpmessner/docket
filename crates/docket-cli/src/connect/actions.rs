@@ -155,16 +155,15 @@ pub(super) fn file(
                     "A merge ask needs a pull request URL and a full commit.",
                 ));
             }
-            let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, &merge.pull)
-                .map_err(pull_refusal)?;
+            let live = crate::pull::for_run(
+                &run.root,
+                &run.project,
+                &run.ticket,
+                &merge.pull,
+                Some(&merge.commit),
+            )
+            .map_err(pull_refusal)?;
             let answer = merge_answer(&live, &merge.commit, false);
-            if live.head == merge.commit
-                && matches!(live.state, crate::pull::RunPullState::Open)
-                && let Some(mut card) = crate::board_events::Card::load(&run.root, &run.ticket)
-                    .map_err(board_refusal)?
-            {
-                card.handoff(Timestamp::now()).map_err(board_refusal)?;
-            }
             let approved = answer.as_ref().is_some_and(Answer::covers_pin);
             Ok((
                 Filed::Merge {
@@ -324,7 +323,8 @@ pub(super) fn answer(run: &Run, filed: &Filed) -> Option<Answer> {
             commit,
             approved,
         } => {
-            let Ok(live) = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull) else {
+            let Ok(live) = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, None)
+            else {
                 return None;
             };
             merge_answer(&live, commit, *approved)
@@ -436,13 +436,33 @@ pub(super) fn finish<'a>(
                     "Docket did not approve this head for this run.",
                 )
             })?;
-        let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull)
+        let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, Some(pin))
             .map_err(pull_refusal)?;
         if !matches!(live.state, crate::pull::RunPullState::Merged { .. }) || live.head != pin {
             return Err(Refused::new(
                 RefusalCode::OutOfDate,
                 "The approved pull request has not merged at this head.",
             ));
+        }
+        let repo = Repository::load(&run.root).map_err(repo_refusal)?;
+        let ticket = repo
+            .get(&run.ticket)
+            .ok_or_else(|| Refused::new(RefusalCode::OutOfDate, "The run's ticket is gone."))?;
+        if ticket.status() != Status::Closed
+            && docket_core::pull::receipt::post_merge_required(&repo, ticket, || {
+                let Ok(facts) = crate::pull::merged_facts(pull, pin) else {
+                    return None;
+                };
+                Some(facts)
+            })
+        {
+            // Finish the run and free its slot, not the ticket. The legacy hold
+            // keeps the old queue from offering a second build before close-out.
+            if !repo.observed_holds(&[]).contains_key(&run.ticket) {
+                repo.hold_after_foreman_merge(&run.ticket, pull)
+                    .map_err(repo_refusal)?;
+            }
+            return Ok(());
         }
     }
     if outcome == FinishOutcome::Failed {
@@ -463,7 +483,11 @@ pub(super) fn finish<'a>(
             }
         }
         Ok(())
-    })
+    })?;
+    if matches!(outcome, FinishOutcome::Merged | FinishOutcome::Done) {
+        crate::board_events::complete(&run.root, &run.ticket, true).map_err(board_refusal)?;
+    }
+    Ok(())
 }
 
 fn edit(

@@ -12,11 +12,20 @@ pictures, and the owner's installation.
   and set `work_branch_until` to `epic-close` or a `YYYY-MM-DD` date in UTC.
 - Keep the main checkout on `main`. While the epic work branch is active, keep a separate
   worktree beside the main checkout for integrating and installing it. A blocker counts as done
-  once it lands on the work branch.
+  after close-out, including any required install or release.
 - Bring `main` into an epic work branch when it is three days behind. When the epic closes or
   its end date arrives, open its pull request into `main` that day. Remove the three work branch
   settings in that pull request.
 - List release branches separately in `release_branches`. Agents never merge into them.
+
+## Close-out
+
+Run `docket pull show <url>` to record the live pull outcome for a scheduled card. It does not
+replace the merge guard's exact-head check. A merged pull stays in Review. If installation or
+release cannot proceed, record a regular `docket hold` with the recovery action. Once all required
+work is verified, run `docket close <ticket> --reason '<what was verified>'` in the main checkout.
+This moves the card to Done and clears its dependency. Foreman can still close at merge when the
+project has no applicable post-merge step.
 
 ## Pictures
 

@@ -1253,6 +1253,110 @@ x-house:
     }
 
     #[test]
+    fn a_scheduled_pull_waits_for_the_current_head_and_close_out() {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Column, Event, Run},
+        };
+        let dir = pull_with_ticket();
+        let root = dir.path();
+        put(
+            &root.join("tickets/demo-2.md"),
+            &ticket("demo-2", "open", "demo-1"),
+        );
+        cache_records(root, "tickets");
+        let move_card = |id, expected, cause, actor, public_reason| {
+            Repository::move_column(
+                root,
+                id,
+                expected,
+                Change {
+                    cause,
+                    actor,
+                    run: Run::Idle,
+                    public_reason,
+                    at: jiff::Timestamp::now(),
+                },
+            )
+            .expect("move card")
+        };
+        let ready = move_card("demo-1", None, Event::Schedule, Actor::Owner, None);
+        move_card(
+            "demo-1",
+            Some(&ready),
+            Event::PickUp,
+            Actor::Coordinator,
+            None,
+        );
+        move_card(
+            "demo-2",
+            None,
+            Event::ScheduleBlocked,
+            Actor::Owner,
+            Some("Waiting for demo-1"),
+        );
+        let card = |id| {
+            Repository::load(root)
+                .unwrap()
+                .get(id)
+                .unwrap()
+                .column_move()
+                .unwrap()
+                .clone()
+        };
+        refused(root, true, "missing");
+        let wait = card("demo-1");
+        assert_eq!(wait.column(), Column::Blocked);
+        assert_eq!(wait.pull(), Some(URL));
+        refused(root, true, "missing");
+        assert_eq!(
+            card("demo-1"),
+            wait,
+            "a repeated observation does not move the card"
+        );
+        receipt(&root.join(".git"), HEAD, HEAD);
+        assert!(show(root, true).approved);
+        assert_eq!(card("demo-1").column(), Column::Ready);
+        write_gate(root, HEAD, "fail");
+        let failed_gate = card("demo-1");
+        assert_eq!(failed_gate.column(), Column::Blocked);
+        assert!(
+            show(root, true).approved,
+            "board telemetry is not a merge rule"
+        );
+        assert_eq!(card("demo-1"), failed_gate);
+        write_gate(root, HEAD, "pass");
+        assert_eq!(card("demo-1").column(), Column::Ready);
+
+        typed_pull(root, OLD, "");
+        refused(root, true, "stale");
+        assert_eq!(card("demo-1").column(), Column::Blocked);
+        receipt(&root.join(".git"), OLD, OLD);
+        assert!(show(root, true).approved);
+        assert_eq!(card("demo-1").column(), Column::Ready);
+        for name in ["production.json", "live.json"] {
+            let path = root.join(name);
+            put(
+                &path,
+                &fs::read_to_string(&path).unwrap().replace("OPEN", "MERGED"),
+            );
+        }
+        refused(root, true, "closed");
+        assert_eq!(card("demo-1").column(), Column::Review);
+        assert_eq!(card("demo-2").column(), Column::Blocked);
+        assert!(
+            docket(root)
+                .args(["close", "demo-1", "--reason", "Install verified"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(card("demo-1").column(), Column::Done);
+        assert_eq!(card("demo-2").column(), Column::Ready);
+    }
+
+    #[test]
     fn owner_approval_counts_on_a_planning_pull_with_no_cached_loop() {
         let dir = pull_with_ticket();
         let root = dir.path();

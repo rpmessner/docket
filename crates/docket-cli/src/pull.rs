@@ -262,6 +262,12 @@ pub(super) fn record_gate(
         outcome,
         commands,
     )?;
+    if let Some((main, id)) = store.tracked_build_location(&live.head_ref_name)
+        && crate::board_events::Card::load(&main, &id).is_ok_and(|card| card.is_some())
+    {
+        // Re-read the live verdict; a gate pass alone does not clear an approval wait.
+        drop(lookup_pull(url, None, Some((head, outcome))));
+    }
     if args.json {
         output::json(&path).map_err(CliError::Stdout)
     } else {
@@ -426,6 +432,17 @@ pub(super) fn rule_facts(url: &str) -> Result<docket_core::rules::Pull, Verdict>
     facts_of(&store, &live, fields)
 }
 
+/// Facts for install rules after confirming that the requested head actually merged.
+pub(super) fn merged_facts(url: &str, pin: &str) -> Result<docket_core::rules::Pull, Verdict> {
+    let store = resolve(url)?;
+    let fields = live_fields(&store);
+    let live = read_live(&store, url, fields)?;
+    if live.url != url || live.state != "MERGED" || live.head_ref_oid != pin {
+        return Err(Verdict::Unavailable);
+    }
+    facts_of(&store, &live, fields)
+}
+
 fn facts_of(
     store: &Store<'_>,
     live: &Live,
@@ -513,6 +530,7 @@ struct RunPull<'a> {
     root: &'a std::path::Path,
     project: &'a str,
     ticket: &'a str,
+    initial_pin: Option<&'a str>,
 }
 
 pub(super) enum RunPullState {
@@ -532,6 +550,7 @@ pub(super) fn for_run(
     project: &str,
     ticket: &str,
     url: &str,
+    initial_pin: Option<&str>,
 ) -> Result<RunVerdict, Verdict> {
     let lookup = lookup_pull(
         url,
@@ -539,7 +558,9 @@ pub(super) fn for_run(
             root,
             project,
             ticket,
+            initial_pin,
         }),
+        None,
     )?;
     Ok(RunVerdict {
         head: lookup.head,
@@ -549,10 +570,14 @@ pub(super) fn for_run(
 }
 
 fn lookup(url: &str) -> Result<Lookup, Verdict> {
-    lookup_pull(url, None)
+    lookup_pull(url, None, None)
 }
 
-fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> {
+fn lookup_pull(
+    url: &str,
+    run: Option<&RunPull<'_>>,
+    recorded_gate: Option<(&str, Outcome)>,
+) -> Result<Lookup, Verdict> {
     let store = resolve(url)?;
     let fields = live_fields(&store);
     let started = std::time::SystemTime::now();
@@ -622,6 +647,12 @@ fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> 
         }
         _ => return Err(Verdict::Unavailable),
     };
+    if run
+        .and_then(|r| r.initial_pin)
+        .is_none_or(|pin| pin == live.head_ref_oid)
+    {
+        project_board_pull(&store, &live, reason, started, recorded_gate);
+    }
     let detail = if reason == Verdict::WorkBranchUnresolved {
         store.rules().error().map(str::to_owned)
     } else if reason == Verdict::Unrecorded && !store.is_linked() {
@@ -645,6 +676,58 @@ fn lookup_pull(url: &str, run: Option<&RunPull<'_>>) -> Result<Lookup, Verdict> 
         detail,
         why,
     })
+}
+
+// Keep this projection separate from the guard's verdict and JSON contract.
+fn project_board_pull(
+    store: &Store<'_>,
+    live: &Live,
+    reason: Verdict,
+    started: std::time::SystemTime,
+    recorded_gate: Option<(&str, Outcome)>,
+) {
+    use crate::board_events::{self, PullEvent};
+    if !live
+        .head_ref_oid
+        .as_bytes()
+        .iter()
+        .all(u8::is_ascii_hexdigit)
+        || live.head_ref_oid.len() != 40
+        || !live
+            .head_ref_oid
+            .as_bytes()
+            .iter()
+            .any(|byte| *byte != b'0')
+    {
+        return;
+    }
+    let (Some((root, id)), Ok(at)) = (
+        store.tracked_build_location(&live.head_ref_name),
+        jiff::Timestamp::try_from(started),
+    ) else {
+        return;
+    };
+    let event = match live.state.as_str() {
+        "MERGED" => PullEvent::Merged,
+        "CLOSED" => PullEvent::Closed,
+        _ => {
+            let gate = recorded_gate
+                .filter(|(head, _)| *head == live.head_ref_oid)
+                .map(|(_, outcome)| outcome);
+            if gate == Some(Outcome::Fail) {
+                PullEvent::GateFailed
+            } else {
+                PullEvent::Open {
+                    verdict: reason,
+                    gate_passed: gate == Some(Outcome::Pass),
+                }
+            }
+        }
+    };
+    board_events::warn(
+        &id,
+        board_events::observe_pull(&root, &id, &live.url, event, at),
+    );
 }
 
 // This accounts for a completed merge; it cannot authorize a new one.
@@ -1013,7 +1096,7 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
 }
 
 /// Whether the verdict lets the merge through.
-fn is_approved(reason: Verdict) -> bool {
+pub(super) fn is_approved(reason: Verdict) -> bool {
     matches!(
         reason,
         Verdict::OwnerApproved
@@ -1064,7 +1147,7 @@ fn write_why(out: &mut impl Write, why: Option<&docket_core::rules::Why>) -> io:
     writeln!(out)
 }
 
-fn message(reason: Verdict) -> &'static str {
+pub(super) fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
         Verdict::RecordsOnly => {
