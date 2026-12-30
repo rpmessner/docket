@@ -8,7 +8,10 @@ use docket_core::coordinator::{
     Config, Route,
     link::{Effect, Event, Link, State, step},
 };
-use docket_core::herdr::owner_chat::{self, Mode};
+use docket_core::herdr::{
+    agy_coordinator::{self, Start},
+    owner_chat::{self, Mode},
+};
 use gpui::{AppContext, Context};
 use std::{
     path::Path,
@@ -330,8 +333,12 @@ fn launch_pair(
     root: &Path,
     before: &Link,
     expected: Option<&str>,
+    event: Event,
     fresh: bool,
 ) -> Result<Launched, PairError> {
+    if let Some(coordinator) = launch_agy_coordinator(before, expected, event)? {
+        return pair_with_agy_coordinator(before, coordinator, expected.is_none());
+    }
     let mode = owner_chat::mode(&before.main, before.chat.as_deref())
         .map_err(|error| PairError::Report(error.to_string()))?;
     match mode {
@@ -387,6 +394,85 @@ fn launch_pair(
             }
         }
     }
+}
+
+fn launch_agy_coordinator(
+    before: &Link,
+    expected: Option<&str>,
+    event: Event,
+) -> std::io::Result<Option<String>> {
+    let start = |request| agy_coordinator::start(&before.main, request, before.chat.as_deref());
+    match event {
+        Event::Focus if before.agy => Ok(expected.map(str::to_owned)),
+        Event::Resume if before.agy => {
+            let stopped = before.stopped.as_deref();
+            let address = stopped
+                .or_else(|| before.ended.as_ref().map(|ended| ended.address.as_str()))
+                .ok_or_else(|| std::io::Error::other("The coordinator changed."))?;
+            start(Start::Resume {
+                address,
+                stopped: stopped.is_some(),
+            })
+            .map(Some)
+        }
+        Event::Start | Event::Fresh => agy_coordinator::choice()?
+            .map(|model| {
+                agy_coordinator::start(
+                    &before.main,
+                    Start::New { model: &model },
+                    before.chat.as_deref(),
+                )
+            })
+            .transpose(),
+        Event::Unavailable
+        | Event::Found
+        | Event::Fallback
+        | Event::Candidates
+        | Event::DeliveryProblem
+        | Event::Empty
+        | Event::Hangup
+        | Event::BareShell
+        | Event::Failed
+        | Event::Resume
+        | Event::Focus
+        | Event::Select => Ok(None),
+    }
+}
+
+impl From<std::io::Error> for PairError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Report(error.to_string())
+    }
+}
+
+fn pair_with_agy_coordinator(
+    before: &Link,
+    coordinator: String,
+    new_coordinator: bool,
+) -> Result<Launched, PairError> {
+    let pair = if let Some(chat) = &before.chat {
+        Ok(chat.clone())
+    } else {
+        match owner_chat::mode(&before.main, before.chat.as_deref()).map_err(PairError::from) {
+            Ok(Mode::Agy { model }) => owner_chat::ensure(
+                &before.main,
+                &coordinator,
+                model.as_deref(),
+                new_coordinator,
+            )
+            .map_err(PairError::from),
+            Ok(Mode::Legacy { .. }) => {
+                owner_chat::ensure_claude(&before.main, &coordinator).map_err(PairError::from)
+            }
+            Err(reason) => Err(reason),
+        }
+    };
+    agy_coordinator::focus(&before.main, &coordinator)?;
+    Ok(Launched {
+        coordinator,
+        chat: Some(pair?),
+        outcome: Outcome::Connected,
+    })
 }
 
 fn changed_route(
@@ -481,7 +567,7 @@ pub(super) fn launch(
             })
             .map_err(PairError::Report)
     } else {
-        launch_pair(command, root, &before, expected, fresh)
+        launch_pair(command, root, &before, expected, event, fresh)
     };
     let Launched {
         coordinator,
@@ -599,6 +685,9 @@ impl Shell {
                 let notice = match result {
                     Ok(Outcome::Connected) => None,
                     Ok(Outcome::CoordinatorOnly) => Some(LaunchNotice::CoordinatorOnly),
+                    Err(reason) if agy_coordinator::is_guard_error(&reason) => {
+                        Some(LaunchNotice::GuardError(reason))
+                    }
                     Err(reason) if let Some(address) = stopped => {
                         shell.connections.resume.fail(slot, address, reason);
                         None

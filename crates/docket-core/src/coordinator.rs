@@ -642,6 +642,34 @@ mod tests {
     }
 
     #[test]
+    fn an_agy_coordinator_that_exits_cleanly_can_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let config = Config {
+            repos: vec![root.clone()],
+            ..Config::default()
+        };
+        let mut session: crate::herdr::Terminal = serde_json::from_str(
+            r#"{"address":"t4","state":"finished","finished_ms":1,"exit_code":0,"labels":{"role":"coordinator","session-agent":"agy"}}"#,
+        ).unwrap();
+        session.cwd = Some(root.clone());
+        let mut snapshot = Snapshot::default();
+        snapshot.finished.insert("t4".into(), session);
+        let link = config.link(&root, &Ok(snapshot)).unwrap();
+        assert!(link.state(false).can_resume());
+        assert!(link.agy);
+        assert_eq!(link.ended.unwrap().address, "t4");
+    }
+
+    #[test]
     fn busy_coordinator_running_a_child_command_stays_reachable() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -700,6 +728,8 @@ mod tests {
                 scope: None,
                 slot_launch: None,
                 session_agent: None,
+                session: None,
+                session_model: None,
             });
             t.cwd = cwd.map(Path::to_owned);
             snapshot.terminals.insert(address.into(), t);

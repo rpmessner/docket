@@ -88,6 +88,7 @@ pub struct Catalog {
     limited: BTreeSet<String>,
     build_fallback: Vec<String>,
     agy_chats: BTreeSet<String>,
+    agy_coordinators: BTreeSet<String>,
 }
 
 fn segment(value: &str, extras: &[u8]) -> bool {
@@ -108,8 +109,7 @@ pub(super) fn valid_choice(kind: Kind, id: &str) -> bool {
         segment(model, b"_.-")
             && match kind {
                 Kind::Builds => matches!(harness, "agy" | "claude" | "codex"),
-                Kind::Coordinators => harness == "claude",
-                Kind::Chats => matches!(harness, "claude" | "agy"),
+                Kind::Coordinators | Kind::Chats => matches!(harness, "claude" | "agy"),
             }
     })
 }
@@ -121,7 +121,7 @@ impl Catalog {
         limited: BTreeSet<String>,
         build_fallback: Vec<String>,
     ) -> Self {
-        let agy_chats = listed
+        let agy_chats: BTreeSet<String> = listed
             .iter()
             .filter(|id| id.starts_with("agy:"))
             .cloned()
@@ -130,6 +130,7 @@ impl Catalog {
             listed,
             limited,
             build_fallback,
+            agy_coordinators: agy_chats.clone(),
             agy_chats,
         }
     }
@@ -162,7 +163,8 @@ impl Catalog {
             .as_ref()
             .is_some_and(|dir| dir.join("agy-hook.py").is_file());
         let chat_agy = crate::herdr::owner_chat::guard_available(&home);
-        let agy_rows = (build_agy || chat_agy)
+        let coordinator_agy = crate::herdr::agy_coordinator::guard_ready(&home).is_ok();
+        let agy_rows = (build_agy || chat_agy || coordinator_agy)
             .then(|| probe(&home, "agy", &["models"]))
             .flatten()
             .unwrap_or_default();
@@ -172,7 +174,7 @@ impl Catalog {
                 Some(format!("agy:{id}"))
             }));
         }
-        let agy_models = agy_rows
+        let agy_models: BTreeSet<String> = agy_rows
             .lines()
             .filter_map(|line| {
                 let (id, _) = line.rsplit('\r').next()?.split_once('\t')?;
@@ -208,6 +210,11 @@ impl Catalog {
         let limited = dispatch_limits();
         listed.retain(|id| valid_choice(Kind::Builds, id));
         let mut catalog = Self::new(listed, limited, order);
+        catalog.agy_coordinators = if coordinator_agy {
+            agy_models.clone()
+        } else {
+            BTreeSet::new()
+        };
         catalog.agy_chats = if chat_agy {
             agy_models
         } else {
@@ -218,17 +225,23 @@ impl Catalog {
 
     #[must_use]
     pub fn options(&self, kind: Kind) -> Vec<Model> {
-        let candidates = if kind == Kind::Chats {
-            self.listed.union(&self.agy_chats).collect::<Vec<_>>()
-        } else {
-            self.listed.iter().collect()
+        let candidates = match kind {
+            Kind::Chats => self.listed.union(&self.agy_chats).collect::<Vec<_>>(),
+            Kind::Coordinators => self.listed.union(&self.agy_coordinators).collect(),
+            Kind::Builds => self.listed.iter().collect(),
         };
         let mut models: Vec<_> = candidates
             .into_iter()
             .filter(|id| self.allows(kind, id))
             .map(|id| Model::named(id))
             .collect();
-        models.sort_by_cached_key(|model| (model.name.to_lowercase(), model.label.clone()));
+        models.sort_by_cached_key(|model| {
+            (
+                kind == Kind::Coordinators && model.harness != "Claude Code",
+                model.name.to_lowercase(),
+                model.label.clone(),
+            )
+        });
         if kind == Kind::Chats {
             models.insert(0, Model::named(AUTOMATIC));
         }
@@ -238,10 +251,10 @@ impl Catalog {
     #[must_use]
     pub fn allows(&self, kind: Kind, id: &str) -> bool {
         valid_choice(kind, id)
-            && if kind == Kind::Chats && id.starts_with("agy:") {
-                self.agy_chats.contains(id)
-            } else {
-                id == AUTOMATIC || self.listed.contains(id)
+            && match (kind, id.starts_with("agy:")) {
+                (Kind::Chats, true) => self.agy_chats.contains(id),
+                (Kind::Coordinators, true) => self.agy_coordinators.contains(id),
+                _ => id == AUTOMATIC || self.listed.contains(id),
             }
     }
 
@@ -281,6 +294,11 @@ impl Catalog {
                     .take(order.len())
                     .map(String::as_str)
                     .find(|id| usable(id))
+            }
+            (Status::Limited | Status::Missing, Kind::Coordinators)
+                if preferred.starts_with("agy:") =>
+            {
+                None
             }
             (Status::Limited | Status::Missing, Kind::Coordinators | Kind::Chats) => {
                 let order = if issue_chat {

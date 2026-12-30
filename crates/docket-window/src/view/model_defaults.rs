@@ -178,7 +178,7 @@ impl Shell {
                     .position(|model| model.id == editor.draft().get(kind))
                     .unwrap_or_default();
                 let scroll = ScrollHandle::new();
-                scroll.scroll_to_item(active);
+                scroll.scroll_to_item(menu_row(kind, &options, active));
                 Some(Menu {
                     kind,
                     active,
@@ -236,7 +236,8 @@ impl Shell {
                             .saturating_add(1)
                             .min(options.len().saturating_sub(1))
                     };
-                    menu.scroll.scroll_to_item(menu.active);
+                    menu.scroll
+                        .scroll_to_item(menu_row(menu.kind, &options, menu.active));
                 }
                 "enter" | "space" => {
                     let kind = menu.kind;
@@ -419,6 +420,9 @@ impl Page {
         let shown = Model::named(draft);
         let options = editor.catalog().options(kind);
         let empty = options.is_empty();
+        let coordinator_scope = kind == Kind::Coordinators
+            && (shown.harness == "Antigravity"
+                || options.iter().any(|model| model.harness == "Antigravity"));
         let choice = self.model_button(
             t,
             kind,
@@ -460,7 +464,10 @@ impl Page {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(label),
                     )
-                    .child(note(t, description)),
+                    .child(note(t, description))
+                    .when(coordinator_scope, |column| {
+                        column.child(note(t, "Antigravity is for project coordinators only."))
+                    }),
             )
             .child(
                 stack()
@@ -606,6 +613,23 @@ fn note(t: Theme, text: impl Into<gpui::SharedString>) -> Div {
         .child(text.into())
 }
 
+fn menu_row(kind: Kind, models: &[Model], index: usize) -> usize {
+    if kind != Kind::Coordinators {
+        return index;
+    }
+    let mut harness = "";
+    let headings = models
+        .iter()
+        .take(index.saturating_add(1))
+        .filter(|model| {
+            let new_group = harness != model.harness;
+            harness = &model.harness;
+            new_group
+        })
+        .count();
+    index.saturating_add(headings)
+}
+
 fn picker_menu(
     menu: &Menu,
     options: Vec<Model>,
@@ -614,13 +638,39 @@ fn picker_menu(
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     let kind = menu.kind;
-    kit::menu_panel(t)
+    let grouped = kind == Kind::Coordinators;
+    let mut panel = kit::menu_panel(t)
         .id("model-default-options")
         .track_scroll(&menu.scroll)
         .max_h(px(172.))
-        .overflow_y_scroll()
-        .children(options.into_iter().enumerate().map(|(i, model)| {
-            let selected = model.id == draft;
+        .overflow_y_scroll();
+    let mut harness = String::new();
+    for (i, model) in options.into_iter().enumerate() {
+        if grouped && harness != model.harness {
+            let title = if model.harness == "Antigravity" {
+                "Antigravity (agy)".into()
+            } else {
+                model.harness.clone()
+            };
+            panel = panel.child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(&title))
+                    .child(title)
+                    .mx(px(8.))
+                    .when(i != 0, |heading| {
+                        heading
+                            .mt(px(4.))
+                            .border_t_1()
+                            .border_color(rgb(t.border))
+                            .pt(px(2.))
+                    }),
+            );
+            harness.clone_from(&model.harness);
+        }
+        let selected = model.id == draft;
+        panel = panel.child(
             row()
                 .id(("default-option", i))
                 .map(crate::hit!(format!(
@@ -630,7 +680,7 @@ fn picker_menu(
                 .role(Role::Button)
                 .cursor_pointer()
                 .px_2()
-                .py_1()
+                .py(px(if grouped { 3. } else { 4. }))
                 .rounded_md()
                 .when(i == menu.active, |d| d.bg(rgb(t.wash(t.accent, 15))))
                 .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
@@ -640,13 +690,15 @@ fn picker_menu(
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().child(model.name))
-                        .child(note(t, model.label).truncate()),
+                        .when(!grouped, |name| name.child(note(t, model.label).truncate())),
                 )
                 .when(selected, |d| d.child("✓"))
                 .on_click(cx.listener(move |shell, _, w, cx| {
                     shell.choose_default(kind, model.id.clone(), w, cx);
-                }))
-        }))
+                })),
+        );
+    }
+    panel
 }
 
 fn notices(editor: &Editor, kind: Kind, saved: &str, t: Theme) -> Vec<Div> {
