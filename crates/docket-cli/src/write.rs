@@ -269,7 +269,9 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("give one ticket id").into());
     };
     if args.cmd.path == "release" {
+        let at = jiff::Timestamp::now();
         repo.release(id)?;
+        crate::board_events::warn(id, crate::board_events::release_hold(root, id, at));
         return output::json(id).map_err(CliError::Stdout);
     }
     let reason = options
@@ -293,6 +295,7 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         recheck,
         &docket_core::coordinator::Config::read()?.repos,
     )?;
+    crate::board_events::warn(id, crate::board_events::record_hold(root, id, &hold));
     output::json(&hold).map_err(CliError::Stdout)
 }
 

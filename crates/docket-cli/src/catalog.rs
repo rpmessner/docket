@@ -1344,7 +1344,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--reason",
             "text",
-            "Record why the launcher refused to start."
+            "Record why the launcher refused to start. On a scheduled card this is a public reason."
         )],
         [
             "slot launch-failed app-1 42",
