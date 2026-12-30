@@ -47,6 +47,7 @@ Marked (user) where the owner decided and (agent call) where the agent chose a d
 | Backlog ticket | Approve, or Use epic approval | Approve on its own, Keep in Backlog, Close as stale, Copy number |
 | Backlog epic | Bring back epic | the epic's other actions |
 | Question | Accept (filled) | Ask for more evidence, Not now |
+| Written-answer question | Send answer (dimmed until you type) | Ask for more evidence, Not now |
 | Question, once you type | Send answer (filled) | Accept the recommendation, Ask for more evidence, Not now |
 | Pull request | Approve (filled) | Send back |
 | Pull request with blockers | Send back (filled) | Approve, dimmed with the reason |
