@@ -350,7 +350,10 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "Optional question, step, or dependency ID."
             )
         ],
-        ["column wait app-1 --reason 'Waiting for test hardware'"],
+        [
+            "column wait app-1 --reason 'Waiting for test hardware'",
+            "column wait app-1 --reason 'Waiting for a decision' --waits-on app-q-0123456789abcdef"
+        ],
         "The updated card move."
     ),
     command!(
@@ -360,7 +363,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<ticket>",
         "Return a Blocked card to Ready after verifying the wait has cleared. A pull approval is never cleared by this command.",
         &[],
-        ["column clear app-1"],
+        ["column clear app-1", "column clear app-1 --json"],
         "The updated card move."
     ),
     command!(

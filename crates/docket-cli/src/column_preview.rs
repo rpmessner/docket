@@ -278,6 +278,9 @@ impl Inputs<'_> {
             target,
             pull: None,
         };
+        if !self.repo.board_active() && ticket.status() == Status::Deferred {
+            return (row(Column::Backlog, "Deferred ticket", None), vec![]);
+        }
         if ticket.column_move().is_some() {
             return (row(ticket.column(), "Saved column", None), vec![]);
         }
@@ -345,6 +348,9 @@ impl Inputs<'_> {
         } else if let Some((reason, target)) = wait {
             row(Column::Blocked, reason, Some(target))
         } else {
+            if ticket.deferral_near_own_go() {
+                unsure.push("A recent deferral and a direct Go both refer to this ticket");
+            }
             row(Column::Ready, "Go suggests this work was scheduled", None)
         };
         if let Some(pull) = pull {

@@ -84,7 +84,11 @@ impl Repository {
             } else {
                 read(&path(&main, &ticket.id))?
             };
-            ticket.column_move = latest.or_else(|| seed.moves.remove(&ticket.id));
+            let initial = seed.moves.remove(&ticket.id);
+            ticket.column_move = match (initial, latest) {
+                (Some(initial), Some(latest)) if latest.at() <= initial.at() => Some(initial),
+                (initial, latest) => latest.or(initial),
+            };
         }
         Ok(())
     }
@@ -131,14 +135,17 @@ impl Repository {
             }
             let mut moves = BTreeMap::new();
             for row in rows {
-                if current
-                    .get(row.id)
-                    .and_then(crate::Ticket::column_move)
-                    .is_some()
-                {
+                let previous = current.get(row.id).and_then(crate::Ticket::column_move);
+                if previous.map_or(Column::Backlog, Move::column) == row.column {
                     continue;
                 }
-                if let Some(saved) = Move::cutover(
+                if previous.is_some_and(|saved| saved.at() >= at) {
+                    return Err(invalid(
+                        &file,
+                        "wait until the cutover is newer than the saved move",
+                    ));
+                }
+                let saved = Move::cutover(
                     row.column,
                     at,
                     row.reason,
@@ -146,10 +153,8 @@ impl Repository {
                     row.pull,
                     row.dependency,
                 )
-                .map_err(|error| invalid(&file, error))?
-                {
-                    moves.insert(row.id.to_owned(), saved);
-                }
+                .map_err(|error| invalid(&file, error))?;
+                moves.insert(row.id.to_owned(), saved);
             }
             let mut text = serde_json::to_string_pretty(&Seed { at, moves })
                 .map_err(|error| invalid(&file, error.to_string()))?;

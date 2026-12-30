@@ -206,6 +206,11 @@ mod tests {
         let record =
             r#"{"ticket":"alpha-1","until":"alpha-3","by":"owner","at":"2026-12-25T00:00:00Z"}"#;
         write(&pause, record);
+        write(
+            &a.join(".git/docket/go/alpha-2"),
+            r#"{"at":"2026-12-25T00:00:00Z","by":"owner"}"#,
+        );
+        experimentally_ready(&a, "alpha-2");
         let report: Preview = read_json(root, &a, &["column", "preview", "--json"]);
         assert_eq!(
             report.rows(),
@@ -216,7 +221,14 @@ mod tests {
             ]
         );
         assert_eq!(fs::read_to_string(pause).unwrap(), record);
-        assert_eq!(fs::read_dir(a.join("tickets")).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(a.join("tickets")).unwrap().count(), 4);
+    }
+
+    fn experimentally_ready(root: &Path, id: &str) {
+        write(
+            &root.join(format!("tickets/{id}.column.json")),
+            r#"{"from":"backlog","column":"ready","cause":"schedule","actor":"owner","at":"2026-12-29T00:00:00Z"}"#,
+        );
     }
 
     #[test]
@@ -664,6 +676,14 @@ exit 1
             "",
             "wayfinder:research",
         );
+        let reopened = root.join("tickets/alpha-9.1.md");
+        write(
+            &reopened,
+            format!(
+                "{}\n## Notes\n- 2026-12-24 docket: Backlog: Deferred by request\n",
+                fs::read_to_string(&reopened).unwrap()
+            ),
+        );
         let holds = root.join(".git/docket/hold");
         fs::create_dir(&holds).unwrap();
         write(
@@ -722,7 +742,7 @@ esac
                 .iter()
                 .any(|row| matches!(row.id.as_str(), "alpha-4" | "alpha-9"))
         );
-        for id in ["alpha-1", "alpha-8"] {
+        for id in ["alpha-1", "alpha-8", "alpha-9.1"] {
             assert!(preview.uncertain.iter().any(|r| r.id == id));
         }
         assert_eq!(
@@ -730,10 +750,7 @@ esac
             "backlog",
             "a proposal is not saved"
         );
-        write(
-            &root.join("tickets/alpha-1.column.json"),
-            r#"{"from":"backlog","column":"ready","cause":"schedule","actor":"owner","at":"2026-12-29T00:00:00Z"}"#,
-        );
+        experimentally_ready(&root, "alpha-1");
         let saved: Preview = read_json(home, &root, &["column", "preview", "--json"]);
         assert!(saved.rows().contains(&("alpha-1", "ready")));
         assert_eq!(ticket(state(home, &root, false), "alpha-1").column, "ready");
@@ -746,6 +763,7 @@ esac
         let home = temp.path();
         let root = home.join("alpha");
         setup_forge(home, &root);
+        experimentally_ready(&root, "alpha-2");
         extra_ticket(&root, "alpha-4", "task", "null", "", "");
         extra_ticket(&root, "alpha-5", "task", "null", "", "");
         extra_ticket(&root, "alpha-6", "task", "null", "", "");
@@ -850,6 +868,7 @@ esac
         assert!(repo.board_active());
         for (id, column) in [
             ("alpha-1", Column::Review),
+            ("alpha-2", Column::Backlog),
             ("alpha-4", Column::InProgress),
             ("alpha-5", Column::Backlog),
             ("alpha-6", Column::Backlog),

@@ -170,10 +170,10 @@ impl Move {
         target: Option<&str>,
         pull: Option<&str>,
         dependency: bool,
-    ) -> Result<Option<Self>, &'static str> {
+    ) -> Result<Self, &'static str> {
         use Event as E;
         let (from, cause, actor) = match column {
-            Column::Backlog => return Ok(None),
+            Column::Backlog => (Column::Ready, E::PutAside, Actor::Owner),
             Column::Ready => (Column::Backlog, E::Schedule, Actor::Owner),
             Column::InProgress => (Column::Ready, E::PickUp, Actor::Coordinator),
             Column::Review => (Column::InProgress, E::HandOff, Actor::Worker),
@@ -199,7 +199,7 @@ impl Move {
         {
             saved.set_wait_target(target)?;
         }
-        Ok(Some(saved))
+        Ok(saved)
     }
 
     #[must_use]
