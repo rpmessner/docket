@@ -604,6 +604,38 @@ mod tests {
         String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
     }
 
+    #[test]
+    fn a_slot_read_in_a_worktree_does_not_grant_a_ticket_closed_in_main() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (main, worktree) = (home.join("main"), home.join("worktree"));
+        project(&home, &main, "apple");
+        configure(&home, &[&main], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        // Closing a child cannot remove its parent's shared Go; a stale
+        // checkout still sees the child as open under that Go.
+        let epic = go(&home, &main, &["--type", "epic"]);
+        let closed = create(&home, &main, &["--parent", &epic]).id;
+        git(&main, &["add", "docket.toml", "tickets"]);
+        git(&main, &["commit", "-m", "Open with Go"]);
+        git(
+            &main,
+            &["worktree", "add", "--detach", worktree.to_str().unwrap()],
+        );
+        ok(
+            &home,
+            &main,
+            &["close", &closed, "--reason", "Closed in main"],
+        );
+        assert!(read(&home, &main).granted.is_empty());
+
+        let from_worktree = read(&home, &worktree);
+        assert!(from_worktree.granted.is_empty(), "{from_worktree:?}");
+        assert_eq!(from_worktree.free, Some(1));
+        assert_eq!(from_worktree.excluded.unwrap().unclaimed, 0);
+        assert!(lines(&home).iter().all(|line| line.ticket != closed));
+    }
+
     const PULL_URL: &str = "https://github.com/example/docket/pull/425";
 
     #[derive(Serialize)]

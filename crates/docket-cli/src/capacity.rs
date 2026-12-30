@@ -137,26 +137,21 @@ struct Excluded {
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
     let config = Config::read()?;
-    let parked = !repo.board_active() && config.is_parked(&repo.root);
     // An unset total keeps the no-limit path: nothing is ranked or granted.
-    let (snapshot, facts, slots, settings) = if limits.global.is_some() {
-        let machine = crate::slots::Machine::load(repo, &config)?;
+    let machine = limits
+        .global
+        .map(|_| crate::slots::Machine::load(repo, &config))
+        .transpose()?;
+    let repo = machine
+        .as_ref()
+        .map_or(repo, |machine| machine.reader_repo(repo));
+    let parked = !repo.board_active() && config.is_parked(&repo.root);
+    let (snapshot, facts, slots, settings) = if let Some(machine) = &machine {
         let settings = BuildSettings::new(&limits, &config, machine.caps(repo));
         let (snapshot, facts, slots) = machine.read(repo, &config, &settings, None)?;
         (snapshot, facts, slots, settings)
     } else {
-        let caps = repo
-            .repo_limit
-            .map(|limit| (repo.root.clone(), limit))
-            .into_iter()
-            .collect::<BTreeMap<PathBuf, u32>>();
-        let settings = BuildSettings::new(&limits, &config, caps);
-        let snapshot = herdr::snapshot().into_iter().next();
-        let mut facts = output::Facts::read(repo, None)?;
-        if let Some(observed) = snapshot.as_ref() {
-            facts.observe(repo, observed);
-        }
-        (snapshot, facts, Slots::Unranked, settings)
+        read_unranked(repo, &limits, &config)?
     };
     let status = if snapshot.is_some() {
         "available"
@@ -235,6 +230,25 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         )
     }
     .map_err(CliError::Stdout)
+}
+
+fn read_unranked(
+    repo: &Repository,
+    limits: &Limits,
+    config: &Config,
+) -> io::Result<(Option<herdr::Snapshot>, output::Facts, Slots, BuildSettings)> {
+    let caps = repo
+        .repo_limit
+        .map(|cap| (repo.root.clone(), cap))
+        .into_iter()
+        .collect();
+    let settings = BuildSettings::new(limits, config, caps);
+    let snapshot = herdr::snapshot().into_iter().next();
+    let mut facts = output::Facts::read(repo, None)?;
+    if let Some(observed) = snapshot.as_ref() {
+        facts.observe(repo, observed);
+    }
+    Ok((snapshot, facts, Slots::Unranked, settings))
 }
 
 fn waiting_rows<'a>(line: Vec<&'a Queued>, held: Vec<&'a CollisionWait>) -> Vec<Waiting<'a>> {
