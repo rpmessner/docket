@@ -1,4 +1,4 @@
-//! Guarded Antigravity project chats, separate from coordinator and issue-chat launches.
+//! Project owner chats and the guarded Antigravity session protocol.
 use super::{Client, Terminal, scan_deadline, snapshot_client, snapshot_query};
 use crate::{
     Repository,
@@ -20,7 +20,7 @@ const BUDGET: Duration = Duration::from_secs(4);
 const PROMPT: &str = "You are owner-chat. Read and follow ~/.agents/skills/dispatch/chat.md. Run orient read-only. Answer the owner from docket, pull requests and build documents. Record requests as tickets and instructions; file questions from this conversation. Never launch or steer builds, publish, merge or close work. Record those requests for the coordinator instead.";
 pub const SESSION_HOOK: &str = "agy-chat-session-hook";
 
-fn guard(home: &Path) -> Option<PathBuf> {
+pub(super) fn guard(home: &Path) -> Option<PathBuf> {
     let dir = [".agents/skills/dispatch", ".claude/skills/dispatch"]
         .into_iter()
         .filter_map(|path| {
@@ -61,7 +61,7 @@ pub enum Mode {
     Agy { model: Option<String> },
 }
 
-fn terminal(hc: &Client, addr: &str, end: Instant) -> io::Result<Terminal> {
+pub(super) fn terminal(hc: &Client, addr: &str, end: Instant) -> io::Result<Terminal> {
     if !terminal_id(addr) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -72,7 +72,7 @@ fn terminal(hc: &Client, addr: &str, end: Instant) -> io::Result<Terminal> {
     Ok(t)
 }
 
-fn belongs(t: &Terminal, main: &Path, role: &str) -> bool {
+pub(super) fn belongs(t: &Terminal, main: &Path, role: &str) -> bool {
     t.labels.as_ref().is_some_and(|labels| {
         labels.role.as_deref() == Some(role)
             && labels.scope.is_none()
@@ -83,7 +83,7 @@ fn belongs(t: &Terminal, main: &Path, role: &str) -> bool {
     })
 }
 
-fn managed(t: &Terminal) -> bool {
+pub(super) fn managed(t: &Terminal) -> bool {
     t.labels.as_ref().and_then(|l| l.session_agent.as_deref()) == Some("agy")
 }
 
@@ -121,7 +121,7 @@ fn shell_path(path: &Path) -> io::Result<String> {
     Ok(format!("'{}'", text.replace('\'', "'\"'\"'")))
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(bytes)?;
@@ -148,7 +148,40 @@ struct Guard {
     session_start: [Hook; 1],
 }
 
-fn install_guard(work: &Path) -> io::Result<()> {
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Role {
+    OwnerChat,
+    Coordinator,
+}
+
+impl Role {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::OwnerChat => "owner-chat",
+            Self::Coordinator => "coordinator",
+        }
+    }
+
+    const fn hook(self) -> &'static str {
+        match self {
+            Self::OwnerChat => SESSION_HOOK,
+            Self::Coordinator => super::agy_coordinator::SESSION_HOOK,
+        }
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::OwnerChat => "docket-owner-chat",
+            Self::Coordinator => "docket-coordinator",
+        }
+    }
+}
+
+// The merge check in the shared shell guard is opt-in. Keep refusing tools if
+// the owner turns it off while this coordinator is still running.
+const REQUIRE_APPROVAL: &str = "from pathlib import Path; import os,runpy,sys; os.environ.pop('HOUSE_GUARD_HOOKS_DIR',None); runpy.run_path(sys.argv[1],run_name='__main__') if (Path.home()/'.config/docket/require-merge-approval').is_file() else print('{\"decision\":\"deny\",\"reason\":\"Docket merge approval is not enabled.\"}')";
+
+pub(super) fn install_guard(work: &Path, role: Role) -> io::Result<()> {
     let unavailable = || io::Error::other("Antigravity chat needs the installed house guard");
     let home = docket_platform::expand_home("~".into());
     let guard = guard(&home).ok_or_else(unavailable)?;
@@ -156,18 +189,27 @@ fn install_guard(work: &Path) -> io::Result<()> {
     let docket = std::env::current_exe()?;
     let dir = work.join(".agents");
     fs::create_dir_all(&dir)?;
+    let python = shell_path(&python)?;
+    let guard = shell_path(&guard)?;
+    let command = match role {
+        Role::OwnerChat => format!("{python} -IB {guard}"),
+        Role::Coordinator => format!(
+            "{python} -IB -c {} {guard}",
+            shell_path(Path::new(REQUIRE_APPROVAL))?
+        ),
+    };
     let config = BTreeMap::from([(
-        "docket-owner-chat",
+        role.key(),
         Guard {
             pre_tool_use: [Handler {
                 matcher: "*",
                 hooks: [Hook {
-                    command: format!("{} -IB {}", shell_path(&python)?, shell_path(&guard)?),
+                    command,
                     timeout: 30,
                 }],
             }],
             session_start: [Hook {
-                command: format!("{} {SESSION_HOOK}", shell_path(&docket)?),
+                command: format!("{} {}", shell_path(&docket)?, role.hook()),
                 timeout: 10,
             }],
         },
@@ -175,7 +217,7 @@ fn install_guard(work: &Path) -> io::Result<()> {
     replace(&dir.join("hooks.json"), &serde_json::to_vec(&config)?)
 }
 
-fn valid_session(id: &str) -> bool {
+pub(super) fn valid_session(id: &str) -> bool {
     id.split('-').map(str::len).eq([8, 4, 4, 4, 12])
         && id.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
 }
@@ -202,50 +244,33 @@ fn start_command(
     model: &str,
     id: Option<&str>,
 ) -> io::Result<Vec<OsString>> {
-    let name: String = main.file_name().map_or_else(
-        || "project".into(),
-        |name| {
-            name.to_string_lossy()
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                        c.to_ascii_lowercase()
-                    } else {
-                        '-'
-                    }
-                })
-                .skip_while(|c| !c.is_ascii_alphanumeric())
-                .take(23)
-                .collect()
+    agy_args(Role::OwnerChat, main, work, space, model, (id, PROMPT))
+}
+
+pub(super) fn agy_args(
+    role: Role,
+    main: &Path,
+    work: &Path,
+    space: &str,
+    model: &str,
+    (id, prompt): (Option<&str>, &str),
+) -> io::Result<Vec<OsString>> {
+    let name = project_name(main);
+    let mut args = terminal_args(
+        role,
+        main,
+        space,
+        &name,
+        match role {
+            Role::OwnerChat => "agy-chat",
+            Role::Coordinator => "agy-coord",
         },
     );
-    let mut args: Vec<OsString> = [
-        "run",
-        "--bg",
-        "--outlive-parent",
-        "--no-parent",
-        "--json",
-        "--name",
-    ]
-    .map(OsString::from)
-    .into();
-    args.extend([
-        format!(
-            "{}-agy-chat",
-            if name.is_empty() { "project" } else { &name }
-        )
-        .into(),
-        "--cwd".into(),
-        main.as_os_str().into(),
-        "--label".into(),
-        "role=owner-chat".into(),
-        "--label".into(),
-        "session-agent=agy".into(),
-        "--label".into(),
-        format!("herdr.space={space}").into(),
-        "--".into(),
-        "env".into(),
-    ]);
+    args.extend(["--label".into(), "session-agent=agy".into()]);
+    if role == Role::Coordinator {
+        args.extend(["--label".into(), format!("session-model={model}").into()]);
+    }
+    args.extend(["--".into(), "env".into()]);
     args.extend(docket_platform::herdr::terminal_docket_environment()?);
     args.extend([
         "agy".into(),
@@ -263,9 +288,63 @@ fn start_command(
     if let Some(id) = id {
         args.extend(["--conversation".into(), id.into()]);
     } else {
-        args.extend(["--prompt-interactive".into(), PROMPT.into()]);
+        args.extend(["--prompt-interactive".into(), prompt.into()]);
     }
     Ok(args)
+}
+
+fn project_name(main: &Path) -> String {
+    let name: String = main.file_name().map_or_else(
+        || "project".into(),
+        |name| {
+            name.to_string_lossy()
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .skip_while(|c| !c.is_ascii_alphanumeric())
+                .take(23)
+                .collect()
+        },
+    );
+    if name.is_empty() {
+        "project".into()
+    } else {
+        name
+    }
+}
+
+fn terminal_args(
+    role: Role,
+    main: &Path,
+    space: &str,
+    project: &str,
+    suffix: &str,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "run",
+        "--bg",
+        "--outlive-parent",
+        "--no-parent",
+        "--json",
+        "--name",
+    ]
+    .map(OsString::from)
+    .into();
+    args.extend([
+        format!("{project}-{suffix}").into(),
+        "--cwd".into(),
+        main.as_os_str().into(),
+        "--label".into(),
+        format!("role={}", role.label()).into(),
+        "--label".into(),
+        format!("herdr.space={space}").into(),
+    ]);
+    args
 }
 
 fn live_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<Terminal>> {
@@ -284,6 +363,125 @@ fn live_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<Termin
 #[derive(Deserialize)]
 struct LaunchReply {
     address: String,
+}
+
+/// Start the unchanged Claude owner chat when its coordinator is managed by Docket in agy.
+/// # Errors
+/// Refuses if the coordinator, chat history, or Herdr reply cannot be verified.
+pub fn ensure_claude(main: &Path, coordinator: &str) -> io::Result<String> {
+    let lock = fs::File::open(main)?;
+    lock.try_lock().map_err(io::Error::other)?;
+    let hc = snapshot_client()?;
+    let end = scan_deadline(BUDGET)?;
+    let current = terminal(&hc, coordinator, end)?;
+    if !super::agy_coordinator::owns(&current, main) {
+        return Err(io::Error::other(
+            "Cannot verify the project's Antigravity coordinator",
+        ));
+    }
+    let space = current
+        .labels
+        .as_ref()
+        .and_then(|l| l.space.as_deref())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| io::Error::other("The coordinator has no Herdr space"))?;
+    if let Some(chat) = live_chat(&hc, main, end)? {
+        return chat_in_space(&chat, main, space);
+    }
+    let previous = claude_history(&hc, main, end)?;
+    let session = match &previous {
+        Some(id) => id.clone(),
+        None => new_claude_session()?,
+    };
+    let mut args = terminal_args(Role::OwnerChat, main, space, &project_name(main), "chat");
+    args.extend([
+        "--label".into(),
+        format!("session={session}").into(),
+        "--".into(),
+        "env".into(),
+    ]);
+    args.extend(docket_platform::herdr::terminal_docket_environment()?);
+    args.push("claude".into());
+    if previous.is_some() {
+        args.extend(["--resume".into(), session.into()]);
+    } else {
+        let saved = Store::open()?.read()?;
+        if let Some(model) = Catalog::discover()
+            .resolve(Kind::Chats, &saved.chats, false)
+            .model
+            && let Some(model) = model.id.strip_prefix("claude:")
+        {
+            args.extend(["--model".into(), model.into()]);
+        }
+        args.extend(["--session-id".into(), session.into()]);
+    }
+    args.push(PROMPT.into());
+    let end = scan_deadline(BUDGET)?;
+    let reply: LaunchReply = super::run(hc.command()?.args(args), end, None)?;
+    chat_in_space(&terminal(&hc, &reply.address, end)?, main, space)
+}
+
+fn chat_in_space(chat: &Terminal, main: &Path, space: &str) -> io::Result<String> {
+    if !belongs(chat, main, Role::OwnerChat.label())
+        || chat.labels.as_ref().and_then(|l| l.space.as_deref()) != Some(space)
+    {
+        return Err(io::Error::other(
+            "The chat and coordinator have different Herdr spaces",
+        ));
+    }
+    chat.address
+        .clone()
+        .ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+fn claude_history(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<String>> {
+    let list: super::Listing = snapshot_query(
+        hc,
+        &["ls", "--all", "--label", "role=owner-chat", "--json"],
+        end,
+    )?;
+    let mut recent = None;
+    for entry in list
+        .local_terminals()
+        .filter(|row| matches!(row.state, super::State::Finished))
+    {
+        let row: Terminal = snapshot_query(hc, &["get", &entry.address, "--json"], end)?;
+        if !row.live()
+            && row.address.as_deref() == Some(&entry.address)
+            && belongs(&row, main, Role::OwnerChat.label())
+            && recent
+                .as_ref()
+                .is_none_or(|old: &Terminal| old.finished_ms < row.finished_ms)
+        {
+            recent = Some(row);
+        }
+    }
+    let session = recent
+        .filter(|row| matches!(row.exit_code, Some(129 | 143)))
+        .and_then(|row| row.labels)
+        .filter(|labels| {
+            labels
+                .session_agent
+                .as_deref()
+                .is_none_or(|agent| agent == "claude")
+        })
+        .and_then(|labels| labels.session)
+        .filter(|id| valid_session(id));
+    Ok(session)
+}
+
+fn new_claude_session() -> io::Result<String> {
+    let a = getrandom::u64().map_err(io::Error::other)?;
+    let b = getrandom::u64().map_err(io::Error::other)?;
+    // RFC 9562 UUIDv4: the version and variant bits are not random.
+    Ok(format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        a >> 32,
+        (a >> 16) & 0xffff,
+        (a & 0xfff) | 0x4000,
+        ((b >> 48) & 0x3fff) | 0x8000,
+        b & 0xffff_ffff_ffff
+    ))
 }
 
 /// Start or reuse one chat in the verified coordinator's workspace.
@@ -362,7 +560,7 @@ pub fn ensure(
     }
     let model =
         model.ok_or_else(|| io::Error::other("The Antigravity chat is no longer running"))?;
-    install_guard(&work)?;
+    install_guard(&work, Role::OwnerChat)?;
     let id = session(&work)?;
     let command = start_command(main, &work, &space, model, id.as_deref())?;
     let started: LaunchReply = super::run(hc.command()?.args(command), end, None)?;
@@ -382,6 +580,10 @@ pub fn ensure(
 /// # Errors
 /// Returns a failure if Herdr cannot focus the address.
 pub fn focus(address: &str) -> io::Result<()> {
+    focus_tab(address, "chat")
+}
+
+pub(super) fn focus_tab(address: &str, title: &str) -> io::Result<()> {
     if !terminal_id(address) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -398,13 +600,13 @@ pub fn focus(address: &str) -> io::Result<()> {
         )?;
         if out.status.success() {
             // The direct launcher doesn't go through coordinator-start's tab naming.
-            drop(name_chat_tab(address, path.as_deref()));
+            drop(name_tab(address, title, path.as_deref()));
             return Ok(());
         }
         let error = std::str::from_utf8(&out.stdout).map_err(io::Error::other)?;
         if !error.contains("no running terminal") || Instant::now() >= deadline {
             return Err(io::Error::other(format!(
-                "Could not focus chat {address}: {}",
+                "Could not focus {title} {address}: {}",
                 error.trim()
             )));
         }
@@ -412,7 +614,7 @@ pub fn focus(address: &str) -> io::Result<()> {
     }
 }
 
-fn name_chat_tab(address: &str, path: Option<&std::ffi::OsStr>) -> io::Result<()> {
+fn name_tab(address: &str, title: &str, path: Option<&std::ffi::OsStr>) -> io::Result<()> {
     #[derive(Deserialize)]
     struct Layout {
         spaces: Vec<Space>,
@@ -451,7 +653,7 @@ fn name_chat_tab(address: &str, path: Option<&std::ffi::OsStr>) -> io::Result<()
                     "--id",
                     &tab.id,
                     "--name",
-                    "chat",
+                    title,
                 ])?);
                 break;
             }
@@ -464,6 +666,15 @@ fn name_chat_tab(address: &str, path: Option<&std::ffi::OsStr>) -> io::Result<()
 /// # Errors
 /// Rejects events not belonging to the Docket-launched project chat.
 pub fn record_session(input: impl Read) -> io::Result<()> {
+    let (work, id, _) = read_start(input, Role::OwnerChat, workspace)?;
+    replace(&work.join("session"), id.as_bytes())
+}
+
+pub(super) fn read_start(
+    input: impl Read,
+    role: Role,
+    workspace: impl Fn(&Path) -> io::Result<PathBuf>,
+) -> io::Result<(PathBuf, String, Terminal)> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Started {
@@ -494,10 +705,10 @@ pub fn record_session(input: impl Read) -> io::Result<()> {
     }
     let addr = std::env::var("HC_TERMINAL_ID").map_err(io::Error::other)?;
     let t = terminal(&snapshot_client()?, &addr, scan_deadline(BUDGET)?)?;
-    if !belongs(&t, &main, "owner-chat") || !managed(&t) {
+    if !belongs(&t, &main, role.label()) || !managed(&t) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    replace(&work.join("session"), event.conversation_id.as_bytes())
+    Ok((work, event.conversation_id, t))
 }
 
 #[cfg(test)]

@@ -334,7 +334,7 @@ fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {
         && match &c.presence {
             Presence::Live { address } => terminal_id(address) && c.covered.is_none(),
             Presence::Ended { ended } => {
-                terminal_id(&ended.address) && matches!(ended.exit, 129 | 143)
+                terminal_id(&ended.address) && matches!(ended.exit, 0 | 129 | 143)
             }
             Presence::Missing | Presence::Offline | Presence::Choose | Presence::Trouble { .. } => {
                 true
