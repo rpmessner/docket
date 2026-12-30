@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 pub mod blocked;
-pub use crate::board_evidence::{Build, Cause, Check, Herdr, Turn, Wait};
+pub use crate::board_evidence::{Build, Cause, Check, Herdr, MergeClock, Pull, Stage, Turn, Wait};
 pub use crate::slots::line::{QueueOrder as Deck, Slot};
 
 #[cfg(test)]
@@ -27,21 +27,6 @@ pub enum Unreadable {
     Question,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    Design,
-    Build,
-    Fix,
-    Review,
-    TryIt,
-    Publish,
-    MergeApproval,
-    Integrate,
-    End,
-    Other,
-}
-
 /// State stored on the ticket, before interpreting its build and wait records.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum TicketRecord<'a> {
@@ -54,31 +39,6 @@ pub enum TicketRecord<'a> {
     Closed {
         day: Option<&'a str>,
     },
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Pull<'a> {
-    #[default]
-    None,
-    Waiting {
-        url: &'a str,
-    },
-    Blocked {
-        ticket: &'a str,
-    },
-    Ready {
-        clock: MergeClock,
-        conflict: bool,
-    },
-    Merged {
-        at: Timestamp,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MergeClock {
-    Owner(Timestamp),
-    Exempt(Option<Timestamp>),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -152,57 +112,6 @@ impl State {
     }
 }
 
-impl Stage {
-    #[must_use]
-    pub fn recorded(name: &str) -> Self {
-        match name {
-            "design" => Self::Design,
-            "build" => Self::Build,
-            "correct" | "fix" => Self::Fix,
-            "review" => Self::Review,
-            "try-it" => Self::TryIt,
-            "publish" => Self::Publish,
-            "merge-approval" => Self::MergeApproval,
-            "integrate" => Self::Integrate,
-            "end" => Self::End,
-            _ => Self::Other,
-        }
-    }
-
-    const fn finishing_reason(self) -> Option<&'static str> {
-        match self {
-            Self::Review => Some("In review"),
-            Self::TryIt => Some("At Try it"),
-            Self::Publish => Some("Publishing"),
-            Self::MergeApproval => Some("At merge approval stage"),
-            Self::Integrate => Some("Integrating"),
-            Self::End => Some("Build loop ended"),
-            Self::Design | Self::Build | Self::Fix | Self::Other => None,
-        }
-    }
-}
-
-impl Herdr {
-    /// Time of the terminal answer, not the time when an outage was detected.
-    #[must_use]
-    pub const fn observed_at(self, now: Timestamp) -> Option<Timestamp> {
-        self.evidence(now).1
-    }
-
-    #[must_use]
-    pub fn age_seconds(self, now: Timestamp) -> Option<i64> {
-        age_seconds(now, self.observed_at(now))
-    }
-
-    const fn evidence(self, now: Timestamp) -> (Option<Build>, Option<Timestamp>) {
-        match self {
-            Self::Fresh(build) => (build, Some(now)),
-            Self::Last { build, observed_at } => (build, Some(observed_at)),
-            Self::Unavailable => (None, None),
-        }
-    }
-}
-
 use observed::{Event, State as Observed};
 
 struct Match<'a> {
@@ -246,7 +155,7 @@ impl<'a> Match<'a> {
 struct Read<'a, 'f> {
     facts: &'f Facts<'a>,
     turn: Option<Turn>,
-    check: Option<Check>,
+    build: Option<Build>,
     now: Timestamp,
     /// Stop live-dependent clocks at the last successful observation, or do
     /// not evaluate them at all if Herdr has never answered.
@@ -280,7 +189,7 @@ pub fn decide<'a>(facts: &Facts<'a>, now: Timestamp) -> Answer<'a> {
     let read = Read {
         facts,
         turn: build.map(|b| b.turn),
-        check: build.and_then(|b| b.check),
+        build,
         now,
         as_of,
     };
@@ -418,33 +327,12 @@ fn recorded_wait<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
 }
 
 fn failed<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
-    let limit = jiff::SignedDuration::from_secs(crate::stalled::GATE_STALL_LIMIT_SECS);
-    if let Some(start) = r.facts.pending_gate_at
-        && r.now.duration_since(start) >= limit
-    {
-        return Some(Match::new(
-            Event::Stalled,
-            Some("No test result after 45 min"),
-            Some(start),
-        ));
-    }
-    if let Some(check) = r.check {
-        let (since, reason) = match check {
-            Check::Waiting(since) => (since, "Check waiting for over 45 minutes"),
-            Check::Running(since) => (since, "Check running for over 45 minutes"),
-        };
-        if elapsed(r.as_of, Some(since)).is_some_and(|age| age > limit) {
-            return Some(Match::new(Event::Stalled, Some(reason), Some(since)));
-        }
-    }
-    let reason = match r.turn? {
-        Turn::Failed => "Build failed",
-        Turn::Died => "Build died",
-        Turn::Prompt => "Build stopped at a prompt",
-        Turn::UsageLimit => "Usage limit reached",
-        Turn::Working | Turn::Ended => return None,
-    };
-    Some(Match::new(Event::Stalled, Some(reason), None))
+    let failure = crate::board_evidence::failure(r.build, r.as_of, r.facts.pending_gate_at, r.now)?;
+    Some(Match::new(
+        Event::Stalled,
+        Some(failure.reason),
+        failure.since,
+    ))
 }
 
 fn merge_dependency<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {

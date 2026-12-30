@@ -338,9 +338,12 @@ impl Feed {
         &'a self,
         repo: &Repository,
         id: &str,
-        hold: Option<&str>,
-    ) -> (docket_core::ticket_state::Pull<'a>, Option<jiff::Timestamp>) {
-        use docket_core::ticket_state::{MergeClock, Pull as Evidence};
+        url: Option<&str>,
+    ) -> (
+        docket_core::board_evidence::Pull<'a>,
+        Option<jiff::Timestamp>,
+    ) {
+        use docket_core::board_evidence::{MergeClock, Pull as Evidence};
         use forge::merge_info::TicketDecision;
         let Some(cache) = self.listings.get(&repo.root) else {
             return (Evidence::None, None);
@@ -348,7 +351,7 @@ impl Feed {
         let Some(rows) = cache.rows.as_deref() else {
             return (Evidence::None, None);
         };
-        let Some(row) = hold
+        let Some(row) = url
             .and_then(|url| rows.iter().find(|row| row.url == url))
             .or_else(|| {
                 rows.iter().find(|row| {

@@ -103,7 +103,7 @@ fn stuck_chip_remembers_a_live_diagnostic_after_herdr_fails() {
     let mut model = crate::model::Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     shell.model = Some(model);
-    shell.live = Some(Default::default());
+    shell.live = Some(std::collections::BTreeSet::new());
     shell.terminals.insert(
         "test-1.1".into(),
         Build {

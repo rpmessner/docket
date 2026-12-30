@@ -1,4 +1,5 @@
-//! Present the shared ticket-state answer in the local ticket views.
+//! Saved card display and supplemental local observations.
+mod review;
 use crate::{
     Shell,
     theme::{Icon, Theme},
@@ -141,15 +142,7 @@ impl Display {
                         Some(Cause::Ticket { id }) => format!("{reason} · {id}"),
                         _ => reason.to_owned(),
                     };
-                    let age = answer.age_seconds(now).map(|secs| {
-                        if secs < 60 {
-                            "just now".to_owned()
-                        } else if secs < 3600 {
-                            format!("{} min", secs.div_euclid(60))
-                        } else {
-                            format!("{} h", secs.div_euclid(3600))
-                        }
-                    });
+                    let age = answer.age_seconds(now).map(caption_age);
                     match (reason.as_str(), answer.round, age) {
                         ("Fixing", Some(round), Some(age)) => format!("Fix round {round} · {age}"),
                         ("Fixing", Some(round), None) => format!("Fix round {round}"),
@@ -282,6 +275,9 @@ impl Shell {
 
     pub(crate) fn saved_ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
         let col = ticket.column();
+        if col == Column::Review {
+            return self.review_display(repo, ticket);
+        }
         let mut display = self.ticket_display(repo, ticket);
         let saved = StatusLabel::from_column(col);
         if display.status != saved {
@@ -326,13 +322,7 @@ impl Shell {
         let pull_hold = hold
             .filter(|hold| hold.kind() == Some(HoldKind::Pull))
             .map(|hold| hold.waits_on.as_str());
-        let (mut pull, pull_as_of) = self.pulls.ticket_status_pull(repo, &ticket.id, pull_hold);
-        if matches!(pull, Pull::None)
-            && let Some(at) = self.home_merged_at(&repo.root, &ticket.id)
-            && self.pulls.branch_pull(&repo.root, &ticket.id).is_none()
-        {
-            pull = Pull::Merged { at };
-        }
+        let (pull, pull_as_of) = self.observed_pull(repo, ticket, pull_hold);
         let mut facts = Facts {
             ticket: match ticket.status() {
                 Status::Closed => TicketRecord::Closed {
@@ -364,14 +354,41 @@ impl Shell {
             facts.report_at = record.report_at;
             facts.pending_gate_at = record.pending_gate_at;
         }
-        facts.released_at = repo
-            .prefix()
-            .and_then(|prefix| {
-                let id = record.map_or(ticket.id.as_str(), |r| r.primary.as_str());
-                self.status_slots.releases.get(prefix)?.get(id).copied()
-            })
-            .filter(|at| facts.stage_at.is_none_or(|stage| *at >= stage));
+        facts.released_at = self.latest_release(repo, ticket, record, facts.stage_at);
         facts
+    }
+
+    fn latest_release(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        record: Option<&BuildRecord>,
+        stage_at: Option<Timestamp>,
+    ) -> Option<Timestamp> {
+        let prefix = repo.prefix()?;
+        let id = record.map_or(ticket.id.as_str(), |r| r.primary.as_str());
+        self.status_slots
+            .releases
+            .get(prefix)?
+            .get(id)
+            .copied()
+            .filter(|at| stage_at.is_none_or(|stage| *at >= stage))
+    }
+
+    fn observed_pull<'a>(
+        &'a self,
+        repo: &Repository,
+        ticket: &Ticket,
+        url: Option<&str>,
+    ) -> (Pull<'a>, Option<Timestamp>) {
+        let (mut pull, as_of) = self.pulls.ticket_status_pull(repo, &ticket.id, url);
+        if matches!(pull, Pull::None)
+            && let Some(at) = self.home_merged_at(&repo.root, &ticket.id)
+            && self.pulls.branch_pull(&repo.root, &ticket.id).is_none()
+        {
+            pull = Pull::Merged { at };
+        }
+        (pull, as_of)
     }
 
     pub(super) fn status_herdr(&self, id: &str) -> Herdr {
@@ -561,6 +578,16 @@ impl Shell {
                     .count()
             })
             .sum()
+    }
+}
+
+fn caption_age(secs: i64) -> String {
+    if secs < 60 {
+        "just now".into()
+    } else if secs < 3600 {
+        format!("{} min", secs.div_euclid(60))
+    } else {
+        format!("{} h", secs.div_euclid(3600))
     }
 }
 

@@ -510,13 +510,7 @@ impl Shell {
         repo: &Repository,
         ticket: &Ticket,
     ) -> Option<crate::display_state::Display> {
-        (ticket.ticket_type != TicketType::Epic).then(|| {
-            if self.saved_columns_view() {
-                self.saved_ticket_display(repo, ticket)
-            } else {
-                self.ticket_display(repo, ticket)
-            }
-        })
+        (ticket.ticket_type != TicketType::Epic).then(|| self.saved_ticket_display(repo, ticket))
     }
 
     #[cfg(test)]

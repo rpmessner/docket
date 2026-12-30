@@ -172,11 +172,7 @@ impl Shell {
                     repo.get(id)
                         .is_some_and(|t| t.ticket_type == TicketType::Epic)
                 });
-                let display = if self.saved_columns_view() {
-                    self.saved_ticket_display(repo, ticket)
-                } else {
-                    self.ticket_display(repo, ticket)
-                };
+                let display = self.saved_ticket_display(repo, ticket);
                 if let Some(epic) = epic {
                     progress.entry(epic).or_default().add(display.status.lane());
                 }
