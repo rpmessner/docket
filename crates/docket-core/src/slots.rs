@@ -15,6 +15,7 @@ mod rank;
 pub mod reading;
 pub mod report;
 mod snapshot;
+pub(crate) mod wait_reason;
 
 pub use rank::{TIERS, rank};
 

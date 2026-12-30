@@ -276,6 +276,13 @@ impl Change<'_> {
         if !permits_actor(from, self.cause, self.actor) {
             return Err("actor cannot make this move");
         }
+        if matches!(self.cause, Event::Wait | Event::ScheduleBlocked)
+            && self
+                .public_reason
+                .is_some_and(crate::slots::wait_reason::is_slot_wait)
+        {
+            return Err(crate::slots::wait_reason::REFUSAL);
+        }
         if matches!(self.cause, Event::PutAside | Event::CloseWithoutDelivery)
             && self.run == Run::Running
         {
