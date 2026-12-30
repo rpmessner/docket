@@ -3,11 +3,9 @@
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::stub;
 use crate::theme::Theme;
-use docket_core::{Repository, Role};
+use docket_core::Repository;
 use docket_platform::Appearance::{self, Dark, Light};
 use docket_wire::Request;
-
-const APPROVED: [&str; 4] = ["harb-1", "harb-1.7", "harb-2", "harb-5"];
 
 fn seed(root: &std::path::Path) {
     let write = |id: &str, title: &str, parent: Option<&str>, typ: &str, closed: bool| {
@@ -97,11 +95,7 @@ fn seed(root: &std::path::Path) {
             );
         }
     }
-    let mut approved = Repository::load(root).unwrap();
-    for id in APPROVED {
-        approved.edit_go(id, true, Some(Role::Owner)).unwrap();
-        approved = Repository::load(root).unwrap();
-    }
+    super::schedule_card(root, "harb-1.7");
 }
 
 fn harbor(width: f32, appearance: Appearance, split: Option<u8>) -> Session {
@@ -147,8 +141,6 @@ fn docket_web_shots() {
     ];
     for (view, width, appearance, split) in views {
         let mut s = harbor(width, appearance, split);
-        s.hit("harb-2 Close epic");
-        s.draw();
         // Hover after the click so the Active card shows its copy icon.
         let position = s.bounds("tile-harb-1").center();
         for _ in 0..2 {

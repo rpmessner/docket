@@ -586,11 +586,10 @@ fn seed_project(s: &Session) -> (docket_core::Repository, Vec<String>) {
             approved.push(id);
         }
     }
-    let mut repo = docket_core::Repository::load(&root).unwrap();
     for id in &approved {
-        repo.edit_go(id, true, Some(docket_core::Role::Owner))
-            .unwrap();
+        super::schedule_card(&root, id);
     }
+    let mut repo = docket_core::Repository::load(&root).unwrap();
     repo.repo_limit = Some(6);
     approved.truncate(3);
     (repo, approved)

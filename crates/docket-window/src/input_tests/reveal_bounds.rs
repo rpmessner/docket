@@ -1,6 +1,6 @@
 //! Hover- and focus-revealed controls must not change any element's bounds.
 use super::*;
-use docket_core::{Repository, Role, status::Event};
+use docket_core::{Repository, status::Event};
 use docket_platform::Appearance::{Dark, Light};
 use std::collections::BTreeMap;
 
@@ -25,10 +25,7 @@ fn reload(s: &mut Session, appearance: Option<docket_platform::Appearance>) {
 fn finished_board(width: f32, appearance: Option<docket_platform::Appearance>) -> Session {
     let mut s = Session::sized(width, 689.);
     let root = s.dir.path().join("alpha");
-    Repository::load(&root)
-        .unwrap()
-        .edit_go("test-1", true, Some(Role::Owner))
-        .unwrap();
+    super::schedule_card(&root, "test-1.1");
     Repository::write(&root, |repo| {
         let mut epic = repo.get("test-1").unwrap().clone();
         epic.title = TITLE.into();

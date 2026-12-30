@@ -129,25 +129,7 @@ pub(crate) fn approval_error(error: &docket_core::RepositoryError) -> String {
     if let Some(problem) = error.incomplete() {
         return problem.to_string().trim_end_matches('.').to_owned();
     }
-    let docket_core::RepositoryError::Invalid { path, reason } = error else {
-        return cause(error);
-    };
-    let message = match reason.trim_end_matches('.') {
-        "Ready work changed. Review the Go list" => "Ready work changed. Review Work approvals",
-        "Go mark changed. Review the ticket" => "Approval changed. Review the ticket",
-        "Ticket changed. Review it before changing go" => {
-            "Ticket changed. Review it before changing approval"
-        }
-        "Still in Backlog: no approved epic. Mark go to bring it back" => {
-            "Still in Backlog: no approved epic. Choose Approve to bring it back"
-        }
-        "Undo would leave this ticket without Go. Mark go instead" => {
-            "Undo would leave this ticket without approval. Choose Approve instead"
-        }
-        "Missing Go mark" => "Missing approval",
-        _ => return cause(error),
-    };
-    format!("{}: {message}", name(path))
+    cause(error)
 }
 
 pub(super) fn cause(error: &docket_core::RepositoryError) -> String {
@@ -876,6 +858,8 @@ mod tests {
         std::fs::File::create(root.join("tickets/test-1.md")).expect("ticket").write_all(b"---\nid: test-1\ntitle: Test\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-19\nclosed: null\nclose_reason: null\n---\n").expect("ticket");
         let build = root.join("builds/test-1");
         std::fs::create_dir_all(&build).expect("build folder");
+        // Finish first-load board migration before arming the ticket watcher.
+        docket_core::Repository::load(root).expect("migrate fixture");
         let model = Model::read(&model_config);
         assert!(model.repos[0].readable().is_some());
         let watch = model.watch.as_ref().expect("watch");

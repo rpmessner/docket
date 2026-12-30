@@ -6,10 +6,6 @@ pub(crate) use store::work_branch;
 pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
-pub use write::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Triage, TriageReceipt,
-    WindowTriageUndo, Withdrawal,
-};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -85,13 +81,8 @@ pub struct Repository {
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
     legacy: BTreeMap<String, ticket::GoMark>,
-    kept: BTreeMap<String, ticket::GoMark>,
-    pub(crate) conflicts: BTreeSet<String>,
-    stale: Vec<String>,
-    unknown: Vec<String>,
     holds: Box<HoldSnapshot>,
     hashes: BTreeMap<String, String>,
-    parked_epics: Vec<ParkedEpic>,
     pub repo_limit: Option<u32>,
     pub(crate) dependency_errors: Vec<(String, String)>,
     /// Set only for a project that follows its settings (docket-n0r.4).
@@ -338,13 +329,8 @@ impl Repository {
             root: root.into(),
             work: BTreeMap::new(),
             legacy,
-            kept: BTreeMap::new(),
-            conflicts: BTreeSet::new(),
-            stale: Vec::new(),
-            unknown: Vec::new(),
             holds: Box::default(),
             hashes,
-            parked_epics: Vec::new(),
             repo_limit: None,
             dependency_errors: Vec::new(),
             follows: None,
@@ -364,11 +350,7 @@ impl Repository {
         self.read_legacy_admission(store, &mut marks)?;
         for (id, go) in marks {
             if let Some(ticket) = self.tickets.get_mut(&id) {
-                if ticket.is_backlogged() {
-                    self.conflicts.insert(id);
-                } else {
-                    ticket.load_mark(go);
-                }
+                ticket.load_mark(go);
             }
         }
         self.read_follows(root);
@@ -431,16 +413,6 @@ impl Repository {
 
     #[must_use]
     pub fn ready(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
-        self.ready_with_live(status, ticket_type, None)
-    }
-
-    #[must_use]
-    pub fn ready_with_live(
-        &self,
-        status: Option<&str>,
-        ticket_type: Option<&str>,
-        _live: Option<&BTreeSet<String>>,
-    ) -> Vec<&Ticket> {
         self.ready_cards(status, ticket_type)
     }
 
@@ -506,24 +478,7 @@ impl Repository {
         None
     }
 
-    #[must_use]
-    pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
-        let mut rows: Vec<_> = self
-            .tickets
-            .values()
-            .filter(|t| !self.work.contains_key(&t.id) && t.unmarked())
-            .collect();
-        rows.sort_by(|a, b| {
-            b.created
-                .cmp(&a.created)
-                .then_with(|| natural_cmp(&a.id, &b.id))
-        });
-        rows.sort_by_cached_key(|t| {
-            crate::graph::state(self, t, live) != crate::graph::State::Ready
-        });
-        rows
-    }
-
+    // Resolve historical approval only while importing old owner steps.
     fn resolve_inheritance(&mut self) {
         let plans: Vec<_> = self
             .tickets
@@ -542,10 +497,20 @@ impl Repository {
         }
     }
 
-    /// What covers `t` when it has no Go of its own. Without the settings marker this is
-    /// today's rule: the Go of an approved epic above it.
+    fn legacy_approved_ancestor(&self, ticket: &Ticket) -> Option<&Ticket> {
+        let mut ancestor = ticket.parent.as_deref();
+        while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
+            if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
+                return Some(parent);
+            }
+            ancestor = parent.parent.as_deref();
+        }
+        None
+    }
+
+    /// Recover historical inheritance and settings starts for migration only.
     fn plan(&self, t: &Ticket) -> Option<Plan> {
-        let epic = self.approved_ancestor(t).map(|p| p.id.clone());
+        let epic = self.legacy_approved_ancestor(t).map(|p| p.id.clone());
         let inherited = || {
             if epic.is_some() {
                 Some(Plan::Inherit(epic.clone()))
@@ -599,55 +564,13 @@ impl Repository {
         }
     }
 
-    #[must_use]
-    pub fn go_source(&self, id: &str) -> Option<&Ticket> {
+    fn legacy_approval_source(&self, id: &str) -> Option<&Ticket> {
         let ticket = self.get(id)?;
         match ticket.decision() {
             Decision::Go(Approval::Own { .. } | Approval::Settings { .. }) => Some(ticket),
             Decision::Go(Approval::Inherited { go_from }) => self.get(go_from),
             Decision::Backlog { .. } | Decision::Undecided => None,
         }
-    }
-
-    /// The ticket whose Go covers `id`. A settings start is nobody's Go, so it has none.
-    #[must_use]
-    pub fn go_approver(&self, id: &str) -> Option<&str> {
-        if matches!(
-            self.get(id).map(Ticket::decision),
-            Some(Decision::Go(Approval::Settings { .. }))
-        ) {
-            return None;
-        }
-        self.go_source(id).map(|t| t.id.as_str())
-    }
-
-    #[must_use]
-    pub fn ready_go(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
-        self.ready_go_with_live(status, ticket_type, None)
-    }
-
-    #[must_use]
-    pub fn ready_go_with_live(
-        &self,
-        status: Option<&str>,
-        ticket_type: Option<&str>,
-        live: Option<&BTreeSet<String>>,
-    ) -> Vec<&Ticket> {
-        if self.board_active() {
-            return Vec::new();
-        }
-        let mut tickets = self.list(status, ticket_type);
-        tickets.retain(|t| {
-            t.ticket_type != TicketType::Epic
-                && self.go_source(&t.id).is_some()
-                && crate::graph::eligibility(self, t, live) == crate::graph::State::Ready
-        });
-        tickets.sort_by(|a, b| {
-            a.priority
-                .cmp(&b.priority)
-                .then_with(|| natural_cmp(&a.id, &b.id))
-        });
-        tickets
     }
 
     /// Work cards in the saved Ready column, in their scheduling order.
@@ -658,20 +581,6 @@ impl Repository {
             .retain(|ticket| ticket.on_board() && ticket.column() == crate::column::Column::Ready);
         tickets.sort_by_key(|ticket| (ticket.priority, &ticket.created));
         tickets
-    }
-
-    /// The graph state an open, non-epic ticket that has no Go would have once
-    /// approved, for the forecast of approving it. `None` for any other ticket.
-    #[must_use]
-    pub fn unapproved_state(
-        &self,
-        ticket: &Ticket,
-        live: Option<&BTreeSet<String>>,
-    ) -> Option<crate::graph::State> {
-        (ticket.ticket_type != TicketType::Epic
-            && ticket.status() != Status::Closed
-            && self.go_source(&ticket.id).is_none())
-        .then(|| crate::graph::state_if_approved(self, ticket, live))
     }
 
     #[must_use]

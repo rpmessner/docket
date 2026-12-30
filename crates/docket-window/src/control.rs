@@ -710,19 +710,12 @@ impl Shell {
             {
                 self.desk.layout.decisions()
             }
-            Action::Board
-            | Action::Home
-            | Action::Graph(_)
-            | Action::List
-            | Action::Triage
-            | Action::Backlog => false,
+            Action::Board | Action::Home | Action::Graph(_) | Action::List => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
             | Action::FollowBlocker { .. }
             | Action::GraphBack
             | Action::Select(_)
-            | Action::Go(_)
-            | Action::Ungo(_)
             | Action::Document(_)
             | Action::Back
             | Action::Close
@@ -775,9 +768,6 @@ impl Shell {
             Action::Board | Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
-            Action::Triage | Action::Backlog | Action::Go(_) | Action::Ungo(_) => {
-                return Err("Use the board.".into());
-            }
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);

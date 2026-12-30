@@ -6,7 +6,7 @@ mod project_type;
 mod settings;
 
 fn projects(width: f32, total: usize) -> Session {
-    let mut s = Session::sized(width, 689.);
+    let mut s = Session::sized(width, 689.).on_list();
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().expect("model");
         for n in 2..total {
@@ -82,9 +82,7 @@ fn three_projects(width: f32) -> Session {
                 "test-2",
                 template
                     .replace("test-1", "test-2")
-                    .replace("status: open", "status: deferred")
-                    .replace("Read me", "Archive old builds")
-                    + "\n## Notes\n- 2026-12-13 owner: Backlog\n",
+                    .replace("Read me", "Archive old builds"),
             ),
         ] {
             let file = file.replace("test", name);
@@ -97,14 +95,8 @@ fn three_projects(width: f32) -> Session {
     }
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, width, 689.);
-    s.hit("Project picker");
-    s.draw();
-    s.list_key("enter");
-    s.draw();
-    if width < 800. {
-        s.hit("Tickets");
-        s.draw();
-    }
+    s.click_target("Project picker");
+    s.click_target("Choose All projects");
     s
 }
 
@@ -154,8 +146,8 @@ fn grouped_finders() {
         let mut s = three_projects(width);
         assert!(s.state().all_projects);
         assert_eq!(s.state().tickets, "Home");
-        assert!(s.visible("Home Building 0"));
-        for tab in ["List", "Backlog tab", "Graph"] {
+        assert!(s.visible("Column In progress (0)"));
+        for tab in ["List", "Graph"] {
             s.hit(tab);
             s.draw();
             assert!(s.state().all_projects, "{label} {tab}");
@@ -202,24 +194,28 @@ fn grouped_list_reader_keeps_its_checkout_through_history() {
     assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
     s.side(gpui::NavigationDirection::Back);
     s.side(gpui::NavigationDirection::Forward);
-    s.reader_action("Approve");
-    assert!(s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
-    assert!(!s.dir.path().join("gamma/.git/docket/go/alpha-1.1").exists());
-    s.hit("Undo Go");
-    assert!(!s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
+    assert!(s.state().all_projects);
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(shell.repo().unwrap().root.ends_with("alpha"));
+    });
 }
 
 #[test]
 fn grouped_backlog_writes_to_the_row_checkout() {
     let mut s = three_projects(1198.);
-    s.hit("Backlog tab");
-    s.draw();
-    s.hit("backlog Approve alpha-2");
-    s.draw();
-    for name in ["alpha", "beta", "gamma"] {
-        let repo = docket_core::Repository::load(&s.dir.path().join(name)).expect("load");
-        let ticket = repo.get(&format!("{name}-2")).expect("ticket");
-        assert_eq!(ticket.own_go().is_some(), name == "alpha");
+    use docket_core::column::Column;
+
+    s.click_target("Column Backlog");
+    saved_board::drag_card(&mut s, "alpha-2", "Ready");
+    let alpha = s.dir.path().join("alpha");
+    saved_board::moved(&mut s, &alpha, "alpha-2", Column::Ready);
+    for project in ["beta", "gamma"] {
+        let root = s.dir.path().join(project);
+        assert_eq!(
+            saved_board::saved(&root, &format!("{project}-2")),
+            Column::Backlog
+        );
     }
 }
 
@@ -250,7 +246,7 @@ fn overflow_names(width: f32) -> [&'static str; 7] {
 }
 
 fn seven_projects(width: f32, names: [&str; 7], first_waiting: usize) -> Session {
-    let mut s = Session::sized(width, 689.);
+    let mut s = Session::sized(width, 689.).on_list();
     s.ask(None);
     s.shell.update(&mut s.app, |shell, cx| {
         let model = shell.model.as_mut().unwrap();
@@ -467,7 +463,7 @@ fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
 fn one_needs_you_count_opens_the_breakdown() {
     for width in [658., 1198.] {
         for mode in ["dark", "light"] {
-            let mut s = Session::sized(width, 689.);
+            let mut s = Session::sized(width, 689.).on_list();
             s.ask(None);
             let root = s.dir.path().join("alpha");
             let steps = docket_core::steps::Steps::open(&root).unwrap();
@@ -493,25 +489,20 @@ fn one_needs_you_count_opens_the_breakdown() {
                 !s.visible("alpha badge 4"),
                 "picker repeats the direct count"
             );
-            s.hit("repo 0 needs you 4");
+            s.hit("repo 0 needs you 3");
             s.draw();
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
             s.hit("Needs you");
-            s.assert_desk_count(4);
-            for group in [
-                "Questions 1",
-                "Your steps 1",
-                "Pull requests 1",
-                "Go approvals 1",
-            ] {
+            s.assert_desk_count(3);
+            for group in ["Questions 1", "Your steps 1", "Pull requests 1"] {
                 s.bounds(group);
             }
             s.hit("beta");
             s.hit("Project picker");
             s.draw();
             assert!(!s.visible("alpha badge 1"));
-            s.hit("alpha badge 4");
+            s.hit("alpha badge 3");
             s.draw();
             assert_eq!(s.state().repo.as_deref(), Some("alpha"));
             assert!(s.visible("Approve") && !s.visible("Choose alpha"));
@@ -521,7 +512,7 @@ fn one_needs_you_count_opens_the_breakdown() {
 
 #[test]
 fn mergeable_pull_uses_the_ready_colour() {
-    let mut s = Session::sized(658., 689.);
+    let mut s = Session::sized(658., 689.).on_list();
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, Shell::start_pulls);
@@ -734,27 +725,21 @@ fn all_projects_restores_the_project_card_and_draft() {
 }
 
 #[test]
-fn all_projects_question_opens_its_own_ticket_for_approval() {
+fn all_projects_question_opens_its_own_ticket() {
     for (width, link) in [(658., "evidence"), (1198., "question ticket test-1.1")] {
         let mut s = projects(width, 5);
         let (_, id) = s.ask(None);
         s.hit("beta");
         s.hit("Project picker");
         s.hit("All projects");
+        s.hit("Needs you");
         s.hit(&format!("decision alpha {id}"));
         s.hit(link);
         assert!(s.state().all_projects);
-        s.bounds("reader Not decided");
-        s.reader_action("Approve");
-        s.bounds("reader Approved");
-        for project in ["alpha", "beta"] {
-            let repo = docket_core::Repository::load(&s.dir.path().join(project)).unwrap();
-            assert_eq!(
-                repo.get("test-1.1").unwrap().own_go().is_some(),
-                project == "alpha"
-            );
-        }
-        s.hit("Undo Go");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert!(shell.repo().unwrap().root.ends_with("alpha"));
+        });
         s.hit("Close");
         s.bounds(if width < 860. {
             "Back to list"

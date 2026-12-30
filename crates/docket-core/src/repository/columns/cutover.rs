@@ -87,12 +87,6 @@ fn placement_for<'a>(
 }
 
 impl Repository {
-    /// Whether this checkout's project runs from saved columns, not legacy approval.
-    #[must_use]
-    pub fn board_active(&self) -> bool {
-        self.board_at.is_some()
-    }
-
     /// Check that the slot reader's saved column inputs still match the main checkout.
     /// # Errors
     /// Reports a failed Git or column record read.

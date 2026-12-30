@@ -1,7 +1,7 @@
 //! Shared ticket and question domain. No terminal or window dependencies.
 pub mod ages;
 pub mod ask;
-pub mod backlog;
+mod backlog;
 pub mod board_evidence;
 pub mod capacity;
 pub mod check;
@@ -50,11 +50,7 @@ pub use codec::{ParseError, parse, print};
 pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
-pub use repository::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Repository,
-    RepositoryError, Tree, Triage, TriageReceipt, WindowTriageUndo, Withdrawal,
-};
-pub use repository::{ForeignBlocker, message, steps};
+pub use repository::{ForeignBlocker, Repository, RepositoryError, Tree, message, steps};
 pub use ticket::{
     Approval, Decision, Role, StartedBy, Status, Ticket, TicketType, natural_cmp, valid_id,
 };

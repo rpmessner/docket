@@ -1,7 +1,6 @@
 use super::{COMPLETE, Model, Session};
 use docket_core::{
     Repository,
-    Role::Owner,
     message::{Draft, Messages},
 };
 use gpui::px;
@@ -90,10 +89,8 @@ fn fixture(width: f32, height: f32) -> Session {
     spec.push('\n');
     write_file(&root.join("docs/spec.md"), &spec);
 
-    let mut repo = Repository::load(&root).unwrap();
-    for id in [EPIC, ID] {
-        repo.edit_go(id, true, Some(Owner)).unwrap();
-    }
+    super::schedule_card(&root, ID);
+    let repo = Repository::load(&root).unwrap();
     let mut model = Model::default();
     model.add_repo(repo);
     s.shell.update(&mut s.app, |shell, _| {
