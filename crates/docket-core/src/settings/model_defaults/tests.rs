@@ -13,7 +13,7 @@ fn machine(listed: &[&str], limited: &[&str], order: &[&str]) -> Catalog {
 }
 
 #[test]
-fn chat_and_coordinator_choices_never_offer_build_only_harnesses() {
+fn agy_is_offered_for_project_chat_but_not_coordinators_or_issue_chat() {
     let catalog = machine(&[SOL, AGY, CODEX, OPUS, SONNET], &[], &[]);
     let ids = |kind| {
         catalog
@@ -24,7 +24,15 @@ fn chat_and_coordinator_choices_never_offer_build_only_harnesses() {
     };
     assert_eq!(ids(Kind::Builds), [OPUS, SONNET, AGY, CODEX, SOL]);
     assert_eq!(ids(Kind::Coordinators), [OPUS, SONNET]);
-    assert_eq!(ids(Kind::Chats), [AUTOMATIC, OPUS, SONNET]);
+    assert_eq!(ids(Kind::Chats), [AUTOMATIC, OPUS, SONNET, AGY]);
+    assert_eq!(
+        catalog.resolve(Kind::Chats, AGY, false).model.unwrap().id,
+        AGY
+    );
+    assert_eq!(
+        catalog.resolve(Kind::Chats, AGY, true).model.unwrap().id,
+        SONNET
+    );
 }
 
 #[test]

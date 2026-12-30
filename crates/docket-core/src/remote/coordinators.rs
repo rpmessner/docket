@@ -295,10 +295,23 @@ fn launch_reply(bytes: &[u8], global: bool) -> Result<Launched, &'static str> {
 }
 
 fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'static str> {
+    use crate::herdr::owner_chat::{self, Mode};
+    let main = (!r.project.is_empty())
+        .then(|| crate::Repository::main_checkout(Path::new(&r.project)))
+        .transpose()
+        .map_err(|_error| "Cannot locate the main checkout")?;
+    let mode = main
+        .as_deref()
+        .map(|main| owner_chat::mode(main, c.chat.as_deref()))
+        .transpose()
+        .map_err(|_error| "Cannot verify the project's chat")?;
     let mut cmd =
         Command::new(launcher(config, &r.project).ok_or("Coordinator launcher disabled")?);
-    if !r.project.is_empty() {
+    if let Some(Mode::Legacy { after_agy }) = mode {
         cmd.arg("--pair");
+        if after_agy {
+            cmd.args(["--chat-agent", "claude"]);
+        }
     }
     cmd.args(["--headless", "--json"]);
     match (&c.presence, r.op.as_str(), &r.args) {
@@ -308,6 +321,9 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
                 && address == expected
                 && terminal_id(address) =>
         {
+            if let (Some(main), Some(Mode::Agy { model })) = (&main, &mode) {
+                return launch_agy(main, address.clone(), model.as_deref(), false);
+            }
             cmd.args(["--expect", address]);
         }
         (Presence::Missing, "start", Args::Empty {}) => (),
@@ -328,8 +344,27 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
     if !output.status.success() {
         return Err("Coordinator launch failed. Check coordinator-start on that machine.");
     }
+    if let (Some(main), Some(Mode::Agy { model })) = (&main, &mode) {
+        let coordinator = launch_reply(&output.stdout, true)?;
+        return launch_agy(main, coordinator.address, model.as_deref(), true);
+    }
     launch_reply(&output.stdout, r.project.is_empty())
 }
+
+fn launch_agy(
+    main: &Path,
+    address: String,
+    model: Option<&str>,
+    new_coordinator: bool,
+) -> Result<Launched, &'static str> {
+    let chat = herdr::owner_chat::ensure(main, &address, model, new_coordinator)
+        .map_err(|_error| "Antigravity chat did not start. Check the house guard and Herdr.")?;
+    Ok(Launched {
+        address,
+        chat: Some(chat),
+    })
+}
+
 pub(crate) fn launcher_search_path() -> Result<std::ffi::OsString, &'static str> {
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
     let path = docket_platform::herdr::client_path()

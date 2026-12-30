@@ -99,6 +99,65 @@ mod tests {
     }
 
     #[test]
+    fn owner_chat_accepts_agy_only_with_the_house_guard_installed() {
+        let home = machine_with_claude();
+        let root = home.path();
+        let install = |name: &str, text: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            docket_platform::save_capture(&path, text.as_bytes()).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        install(
+            "agy",
+            "#!/bin/sh\nprintf 'gemini-4-neon-low\\tGemini Neon (Low)\\n'\n",
+        );
+        install("python3", "#!/bin/sh\nexit 0\n");
+        let args = [
+            "model-defaults",
+            "set",
+            "chats=agy:gemini-4-neon-low",
+            "--owner",
+            "--json",
+        ];
+        assert!(!run(&home, &args).status.success());
+        fs::create_dir_all(root.join(".agents/skills")).unwrap();
+        let dispatch = root.join("shared/skills/dispatch");
+        fs::create_dir_all(&dispatch).unwrap();
+        std::os::unix::fs::symlink(dispatch, root.join(".agents/skills/dispatch")).unwrap();
+        for path in [
+            "shared/pi/house-guard/agy-hook.py",
+            "shared/pi/house-guard/check-file.py",
+            ".claude/hooks/docket-owner.py",
+            ".claude/hooks/block-dangerous-shell.sh",
+            ".claude/hooks/block-sensitive-commit.sh",
+        ] {
+            install(path, "fixture");
+        }
+        let out: Shown = ok(&run(&home, &args));
+        assert_eq!(out.saved.chats, "agy:gemini-4-neon-low");
+        assert_eq!(
+            out.next.owner_chat.model.unwrap().id,
+            "agy:gemini-4-neon-low"
+        );
+        assert_eq!(out.next.issue_chat.model.unwrap().id, SONNET);
+        assert!(
+            !run(
+                &home,
+                &[
+                    "model-defaults",
+                    "set",
+                    "coordinators=agy:gemini-4-neon-low",
+                    "--owner",
+                    "--json"
+                ]
+            )
+            .status
+            .success()
+        );
+    }
+
+    #[test]
     fn agent_set_is_refused_without_writing_any_settings() {
         let home = tempfile::tempdir().unwrap();
         let result = run(&home, &["model-defaults", "set", "chats=automatic"]);

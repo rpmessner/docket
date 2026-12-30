@@ -699,6 +699,7 @@ mod tests {
                 scratch: None,
                 scope: None,
                 slot_launch: None,
+                session_agent: None,
             });
             t.cwd = cwd.map(Path::to_owned);
             snapshot.terminals.insert(address.into(), t);
