@@ -90,6 +90,23 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
     s
 }
 
+fn schedule_card(root: &std::path::Path, id: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    Repository::move_column(
+        root,
+        id,
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap();
+}
+
 fn seed_work(root: &std::path::Path) {
     let pending = root.join("tickets/test-1.1.md");
     let text = std::fs::read_to_string(&pending)
@@ -111,10 +128,7 @@ fn seed_work(root: &std::path::Path) {
             .unwrap()
             .write_all(ticket.as_bytes())
             .unwrap();
-        Repository::load(root)
-            .unwrap()
-            .edit_go(id, true, Some(Role::Owner))
-            .unwrap();
+        schedule_card(root, id);
     }
 }
 

@@ -924,6 +924,21 @@ impl Session {
             self.click_target("Choose All projects");
             return;
         }
+        if !self.visible(label)
+            && self.visible("Project picker")
+            && self.shell.read_with(&self.app, |shell, _| {
+                shell.model.as_ref().is_some_and(|model| {
+                    model
+                        .repos
+                        .iter()
+                        .any(|row| crate::model::name(&row.root) == label)
+                })
+            })
+        {
+            self.click_target("Project picker");
+            self.click_target(&format!("Choose {label}"));
+            return;
+        }
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.
         if (matches!(label, "Needs you" | "Decisions") || decision_route(label).is_some())
@@ -3009,7 +3024,8 @@ fn build_limit_click_survives_an_in_flight_reload() {
         model.add_repo(docket_core::Repository::load(&root).expect("load"));
         model
     };
-    s.hit("Set limit for all projects");
+    s.hit("List");
+    s.hit("build indicator");
     let started = std::time::Instant::now();
     let stale = snapshot();
     s.hit("Repo (test)-+");
@@ -3031,7 +3047,8 @@ fn build_limit_click_survives_an_in_flight_reload() {
 #[test]
 fn build_limit_clicks_before_redraw_accumulate() {
     let mut s = Session::open();
-    s.hit("Set limit for all projects");
+    s.hit("List");
+    s.hit("build indicator");
     let position = s.bounds("Repo (test)-+").center();
     s.app
         .update_window(s.handle.into(), |_, window, cx| {

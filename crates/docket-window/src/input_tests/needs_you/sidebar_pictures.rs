@@ -50,9 +50,8 @@ pub(super) fn seed(s: &mut Session) -> String {
     display.ask = "Field crews sometimes work offline for a week. Should unsent drafts stay on the device for 30 days before they expire?".into();
     let question_id = display.header.id.clone();
     s.shell.update(&mut s.app, |shell, cx| {
-        let mut repo = docket_core::Repository::load(&root).unwrap();
-        repo.edit_go(RESEARCH, true, Some(docket_core::Role::Owner))
-            .unwrap();
+        super::schedule_card(&root, RESEARCH);
+        let repo = docket_core::Repository::load(&root).unwrap();
         let model = shell.model.as_mut().unwrap();
         model.repos[0] = repo.into();
         let rows = model.questions.get_mut(&root).unwrap();
