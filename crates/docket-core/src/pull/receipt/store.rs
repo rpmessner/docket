@@ -208,10 +208,7 @@ pub fn ticket_rule_answer(
     (project_type, Some(answer))
 }
 
-/// Whether the committed project instructions declare a post-merge install.
-/// # Errors
-/// The cached declaration exists but cannot be read or parsed.
-fn declares_install(main: &Path) -> io::Result<bool> {
+fn declared_install(main: &Path) -> io::Result<Option<String>> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Declaration {
@@ -219,45 +216,50 @@ fn declares_install(main: &Path) -> io::Result<bool> {
         install: String,
     }
     let Some(text) = merge_types::committed_blob(main, "HEAD", ".agents/closeout.toml")? else {
-        return Ok(false);
+        return Ok(None);
     };
     let parsed: Declaration = toml::from_str(&text).map_err(io::Error::other)?;
-    Ok(!parsed.target.trim().is_empty() && !parsed.install.trim().is_empty())
+    Ok(
+        (!parsed.target.trim().is_empty() && !parsed.install.trim().is_empty())
+            .then_some(parsed.install),
+    )
 }
 
-/// Without a completion report from Foreman, require a handoff if a post-merge
-/// step applies. Unreadable rules also require a handoff.
-#[must_use]
-pub fn post_merge_required(
+/// The commands a Foreman finish must account for, using the effective install replacement
+/// and keeping post-merge custom steps from both the current rules and the build's copy.
+/// # Errors
+/// A configured install declaration or followed settings could not be read.
+pub fn post_merge_commands(
     repo: &Repository,
     ticket: &crate::Ticket,
     pull: impl FnOnce() -> Option<crate::rules::Pull>,
-) -> bool {
+) -> io::Result<Vec<String>> {
     use crate::{
         rules::{Stage, Ticket},
         settings::format::StepPoint,
     };
-    let Ok(declared) = declares_install(&repo.root) else {
-        return true;
-    };
+    let declared = declared_install(&repo.root)?;
     let Some(store) = followed_store(&repo.root) else {
-        return declared;
+        return Ok(declared.into_iter().collect());
     };
-    let Some((document, _)) = store.effective_source(jiff::Timestamp::now()) else {
-        return true;
-    };
-    let Ok(copy) = store.existing_copy(&ticket.id) else {
-        return true;
-    };
-    let after_merge = |steps: &[crate::settings::format::CustomStep]| {
-        steps.iter().any(|step| step.point == StepPoint::AfterMerge)
-    };
-    if after_merge(&document.custom_steps)
-        || copy.as_ref().is_some_and(|c| after_merge(&c.custom_steps))
-    {
-        return true;
-    }
-    (declared || document.install_step.is_some() || copy.is_some_and(|c| c.install_step.is_some()))
+    let (document, _) = store
+        .effective_source(jiff::Timestamp::now())
+        .ok_or_else(|| io::Error::other("Cannot read the project's post-merge settings."))?;
+    let copy = store.existing_copy(&ticket.id).map_err(io::Error::other)?;
+    let install = document
+        .install_step
+        .or_else(|| copy.as_ref()?.install_step.clone())
+        .map(|step| step.command)
+        .or(declared);
+    let custom = document
+        .custom_steps
+        .into_iter()
+        .chain(copy.into_iter().flat_map(|c| c.custom_steps));
+    let mut commands = custom
+        .filter(|step| step.point == StepPoint::AfterMerge)
+        .map(|step| step.command)
+        .collect::<Vec<_>>();
+    if let Some(install) = install
         && ticket_rule_answer(
             &repo.root,
             &ticket.id,
@@ -266,6 +268,10 @@ pub fn post_merge_required(
         )
         .1
         .is_none_or(|answer| answer.applies(Stage::Install))
+    {
+        commands.push(install);
+    }
+    Ok(commands)
 }
 
 fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {

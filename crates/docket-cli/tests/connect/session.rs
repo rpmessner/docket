@@ -156,11 +156,14 @@ esac
                 "'pr view') case \"$3\" in\n",
                 "*/43) /usr/bin/cat \"$HOME/work-pull.json\" ;;\n",
                 "*) /usr/bin/cat \"$HOME/pull.json\" ;;\nesac ;;\n",
-                "'pr list') echo '[]' ;;\n",
+                "'pr list') if [ -f \"$HOME/open-pulls.json\" ]; then /usr/bin/cat \"$HOME/open-pulls.json\"; else echo '[]'; fi ;;\n",
                 "*) case \"$*\" in\n",
                 "'api repos/demo/app/pulls/42/files?per_page=100&page=1 '*)\n",
                 "    if [ -f \"$HOME/after-files.json\" ]; then /usr/bin/mv \"$HOME/after-files.json\" \"$HOME/pull.json\"; fi\n",
                 "    /usr/bin/cat \"$HOME/files.json\" ;;\n",
+                "'api repos/demo/app/pulls/42/files?per_page=100&page=2 '*) /usr/bin/cat \"$HOME/files-2.json\" ;;\n",
+                "'api repos/demo/app/pulls/43/files?per_page=100&page=1 '*) /usr/bin/cat \"$HOME/work-files.json\" ;;\n",
+                "'api repos/demo/app/git/ref/heads/main --hostname github.com') /usr/bin/cat \"$HOME/live-base.json\" ;;\n",
                 "*) exit 1 ;;\nesac ;;\nesac\n",
             ),
             0o700,
@@ -1599,15 +1602,19 @@ impl<'a> ForgePull<'a> {
 }
 
 fn forge_files<const N: usize>(machine: &Machine, paths: [&str; N]) {
+    write_file_page(&machine.home.join("files.json"), paths);
+}
+
+fn write_file_page<'a>(path: &Path, paths: impl IntoIterator<Item = &'a str>) {
     #[derive(Serialize)]
     struct Changed<'a> {
         filename: &'a str,
     }
-    let files = paths.map(|filename| Changed { filename });
-    put(
-        &machine.home.join("files.json"),
-        &serde_json::to_string(files.as_slice()).unwrap(),
-    );
+    let files: Vec<_> = paths
+        .into_iter()
+        .map(|filename| Changed { filename })
+        .collect();
+    put(path, &serde_json::to_string(&files).unwrap());
 }
 
 #[derive(Serialize)]
@@ -1626,11 +1633,11 @@ fn typed_pull(machine: &Machine, ticket: &str, body: &str, path: &str) {
     forge_files(machine, [path]);
 }
 
-fn checked_merge(run: &str, commit: &str, checks: &[&str]) -> FromForeman {
+fn checked_merge(run: &str, id: &str, commit: &str, checks: &[&str]) -> FromForeman {
     FromForeman::Ask {
-        id: "m1".into(),
+        id: id.into(),
         run: run.into(),
-        ask: "m1".into(),
+        ask: id.into(),
         request: Request::Merge(Merge {
             pull: PULL.into(),
             commit: commit.into(),
@@ -1666,7 +1673,7 @@ fn prototyping_can_use_the_merge_asks_passed_checks_before_the_draft_is_committe
     let (mut peer, run) = start_work_pull(&machine, &ticket);
     typed_pull(&machine, &ticket, "**Door:** two-way", "src/app.rs");
     peer.apply(
-        &checked_merge(&run, NEW_HEAD, &["touch must-not-run"]),
+        &checked_merge(&run, "m1", NEW_HEAD, &["touch must-not-run"]),
         "m1",
     );
     let path = machine
@@ -1681,6 +1688,7 @@ fn prototyping_can_use_the_merge_asks_passed_checks_before_the_draft_is_committe
     assert!(
         matches!(peer.next(), FromDocket::Answer { outcome: AnswerOutcome::Approved, commit: Some(pin), .. } if pin == NEW_HEAD)
     );
+    assert_eq!(card(&machine, &ticket).column(), Column::Review);
     let verdict = machine
         .command(&["pull", "show", PULL, "--json"])
         .output()
@@ -1748,7 +1756,7 @@ fn check_attestations_keep_gate_and_owner_refusals() {
             git(&machine.root, &["add", &draft]);
             git(&machine.root, &["commit", "-m", "Record failing check"]);
         }
-        peer.send(&checked_merge(&run, NEW_HEAD, checks));
+        peer.send(&checked_merge(&run, "m1", NEW_HEAD, checks));
         assert_eq!(
             peer.next(),
             FromDocket::Ack { id: "m1".into() },
@@ -1762,6 +1770,9 @@ fn check_attestations_keep_gate_and_owner_refusals() {
         );
         let exists = machine.root.join(draft).exists();
         assert_eq!(exists, state != "missing");
+        // A queued approved answer would arrive before the refusal to finish.
+        peer.send(&finish(&run, "f1", FinishOutcome::Merged, Some(NEW_HEAD)));
+        peer.refused(RefusalCode::NotAllowed);
         peer.disconnect();
     }
 }
@@ -1773,7 +1784,7 @@ fn checks_at_a_stale_pin_do_not_write_a_draft() {
     let ticket = machine.ticket("Change head");
     let (mut peer, run) = start_work_pull(&machine, &ticket);
     typed_pull(&machine, &ticket, "**Door:** two-way", "src/app.rs");
-    peer.apply(&checked_merge(&run, OLD_HEAD, &["test"]), "m1");
+    peer.apply(&checked_merge(&run, "m1", OLD_HEAD, &["test"]), "m1");
     assert!(matches!(
         peer.next(),
         FromDocket::Answer {
@@ -1787,6 +1798,37 @@ fn checks_at_a_stale_pin_do_not_write_a_draft() {
             .join(format!("builds/{ticket}/gate-results.json"))
             .exists()
     );
+    peer.disconnect();
+}
+
+#[test]
+fn a_fresh_attestation_supersedes_a_committed_fail_only_at_the_live_head() {
+    let machine = Machine::new();
+    configure_project_type(&machine, "prototyping");
+    let ticket = machine.ticket("Rerun failed checks");
+    let (mut peer, run) = start_work_pull(&machine, &ticket);
+    typed_pull(&machine, &ticket, "**Door:** two-way", "src/app.rs");
+    machine.exec(&["pull", "record-gate", PULL, NEW_HEAD, "fail", "test"]);
+    let path = format!("builds/{ticket}/gate-results.json");
+    git(&machine.root, &["add", &path]);
+    git(&machine.root, &["commit", "-m", "Record failed check"]);
+    let recorded = fs::read(machine.root.join(&path)).unwrap();
+    peer.apply(&checked_merge(&run, "m1", OLD_HEAD, &["test"]), "m1");
+    let FromDocket::Answer {
+        id,
+        outcome: AnswerOutcome::OutOfDate,
+        ..
+    } = peer.next()
+    else {
+        panic!("a pass at the wrong head cannot override a fail");
+    };
+    peer.ack(&id);
+    assert_eq!(fs::read(machine.root.join(&path)).unwrap(), recorded);
+    peer.apply(&checked_merge(&run, "m2", NEW_HEAD, &["test"]), "m2");
+    assert!(matches!(peer.next(), FromDocket::Answer {
+        outcome: AnswerOutcome::Approved, commit: Some(pin), ..
+    } if pin == NEW_HEAD));
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
     peer.disconnect();
 }
 
@@ -1849,6 +1891,20 @@ fn ask_records(peer: &mut Peer, run: &str, id: &str, pin: &str, expected: Answer
     peer.ack(&id);
 }
 
+fn list_open_work(machine: &Machine, pull: &ForgePull<'_>) {
+    #[derive(Serialize)]
+    struct Listed<'a> {
+        number: u32,
+        #[serde(flatten)]
+        pull: &'a ForgePull<'a>,
+    }
+    put(
+        &machine.home.join("open-pulls.json"),
+        &serde_json::to_string(&[Listed { number: 43, pull }]).unwrap(),
+    );
+    pull.save(&machine.home.join("work-pull.json"));
+}
+
 #[test]
 fn a_records_merge_does_not_move_the_card_or_spend_the_work_approval() {
     const WORK_PULL: &str = "https://github.com/demo/app/pull/43";
@@ -1856,13 +1912,10 @@ fn a_records_merge_does_not_move_the_card_or_spend_the_work_approval() {
     allow_records_merges(&machine);
     let ticket = machine.ticket("Change code");
     let (mut peer, run) = start_work_pull(&machine, &ticket);
-    ForgePull::open(
-        WORK_PULL,
-        NEW_HEAD,
-        &format!("feat/{ticket}-work"),
-        &machine.base,
-    )
-    .save(&machine.home.join("work-pull.json"));
+    let work_branch = format!("feat/{ticket}-work");
+    let mut work = ForgePull::open(WORK_PULL, NEW_HEAD, &work_branch, &machine.base);
+    work.body = Some("");
+    list_open_work(&machine, &work);
     machine.approve_pull(WORK_PULL, NEW_HEAD);
     let verdict = || machine.read::<PullVerdict>(&["pull", "show", WORK_PULL, "--json"]);
     let before_verdict = verdict();
@@ -1876,20 +1929,20 @@ fn a_records_merge_does_not_move_the_card_or_spend_the_work_approval() {
     let pull_path = machine.home.join("pull.json");
     let branch = "chore/demo-other-records";
     let mut pull = records_pull(OLD_HEAD, branch, &machine.base, "SUCCESS");
-    let gate_path = format!("builds/{ticket}/gate-results.json");
-    forge_files(&machine, [&gate_path, "tickets/demo-other.md"]);
+    let gate_path = "builds/demo-other/gate-results.json";
+    forge_files(&machine, [gate_path, "tickets/demo-other.md"]);
     pull.save(&pull_path);
     ask_records(&mut peer, &run, "m1", OLD_HEAD, AnswerOutcome::Approved);
     pull.state = "MERGED";
     pull.save(&pull_path);
     put(
-        &machine.root.join(&gate_path),
+        &machine.root.join(gate_path),
         r#"{"version":1,"records":[]}"#,
     );
-    git(&machine.root, &["add", &gate_path]);
+    git(&machine.root, &["add", gate_path]);
     git(
         &machine.root,
-        &["commit", "-m", "Merge ticket records", "--", &gate_path],
+        &["commit", "-m", "Merge ticket records", "--", gate_path],
     );
     git(
         &machine.root,
@@ -1899,6 +1952,162 @@ fn a_records_merge_does_not_move_the_card_or_spend_the_work_approval() {
     peer.refused(RefusalCode::NotAllowed);
     assert_eq!(card(&machine, &ticket), before_card);
     assert_eq!(verdict(), before_verdict);
+    peer.disconnect();
+}
+
+#[test]
+fn records_by_an_open_work_pull_would_break_carry_after_a_clean_base_merge() {
+    const WORK: &str = "https://github.com/demo/app/pull/43";
+    let machine = Machine::new();
+    allow_records_merges(&machine);
+    let ticket = machine.ticket("Change code");
+    let (mut peer, run) = start_work_pull(&machine, &ticket);
+    let markdown = machine.root.join(format!("tickets/{ticket}.md"));
+    let text = fs::read_to_string(&markdown)
+        .unwrap()
+        .replace("## Visual change\nNo", "## Visual change\nYes");
+    put(&markdown, &text);
+    let path = format!("builds/{ticket}/report.md");
+    let report = &machine.root.join(&path);
+    put(report, "first\na\nb\nc\nlast\n");
+    git(&machine.root, &["add", &path]);
+    git(
+        &machine.root,
+        &["commit", "-m", "Base records", "--", &path],
+    );
+    let base = git(&machine.root, &["rev-parse", "HEAD"]);
+    let branch = format!("feat/{ticket}-work");
+    git(&machine.root, &["switch", "-c", &branch]);
+    put(report, "code-side\na\nb\nc\nlast\n");
+    put(&machine.root.join("src/app.rs"), "fn main() {}\n");
+    git(&machine.root, &["add", "src/app.rs"]);
+    git(
+        &machine.root,
+        &["commit", "-am", "Work on the code and report"],
+    );
+    let work_head = git(&machine.root, &["rev-parse", "HEAD"]);
+    git(&machine.root, &["switch", "-c", "chore/records", &base]);
+    put(report, "first\na\nb\nc\nrecords-side\n");
+    git(&machine.root, &["commit", "-am", "Refresh report"]);
+    let record_head = git(&machine.root, &["rev-parse", "HEAD"]);
+    let mut work = ForgePull::open(WORK, &work_head, &branch, &base);
+    work.body = Some("");
+    work.changed_files = Some(2);
+    write_file_page(
+        &machine.home.join("work-files.json"),
+        [path.as_str(), "src/app.rs"],
+    );
+    list_open_work(&machine, &work);
+    machine.approve_pull(WORK, &work_head);
+    let verdict: PullVerdict = machine.read(&["pull", "show", WORK, "--json"]);
+    assert_eq!(verdict.reason, "owner_approved");
+    let mut records = records_pull(&record_head, "chore/records", &base, "SUCCESS");
+    records.changed_files = Some(1);
+    records.save(&machine.home.join("pull.json"));
+    forge_files(&machine, [path.as_str()]);
+    ask_records(
+        &mut peer,
+        &run,
+        "m1",
+        &record_head,
+        AnswerOutcome::Unanswered,
+    );
+
+    // If the refused records merge were allowed, Git could merge that base cleanly but
+    // the overlapping path in this visual PR would no longer qualify for approval carry.
+    git(
+        &machine.root,
+        &["update-ref", "refs/remotes/origin/main", &record_head],
+    );
+    git(&machine.root, &["switch", &branch]);
+    git(
+        &machine.root,
+        &["merge", "--no-ff", "-m", "Merge moved base", &record_head],
+    );
+    assert_eq!(
+        fs::read_to_string(report).unwrap(),
+        "code-side\na\nb\nc\nrecords-side\n"
+    );
+    let merged_head = git(&machine.root, &["rev-parse", "HEAD"]);
+    work.head_ref_oid = &merged_head;
+    work.base_ref_oid = &record_head;
+    work.save(&machine.home.join("work-pull.json"));
+    put(
+        &machine.home.join("live-base.json"),
+        &format!(
+            r#"{{"ref":"refs/heads/main","object":{{"type":"commit","sha":"{record_head}"}}}}"#
+        ),
+    );
+    let verdict: PullVerdict = machine.read(&["pull", "show", WORK, "--json"]);
+    assert_eq!(verdict.reason, "stale");
+    assert!(!verdict.approved);
+    put(
+        &markdown,
+        &text.replace("## Visual change\nYes", "## Visual change\nNo"),
+    );
+    let nonvisual: PullVerdict = machine.read(&["pull", "show", WORK, "--json"]);
+    assert_eq!(nonvisual.reason, "approval_carried");
+    peer.disconnect();
+}
+
+#[test]
+fn records_asks_read_every_file_page_before_approving() {
+    let machine = Machine::new();
+    allow_records_merges(&machine);
+    let ticket = machine.ticket("Change code");
+    let (mut peer, run) = start_work_pull(&machine, &ticket);
+    let mut pull = records_pull(
+        OLD_HEAD,
+        "chore/demo-unrelated-records",
+        &machine.base,
+        "SUCCESS",
+    );
+    pull.changed_files = Some(101);
+    pull.save(&machine.home.join("pull.json"));
+    let first: Vec<_> = (0..100)
+        .map(|i| format!("builds/demo-other/record-{i}.md"))
+        .collect();
+    write_file_page(
+        &machine.home.join("files.json"),
+        first.iter().map(String::as_str),
+    );
+    let second = machine.home.join("files-2.json");
+    write_file_page(&second, ["src/app.rs"]);
+    ask_records(&mut peer, &run, "m1", OLD_HEAD, AnswerOutcome::Unanswered);
+    write_file_page(&second, ["tickets/demo-other.md"]);
+    ask_records(&mut peer, &run, "m2", OLD_HEAD, AnswerOutcome::Approved);
+    peer.disconnect();
+}
+
+#[test]
+fn an_ordinary_ask_cannot_close_work_with_its_records_merge() {
+    let machine = Machine::new();
+    allow_records_merges(&machine);
+    let ticket = machine.ticket("Change code");
+    let (mut peer, run) = start_work_pull(&machine, &ticket);
+    let branch = format!("chore/{ticket}-records");
+    let pull_path = machine.home.join("pull.json");
+    let mut pull = records_pull(OLD_HEAD, &branch, &machine.base, "SUCCESS");
+    forge_files(
+        &machine,
+        [
+            &format!("tickets/{ticket}.md"),
+            "builds/demo-other/report.md",
+        ],
+    );
+    pull.save(&pull_path);
+    peer.send(&merge(&run, "m1", OLD_HEAD));
+    peer.refused(RefusalCode::NotAllowed);
+    pull.state = "MERGED";
+    pull.save(&pull_path);
+    let mut finish = finish(&run, "f1", FinishOutcome::Merged, Some(OLD_HEAD));
+    if let FromForeman::Finish { after_merge, .. } = &mut finish {
+        after_merge.push("task install".into());
+    }
+    peer.send(&finish);
+    peer.refused(RefusalCode::NotAllowed);
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(shown.status, "in_progress");
     peer.disconnect();
 }
 
@@ -1968,9 +2177,19 @@ fn a_required_install_can_finish_at_the_approved_merged_head() {
     assert_eq!(card(&machine, &ticket).column(), Column::Review);
     peer.send(&report("blank", " "));
     peer.refused(RefusalCode::Invalid);
+    peer.send(&report("wrong", "true"));
+    let FromDocket::Refusal {
+        code: RefusalCode::NotAllowed,
+        message,
+        ..
+    } = peer.next()
+    else {
+        panic!("an unrelated command cannot close the ticket");
+    };
+    assert!(message.contains("\"task install\""), "{message}");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
     assert_eq!(shown.status, "in_progress");
-    peer.apply(&report("f1", "task install"), "f1");
+    peer.apply(&report("f1", "  task install\t"), "f1");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
     assert_eq!(shown.status, "closed");
     assert_eq!(card(&machine, &ticket).column(), Column::Done);

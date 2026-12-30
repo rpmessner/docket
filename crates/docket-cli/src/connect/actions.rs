@@ -496,25 +496,7 @@ pub(super) fn finish<'a>(
                 "The approved pull request has not merged at this head.",
             ));
         }
-        let repo = Repository::load(&run.root).map_err(repo_refusal)?;
-        let ticket = repo
-            .get(&run.ticket)
-            .ok_or_else(|| Refused::new(RefusalCode::OutOfDate, "The run's ticket is gone."))?;
-        if after_merge.is_empty()
-            && ticket.status() != Status::Closed
-            && docket_core::pull::receipt::post_merge_required(&repo, ticket, || {
-                let Ok(facts) = crate::pull::merged_facts(pull, pin) else {
-                    return None;
-                };
-                Some(facts)
-            })
-        {
-            // Finish the run and free its slot, not the ticket. The legacy hold
-            // keeps the old queue from offering a second build before close-out.
-            if !repo.observed_holds(&[]).contains_key(&run.ticket) {
-                repo.hold_after_foreman_merge(&run.ticket, pull)
-                    .map_err(repo_refusal)?;
-            }
+        if !post_merge_ready(run, pull, pin, after_merge)? {
             return Ok(());
         }
     }
@@ -541,6 +523,54 @@ pub(super) fn finish<'a>(
         crate::board_events::complete(&run.root, &run.ticket, true).map_err(board_refusal)?;
     }
     Ok(())
+}
+
+fn post_merge_ready(
+    run: &Run,
+    pull: &str,
+    pin: &str,
+    after_merge: &[String],
+) -> Result<bool, Refused> {
+    let repo = Repository::load(&run.root).map_err(repo_refusal)?;
+    let ticket = repo
+        .get(&run.ticket)
+        .ok_or_else(|| Refused::new(RefusalCode::OutOfDate, "The run's ticket is gone."))?;
+    if ticket.status() == Status::Closed {
+        return Ok(true);
+    }
+    let required = docket_core::pull::receipt::post_merge_commands(&repo, ticket, || {
+        let Ok(facts) = crate::pull::merged_facts(pull, pin) else {
+            return None;
+        };
+        Some(facts)
+    });
+    if after_merge.is_empty() && !required.as_ref().is_ok_and(Vec::is_empty) {
+        // Legacy clients hand off close-out and free the slot without closing the ticket.
+        if !repo.observed_holds(&[]).contains_key(&run.ticket) {
+            repo.hold_after_foreman_merge(&run.ticket, pull)
+                .map_err(repo_refusal)?;
+        }
+        return Ok(false);
+    }
+    let required =
+        required.map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
+    let missing: std::collections::BTreeSet<_> = required
+        .iter()
+        .map(|cmd| cmd.trim())
+        .filter(|required| {
+            !after_merge
+                .iter()
+                .any(|reported| reported.trim() == *required)
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(true)
+    } else {
+        Err(Refused::new(
+            RefusalCode::NotAllowed,
+            format!("Required after-merge commands not reported: {missing:?}."),
+        ))
+    }
 }
 
 fn edit(

@@ -1,3 +1,4 @@
+mod records_guard;
 pub(super) mod wording;
 use crate::{CliError, output};
 use docket_core::{
@@ -597,8 +598,12 @@ pub(super) fn records_for_run(
     if live.state != "OPEN" {
         return Err(Verdict::Unavailable);
     }
+    let changes = std::cell::LazyCell::new(|| read_changes(&store, url, fields, &live));
     if !matches!(
-        reviewed_open_verdict(&store, &live, fields),
+        reviewed_open_verdict(&store, &live, || PullChanges {
+            body: changes.body,
+            files: changes.files.clone(),
+        }),
         Ok(Allowed::Records)
     ) {
         return Ok(AnswerOutcome::Unanswered);
@@ -607,6 +612,12 @@ pub(super) fn records_for_run(
     // across pagination, even for projects without typed merge rules.
     if live.base_ref_oid.is_none() {
         return Err(Verdict::Unavailable);
+    }
+    let FileList::Complete(files) = &changes.files else {
+        return Err(Verdict::Unavailable);
+    };
+    if records_guard::overlaps_open_review(&store, url, files)? {
+        return Ok(AnswerOutcome::Unanswered);
     }
     if read_live(&store, url, fields)? != live {
         return Ok(AnswerOutcome::OutOfDate);
@@ -626,12 +637,16 @@ fn verify_run_checkout(store: &Store<'_>, root: &std::path::Path) -> Result<(), 
     }
 }
 
-fn reviewed_open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed, Refused> {
-    let allowed = open_verdict(store, live, fields)?;
+fn reviewed_open_verdict<'a>(
+    store: &Store<'_>,
+    live: &Live,
+    changes: impl Fn() -> PullChanges<'a>,
+) -> Result<Allowed, Refused> {
+    let allowed = verdict_with_changes(store, live, &changes)?;
     // Review skipped as not risky is now risky here. No approval overrides it.
     let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
     if store.review_skipped(head, || {
-        let Ok(facts) = facts_of(store, live, fields) else {
+        let Ok(facts) = facts_with_changes(store, live, changes) else {
             return None;
         };
         Some(facts)
@@ -681,32 +696,40 @@ fn lookup_pull(
     let mut blockers = None;
     let mut why = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
-        "OPEN" => match reviewed_open_verdict(&store, &live, fields) {
-            Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
-            Ok(Allowed::Carried { head, at }) => {
-                (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
-            }
-            Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
-            Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
-            Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
-            Ok(Allowed::Settings(allowed)) => {
-                why = Some(allowed.why);
-                (Verdict::SettingsAllowed, None, None)
-            }
-            Err(Refused::Blocked(open)) => {
-                blockers = Some(open);
-                (Verdict::Blocked, None, None)
-            }
-            Err(Refused::Verdict(reason)) => {
-                if matches!(reason, Verdict::Missing | Verdict::Stale) {
-                    // A followed project says which setting made this wait.
-                    let head =
-                        PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-                    why = store.settings_waiting(head, || read_changes(&store, url, fields, &live));
+        "OPEN" => {
+            match reviewed_open_verdict(&store, &live, || read_changes(&store, url, fields, &live))
+            {
+                Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
+                Ok(Allowed::Carried { head, at }) => {
+                    (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
                 }
-                (reason, None, None)
+                Ok(Allowed::Records) if run.is_some() => return Err(Verdict::RecordsOnly),
+                Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
+                Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
+                Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
+                Ok(Allowed::Settings(allowed)) => {
+                    why = Some(allowed.why);
+                    (Verdict::SettingsAllowed, None, None)
+                }
+                Err(Refused::Blocked(open)) => {
+                    blockers = Some(open);
+                    (Verdict::Blocked, None, None)
+                }
+                Err(Refused::Verdict(reason)) => {
+                    if matches!(reason, Verdict::Missing | Verdict::Stale) {
+                        // A followed project says which setting made this wait.
+                        let head = PullHead::new(
+                            &live.head_ref_oid,
+                            &live.head_ref_name,
+                            &live.base_ref_name,
+                        );
+                        why = store
+                            .settings_waiting(head, || read_changes(&store, url, fields, &live));
+                    }
+                    (reason, None, None)
+                }
             }
-        },
+        }
         "CLOSED" | "MERGED" => {
             notify_finished(url);
             let _cleanup =
