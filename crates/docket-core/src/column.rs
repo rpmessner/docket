@@ -135,6 +135,11 @@ impl Move {
     }
 
     #[must_use]
+    pub const fn actor(&self) -> Actor {
+        self.actor
+    }
+
+    #[must_use]
     pub const fn at(&self) -> Timestamp {
         self.at
     }
