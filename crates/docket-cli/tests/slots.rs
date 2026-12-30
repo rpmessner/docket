@@ -612,12 +612,11 @@ mod tests {
         project(&home, &main, "apple");
         configure(&home, &[&main], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        // Closing a child cannot remove its parent's shared Go; a stale
-        // checkout still sees the child as open under that Go.
-        let epic = scheduled_ticket(&home, &main, &["--type", "epic"]);
-        let closed = create(&home, &main, &["--parent", &epic]).id;
+        // The stale checkout still has the child's Ready move in Git.
+        let epic = create(&home, &main, &["--type", "epic"]).id;
+        let closed = scheduled_ticket(&home, &main, &["--parent", &epic]);
         git(&main, &["add", "docket.toml", "tickets"]);
-        git(&main, &["commit", "-m", "Open with Go"]);
+        git(&main, &["commit", "-m", "Ready child"]);
         git(
             &main,
             &["worktree", "add", "--detach", worktree.to_str().unwrap()],
@@ -997,6 +996,7 @@ mod tests {
             &base,
             "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}\n",
         );
+        reschedule_card(&root, &ticket);
         let shown = read(&home, &root);
         assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
         assert_eq!(shown.granted[0].job, "new", "{shown:?}");
@@ -1076,6 +1076,7 @@ mod tests {
             );
         }
         build_loop(&root, &ticket, &new_branch, &tree, &base, &stages);
+        reschedule_card(&root, &ticket);
         let shown = read(&home, &root);
         assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
         let grant = &shown.granted[0];
@@ -1108,10 +1109,9 @@ mod tests {
         assert_eq!(read(&home, &root).granted[0].job, "fix_round");
     }
 
-    /// An open Go ticket whose loop sits at stage `end` after `retire --keep`,
-    /// with no build, hold, pull, step or question, is startable work.
+    /// An earlier retired loop must not bar fresh work after owner rescheduling.
     #[test]
-    fn an_open_go_ticket_left_at_stage_end_by_retire_keep_gets_a_grant() {
+    fn a_rescheduled_ticket_left_at_stage_end_by_retire_keep_gets_a_grant() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let root = home.join("repo");
@@ -1145,6 +1145,7 @@ mod tests {
             "866e108aaea2865ea736562e48ab9b2b19b5f1df",
             "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"to\":\"end\",\"evidence\":\"retire --keep follow-up\"}\n",
         );
+        reschedule_card(&root, &ticket);
         let shown = read(&home, &root);
         assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
         assert_eq!(shown.granted[0].job, "new", "{shown:?}");
@@ -2021,7 +2022,10 @@ mod tests {
         let root = home.join("repo");
         let history = CollisionHistory::new(&home.join(".local/share/docket"));
         let reason = "expected an unclaimed ticket";
-        schedule_card(&root, &ticket);
+        assert_eq!(
+            saved_card(&root, &ticket).column(),
+            docket_core::column::Column::Ready
+        );
         ok(
             &home,
             &root,
@@ -2519,6 +2523,7 @@ mod tests {
             ticket
         );
         herdr(&home, &[]);
+        reschedule_card(&root, &ticket);
         let retry = read(&home, &root);
         assert_eq!(retry.next, std::slice::from_ref(&ticket));
         assert_ne!(
@@ -2532,6 +2537,7 @@ mod tests {
         let head = git(&tree, &["rev-parse", "HEAD"]);
         pull_roster(&home, &[forge_pull(&branch, &head, "main", &base)]);
         herdr(&home, &[]);
+        review_card(&root, &ticket);
         let published = read(&home, &root);
         assert!(published.next.is_empty(), "{published:?}");
         let blockers = exact(&home, HistoryEvent::Collision, &rival);
@@ -2610,6 +2616,7 @@ mod tests {
         .map(|path| (path, collision_ticket(&home, &root, path, "1")));
         configure(&home, &[&root], "[builds]\nglobal = 12\n");
         herdr(&home, &[(&rival, "done")]);
+        review_card(&root, &rival);
         pull_roster(&home, &[]);
         let scored = read(&home, &root);
         assert_eq!(scored.granted.len(), 8);
@@ -2758,6 +2765,7 @@ mod tests {
         let mut pin = forge_pull(&branch, &head, "main", &base);
         pull_roster(&home, std::slice::from_ref(&pin));
         herdr(&home, &[(&rival, "done")]);
+        review_card(&root, &rival);
         let scored = read(&home, &root);
         assert_eq!(tickets(&scored.granted), [candidate.as_str()]);
         assert_eq!(
@@ -2808,6 +2816,7 @@ mod tests {
         git(&root, &["switch", "-q", "--detach", &base]);
         pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
         herdr(&home, &[(&id, "done")]);
+        review_card(&root, &id);
         assert!(read(&home, &root).granted.is_empty());
         assert_eq!(
             exact(&home, HistoryEvent::Collision, &id)
@@ -2904,6 +2913,7 @@ mod tests {
             let head = git(&root, &["rev-parse", "HEAD"]);
             git(&root, &["switch", "-q", "--detach", &base]);
             pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
+            review_card(&root, &ticket);
             assert!(read(&home, &root).granted.is_empty());
             if unknown {
                 pull_roster(&home, &[forge_pull("sibling", "", "main", &base)]);
@@ -2924,6 +2934,7 @@ mod tests {
         let root = home.join("repo");
         collision_project(&home, &root);
         let in_review = collision_ticket(&home, &root, "review.rs", "0");
+        review_card(&root, &in_review);
         let available = collision_ticket(&home, &root, "available.rs", "1");
         pull_roster(&home, &[]);
         write_fixture(
@@ -4228,6 +4239,45 @@ esac
         serde_json::from_str(&text).unwrap()
     }
 
+    fn move_saved_card(
+        root: &Path,
+        id: &str,
+        cause: docket_core::column::Event,
+        actor: docket_core::column::Actor,
+        run: docket_core::column::Run,
+    ) {
+        docket_core::Repository::move_column(
+            root,
+            id,
+            Some(&saved_card(root, id)),
+            docket_core::column::Change {
+                cause,
+                actor,
+                run,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn review_card(root: &Path, id: &str) {
+        use docket_core::column::{Actor, Column, Event, Run};
+        assert_eq!(saved_card(root, id).column(), Column::Ready);
+        move_saved_card(root, id, Event::PickUp, Actor::Coordinator, Run::Running);
+        assert_eq!(saved_card(root, id).column(), Column::InProgress);
+        move_saved_card(root, id, Event::HandOff, Actor::Worker, Run::HandedOff);
+        assert_eq!(saved_card(root, id).column(), Column::Review);
+    }
+
+    fn reschedule_card(root: &Path, id: &str) {
+        use docket_core::column::{Actor, Column, Event, Run};
+        move_saved_card(root, id, Event::PutAside, Actor::Owner, Run::Idle);
+        assert_eq!(saved_card(root, id).column(), Column::Backlog);
+        move_saved_card(root, id, Event::Schedule, Actor::Owner, Run::Idle);
+        assert_eq!(saved_card(root, id).column(), Column::Ready);
+    }
+
     fn schedule_card(root: &Path, id: &str) -> docket_core::column::Move {
         use docket_core::{
             Repository,
@@ -4775,6 +4825,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         let fix = scheduled_ticket(&home, &home, &[]);
+        review_card(&home, &fix);
         herdr_turn(&home, &fix, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
@@ -5140,10 +5191,12 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
     }
 
     fn stopped_start(home: &Path, id: &str, kind: &str) {
+        use docket_core::column::{Actor, Column, Event, Run};
         assert_eq!(read(home, home).granted[0].job, kind);
-        ok(home, home, &["update", id, "--status", "in_progress"]);
+        move_saved_card(home, id, Event::PickUp, Actor::Coordinator, Run::Running);
         herdr(home, &[(id, "working")]);
         assert_eq!(read(home, home).running, Some(1));
+        assert_eq!(saved_card(home, id).column(), Column::InProgress);
         herdr(home, &[(id, "done")]);
         assert!(read(home, home).granted.is_empty());
         let events: Vec<String> = lines(home)
@@ -5173,6 +5226,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             stopped_start(&home, &id, kind);
 
             herdr(&home, &[("other-1", "working")]);
+            reschedule_card(&home, &id);
             let waiting = read(&home, &home);
             assert!(waiting.granted.is_empty(), "{waiting:?}");
             assert_eq!(
@@ -5180,7 +5234,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 Some(id.as_str()),
                 "{kind}: {waiting:?}"
             );
-            assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+            assert_eq!(waiting.waiting[0].job, kind);
 
             herdr(&home, &[]);
             let granted = read(&home, &home);
@@ -5219,6 +5273,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
 
     #[test]
     fn a_reported_design_round_stays_out_until_the_owner_rejects_the_design() {
+        use docket_core::column::{Actor, Event, Run};
         #[derive(Deserialize)]
         struct DesignQuestion {
             id: String,
@@ -5242,6 +5297,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let folder = home.join("builds").join(&id);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
+        move_saved_card(&home, &id, Event::HandOff, Actor::Worker, Run::HandedOff);
         let image = format!(
             "https://github.com/demo/alpha/blob/{}/{id}/badge/a.png?raw=true",
             "a".repeat(40)
@@ -5291,8 +5347,9 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 "Neither",
             ],
         );
+        reschedule_card(&home, &id);
         let rejected = read(&home, &home);
-        assert_eq!(rejected.next, [id]);
+        assert_eq!(rejected.next, [id], "{rejected:?}");
         assert_eq!(rejected.granted[0].job, "design_round");
     }
 
@@ -5860,10 +5917,9 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         assert_eq!((shown.remaining, shown.free), (Some(3), Some(2)));
     }
 
-    /// Coordinator, 2026-12-19: a claimed, briefed ticket waiting in the slot
-    /// line read "stalled", so coordinators held it and the hold dropped it.
+    /// A brief is not a start; a Ready card can still be waiting for its slot.
     #[test]
-    fn a_claimed_briefed_ticket_in_line_is_waiting_for_a_slot_not_stalled() {
+    fn a_briefed_ready_card_in_line_is_waiting_for_a_slot_not_stalled() {
         #[derive(Deserialize)]
         struct Report {
             tickets: Vec<Row>,
@@ -5894,7 +5950,10 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             .unwrap()
             .ticket
             .clone();
-        ok(&home, &home, &["update", &third, "--status", "in_progress"]);
+        assert_eq!(
+            saved_card(&home, &third).column(),
+            docket_core::column::Column::Ready
+        );
         let folder = home.join("builds").join(&third);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("brief.md")).unwrap();

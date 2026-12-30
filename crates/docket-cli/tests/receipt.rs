@@ -1265,6 +1265,7 @@ x-house:
             &ticket("demo-2", "open", "demo-1"),
         );
         cache_records(root, "tickets");
+        open_board(root);
         let move_card = |id, expected, cause, actor, public_reason| {
             Repository::move_column(
                 root,
@@ -1344,16 +1345,27 @@ x-house:
         refused(root, true, "closed");
         assert_eq!(card("demo-1").column(), Column::Review);
         assert_eq!(card("demo-2").column(), Column::Blocked);
-        assert!(
-            docket(root)
-                .args(["close", "demo-1", "--reason", "Install verified"])
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
+        close_verified(root);
         assert_eq!(card("demo-1").column(), Column::Done);
         assert_eq!(card("demo-2").column(), Column::Ready);
+    }
+
+    fn open_board(root: &Path) {
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\ntest \"$*\" = 'ls --json' || exit 1\necho '{\"terminals\":[]}'\n",
+            0o700,
+        );
+        let out = docket(root).args(["ls", "--json"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    fn close_verified(root: &Path) {
+        let out = docket(root)
+            .args(["close", "demo-1", "--reason", "Install verified"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
     }
 
     #[test]

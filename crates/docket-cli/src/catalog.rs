@@ -301,7 +301,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ticket-state",
         "Read the state of every open ticket.",
         "[--all-projects]",
-        "Reads this checkout's tickets, or all configured projects. Includes Backlog, where tickets have no state. Does not check pull requests, rank slots or write records.",
+        "Reads saved columns in this checkout or all configured projects, including Backlog. Adds observed pull and slot information without reserving a slot.",
         &[(
             "--all-projects",
             "",
@@ -313,12 +313,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "stalled",
-        "List Go tickets with no visible progress.",
+        "List board work with no visible progress.",
         "",
         "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
         &[SCOPE],
         ["stalled", "stalled --json"],
-        "tickets: open non-epic Go tickets and paused work, with id, title and accounted.kind. A pause gives its source ticket and completion condition; it never counts as stalled. skipped: unavailable reads."
+        "Tickets and their accounted reasons, slot waits and any unavailable project reads."
     ),
     command!(
         Read,
@@ -636,7 +636,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> --body TEXT [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nOrdinary filing inherits Go from an approved epic; otherwise starts in Backlog.\nFor one new non-epic ticket, --owner-request starts work approved from your\nmessage. Pickup waits 30 seconds. Requires HC_TERMINAL_ID. Dotfiles must allow\nonly a live role=owner-chat session in its own main checkout, never a coordinator\nor build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nNew cards start in Backlog. Only the owner can move them to Ready.\n--owner-request records the owner's words as provenance, not permission to start.\nRequires HC_TERMINAL_ID. Dotfiles must allow only a live role=owner-chat session\nin its own main checkout, never a coordinator or build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
         fields!(
             (
                 "--owner-request",
@@ -741,7 +741,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "instruction outcome",
         "Record that a typed instruction was handled.",
         "ID --acceptance TOKEN --detail TEXT | TICKET ID seen|acting|paused|done --evidence TEXT [--actor NAME] [--json]",
-        "Run in the main checkout. With one word it records an abandon outcome once, after verifying the result. With TICKET ID STATUS it moves an ordinary instruction: seen then acting then done or paused; after paused only lookup evidence (starting 'lookup ') reconciles it. A done resume releases the stop hold. This does not run the instruction.",
+        "Run in the main checkout. With one word it records an abandon outcome once, after verifying the result. With TICKET ID STATUS it moves an ordinary instruction: seen then acting then done or paused; after paused only lookup evidence (starting 'lookup ') reconciles it. A done resume clears the card's matching Stop wait. A Foreman run holds its slot until Finish. This does not run the instruction.",
         &[
             (
                 "--acceptance",

@@ -984,7 +984,11 @@ impl RankInput {
             if project.facts.terminal(ticket) {
                 self.built.insert(id.clone());
             }
-            if matches!(ticket.column(), Column::Done | Column::Review) {
+            // A rejected pick ends the previous design round, even after the
+            // owner has put the card back in Ready for another round.
+            if matches!(ticket.column(), Column::Done | Column::Review)
+                || project.facts.design(ticket) == Some("not_approved")
+            {
                 self.done.insert(id.clone());
             }
             let Some((bucket, kind)) = classify_card(project, ticket) else {
