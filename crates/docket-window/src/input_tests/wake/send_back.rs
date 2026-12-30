@@ -56,7 +56,6 @@ fn approval_does_not_create_an_answered_card() {
         assert!(!s.visible("Approve"));
         s.assert_ink("pull row", |t| t.closed);
         watch_shot(&mut s, &format!("approved-{width}"));
-        s.reveal("Answered", "›");
         s.hit("Answered");
         s.draw();
         watch_shot(&mut s, &format!("answered-{width}"));
@@ -86,9 +85,7 @@ fn combined_send_back() {
     .expect("config");
     super::install(&mut s, super::Model::read(config.path()));
     s.draw();
-    s.hit("Project picker");
-    s.draw();
-    s.hit("All projects");
+    s.hit("All projects tab");
     s.draw();
     s.hit("Pull requests");
     s.draw();

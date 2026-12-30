@@ -199,17 +199,13 @@ pub(super) fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> b
         )
         .output()
         .expect("run");
+    let stdout = std::str::from_utf8(&output.stdout).expect("test output");
     assert!(
         output.status.success(),
-        "{case}: {}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+        "{case}: {stdout}\n{}",
+        std::str::from_utf8(&output.stderr).unwrap_or("(non-UTF-8 stderr)"),
     );
-    assert!(
-        std::str::from_utf8(&output.stdout)
-            .expect("test output")
-            .contains("1 passed")
-    );
+    assert!(stdout.contains("1 passed"));
     false
 }
 fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
@@ -994,9 +990,9 @@ fn graph_first() {
 }
 
 fn finish_graph_child(s: &mut Session, epic: &str) {
+    use docket_core::column::{Actor, Event};
     let root = s.dir.path().join("alpha");
     let child = format!("{epic}.1");
-    use docket_core::column::{Actor, Event};
     move_card(&root, &child, Actor::Owner, Event::CloseWithoutDelivery);
     reload_override(s);
 }
@@ -1276,7 +1272,10 @@ fn board_fixture(width: f32, count: usize) -> Session {
     for i in 2..=count {
         let id = format!("test-{i}");
         let epic = template.replace("test-1", &id);
-        fs::write(tickets.join(format!("{id}.md")), &epic).expect("epic");
+        fs::File::create_new(tickets.join(format!("{id}.md")))
+            .expect("new epic")
+            .write_all(epic.as_bytes())
+            .expect("epic");
         let task = epic
             .replace("type: epic", "type: task")
             .replace(&id, &format!("{id}.1"))
@@ -1378,7 +1377,7 @@ fn check_map(s: &mut Session) {
     ] {
         s.filter_fixture_graph(label);
         assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
-        assert!(s.visible(&format!("tile-test-{id}")));
+        assert!(s.visible(&format!("tile-test-{id}")), "{label}: test-{id}");
         assert_eq!(
             s.shell
                 .update(&mut s.app, |shell, _| shell.graph.frame_pending()),
@@ -2135,8 +2134,8 @@ fn design_ticket(root: &Path) {
 }
 
 #[test]
-fn design_pickup_rows() {
-    if !isolated("design_pickup_rows") {
+fn design_question_stays_separate_from_ready_cards() {
+    if !isolated("design_question_stays_separate_from_ready_cards") {
         return;
     }
     for width in [658., 1198.] {
@@ -2156,7 +2155,7 @@ fn design_pickup_rows() {
         let config = s.dir.path().join("config.toml");
         writeln!(fs::File::create_new(&config).unwrap(), "repos = [{root:?}]").unwrap();
         let mut model = Model::read(&config);
-        model.questions.insert(root.clone(), store.list().unwrap());
+        model.questions.insert(root, store.list().unwrap());
         install(&mut s, model);
         s.bounds("Column Ready (2)");
         s.bounds("Board card test-1.1");
@@ -2499,6 +2498,7 @@ fn closed_dependant_does_not_prove_its_open_blocker_is_in_review() {
 
 #[test]
 fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
+    use docket_core::column::{Actor, Event};
     if !isolated("design_wait_stops_an_ended_trial_from_counting_as_stalled") {
         return;
     }
@@ -2506,7 +2506,6 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     design_ticket(&root);
-    use docket_core::column::{Actor, Event};
     move_card(&root, "test-1.1", Actor::Coordinator, Event::PickUp);
     fs::File::create_new(env::temp_dir().join("build")).unwrap();
     fs::File::create_new(env::temp_dir().join("turn-ended")).unwrap();
@@ -2522,8 +2521,9 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
 }
 
 #[test]
-fn approved_open_pull_is_in_hand_without_a_review_link() {
-    if !isolated("approved_open_pull_is_in_hand_without_a_review_link") {
+fn approved_open_pull_leaves_its_card_in_review() {
+    use docket_core::pull::receipt::{Store, Verdict};
+    if !isolated("approved_open_pull_leaves_its_card_in_review") {
         return;
     }
     let mut s = Session::open();
@@ -2534,7 +2534,6 @@ fn approved_open_pull_is_in_hand_without_a_review_link() {
     reload_override(&mut s);
     s.hit("Pull requests");
     s.hit("Approve");
-    use docket_core::pull::receipt::{Store, Verdict};
     let receipts = Store::local(super::ALPHA_PULL, &root, false).expect("receipt store");
     assert_eq!(receipts.check(super::HEAD), Verdict::OwnerApproved);
     if s.visible("Review desk overlay") {
@@ -2735,7 +2734,10 @@ fn two_tickets_one_build() {
     for id in ["test-1.1", "test-2"] {
         start_card(&root, id);
     }
-    fs::write(env::temp_dir().join("build"), "test-1.1,test-2\n").unwrap();
+    fs::File::create_new(env::temp_dir().join("build"))
+        .unwrap()
+        .write_all(b"test-1.1,test-2\n")
+        .unwrap();
     reload(&mut s, Some("t99"));
     s.bounds("Column In progress (2)");
     assert_eq!(
@@ -2765,7 +2767,11 @@ fn saved_cards_keep_their_columns_when_capacity_changes() {
         stub(s.dir.path(), "echo '[]'");
         let root = s.dir.path().join("alpha");
         let config = s.dir.path().join("config.toml");
-        fs::write(&config, format!("repos = [{root:?}]\ncoordinator='t99'")).unwrap();
+        writeln!(
+            fs::File::create_new(&config).unwrap(),
+            "repos = [{root:?}]\ncoordinator='t99'"
+        )
+        .unwrap();
         for (id, title) in [
             ("test-2", "Add keyboard navigation"),
             ("test-3", "Group related notes"),

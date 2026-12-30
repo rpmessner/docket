@@ -61,16 +61,28 @@ fn large_body(id: &str, pin: &str) -> String {
 
 fn open_pictures_for_range_label() -> Session {
     use gpui::{px, size};
-    let (mut s, _store, _, text) = fixture(658, false, 920., large_proposal, large_body);
+    const START_HEIGHT: u16 = 920;
+    let (mut s, _store, _, text) = fixture(
+        658,
+        false,
+        f32::from(START_HEIGHT),
+        large_proposal,
+        large_body,
+    );
     refresh(&mut s, &text);
     s.hit("View 10 changes");
     s.draw();
-    let first = s.bounds("Open comparison 1");
-    let row = s.bounds("Open comparison 2").top() - first.top();
+    let first = u32::from(s.bounds("Open comparison 1").top());
+    let second = u32::from(s.bounds("Open comparison 2").top());
+    let row = second.saturating_sub(first);
     // The card's action row is inset by 12px padding and its 1px border.
-    let top = first.top() - px(13.);
-    let footer = s.bounds("Showing 1–4 of 10");
-    let height = px(920.) + row + row + row + px(8.) - (footer.top() - top);
+    let top = first.saturating_sub(13);
+    let footer = u32::from(s.bounds("Showing 1–4 of 10").top());
+    let outside = u32::from(START_HEIGHT).saturating_sub(footer.saturating_sub(top));
+    let height = outside
+        .saturating_add(row.saturating_mul(3))
+        .saturating_add(8);
+    let height = px(f32::from(u16::try_from(height).expect("fixture height")));
     s.app
         .update_window(s.handle.into(), |_, w, cx| {
             w.resize(size(px(658.), height));

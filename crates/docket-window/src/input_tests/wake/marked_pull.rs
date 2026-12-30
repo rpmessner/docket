@@ -127,7 +127,6 @@ fn fixture(
         s.hit("Decisions");
         s.draw();
     }
-    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     let text = body(&id, &hash);
