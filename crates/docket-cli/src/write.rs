@@ -434,6 +434,9 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         })
         .map_err(CliError::Stdout);
     }
+    if args.cmd.path == "close" {
+        crate::board_events::complete(root, &ticket.id, false)?;
+    }
     if let Some(notice) = finished {
         writeln!(io::stderr().lock(), "{notice}")?;
     }

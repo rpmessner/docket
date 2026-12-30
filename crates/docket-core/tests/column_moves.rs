@@ -12,8 +12,9 @@ mod tests {
             Backlog as B, Blocked as W, Done as D, InProgress as I, Ready as R, Review as V,
         };
         use Event::{
-            ClearWait, CloseWithoutDelivery, Complete, FixNow, HandOff, PickUp, PickUpReview,
-            PutAside, QueueFix, Reopen, Schedule, ScheduleBlocked, Wait,
+            ClearWait, CloseOutWait, CloseWithoutDelivery, Complete, FinishCloseOut, FixNow,
+            HandOff, PickUp, PickUpReview, PullMerged, PullReady, PullWait, PutAside, QueueFix,
+            Reopen, ResumeCloseOut, Schedule, ScheduleBlocked, Wait,
         };
         let states = [B, R, I, V, W, D];
         for (event, expected) in [
@@ -33,6 +34,12 @@ mod tests {
                 [Some(D), Some(D), Some(D), Some(D), Some(D), None],
             ),
             (Reopen, [None, None, None, None, None, Some(B)]),
+            (PullWait, [None, Some(W), Some(W), Some(W), Some(W), None]),
+            (PullReady, [None, None, None, None, Some(R), None]),
+            (PullMerged, [None, Some(V), Some(V), Some(V), Some(V), None]),
+            (CloseOutWait, [None, None, None, Some(W), None, None]),
+            (ResumeCloseOut, [None, None, None, None, Some(V), None]),
+            (FinishCloseOut, [None, None, None, Some(D), Some(D), None]),
         ] {
             for (from, to) in states.into_iter().zip(expected) {
                 assert_eq!(
