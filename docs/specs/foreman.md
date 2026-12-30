@@ -52,11 +52,15 @@ A `merge` ask names the pull request and its exact commit. If the owner's approv
 5. **A refusal is data.** Docket's refusals have a fixed code (`unknown_run`, `not_allowed`, `out_of_date`, `invalid`, `unavailable`) and a sentence for people. Foreman acts only on the code.
 6. **Nothing else counts as approval.** Text from an agent is never an answer.
 
-### Who gets a start or merge notice
+### Answers that do not approve
 
-While foreman is connected, it takes the first pass at new grants it can use. For an accepted offer, only foreman gets `start`. The coordinator still gets `Slot granted` for work on the coordinator route.
+Setting a question aside sends `unanswered` with a note in `text` and no `commit`. Sending a pull request back sends `unanswered` to the merge ask for that head. `text` includes the owner comment, if any, and docket's reasons; `commit` is the full rejected head. This applies to both owner and automatic send-backs, even if the head has moved by delivery time. Neither answer gives permission to merge. After a fix, foreman asks again with a new ask ID and the full head.
 
-Approve still saves the receipt for the reviewed commit. If foreman holds the pull request's ticket, only foreman gets the approval, as the answer to its pinned `merge` ask. The coordinator gets the usual approval notice for other pull requests.
+When there is no pictured Design proposal, a current owner-written text answer on a Design ticket satisfies the pull-time Design check. It is not an Approve receipt. Pictured proposals, `Design: Specified` evidence and pre-start checks still work as before.
+
+### Who gets a notice
+
+While foreman is connected, it takes the first pass at grants it can use. Coordinators get no slot grant, question answer, approval or send-back notice for foreman's work. An open run keeps its route even while disconnected. Approve still saves the receipt for the reviewed commit. The run gets an answer to its pinned merge ask. Coordinator-run work keeps its usual notices.
 
 If foreman disconnects before its first `progress`, docket warns the coordinator and keeps the offer open for reconnection. If foreman declines the offer, docket tells the coordinator that the run no longer holds a slot. An open ticket needs fresh Go before it can start again. Neither warning is an instruction to start the ticket.
 

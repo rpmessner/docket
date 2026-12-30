@@ -236,7 +236,7 @@ impl RecordReplay for Record {
         branch: Option<&str>,
     ) -> Result<Option<Wake>, DeliveryError> {
         use super::{Receipt, Response};
-        if let Subject::Approval(url, ..) = &self.subject
+        if let Subject::Approval(url, ..) | Subject::SentBack(url, ..) = &self.subject
             && docket_core::foreman::owns_pull(root, url, branch).map_err(|err| {
                 DeliveryError::Refused(format!("Cannot check foreman's runs: {err}"))
             })?
@@ -436,7 +436,9 @@ impl Receipts {
             if !stale && address.is_none() && row.subject.notice(repo).is_some() {
                 continue;
             }
-            let branch = if let Subject::Approval(url, head, _) = &row.subject {
+            let branch = if let Subject::Approval(url, head, _) | Subject::SentBack(url, head, _) =
+                &row.subject
+            {
                 pulls.head_branch(root, url, head).map(str::to_owned)
             } else {
                 None

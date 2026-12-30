@@ -653,9 +653,36 @@ impl Machine {
         if owed.is_empty() {
             return;
         }
+        let (Ok(connected), Ok(ledger)) =
+            (crate::connect::connected(), crate::connect::Ledger::read())
+        else {
+            return;
+        };
         let zone = TimeZone::system();
         let snapshot = herdr::coordinator_snapshot();
+        let live = snapshot
+            .as_ref()
+            .map_or_else(|_| BTreeMap::new(), Snapshot::live_build_turns);
         for line in owed {
+            let configured = self
+                .others
+                .iter()
+                .any(|(_, repo)| repo.prefix() == Some(line.project.as_str()))
+                || (self.reader_root.is_some()
+                    && self.reader_repo(reader).prefix() == Some(line.project.as_str()));
+            if ledger
+                .active()
+                .any(|(ticket, project)| ticket == line.ticket && project == line.project)
+                || (connected
+                    && configured
+                    && !live.contains_key(&line.ticket)
+                    && reading::foreman_start(
+                        line.job,
+                        ledger.resumable().any(|id| id == line.ticket),
+                    ))
+            {
+                continue;
+            }
             let Some(root) = self.root_of(reader, &line.project) else {
                 continue;
             };
