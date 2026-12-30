@@ -43,18 +43,18 @@ impl Config {
         if self.parked.is_empty() {
             return false;
         }
+        let parked = |main: &Path| {
+            self.parked.contains(main) && !crate::Repository::board_cutover_present(main)
+        };
         if self.parked.contains(root) {
-            return true;
+            return parked(root);
         }
         // Normal checkouts need no Git subprocess when refreshing the picker.
         if root.join(".git").is_dir() {
-            return root
-                .canonicalize()
-                .is_ok_and(|main| self.parked.contains(&main));
+            return root.canonicalize().is_ok_and(|main| parked(&main));
         }
-        super::common_dir(root).is_ok_and(|dir| {
-            dir.ends_with(".git") && dir.parent().is_some_and(|main| self.parked.contains(main))
-        })
+        super::common_dir(root)
+            .is_ok_and(|dir| dir.ends_with(".git") && dir.parent().is_some_and(parked))
     }
 }
 
@@ -65,6 +65,11 @@ pub fn change(path: &Path, root: &Path, action: Event) -> io::Result<Change> {
     let main = crate::Repository::main_checkout(root)
         .map_err(io::Error::other)?
         .canonicalize()?;
+    if crate::Repository::board_cutover_present(&main) {
+        return Err(io::Error::other(
+            "This project uses the board. Move the cards instead.",
+        ));
+    }
     let mut updated = Config::default();
     let mut unparked = false;
     crate::capacity::edit_config(path, |doc| {

@@ -391,6 +391,12 @@ impl Repository {
         let root = self.root.clone();
         let mut sources = BTreeMap::new();
         let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(store))?;
+        if repo.board_active() {
+            return Err(invalid(
+                &root,
+                "This project uses the board. Move the cards instead.",
+            ));
+        }
         if !repo
             .get(id)
             .is_some_and(|t| t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
@@ -533,6 +539,11 @@ impl Repository {
             return Err(invalid(root, "Only parking accepts a one-line reason."));
         }
         let (ticket, receipt) = Self::write_locked(root, store, |repo| {
+            if repo.board_active() {
+                return Err(io::Error::other(
+                    "This project uses the board. Move the cards instead.",
+                ));
+            }
             if !matches_review(repo) {
                 if action == Triage::MarkGo
                     && let Some(problem) = repo.get(id).and_then(crate::work_approval::stale_form)

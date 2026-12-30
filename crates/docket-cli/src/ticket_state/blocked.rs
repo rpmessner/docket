@@ -176,20 +176,11 @@ impl<'a> Lookup<'a> {
                 },
             },
             Cause::Owner => match record.holds.get(&ticket.id).and_then(pickup::Hold::kind) {
-                Some(HoldKind::Owner) => Target::Owner {
+                Some(HoldKind::Instruction) => Target::Other { project, reason },
+                _ => Target::Owner {
                     ticket: key,
                     reason,
                 },
-                Some(HoldKind::Instruction) => Target::Other { project, reason },
-                _ => pickup::map_epic(&record.repo, ticket).map_or(
-                    Target::Owner {
-                        ticket: key,
-                        reason,
-                    },
-                    |id| Target::Planning {
-                        map: TicketRef { project, id },
-                    },
-                ),
             },
         }
     }

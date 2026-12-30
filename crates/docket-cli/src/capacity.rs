@@ -137,7 +137,7 @@ struct Excluded {
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
     let config = Config::read()?;
-    let parked = config.is_parked(&repo.root);
+    let parked = !repo.board_active() && config.is_parked(&repo.root);
     // An unset total keeps the no-limit path: nothing is ranked or granted.
     let (snapshot, facts, slots, settings) = if limits.global.is_some() {
         let machine = crate::slots::Machine::load(repo, &config)?;
@@ -669,10 +669,25 @@ fn queue<'a>(
     let mut next = Vec::new();
     let mut counts = Excluded::default();
     // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
-    for ticket in repo.ready_go_with_live(None, None, Some(&BTreeSet::new())) {
+    let candidates = if repo.board_active() {
+        repo.ready(None, None)
+    } else {
+        repo.ready_go_with_live(None, None, Some(&BTreeSet::new()))
+    };
+    for ticket in candidates {
         if collision_waits.contains_key(ticket.id.as_str()) {
             let count = counts.held_by_collision.get_or_insert(0);
             *count = count.saturating_add(1);
+            continue;
+        }
+        if repo.board_active() {
+            if granted.contains(ticket.id.as_str()) && !facts.terminal(ticket) {
+                next.push(ticket.id.as_str());
+            } else if waiting.contains(ticket.id.as_str()) {
+                counts.waiting_for_slot = counts.waiting_for_slot.saturating_add(1);
+            } else {
+                counts.unclaimed = counts.unclaimed.saturating_add(1);
+            }
             continue;
         }
         if facts.pauses.contains(&ticket.id) && !facts.terminal(ticket) {

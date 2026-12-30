@@ -5,6 +5,7 @@ use crate::{CliError, output, slots::preview};
 use docket_core::{
     Decision, Repository, Status, Ticket,
     capacity::Limits,
+    column::{Column, Move},
     coordinator::Config,
     doc::{LoopRecord, read_loop_in},
     herdr::{self, Snapshot},
@@ -35,7 +36,7 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     backlog: bool,
-    column: docket_core::column::Column,
+    column: Column,
     #[serde(flatten)]
     answer: Answer<'a>,
     age_seconds: Option<i64>,
@@ -44,6 +45,8 @@ struct Row<'a> {
 #[derive(Serialize)]
 struct Project<'a> {
     root: &'a Path,
+    #[serde(skip)]
+    board_active: bool,
     tickets: Vec<Row<'a>>,
     github: Observation,
     warnings: &'a [String],
@@ -299,6 +302,40 @@ impl Records {
             )
     }
 
+    fn board_rows<'a>(&'a self, slots: &Slots<'_>, now: Timestamp) -> Vec<Row<'a>> {
+        self.repo
+            .list(None, None)
+            .into_iter()
+            .filter(|ticket| ticket.on_board())
+            .map(|ticket| {
+                let moved = ticket.column_move();
+                let column = ticket.column();
+                let deck = (column == Column::Ready).then(|| match slots.line.get(&ticket.id) {
+                    Some(Slot::Granted { .. }) => state::Deck::Starting,
+                    Some(Slot::Queued { place, .. }) => state::Deck::Queued { place: *place },
+                    _ => state::Deck::Unranked,
+                });
+                let answer = Answer {
+                    state: None,
+                    reason: moved.and_then(Move::public_reason),
+                    cause: moved.and_then(Move::pull).map(|url| Cause::Pull { url }),
+                    started_at: moved.map(Move::at),
+                    round: None,
+                    conflict: false,
+                    deck,
+                };
+                Row {
+                    id: &ticket.id,
+                    title: &ticket.title,
+                    backlog: column == Column::Backlog,
+                    column,
+                    age_seconds: answer.age_seconds(now),
+                    answer,
+                }
+            })
+            .collect()
+    }
+
     fn rows<'a>(
         &'a self,
         slots: &'a Slots<'a>,
@@ -307,6 +344,9 @@ impl Records {
         github: &pulls::Current<'a>,
         now: Timestamp,
     ) -> Vec<Row<'a>> {
+        if self.repo.board_active() {
+            return self.board_rows(slots, now);
+        }
         let mut rows: Vec<_> = self
             .repo
             .list(None, None)
@@ -364,11 +404,6 @@ impl Records {
                     released_at: released_at
                         .filter(|at| stage_at.is_none_or(|stage_at| *at >= stage_at)),
                     approved: matches!(ticket.decision(), Decision::Go(_)),
-                    planning: docket_core::pickup::map_work(ticket)
-                        && !ticket
-                            .labels
-                            .iter()
-                            .any(|label| label == "wayfinder:research"),
                     blocker: self
                         .blockers(ticket, slots, (herdr.status == "fresh").then_some(live))
                         .next(),
@@ -722,6 +757,7 @@ impl Readers {
                 let records = records.iter().next();
                 Project {
                     root,
+                    board_active: records.is_some_and(|r| r.repo.board_active()),
                     tickets: records
                         .map_or_else(Vec::new, |r| r.rows(&slots, live, &herdr, github, now)),
                     github: github.observation(now),
@@ -793,7 +829,11 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "  {} {} — {status}{conflict}", row.id, row.title)?;
                 continue;
             }
-            let label = row.answer.state.map_or("Backlog", State::label);
+            let label = if project.board_active {
+                row.column.label()
+            } else {
+                row.answer.state.map_or("Backlog", State::label)
+            };
             write!(out, "  {} {} — {label}", row.id, row.title)?;
             if row.answer.reason.is_some_and(|reason| reason != label) {
                 write!(out, ": ")?;

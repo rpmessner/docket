@@ -401,33 +401,13 @@ fn approval_dependencies_and_claim_precedence() {
     let ready = ready();
     assert_rows(&[
         (
-            "14 before 15",
+            "unapproved",
             Facts {
                 approved: false,
-                planning: true,
                 ..ready
             },
             Some(State::NeedsApproval),
             None,
-        ),
-        (
-            "16 before 15 when something else blocks",
-            Facts {
-                planning: true,
-                blocker: Some(BLOCKER),
-                ..ready
-            },
-            Some(State::Blocked),
-            Some("Waiting for demo-2"),
-        ),
-        (
-            "15 planning",
-            Facts {
-                planning: true,
-                ..ready
-            },
-            Some(State::Blocked),
-            Some("Planning you're doing in chat"),
         ),
         (
             "16 before 17",

@@ -82,6 +82,12 @@ impl Column {
     }
 }
 
+impl<'de> Deserialize<'de> for Column {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ColumnFormat::deserialize(deserializer)
+    }
+}
+
 impl Serialize for Column {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ColumnFormat::serialize(self, serializer)
@@ -147,9 +153,55 @@ pub struct Move {
     public_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pull: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wait_target: Option<String>,
 }
 
 impl Move {
+    #[must_use]
+    pub fn wait_target(&self) -> Option<&str> {
+        self.wait_target.as_deref()
+    }
+
+    pub(crate) fn cutover(
+        column: Column,
+        at: Timestamp,
+        reason: &str,
+        target: Option<&str>,
+        pull: Option<&str>,
+        dependency: bool,
+    ) -> Result<Self, &'static str> {
+        use Event as E;
+        let (from, cause, actor) = match column {
+            Column::Backlog => (Column::Ready, E::PutAside, Actor::Owner),
+            Column::Ready => (Column::Backlog, E::Schedule, Actor::Owner),
+            Column::InProgress => (Column::Ready, E::PickUp, Actor::Coordinator),
+            Column::Review => (Column::InProgress, E::HandOff, Actor::Worker),
+            Column::Blocked if pull.is_some() => (Column::Review, E::PullWait, Actor::Docket),
+            Column::Blocked if dependency => (Column::Backlog, E::ScheduleBlocked, Actor::Owner),
+            Column::Blocked => (Column::InProgress, E::Wait, Actor::Coordinator),
+            Column::Done => (Column::Backlog, E::CloseWithoutDelivery, Actor::Owner),
+        };
+        let mut saved = Change {
+            cause,
+            actor,
+            run: Run::Idle,
+            public_reason: Some(reason),
+            at,
+        }
+        .apply(
+            from,
+            pull.filter(|_| matches!(column, Column::Blocked | Column::Review)),
+        )?;
+        if column == Column::Blocked
+            && saved.pull.is_none()
+            && let Some(target) = target
+        {
+            saved.set_wait_target(target)?;
+        }
+        Ok(saved)
+    }
+
     #[must_use]
     pub const fn column(&self) -> Column {
         self.column
@@ -180,7 +232,16 @@ impl Move {
         self.pull.as_deref()
     }
 
+    pub(crate) fn set_wait_target(&mut self, target: &str) -> Result<(), &'static str> {
+        check_wait_target(self.column, self.pull(), target)?;
+        self.wait_target = Some(target.to_owned());
+        Ok(())
+    }
+
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if let Some(target) = self.wait_target() {
+            check_wait_target(self.column, self.pull(), target)?;
+        }
         check_pull(self.cause, self.pull())?;
         if destination(self.from, self.cause, self.public_reason.as_deref())? != self.column {
             return Err("saved column does not match the move");
@@ -220,8 +281,20 @@ impl Change<'_> {
             at: self.at,
             public_reason: self.public_reason.map(str::trim).map(str::to_owned),
             pull: pull.map(str::to_owned),
+            wait_target: None,
         })
     }
+}
+
+fn check_wait_target(column: Column, pull: Option<&str>, target: &str) -> Result<(), &'static str> {
+    if column != Column::Blocked
+        || pull.is_some()
+        || target.trim().is_empty()
+        || target.contains(char::is_control)
+    {
+        return Err("provide a single-line target for a blocked card without a pull request wait");
+    }
+    Ok(())
 }
 
 fn check_pull(cause: Event, pull: Option<&str>) -> Result<(), &'static str> {
@@ -235,7 +308,8 @@ fn check_pull(cause: Event, pull: Option<&str>) -> Result<(), &'static str> {
             | E::ResumeCloseOut
             | E::FinishCloseOut
     );
-    if needs_pull != pull.is_some()
+    if (needs_pull && pull.is_none())
+        || (pull.is_some() && !(needs_pull || cause == E::HandOff))
         || pull.is_some_and(|url| crate::forge::pull_identity(url).is_none())
     {
         return Err("a pull move must name its GitHub pull request");

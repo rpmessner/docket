@@ -240,7 +240,11 @@ impl Shell {
             .map_or_default(crate::view::Picker::project_order);
         let mut cards = COLUMNS.map(|_| Vec::new());
         for repo in self.ticket_repos() {
-            for ticket in repo.list(None, None) {
+            for ticket in repo
+                .list(None, None)
+                .into_iter()
+                .filter(|ticket| ticket.on_board())
+            {
                 if epic.is_some_and(|(project, epic)| {
                     project.root != repo.root || !parents(repo, ticket).any(|p| p.id == epic.id)
                 }) {
@@ -255,10 +259,11 @@ impl Shell {
         }
         if let Some(ready) = cards.get_mut(1) {
             ready.sort_by_cached_key(|(repo, ticket)| {
-                let facts = self.ticket_facts(repo, ticket);
-                let deck = ticket_state::decide(&facts, self.ticket_clock())
-                    .deck
-                    .unwrap_or(Deck::Unranked);
+                let deck = match self.status_slot(repo, &ticket.id) {
+                    ticket_state::Slot::Granted { .. } => Deck::Starting,
+                    ticket_state::Slot::Queued { place, .. } => Deck::Queued { place },
+                    ticket_state::Slot::None | ticket_state::Slot::Lapsed { .. } => Deck::Unranked,
+                };
                 let project = project_order.iter().position(|root| *root == repo.root);
                 (
                     deck,

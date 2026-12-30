@@ -1269,6 +1269,31 @@ fn include_paused<'a>(
     tickets.extend(extra);
 }
 
+fn board_ready(
+    repo: &Repository,
+    status: Option<&str>,
+    kind: Option<&str>,
+    scope: Option<&str>,
+    use_json: bool,
+) -> io::Result<()> {
+    let mut tickets = repo.ready(status, kind);
+    if scope.is_some() {
+        let owns = queue_filter(repo, scope, observe()?.as_ref())?;
+        tickets.retain(|ticket| owns(&ticket.id));
+    }
+    if use_json {
+        return json(&tickets);
+    }
+    let mut out = io::stdout().lock();
+    if tickets.is_empty() {
+        return writeln!(out, "No cards in Ready.");
+    }
+    for ticket in tickets {
+        summary(&mut out, ticket, "")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -1277,6 +1302,9 @@ pub(crate) fn tickets(
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
+    if repo.board_active() && matches!(list, List::Ready) {
+        return board_ready(repo, status, kind, scope, use_json);
+    }
     let mut snapshot = if matches!(list, List::All) {
         None
     } else {

@@ -2888,6 +2888,20 @@ pub enum Standing {
     SelfBuild,
 }
 
+/// Launch reservations that must be settled before a project changes admission source.
+#[must_use]
+pub fn pending_launches(history: &[WaitLine], project: &str) -> Vec<String> {
+    replay(history)
+        .records
+        .into_iter()
+        .filter_map(|(id, record)| {
+            (record.project == project
+                && matches!(record.state, State::Launching | State::Starting))
+            .then_some(id)
+        })
+        .collect()
+}
+
 /// Each job's standing as the history last left it, without ranking or
 /// observing: a grant past its expiry reads as waiting, as its lapse would.
 /// For pickup data read with no lock; `docket capacity` ranks.

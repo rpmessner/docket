@@ -66,6 +66,21 @@ pub(super) fn checkout(repo: &Repository, grant: &Live) -> io::Result<(PathBuf, 
 pub(super) fn claim(run: &Run) -> Result<(), Refused> {
     let config = Config::read()
         .map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
+    let repo = Repository::load(&run.root).map_err(repo_refusal)?;
+    if repo.board_active() {
+        let mut card = crate::board_events::Card::load(&run.root, &run.ticket)
+            .map_err(board_refusal)?
+            .filter(|card| card.last().column() == docket_core::column::Column::Ready)
+            .ok_or_else(|| {
+                Refused::new(
+                    RefusalCode::OutOfDate,
+                    "The offered card is no longer Ready.",
+                )
+            })?;
+        return card
+            .pickup(Actor::Foreman, Timestamp::now())
+            .map_err(board_refusal);
+    }
     edit(run, |repo, ticket| {
         claimable(&config, repo, &run.ticket)?;
         match ticket.status() {
@@ -104,7 +119,7 @@ pub(super) fn claim(run: &Run) -> Result<(), Refused> {
 fn claimable(config: &Config, repo: &Repository, ticket: &str) -> io::Result<()> {
     let live = std::collections::BTreeSet::new();
     let refused = |reason| io::Error::new(io::ErrorKind::InvalidInput, reason);
-    if repo.go_source(ticket).is_none() {
+    if repo.board_active() || repo.go_source(ticket).is_none() {
         return Err(refused("Go no longer covers the offered ticket."));
     }
     if config.is_parked(&repo.root)

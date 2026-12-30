@@ -304,6 +304,16 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         pull::record_gate(&write::checkout(&args, input)?, &args)?;
         return Ok(ExitCode::SUCCESS);
     }
+    if args.cmd.path.starts_with("column ") {
+        let root = write::checkout(&args, input)?;
+        match args.cmd.path {
+            "column preview" => column_preview::run(&root, args.json)?,
+            "column switch" => column_preview::switch(&root, &args)?,
+            "column wait" | "column clear" => board_events::command::run(&root, &args)?,
+            _ => return Err(usage("unknown column command").into()),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
@@ -406,7 +416,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "capacity report" => {
             return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
-        Job::Read if args.cmd.path == "column preview" => column_preview::run(&checkout()?, json)?,
         Job::Read if args.cmd.path == "ticket-state" => {
             ticket_state::run(args.options.contains_key("--all-projects"), json)?;
         }
@@ -500,6 +509,16 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
         return output::repo_status(&label, next, args.json).map_err(CliError::Stdout);
     }
     let repository = Repository::load(&root)?;
+    if repository.board_active()
+        && args.cmd.path == "ready"
+        && ["--go", "--unmarked", "--unclaimed"]
+            .iter()
+            .any(|flag| args.options.contains_key(flag))
+    {
+        return Err(
+            usage("this project uses the board; use docket ready or docket capacity").into(),
+        );
+    }
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();
