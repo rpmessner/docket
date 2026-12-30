@@ -51,7 +51,7 @@ fn owner_request_is_saved_attribution_and_cannot_get_a_start_grant() {
     assert!(!std::fs::read_to_string(file).unwrap().contains(quote));
     assert!(!root.join(".git/docket/go").exists());
     assert_eq!(ticket.column(), Column::Backlog);
-    assert!(repo.ready(None, None).is_empty());
+    assert_eq!(repo.ready(None, None), Vec::<&docket_core::Ticket>::new());
     assert_no_grant(root, &repo);
 }
 
@@ -116,5 +116,5 @@ fn assert_no_grant(root: &Path, repo: &Repository) {
         panic!("expected a real slot reading");
     };
     assert_eq!(reading.free, 1);
-    assert!(reading.granted.is_empty());
+    assert_eq!(reading.granted.as_slice(), &[]);
 }

@@ -163,7 +163,7 @@ mod tests {
                 ticket.column_move().unwrap().wait_target(),
                 Some(id.as_str())
             );
-            assert!(repo.ready(None, None).is_empty());
+            assert_eq!(repo.ready(None, None), Vec::<&docket_core::Ticket>::new());
             let steps = docket_core::steps::Steps::open(root)
                 .unwrap()
                 .list()
