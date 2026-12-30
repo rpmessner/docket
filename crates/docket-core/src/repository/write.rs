@@ -320,11 +320,18 @@ impl Repository {
         })
     }
 
+    /// Path writers must hold while changing this checkout.
+    /// # Errors
+    /// The checkout's Git directory could not be resolved.
+    pub fn write_lock_path(root: &Path) -> Result<std::path::PathBuf, RepositoryError> {
+        Ok(Self::git_dir(root)?.join(WRITE_LOCK))
+    }
+
     pub(crate) fn with_write_lock<T>(
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        let path = Self::git_dir(root)?.join(WRITE_LOCK);
+        let path = Self::write_lock_path(root)?;
         let lock = WriteLock::acquire(&path).map_err(|e| io(&path, e))?;
         let result = operation();
         lock.release().map_err(|e| io(&path, e))?;
@@ -337,7 +344,7 @@ impl Repository {
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        let path = Self::git_dir(root)?.join(WRITE_LOCK);
+        let path = Self::write_lock_path(root)?;
         let started = std::time::Instant::now();
         let lock = loop {
             match WriteLock::acquire(&path) {

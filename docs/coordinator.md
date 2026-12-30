@@ -47,27 +47,18 @@ This is a one-way switch for the project, not a window preference. Update the CL
 
 ## Install and relaunch the owner's Linux window
 
-1. Install after the merge from a clean worktree at the verified tip of the work branch. Check the
-   [consumer contract](../README.md#consumer-contract) first. In that worktree run:
+Foreman reads [`.agents/closeout.toml`](../.agents/closeout.toml) at the merge commit and runs `install`
+from the fast-forwarded main checkout. For manual close-out, use the same install command from a
+clean checkout at the verified tip. The [consumer contract](../README.md#consumer-contract) still
+applies; stop if the install fails, `HEAD` moves or the checkout becomes dirty.
 
-   ```sh
-   sha=$(git rev-parse HEAD)
-   DOCKET_SOURCE_SHA="$sha" python3 scripts/install.py
-   ```
+The freshly installed binary runs `docket ui relaunch <sha>`. It finds the window's Hyprland
+session and opens a replacement on the same workspace without taking focus. It waits for each
+registered project's `.git/.docket-write-lock` and takes the same locks before stopping the old
+window, so it cannot interrupt an answer being saved. It keeps the old window if the replacement
+cannot be verified. Success means `docket ui state` has confirmed a new PID at `<sha>` and Docket
+has published the install receipt.
 
-   Stop if the install fails, `HEAD` moves, or the worktree becomes dirty.
-2. Identify the owner's window PID and workspace before stopping it. If any registered project's
-   `.git/.docket-write-lock` exists, wait for the write to finish. Check again just before stopping
-   the verified PID. Stopping the window mid-write can lose an answer and leave the lock behind.
-3. Start the installed window from the owner's home directory without taking focus. Set `workspace`
-   to the owner's Docket workspace before running:
-
-   ```sh
-   hyprctl eval "hl.exec_cmd('env -C $HOME $HOME/.cargo/bin/docket ui', { workspace = '$workspace silent' })"
-   ```
-
-4. Run `"$HOME/.cargo/bin/docket" ui state` and confirm it reports a new PID and `source_sha`
-   equal to `$sha`. The checkout's `HEAD` is not proof of what is running. Only then, in the same
-   shell as the install, run `"$HOME/.cargo/bin/docket" install-receipt publish "$sha"`.
-
-This relaunch is the only time the coordinator touches the owner's window. Use a scratch window for tests.
+If no window is running, start the installed binary with `docket ui` on the Docket workspace.
+Then retry `docket ui relaunch <sha>`. Use a separate XDG runtime, config, state and data directory
+when testing. Never test on the owner's window.

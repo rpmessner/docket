@@ -40,19 +40,28 @@ fn read(path: &Path) -> io::Result<Option<Receipt>> {
     Ok(Some(receipt))
 }
 
-fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
+pub(super) fn check_source_sha(sha: &str) -> io::Result<()> {
     if !full_sha(sha) || Some(sha) != docket_wire::SOURCE_SHA {
         return Err(super::usage(
             "installed CLI does not match the full integration SHA",
         ));
     }
+    Ok(())
+}
+
+fn publication_lock(dir: &Path) -> io::Result<File> {
     fs::create_dir_all(dir)?;
     // Lock a stable sibling: the receipt inode changes at every publication.
-    let lock = File::options()
+    File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("install-receipt.lock"))?;
+        .open(dir.join("install-receipt.lock"))
+}
+
+fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
+    check_source_sha(sha)?;
+    let lock = publication_lock(dir)?;
     lock.lock()?;
     if super::ui::running_sha()?.sha() != Some(sha) {
         return Err(io::Error::other(
@@ -60,6 +69,18 @@ fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
         ));
     }
     record_verified(dir, path, sha)
+}
+
+pub(super) fn publish_relaunch(
+    dir: &Path,
+    sha: &str,
+    confirm: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    check_source_sha(sha)?;
+    let lock = publication_lock(dir)?;
+    lock.try_lock().map_err(io::Error::from)?;
+    confirm()?;
+    record_verified(dir, &dir.join("install-receipt.json"), sha).map(drop)
 }
 
 fn record_verified(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {

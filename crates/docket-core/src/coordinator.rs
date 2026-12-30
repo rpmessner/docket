@@ -173,7 +173,14 @@ impl Config {
     /// # Errors
     /// Invalid or unreadable user configuration.
     pub fn read() -> io::Result<Self> {
-        match fs::read_to_string(docket_platform::window_config()?) {
+        Self::read_at(&docket_platform::window_config()?)
+    }
+
+    /// Read the config at a specific window's config path.
+    /// # Errors
+    /// Invalid or unreadable user configuration.
+    pub fn read_at(path: &Path) -> io::Result<Self> {
+        match fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).map_err(io::Error::other),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
