@@ -348,10 +348,11 @@ impl Shell {
                         .into_iter()
                         .map(|(repo, ticket)| self.board_card(repo, ticket, t, cx)),
                 );
-            panel
-                .flex_1()
-                .child(head)
-                .child(crate::scroll_cue::wrap(body, scroll, t.surface, t))
+            panel.flex_1().child(head).child(if count == 0 {
+                body.into_any_element()
+            } else {
+                crate::scroll_cue::wrap(body, scroll, t.surface, t).into_any_element()
+            })
         };
         self.board_drop_zone(panel, column, t, cx)
     }

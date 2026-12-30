@@ -166,7 +166,7 @@ impl Shell {
                     t,
                     "board-review",
                     if pending == 0 {
-                        "Review desk".into()
+                        "Needs you".into()
                     } else {
                         format!("{pending} needs you")
                     },

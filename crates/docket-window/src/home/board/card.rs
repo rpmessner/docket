@@ -269,11 +269,11 @@ impl Shell {
                             .flex_none()
                             .whitespace_nowrap()
                             .child(ticket.id.clone()),
-                    ),
+                    )
+                    .when(ticket.priority < 2, |line| {
+                        line.child(div().flex_none().child(format!("P{}", ticket.priority)))
+                    }),
             )
-            .when(ticket.priority < 2, |line| {
-                line.child(format!("P{}", ticket.priority))
-            })
             .children(build)
             .child(crate::number::beside_number(&ticket.id, t))
             .children(epic_badge(repo, ticket, t, cx))
