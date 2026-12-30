@@ -141,12 +141,20 @@ fn chooser_keyboard() {
             let mut s = fixture(width, true);
             s.hit(label);
             let tab = s.state().decisions;
-            s.list_key("tab");
-            if project == "beta" {
+            let tabs = if width >= 860. {
+                // The split adds ticket and chrome controls before the chooser.
+                s.list_key("f6");
+                if label == "Answered" { 24 } else { 19 }
+            } else if project == "beta" {
+                2
+            } else {
+                1
+            };
+            for _ in 0..tabs {
                 s.list_key("tab");
             }
             s.list_key(key);
-            assert!(!s.state().all_projects, "{label} {key}");
+            assert!(!s.state().all_projects, "{label} {width} {key}");
             assert_eq!(s.state().repo.as_deref(), Some(project));
             assert_eq!(s.state().decisions, tab);
             s.hit("Project picker");

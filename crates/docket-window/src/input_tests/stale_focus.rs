@@ -34,8 +34,12 @@ fn stale_focus_after_project_click_keeps_answered_search_slash_and_escape_workin
     s.reveal("Answered", "›");
     s.hit("Answered");
     s.draw();
+    s.bounds("answer search");
     s.hit("alpha");
     s.hit("beta");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    assert_eq!(s.state().tickets, "List");
+    s.bounds("answer search");
 
     s.list_key("/");
     let editor = s.shell.update(&mut s.app, |shell, _| {

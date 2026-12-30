@@ -212,7 +212,7 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
 #[test]
 fn repo_change_restores_evidence_and_blocks_stale_answers() {
     use docket_wire::{Action, Reply, Response};
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     let (store, id) = s.ask(None);
     s.shell.update(&mut s.app, |shell, _| {
         shell.request(Request::Send(Action::Evidence(id.clone(), 0)));
@@ -296,7 +296,7 @@ const ALPHA_PULL: &str = "https://github.com/demo/alpha/pull/7";
 #[test]
 fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::sized(1198., 689.);
+    let mut s = Session::sized(1198., 689.).on_list();
     let long = SAMPLE.replace(
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
@@ -325,8 +325,10 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     let beta = SAMPLE.replace("alpha", "beta");
     stub(s.dir.path(), &format!("echo '{beta}'"));
     s.hit("beta");
-    s.draw();
-    assert_eq!(s.state().screen, "Pulls");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.shell
+        .update(&mut s.app, |shell, _| assert!(shell.desk.pull.is_none()));
+    s.hit("List");
     s.hit("Pull requests");
     s.hit("Approve");
     s.draw();
@@ -336,7 +338,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     stub(s.dir.path(), &format!("printf '%s' '{long}'"));
     s.hit("alpha");
     s.draw();
-    assert_eq!(s.state().screen, "PullReading");
+    assert_eq!(s.state().decisions, "PullReading");
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(
             shell.desk.pull.as_deref(),
@@ -391,7 +393,7 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
 #[test]
 fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::sized(1198., 490.);
+    let mut s = Session::sized(1198., 490.).on_list();
     let sample = SAMPLE.replace(
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Long paragraph.\\n\\n".repeat(30)),
@@ -1711,7 +1713,7 @@ fn host_link_opens_the_selected_checkout_even_without_rows() {
 #[test]
 fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     let alpha = s.dir.path().join("alpha");
     let beta = s.dir.path().join("beta");
     let both = format!(
@@ -1723,7 +1725,10 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
         shell.pulls.path = Some(s.dir.path().into());
     });
     s.hit("Pull requests");
-    s.draw();
+    s.hit("beta");
+    s.hit("List");
+    s.hit("Pull requests");
+    s.hit("alpha");
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "echo '[]'");
     s.hit("beta");
@@ -2434,6 +2439,9 @@ fn right_reader_focus_narrow_and_repo_change() {
     assert_eq!(s.state().decisions, "Questions");
     s.hit("alpha");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    assert_eq!(s.state().layout, "Focused");
+    assert_eq!(s.state().ticket_selection, None);
+    s.hit("Show decisions");
     s.hit("Questions");
     assert_eq!(s.state().ticket_selection, None);
     let (_, id) = s.ask(None);
@@ -3132,18 +3140,15 @@ fn clicks_name_the_list_ticket_repo_and_controls() {
 fn graph_frames_stop_for_idle_reduced_and_hidden_views() {
     let mut test = Session::open();
     let root = test.dir.path().join("alpha");
-    start_card(&root, "test-1.1");
-    test.shell.update(&mut test.app, |shell, _| {
-        shell.model.as_mut().unwrap().repos[0] =
-            docket_core::Repository::load(&root).unwrap().into();
-    });
     test.graph();
     let pending = |test: &mut Session| {
         test.shell
             .update(&mut test.app, |s, _| s.graph.frame_pending())
     };
     assert!(!pending(&mut test));
+    start_card(&root, "test-1.1");
     test.shell.update(&mut test.app, |s, _| {
+        s.model.as_mut().unwrap().repos[0] = docket_core::Repository::load(&root).unwrap().into();
         s.live = Some(std::collections::BTreeSet::from([String::from("test-1.1")]));
         s.graph.invalidate();
     });

@@ -470,7 +470,8 @@ fn capacity_condenses_only_when_the_row_runs_out_of_room() {
             !checkins_text(&mut s)
         })
         .expect("the coordinator action and the stalled chip leave too little room by 658 px");
-    assert!(s.visible("1 running"));
+    let running = s.bounds("running status");
+    assert!(running.right() <= s.bounds("build indicator").left());
     hover(
         &mut s,
         "running status",
@@ -485,7 +486,6 @@ fn capacity_condenses_only_when_the_row_runs_out_of_room() {
     super::kit::key(&mut s, "escape");
     resize(&mut s, boundary.saturating_add(1));
     assert!(checkins_text(&mut s));
-    assert!(!s.visible("1 running"));
     resize(&mut s, boundary);
     hide_stalled(&mut s);
     assert!(

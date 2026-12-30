@@ -155,11 +155,11 @@ fn trend(after: bool) -> std::sync::Arc<gpui::RenderImage> {
 }
 fn comparison(width: u16) -> Session {
     let mut s = atlas(width);
-    s.hit(if width == 658 {
-        "Decisions"
+    if width == 658 {
+        s.hit("Decisions");
     } else {
-        "Show decisions"
-    });
+        s.bounds("Hide decisions");
+    }
     let mut pics = vec![];
     let mut rows = vec![];
     for n in 1..=3 {

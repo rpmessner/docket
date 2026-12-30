@@ -36,7 +36,18 @@ fn jump_to_epic() {
             .unwrap()
             .success()
     );
-    start_card(&root, "docket-q4a.18");
+    // The jump menu travels within one category. Keep all six epics active
+    // after reload, while only the first epic supplies the live animation.
+    for id in [
+        "docket-q4a.18",
+        "docket-dnc.37.18",
+        "docket-k6f.18",
+        "docket-v2z.17",
+        "docket-m8p.18",
+        "docket-h3j.17",
+    ] {
+        start_card(&root, id);
+    }
     reload_graph(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
         shell.desk.layout = crate::desk::State::SplitTickets;
