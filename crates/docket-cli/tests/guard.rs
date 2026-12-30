@@ -81,6 +81,7 @@ mod tests {
                 "capacity order",
                 "capacity set",
                 "check",
+                "column switch",
                 "first",
                 "go",
                 "model-defaults set",
