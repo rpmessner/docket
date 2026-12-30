@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use docket_core::{
     Repository,
     column::{Actor, Change, Event, Move, Run},

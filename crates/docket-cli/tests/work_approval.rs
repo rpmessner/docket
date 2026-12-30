@@ -60,6 +60,37 @@ mod tests {
         dir
     }
 
+    #[derive(serde::Deserialize)]
+    struct Filed {
+        id: String,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ShownRequest {
+        provenance: Provenance,
+        go: Option<serde::de::IgnoredAny>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Provenance {
+        raised_by: String,
+        source_kind: String,
+        source_ref: String,
+        raised_at: jiff::Timestamp,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct Capacity {
+        free: usize,
+        next: Vec<String>,
+        granted: Vec<Grant>,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct Grant {
+        job: String,
+    }
+
     #[test]
     fn owner_request_is_a_source_not_a_role() {
         let dir = scratch();
@@ -85,24 +116,21 @@ mod tests {
         let out = request(root, &args, true);
         let after = jiff::Timestamp::now();
         assert!(out.status.success(), "{out:?}");
-        let row: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        let id = row["id"].as_str().unwrap();
-        let shown: serde_json::Value =
-            serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
-        let provenance = &shown["provenance"];
-        assert_eq!(provenance["raised_by"], "owner");
-        assert_eq!(provenance["source_kind"], "owner_chat");
-        assert_eq!(provenance["source_ref"], "t72");
-        let filed: jiff::Timestamp = provenance["raised_at"].as_str().unwrap().parse().unwrap();
-        assert!((before..=after).contains(&filed));
-        assert!(shown.get("go").is_none());
+        let filed: Filed = serde_json::from_slice(&out.stdout).unwrap();
+        let id = filed.id.as_str();
+        let shown: ShownRequest = serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
+        assert_eq!(shown.provenance.raised_by, "owner");
+        assert_eq!(shown.provenance.source_kind, "owner_chat");
+        assert_eq!(shown.provenance.source_ref, "t72");
+        assert!((before..=after).contains(&shown.provenance.raised_at));
+        assert!(shown.go.is_none());
         let board = docket_core::Repository::load(root).unwrap();
         assert_eq!(board.get(id).unwrap().column(), Column::Backlog);
         assert_eq!(ok(root, &["ready", "--json"]).trim(), "[]");
-        let capacity: serde_json::Value =
-            serde_json::from_str(&ok(root, &["capacity", "--json"])).unwrap();
-        assert_eq!(capacity["free"], 1, "{capacity}");
-        assert_eq!(capacity["granted"], serde_json::json!([]));
+        let capacity: Capacity = serde_json::from_str(&ok(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(capacity.free, 1, "{capacity:?}");
+        assert!(capacity.next.is_empty(), "{capacity:?}");
+        assert!(capacity.granted.is_empty(), "{capacity:?}");
         assert!(
             !fs::read_to_string(root.join(format!("tickets/{id}.md")))
                 .unwrap()
@@ -393,10 +421,13 @@ mod tests {
                 0o700,
             );
             ok(root, &["build-limit", "1", "--owner"]);
-            let capacity: serde_json::Value =
+            let capacity: Capacity =
                 serde_json::from_str(&ok(root, &["capacity", "--json"])).unwrap();
-            assert_eq!(capacity["next"], serde_json::json!([id]), "{capacity}");
-            assert_eq!(capacity["granted"][0]["job"], job, "{capacity}");
+            assert_eq!(capacity.next, [id], "{capacity:?}");
+            let [grant] = capacity.granted.as_slice() else {
+                panic!("{capacity:?}")
+            };
+            assert_eq!(grant.job, job);
         }
     }
 

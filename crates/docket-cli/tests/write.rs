@@ -460,7 +460,11 @@ mod tests {
             &["close", "test-1", "--reason", "done"],
         );
         assert!(!refused.status.success(), "{refused:?}");
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("in the main checkout"));
+        assert!(
+            String::from_utf8(refused.stderr)
+                .unwrap()
+                .contains("in the main checkout")
+        );
         assert_eq!(linked.file("test-1"), ORIGINAL);
         assert_eq!(repo.file("test-1"), ORIGINAL);
         assert_eq!(repo.ok(&["ready", "--json"]), ready);
@@ -742,7 +746,11 @@ mod tests {
             &["update", "test-1", "--status=closed"],
         );
         assert!(!denied.status.success(), "{denied:?}");
-        assert!(String::from_utf8_lossy(&denied.stderr).contains("move the card on the board"));
+        assert!(
+            String::from_utf8(denied.stderr)
+                .unwrap()
+                .contains("move the card on the board")
+        );
         assert_eq!(pair.docket.file("test-1"), cleared);
     }
 

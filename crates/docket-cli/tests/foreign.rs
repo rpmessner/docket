@@ -30,6 +30,11 @@ mod tests {
     }
 
     #[derive(Deserialize)]
+    struct Ready {
+        id: String,
+    }
+
+    #[derive(Deserialize)]
     struct ForeignBlocker {
         error: String,
     }
@@ -49,29 +54,32 @@ mod tests {
         assert_eq!(account.reason.as_deref(), Some("Waiting on beta"));
     }
 
+    fn seed_checkout(dir: &Path, prefix: &str) {
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(dir)
+                .status()
+                .expect("git")
+                .success()
+        );
+        fs::create_dir(dir.join("tickets")).expect("tickets");
+        put(&dir.join("docket.toml"), &format!("prefix='{prefix}'"));
+        put(
+            &dir.join(format!("tickets/{prefix}-1.md")),
+            &include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                .replace("test-1", &format!("{prefix}-1")),
+        );
+    }
+
     #[test]
     fn foreign_blocker_lifecycle() {
         let tmp = tempfile::tempdir().expect("tmp");
         let root = tmp.path();
         let a = root.join("alpha");
         let b = root.join("beta");
-        for (dir, prefix) in [(&a, "aa"), (&b, "bb")] {
-            assert!(
-                Command::new("git")
-                    .args(["init", "-q"])
-                    .arg(dir)
-                    .status()
-                    .expect("git")
-                    .success()
-            );
-            fs::create_dir(dir.join("tickets")).expect("tickets");
-            put(&dir.join("docket.toml"), &format!("prefix='{prefix}'"));
-            put(
-                &dir.join(format!("tickets/{prefix}-1.md")),
-                &include_str!("../../docket-core/tests/fixtures/complete.ticket")
-                    .replace("test-1", &format!("{prefix}-1")),
-            );
-        }
+        seed_checkout(&a, "aa");
+        seed_checkout(&b, "bb");
         fs::create_dir(root.join("docket")).expect("config");
         let config = root.join("docket/config.toml");
         let both = format!("repos=['{}','{}']", a.display(), b.display());
@@ -153,9 +161,8 @@ mod tests {
         assert_eq!(run(&a, &["ready"], true).trim(), "[]");
         put(&config, &both);
         run(&a, &["column", "clear", "aa-1"], true);
-        let ready: serde_json::Value = serde_json::from_str(&run(&a, &["ready"], true)).unwrap();
-        assert_eq!(ready.as_array().unwrap().len(), 1);
-        assert_eq!(ready[0]["id"], "aa-1");
+        let [ready]: [Ready; 1] = serde_json::from_str(&run(&a, &["ready"], true)).unwrap();
+        assert_eq!(ready.id, "aa-1");
         assert!(run(&a, &["dep", "rm", "aa-1", "bb-1"], true).contains("beta"));
     }
 }

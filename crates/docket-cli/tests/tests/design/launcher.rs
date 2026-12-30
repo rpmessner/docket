@@ -72,7 +72,9 @@ fn board_wait_for_a_design_pick_clears_only_after_the_answer() {
     let refused = clear();
     assert!(!refused.status.success(), "{refused:?}");
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("linked question or step is still open")
+        String::from_utf8(refused.stderr)
+            .unwrap()
+            .contains("linked question or step is still open")
     );
     repo.ok(&["answer", &id, "--owner", "--pick", "Blue"]);
     let out = clear();
