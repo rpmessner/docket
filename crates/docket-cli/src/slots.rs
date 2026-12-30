@@ -963,8 +963,6 @@ impl RankInput {
     }
 
     fn board_jobs(&mut self, project: &Project<'_>, zone: &TimeZone) {
-        let repos = [project.repo];
-        let unblocks = BTreeMap::new();
         for ticket in project.repo.list(None, None) {
             let id = &ticket.id;
             if ticket.column() == Column::Blocked
@@ -991,7 +989,7 @@ impl RankInput {
             let Some((bucket, kind)) = classify_card(project, ticket) else {
                 continue;
             };
-            let Some(job) = inputs::job(&repos, id, kind, None, &unblocks, zone) else {
+            let Some(job) = inputs::card_job(project.repo, ticket, kind, zone) else {
                 continue;
             };
             if ticket.labels.iter().any(|label| label == "design")

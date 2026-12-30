@@ -8,9 +8,6 @@ use std::{io, path::Path};
 
 pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     let repo = Repository::load(root)?;
-    if !repo.board_active() {
-        return Err(usage("this project has not switched to the board").into());
-    }
     let [id] = args.words.as_slice() else {
         return Err(usage("provide one ticket ID").into());
     };

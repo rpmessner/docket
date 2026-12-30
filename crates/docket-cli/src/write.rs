@@ -172,15 +172,10 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             Ok(ticket)
         }
         ("update", [id]) => {
-            if repo.board_active() && options.contains_key("--status") {
-                return Err(usage("this project uses the board; move the card instead"));
+            if options.contains_key("--status") {
+                return Err(usage("move the card on the board to change its status"));
             }
-            let starts = options.get("--status").is_some_and(|v| *v == "in_progress");
-            let mut ticket = update::apply(existing(repo, id)?, options)?;
-            if starts && repo.record_started_alone(id)? {
-                ticket.add_note("docket", "Started by settings, not by the owner's Go");
-            }
-            Ok(ticket)
+            update::apply(existing(repo, id)?, options)
         }
         _ => Err(usage("invalid write arguments")),
     })?;

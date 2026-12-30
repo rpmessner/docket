@@ -285,10 +285,14 @@ fn observe(
     };
     use std::collections::{BTreeMap, BTreeSet};
     let zone = jiff::tz::TimeZone::system();
-    let unblocks = inputs::unblock_counts(repos);
     let jobs: Vec<_> = jobs
         .iter()
-        .map(|(id, kind)| inputs::job(repos, id, *kind, None, &unblocks, &zone).unwrap())
+        .map(|(id, kind)| {
+            repos
+                .iter()
+                .find_map(|repo| inputs::card_job(repo, repo.get(id)?, *kind, &zone))
+                .unwrap()
+        })
         .collect();
     let running: Vec<_> = working
         .iter()
