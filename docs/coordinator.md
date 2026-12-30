@@ -22,7 +22,7 @@ pictures, and the owner's installation.
 
 Run `docket pull show <url>` to record the live pull outcome for a scheduled card. It does not
 replace the merge guard's exact-head check. A merged pull stays in Review. If installation or
-release cannot proceed, record a regular `docket hold` with the recovery action. Once all required
+release cannot proceed, use `docket column wait <ticket> --reason '<recovery action>'`. Once all required
 work is verified, run `docket close <ticket> --reason '<what was verified>'` in the main checkout.
 This moves the card to Done and clears its dependency. Foreman can still close at merge when the
 project has no applicable post-merge step.
@@ -36,14 +36,20 @@ If a check needs a native Mac picture, ask the owner through a step on the Mac. 
 how to reach it, the appearance, the size, and where to save the original PNG. The owner takes the
 picture by hand. See M15 in [Mac desktop and release](specs/macos.md#desktop-and-release).
 
-## Switch a project to the board
+## First load after updating
 
-This is a one-way switch for the project, not a window preference. Update the CLI and window first. Stop legacy launchers for this project, including old windows and any coordinator or Foreman client that starts from Go. Let pending launches settle; live runs may continue.
+Update the guard hook and stop old launchers before installing. Wait for pending launches to
+settle; live runs may continue. The first load saves each project's initial columns in the
+main checkout under `tickets/.board-cutover.json`. Review and commit the file with the
+project's records. No owner action is needed. Cards without evidence of running work, an open
+pull request, or a live handoff wait in Backlog. An old owner request shown in Your steps is
+saved as a real step under the same ID, without a new notice. Its card waits for the step in
+Blocked. Questions, existing steps, merge receipts and slot history keep their records.
 
-1. In the project's main checkout, run `docket column preview --json > /tmp/board-preview.json`. Read the proposals and the `uncertain` list. Epics and planning maps only group cards.
-2. The owner records a column for each uncertain card in a JSON object, for example `{"app-2":"backlog","app-3":"review"}`. If a pull head or proposal changes, preview again before proceeding.
-3. Only the owner runs `docket column switch /tmp/board-preview.json --owner --legacy-stopped --resolve /tmp/board-resolutions.json`. Omit `--resolve` if the list is empty. Commit `tickets/.board-cutover.json`; it saves the initial columns and marks the switch. Do not remove it or run an older launcher afterwards.
-4. Use `docket ready` to read the saved Ready column and `docket capacity` for slot grants. `docket column wait` and `docket column clear` replace coordinator holds. The owner schedules cards in the board. Open questions, steps, merge receipts and build history are not rewritten.
+Use `docket ready` to read the Ready column and `docket capacity` for slot grants. The owner
+schedules work on the board. Take unscheduled work off the queue by moving the card to Backlog.
+Use `docket column wait` to record a blocker and `docket column clear` when you verify it has
+cleared. A pending merge approval still uses the pull request and its exact head.
 
 ## Install and relaunch the owner's Linux window
 

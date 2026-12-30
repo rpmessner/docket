@@ -714,7 +714,9 @@ impl Shell {
             Action::Board | Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
-            Action::Triage | Action::Backlog => return Err("Use the board.".into()),
+            Action::Triage | Action::Backlog | Action::Go(_) | Action::Ungo(_) => {
+                return Err("Use the board.".into());
+            }
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);
@@ -725,8 +727,6 @@ impl Shell {
             Action::Answer(id, response) => {
                 return self.question_action(&id, crate::questions::Command::Reply(response));
             }
-            Action::Go(id) => (Event::Go, Some(id)),
-            Action::Ungo(id) => (Event::Ungo, Some(id)),
             Action::Close => (Event::Close, None),
             Action::Document(name) => (Event::OpenDocument, Some(name)),
             Action::Back => (Event::Back, None),

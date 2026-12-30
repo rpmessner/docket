@@ -313,9 +313,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
-    let go_queue = args.cmd.path == "ready" && args.options.contains_key("--go");
+    let ready = args.cmd.path == "ready";
     let code = command(args, input)?;
-    if go_queue && code == ExitCode::SUCCESS {
+    if ready && code == ExitCode::SUCCESS {
         consumer_contract::warn_once();
     }
     if scores && let Ok(root) = Repository::discover(&env::current_dir()?) {
@@ -462,9 +462,6 @@ fn coordinator(json: bool) -> Result<(), CliError> {
 fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a str>> {
     let scope = args.options.get("--scope").copied();
     if let Some(id) = scope {
-        if args.cmd.path == "ready" && !args.options.contains_key("--go") {
-            return Err(usage("--scope requires --go"));
-        }
         if id != "repo" && repo.initiative(id) != Some(id) {
             return Err(usage("--scope requires a top-level epic ID or repo"));
         }

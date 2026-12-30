@@ -26,9 +26,9 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
-that checkout. In version 4, only the dotfiles guard hook must declare compatibility. Update
-it before installing Docket or publishing an install receipt. After checking the candidate,
-the guard hook installer writes `{"version":4}` to
+that checkout. Only the dotfiles guard hook must declare compatibility. Update it to version 5
+before installing Docket or publishing an install receipt. After checking the candidate,
+the guard hook installer writes `{"version":5}` to
 `~/.config/docket/consumer-contract/guard-hook.json`.
 
 Use that path even if `XDG_CONFIG_HOME` is set. A valid declaration is a JSON object with only
@@ -38,14 +38,15 @@ updated yet.
 
 If an installer refuses, update the guard hook so it writes the declaration, then retry. To
 proceed despite the warning, pass `--accept-behind guard-hook` to the manual installer.
-`docket ready --go` warns on stderr without changing the command's result. The scheduled
+`docket ready` warns on stderr without changing the command's result. The scheduled
 updater has no override. **Waiting for hook update** clears on the next poll after the guard
 hook declares a compatible version.
 
-Version 4 drops the install requirement for the retired consumer and its launcher-only
-inventory entries. The CLI commands and their replies still work as before. Version 3 added
-the `paused` pickup, pause records in `ready --go` and `stalled`, and the `pause` and `resume`
-commands.
+Version 5 removes the legacy queue and its pickup values. Use `docket ready --json` to read
+Ready and `docket capacity --json` to read slot grants. Use `docket column wait` and
+`docket column clear` for work that is blocked. The `docket guard paths --json` keys are
+unchanged. Its `owner_ui_send` list is now just `answer`; old Go and hold records remain
+protected migration inputs. Exact-head pull approval does not change.
 
 A script command error with explicit `--json` writes `{"code":"…","message":"…"}` to stdout and the existing
 diagnostic to stderr. Branch on `code`, not `message`: `no_matching_ask` means a slot withdrawal found
@@ -65,7 +66,7 @@ Adding optional fields to `launcher_fields` keeps contract version 1 and leaves 
 unchanged (owner decision `docket-q-659d19e4b869019b`). Removing or changing a listed field, or
 making any other contract change, requires a new version and a new test snapshot. Before removing a
 pickup value, list it in `retired_pickup_values` with the retirement version. Keep the old spelling
-working and listed for that release. Remove it only in a later version.
+working and listed for that release if the endpoint is still available.
 
 ## Set up this machine
 
@@ -98,15 +99,16 @@ to focus it. If focus is unavailable, the command reports that the window is alr
 
 ## What the window shows
 
-`docket ui` opens one window over every repo in its config. On the left, switch between
-**Home**, **List**, **Graph**, **Triage** and **Backlog**. On the right, the Decisions tabs are
-**Inbox**, **Questions**, **Your steps**, **Pull requests**, **Work approvals** and **Answered**.
-Questions opens by default. The panes scroll independently. Click the sidebar icon at the
-right end of the ticket tabs to **Hide decisions** or **Show decisions**. When you hide
-Decisions, the icon still shows how many items need you. Below 860 logical pixels,
-switch panes with **Tickets** and **Decisions**. Questions, Pull requests and Answered
-keep their scroll positions when you switch tabs.
-Home opens first. Opening an epic on Home and switching to Graph opens the same epic.
+`docket ui` opens on the **Board**. Choose a project or **All projects** from the project
+picker. Ready, In progress, Review and Blocked sit side by side. Click the Backlog or Done
+strip to open that column. Long columns scroll independently. **Review desk** opens over
+the board for questions, steps and pull requests. Use **List** or **Graph** to see the same
+saved columns another way.
+
+The first load of an older project saves a Git-readable migration record under `tickets/`.
+It keeps running builds and current review work. It leaves unscheduled, parked, paused and
+uncertain work in Backlog, and keeps closed work in Done. A legacy owner ask keeps its step ID
+and blocks its card. Nothing moves from the legacy queue into Ready on its own.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 The ticket fills the Decisions pane. The number and **Close** stay at the top and the
@@ -130,17 +132,13 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 ### What needs your attention?
 
-- **What needs a decision?** Choose a project and open **Work approvals** to approve work, **Questions**
-  to answer a question or **Pull requests** to approve a merge. **Your steps** is for things
-  only you can do, such as trying a build.
-- **What's moving?** In **Work approvals**, look under **Approved**. Expand a row in **In hand**
-  to check on a build, a hold or a wait for a build slot.
-- **What's stuck?** Click **N stuck** in the local footer to open Home at the top without changing projects. The **Stuck** section names the tickets and what stopped each one.
-- **What didn't arrive?** An answer, approval notice or Go mark that didn't reach its
-  coordinator is a priority row at the top of the Review desk, with **Resend**. Resend sends
-  the notice again after rechecking what it depends on; it never writes a second answer or
-  approval. A Go mark that may already have arrived offers **Open decision** instead. The
-  project tab's **!** tooltip points to the desk.
+- **What needs a decision?** Open the **Review desk** for **Questions**, **Pull requests** or
+  **Your steps**. Approve a merge on its pull request. To put work on the queue instead,
+  move its card to Ready.
+- **What's moving or stuck?** Check **In progress**, **Review** or **Blocked**. Open the card
+  for its latest move and any recorded wait.
+- **What didn't arrive?** The Review desk shows answers and approval notices that did not
+  reach the coordinator. **Resend** retries delivery without writing a second decision.
 - **Away from the window?** `docket inbox` shows what needs you in a terminal, for example on
   a phone over SSH. On a terminal whose owner setup docket has verified, you can answer a
   question, mark a step **Done** or **Cannot do**, and approve a pull request for exactly the
@@ -152,13 +150,14 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 ### Ticket and decision tabs
 
-- **Home**: see what's stuck, building, finishing up, on deck or blocked. **Epics and other work** shows progress and work outside epics. Click an epic to see its own tickets and sub-epics.
+- **Board**: drag a card to move it, or focus it and use Space, the arrow keys and Enter.
+  The owner moves Backlog cards to Ready. A decision card does not get a slot.
+  **Epic: all** filters the board to an epic's work.
 - **Graph**: see dependencies within an epic. **Epic map** shows the epics; the **Epic status** menu filters them by **All**, **Active**, **Cross-blocked**, **Idle** or **Finished**. The trigger shows the current choice. Click a tile or use Tab and Enter to open it.
   Above the graph, use the arrows to switch epics or click the counter
   (for example, **2 of 6**) to jump to another epic in the same category. The total
   includes only epics the arrows can reach. Use **Zoom out** and **Zoom in** or click the
-  percentage to reset the view. On Graph, **Approve N** on the map covers ready, legacy unmarked
-  tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  percentage to reset the view.
   On Graph, **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
   all blocking tickets or open the graph to see them above the chain. A local link
   highlights the blocking tile or opens its graph if the filter hides it. Escape or
@@ -167,23 +166,6 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   along each edge to what it unblocks.
 - **List**: search by ID or title. Use **Status** to filter tickets, including closed work,
   and **Sort by** to change their order.
-- **Triage**: choose what goes first and see what’s holding it up. Select an epic or ticket
-  to see what it waits for and what it holds up. Use **Do first** and the arrows to order
-  the **First** list. This changes what starts next, not what’s approved. **Pause** prevents
-  new starts without revoking approval or stopping running builds. A pause can end when
-  another ticket or epic is done, or when you choose **Resume**.
-  The selected card’s **⋯** menu has **Move to Backlog** and **Close as stale**. Unapproved
-  work moved to Backlog stays there until it’s approved. Undoing a stale close on
-  unapproved work puts it in Backlog rather than reopening it.
-- **Backlog**: tickets are grouped under their epics, with a **No epic** group last. Each
-  heading shows a count and **Hide tickets** or **Show tickets**, and each row says **New**,
-  **Kept** or **Parked with epic**. A parked epic's heading has **Bring back epic**, which
-  stays visible when folded; afterwards a receipt offers **Undo**, which refuses if any of
-  those tickets changed since. On a new ticket, choose **Approve** or **Keep in Backlog**. **Approve epic + N** includes the eligible
-  descendants, not the ones you chose to keep. Click a title to read the ticket, then
-  **Close** to return. On a kept ticket, **Use epic approval** reopens it under an approved
-  epic. **Approve** reopens and approves it. One **Undo** reverses both changes.
-  Confirm **Close as stale** to close it instead.
 - **Inbox**: messages from agents. The badge counts unread messages, separately from
   decisions. Open a message to mark it read. **Mark unread** puts the dot back.
   **Save** moves it to **Saved**. After **Dismiss**, you have 30 days to **Restore** it
@@ -207,48 +189,15 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   5 minutes, and parked repos not in the background. When GitHub refuses a read, docket waits
   before trying again and records the refusal in its interaction log.
 
-- **Work approvals**: **Needs your decision** lists new tickets, finished epics awaiting
-  closure and older tickets without approval. Click a title to read the ticket.
-  **Approve** lets the coordinator pick up work. **Keep in Backlog** leaves a new ticket
-  parked. Either choice offers **Undo**. Finished epics don't count toward the tab badge.
-  The window sends one notice per batch of arrivals.
-  Each ticket says who raised it and from what (**Raised by**, **Source**) when it was filed
-  with `docket new --provenance`, and otherwise when it was filed. Expanding a ticket shows
-  **If approved now** under the queue counts: its place in line, or that a slot is free.
-  On older tickets, choose **Move to Backlog** or, for a complete proposal, **Approve**.
-  Approving blocked work doesn't start it.
-  Hover over **Approve all ready** to preview the eligible ready tickets, then click and
-  confirm. Under **Approved**, follow a link in **Waiting on you** to the step, question,
-  design options or pull request. **View step** opens the request in Your steps.
-  For an owner hold, you can also choose **Done** or **Cannot do** directly in Approved
-  or on the ticket.
 - **Answered**: past answers, newest first. The count includes legacy merge answers. Choose **Merge approvals**
   to see just those approvals or **All** to include them with other answers. Press **/** to search
   by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
   Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
   **Back to list** returns to your place.
 
-On a ticket, **Approved through epic** names the epic that granted approval. Open **Approval**
-and choose **Approve separately** to keep permission even if that epic loses it. **Remove Go**
-removes the ticket's own approval. Without inherited approval, it returns to Backlog.
-
-To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approvals or in
-Triage’s **⋯** menu. On an approved ticket the reader parks it straight away and offers **Undo**.
-If a reason field opens, type an optional reason and press Enter or click **Park**.
-Escape cancels. The ticket leaves Work approvals and the Home lanes.
-To park a whole epic, choose **Move to Backlog** in its **⋯** menu on Home. A review beneath the row
-says how many tickets move, how many separately approved tickets stay approved, and which
-running builds are not stopped. Confirm to park the group, then **Undo** on the receipt if
-needed. In Backlog, **Bring back epic** restores the epic and the tickets that moved with it.
-
-The Backlog tab counts both new and kept tickets. Like other triage edits, the date and reason
-stay in the selected checkout’s ticket file for the coordinator to commit.
-
-```sh
-docket triage app-1 park --owner --reason 'Waiting for the new design'
-docket triage --backlog --json
-docket triage app-1 bring-back --owner
-```
+New tickets start in Backlog. Move a card back there to take it off the queue. A running
+worker must hand off or acknowledge Stop before work is put aside. A move never grants merge
+approval.
 
 Switch machines and projects with the tabs at the top. Click **Projects** for the full
 picker. Type part of a name, use ↑ and ↓ to move, then press Enter to choose or Escape

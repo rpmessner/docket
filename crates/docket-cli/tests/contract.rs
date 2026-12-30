@@ -36,10 +36,10 @@ mod tests {
     fn contract_is_available_without_a_repo() {
         let dir = tempfile::tempdir().unwrap();
         let contract: Contract = json(dir.path(), &["contract", "--json"]);
-        assert_eq!(contract.version, 4);
+        assert_eq!(contract.version, 5);
         assert_eq!(contract.consumers.len(), 1);
         assert_eq!(contract.consumers[0].id, "guard-hook");
-        assert!(contract.pickup_values.contains(&"granted".into()));
+        assert!(contract.pickup_values.is_empty());
     }
 
     #[test]
@@ -66,6 +66,35 @@ mod tests {
             actual, declared,
             "raise the consumer contract version for a changed guard key"
         );
+    }
+
+    #[test]
+    fn retired_controls_are_not_commands_or_owner_window_sends() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let guard: serde_json::Value = json(root, &["guard", "paths", "--json"]);
+        assert_eq!(guard["owner_ui_send"], serde_json::json!(["answer"]));
+        for path in [
+            "go",
+            "hold",
+            "release",
+            "first",
+            "pause",
+            "resume",
+            "park",
+            "unpark",
+            "park-unmarked",
+            "triage",
+            "column switch",
+            "column preview",
+        ] {
+            let mut args: Vec<_> = path.split_whitespace().collect();
+            args.push("--json");
+            let out = run(root, &args);
+            assert!(!out.status.success(), "{path}");
+            let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(reply["code"], "unknown_command", "{path}: {reply}");
+        }
     }
 
     /// Exercise the wire as well as the version snapshot: a listed field can
@@ -108,6 +137,23 @@ mod tests {
                 "../../docket-core/tests/fixtures/complete.ticket"
             ))
             .unwrap();
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        Repository::move_column(
+            root,
+            "test-1",
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::Schedule,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
         let ready: Vec<_> = json(root, &["ready", "--json"]);
         assert_eq!(ready.len(), 1);
         check("ready", &ready[0]);
@@ -181,8 +227,8 @@ mod tests {
         assert_eq!(reply["code"], "docket_failed");
     }
 
-    const READY: &[&str] = &["ready", "--go", "--json"];
-    const GUARD_WARNING: &str = "warning: guard hook declares no version; Docket needs consumer contract version 4. Update it to support the command inventory, JSON refusal codes and guard path keys, then have its installer write {\"version\":4} to ~/.config/docket/consumer-contract/guard-hook.json.";
+    const READY: &[&str] = &["ready", "--json"];
+    const GUARD_WARNING: &str = "warning: guard hook declares no version; Docket needs consumer contract version 5. Update it to support the command inventory, JSON refusal codes and guard path keys, then have its installer write {\"version\":5} to ~/.config/docket/consumer-contract/guard-hook.json.";
 
     fn warns_guard(out: &std::process::Output) {
         assert!(out.status.success(), "{out:?}");
@@ -194,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_go_ignores_launcher_declarations() {
+    fn ready_ignores_launcher_declarations() {
         for launcher in [None, Some(r#"{"version":2,"issue_chat":true}"#)] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -203,7 +249,7 @@ mod tests {
             std::fs::create_dir_all(&config).unwrap();
             std::fs::File::create_new(config.join("guard-hook.json"))
                 .unwrap()
-                .write_all(br#"{"version":4}"#)
+                .write_all(br#"{"version":5}"#)
                 .unwrap();
             if let Some(body) = launcher {
                 std::fs::File::create_new(config.join("launcher.json"))
@@ -219,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_go_warns_again_on_the_next_local_day() {
+    fn ready_warns_again_on_the_next_local_day() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         init(root);
@@ -229,13 +275,13 @@ mod tests {
     }
 
     #[test]
-    fn ready_go_still_warns_if_the_stamp_cannot_be_written() {
+    fn ready_still_warns_if_the_stamp_cannot_be_written() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         init(root);
         // A directory at the stamp path blocks a file replacement, even as root.
         std::fs::create_dir_all(
-            root.join(".local/share/docket/consumer-contract-warnings/guard-hook-4"),
+            root.join(".local/share/docket/consumer-contract-warnings/guard-hook-5"),
         )
         .unwrap();
         warns_guard(&run(root, READY));
@@ -243,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_go_warns_once_for_the_guard_without_changing_stdout() {
+    fn ready_warns_once_for_the_guard_without_changing_stdout() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         init(root);
