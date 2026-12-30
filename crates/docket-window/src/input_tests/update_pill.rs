@@ -43,7 +43,7 @@ fn write_current_status(root: &std::path::Path) {
 }
 
 fn make_rail_fixture(width: f32, light: bool) -> Session {
-    let mut s = Session::sized(width, 810.);
+    let mut s = Session::sized(width, 810.).on_list();
     let (repo, _) = seed_project(&s);
     s.shell.update(&mut s.app, |shell, _| {
         let mut model = Model::default();

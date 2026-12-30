@@ -76,8 +76,7 @@ fn harbor(width: u16) -> (Session, Steps, Vec<String>) {
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     writeln!(fs::File::create(&config).unwrap(), "repos = [{root:?}]").unwrap();
     wake::install(&mut s, Model::read(&config));
-    s.hit("Backlog tab");
-    s.hit("needs you harbor");
+    s.click_target("Open Review desk");
     s.hit("Your steps");
     (s, store, ids)
 }

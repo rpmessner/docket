@@ -82,17 +82,24 @@ fn atlas(appearance: Appearance) -> (Shell, tempfile::TempDir) {
     super::super::isolate_herdr();
     let (mut shell, dir) = atlas_shell(EXTRA, appearance);
     let root = dir.path().join("atlas");
-    use super::super::{schedule_card, wait_for_step};
+    use super::super::{block_card, schedule_card, start_card};
 
-    for id in [LIVE, CLAIM, SLOT, ENDED] {
-        schedule_card(&root, id);
+    schedule_card(&root, SLOT);
+    start_card(&root, ENDED);
+    for id in ["atlas-2.1", "atlas-2.2"] {
+        block_card(
+            &root,
+            id,
+            "Wait for the preceding card",
+            if id == "atlas-2.1" { LIVE } else { "atlas-2.1" },
+        );
     }
     let instruction = "Confirm the rollout date";
     let step = Steps::open(&root)
         .unwrap()
         .create(Some(HELD), instruction, "Report the date.", None, "t30")
         .unwrap();
-    wait_for_step(&root, HELD, instruction, &step.id);
+    block_card(&root, HELD, instruction, &step.id);
     let model = shell.model.as_mut().unwrap();
     model.steps.insert(root.clone(), vec![step]);
     model.repos.clear();
@@ -123,7 +130,7 @@ fn epic_progress_counts_all_children_even_in_a_filtered_list() {
         s.visible("atlas-1 3 of 9 done"),
         "count closed children even if filtered out"
     );
-    assert!(!s.visible("atlas-1 children Blocked"));
+    assert!(s.visible("atlas-1 children Blocked"));
     assert!(s.visible("atlas-2 1 of 3 done"));
     assert!(s.visible("atlas-2 children Blocked"));
 }

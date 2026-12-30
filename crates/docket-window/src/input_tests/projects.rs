@@ -111,11 +111,8 @@ fn ticket_filter_clicks() {
             s.draw();
         }
         assert!(!s.visible("Section alpha"));
-        s.hit("List status Done");
-        s.draw();
-        s.hit("Status");
-        s.draw();
-        assert!(s.visible("Section alpha"));
+        s.click_target("List status Done");
+        assert!(!s.visible("Section alpha"));
         s.hit("Clear filters");
         s.draw();
         assert!(s.visible("Section alpha"));
@@ -645,7 +642,7 @@ fn all_projects_question_opens_its_own_ticket() {
         s.hit("All projects");
         if s.visible("Open Review desk") {
             s.click_target("Open Review desk");
-        } else if width < 860. {
+        } else if s.visible("Decisions") {
             s.click_target("Decisions");
         }
         s.hit(&format!("decision alpha {id}"));

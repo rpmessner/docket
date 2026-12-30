@@ -34,7 +34,7 @@ pub(super) fn fixture(width: f32) -> Session {
             .write_all(text.as_bytes())
             .unwrap();
     }
-    super::schedule_card(&root, CHILD);
+    super::start_card(&root, CHILD);
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     let dates = model.list_dates.get_mut(&root).unwrap();
@@ -42,18 +42,17 @@ pub(super) fn fixture(width: f32) -> Session {
     dates.insert(PARENT.into(), (12, 2));
     shell.model = Some(model);
     shell.live = Some([CHILD.to_owned()].into());
-    let mut s = Session::with_shell(shell, dir, width, 900.);
+    let mut s = Session::with_shell(shell, dir, width, 900.).on_list();
     if s.visible("Hide decisions") {
         s.hit("Hide decisions");
     } else if s.visible("Tickets") {
         s.hit("Tickets");
     }
-    s.hit("List");
     s
 }
 
 #[test]
-fn list_sign_geometry() {
+fn list_status_geometry() {
     for width in [548., 658., 1198.] {
         let mut s = fixture(width);
         let layouts = s
@@ -71,10 +70,7 @@ fn list_sign_geometry() {
             .unwrap();
         let priority = layouts.iter().find(|cell| cell.text() == "P0").unwrap();
         let row = s.bounds(CHILD);
-        let state = s.bounds(&format!("List {CHILD} Building"));
-        let approval = s.bounds(&format!("List sign {CHILD}"));
-        assert_eq!(approval.size.width, px(14.));
-        assert!(approval.right() < meta.bounds().left());
+        let state = s.bounds(&format!("List {CHILD} In progress"));
         assert!(title.bounds().bottom() <= meta.bounds().top());
         assert!(row.contains(&state.center()));
         assert!(state.right() <= priority.bounds().left());
@@ -82,10 +78,7 @@ fn list_sign_geometry() {
             assert_eq!(row.size.width, px(920.));
             assert_eq!(row.size.height, px(47.));
             assert!((state.center().y - meta.bounds().center().y).abs() <= px(2.));
-            assert_eq!(
-                state.left(),
-                s.bounds("List docket-other Needs your approval").left()
-            );
+            assert_eq!(state.left(), s.bounds("List docket-other Backlog").left());
         } else {
             assert_eq!(row.size.height, px(63.));
             assert_eq!(state.left(), title.bounds().left());
@@ -176,64 +169,24 @@ fn hover(s: &mut Session, position: gpui::Point<gpui::Pixels>) {
 }
 
 #[test]
-fn list_sign_hover_and_navigation() {
+fn list_status_filters_and_navigation() {
     for width in [548., 658., 1198.] {
-        for (id, label) in [(CHILD, "Approved via docket-dnc.37"), (PARENT, "Approved")] {
-            let mut s = fixture(width);
-            let count = s.bounds("List count");
-            let legend = s.bounds("List Approved");
-            assert!(legend.left() > count.right() && legend.center().y == count.center().y);
-            for other in ["test-1", "test-1.1", "docket-other", "docket-last"] {
-                assert!(!s.visible(&format!("List sign {other}")));
-            }
-            let row = s.bounds(id);
-            let sign = s.bounds(&format!("List sign {id}"));
-            assert_eq!(sign.size.width, px(14.));
-            assert!(sign.top() >= row.top() && sign.bottom() <= row.bottom());
-            let tip = format!("Tooltip {label}");
-            assert!(!s.visible(&tip));
-            hover(&mut s, sign.center());
-            assert!(!s.visible(&format!("Number area {PARENT}")));
-            let tooltip = s.bounds(&tip);
-            assert!(
-                tooltip.left() >= sign.right() && tooltip.right() <= row.right(),
-                "{tooltip:?} vs {sign:?} in {row:?}"
-            );
-            assert!((tooltip.center().y - sign.center().y).abs() <= px(2.));
-            let layouts = s
-                .shell
-                .update(&mut s.app, |shell, _| shell.selection.list_layouts());
-            for cell in layouts.iter().filter(|cell| {
-                cell.text().starts_with("Age ") || cell.text().starts_with("Changed ")
-            }) {
-                assert!(
-                    !cell.bounds().intersects(&tooltip),
-                    "{} overlapped {tooltip:?}",
-                    cell.text()
-                );
-            }
-            assert_eq!(s.bounds(id), row);
-            s.hit(&format!("List sign {id}"));
-            assert_eq!(
-                s.shell
-                    .update(&mut s.app, |shell, _| shell.selected.clone())
-                    .as_deref(),
-                Some(id)
-            );
-        }
         let mut s = fixture(width);
-        s.hit("Building");
+        s.hit("List status In progress");
         assert!(!s.visible(CHILD));
-        s.hit("Building");
+        s.hit("List status In progress");
         s.hit("Last change");
         assert!(s.bounds(CHILD).top() > s.bounds(PARENT).top());
+        s.type_search(CHILD);
+        s.hit(CHILD);
+        assert_eq!(s.state().ticket_selection.as_deref(), Some(CHILD));
     }
 }
 
 #[test]
 fn list_row_drag_selection() {
     let mut s = fixture(1198.);
-    s.check_selectable("Building", "Build");
+    s.check_selectable("In progress", "In");
     assert_eq!(
         s.shell
             .update(&mut s.app, |shell, _| shell.selected.clone()),

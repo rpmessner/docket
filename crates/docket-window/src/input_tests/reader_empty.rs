@@ -112,7 +112,7 @@ fn harbor_repo(root: &Path) -> Repository {
     write(&docs.join("plan.md"), "# Plan\n\nRoll out pier updates.\n");
 
     super::start_card(root, "harbor-4k2.3");
-    super::wait_for_step(
+    super::block_card(
         root,
         "harbor-4k2.4",
         "Wait for the kiosk cache",
@@ -425,7 +425,7 @@ fn partial_blockers_owner_step_and_unavailable_foreign_blocker() {
             "t99",
         )
         .unwrap();
-    super::wait_for_step(&root, "harbor-4k2.5", instruction, &step.id);
+    super::block_card(&root, "harbor-4k2.5", instruction, &step.id);
     let held_repo = Repository::load(&root).unwrap();
     s.shell.update(&mut s.app, |shell, cx| {
         if let Some(model) = shell.model.as_mut() {

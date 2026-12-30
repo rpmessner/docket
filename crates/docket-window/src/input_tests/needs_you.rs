@@ -70,6 +70,12 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
             )
             .unwrap(),
         );
+        questions
+            .iter_mut()
+            .find(|q| q.header.title == "Keep offline drafts for 30 days?")
+            .unwrap()
+            .header
+            .created = "2026-12-14T20:05:00Z".into();
         questions.push(answered);
         model.messages.insert(root.clone(), mail.list().unwrap());
         model.steps.insert(
@@ -166,7 +172,7 @@ fn compact_light_keeps_metadata_below_the_title() {
 #[test]
 fn done_lists_outcomes_without_counting_them_as_waiting() {
     let mut s = desk(1198., 786., Appearance::Dark);
-    s.hit("Done");
+    s.hit("Needs you filter Done");
     s.draw();
     shot(&mut s, "done-dark", "after");
     assert!(!s.visible("decision title Use a shorter invite link?"));

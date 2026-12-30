@@ -112,7 +112,7 @@ fn from_step_opens_the_exact_saved_blocked_ticket() {
         .unwrap()
         .create(Some(CHILD), "Check this.", "I will check it.", None, "t99")
         .unwrap();
-    super::wait_for_step(&root, CHILD, "Check this.", &step.id);
+    super::block_card(&root, CHILD, "Check this.", &step.id);
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().unwrap();
         model.repos[0] = Repository::load(&root).unwrap().into();
@@ -171,7 +171,7 @@ fn reader_returns_to_origin() {
                 let offsets = other_offsets(&mut s);
                 let row = s.bounds(target);
                 s.hit(target);
-                assert!(s.visible("reader panel"));
+                assert!(s.visible("reader panel"), "{route} at {width}: {target}");
                 if escape {
                     s.list_key("escape");
                 } else {

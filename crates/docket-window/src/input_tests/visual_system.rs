@@ -199,7 +199,10 @@ fn harbor_fixture(width: f32, height: f32, appearance: Appearance) -> (Session, 
     init_git(&harbor, "harbor");
     init_git(&beacon, "beacon");
 
-    super::schedule_card(&harbor, "harb-1.1");
+    super::start_card(&harbor, "harb-1.2");
+    super::schedule_card(&harbor, "harb-1.3");
+    super::schedule_card(&harbor, "harb-1.6");
+    super::block_card(&harbor, "harb-1.4", "Wait for delta sync", "harb-1.2");
     super::schedule_card(&beacon, "beac-1.1");
     let h_repo = docket_core::Repository::load(&harbor).expect("load harbor");
     let b_repo = docket_core::Repository::load(&beacon).expect("load beacon");
@@ -392,8 +395,10 @@ fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, temp
         theme: Theme::default().resolve(Some(appearance)).pinned(),
         ..Model::default()
     };
-    for id in ["atlas-1.1", "atlas-1.2"] {
-        super::schedule_card(&root, id);
+    super::block_card(&root, "atlas-1.1", "Wait for the walkthrough", CLAIM);
+    super::schedule_card(&root, "atlas-1.2");
+    for id in ["atlas-1.3", CLAIM] {
+        super::start_card(&root, id);
     }
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     let mut shell = Shell::empty(None);
@@ -412,41 +417,19 @@ fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, temp
 }
 
 #[test]
-fn status_vocabulary_graph_paints_two_pause_bars() {
-    let mut s = atlas_status_fixture(1198.);
+fn status_vocabulary_graph_uses_board_columns_including_for_stuck_work() {
+    let mut s = atlas_status_fixture(1642.);
     go_action(&mut s, Action::Graph(Some(ATLAS.into())));
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
-        shell.graph.capture_motion = Some(cx.reduce_motion());
-        let (_, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
-        bytes
-    });
-    let frame = image::load_from_memory(&bytes).unwrap().into_rgba8();
-    let mark = s.bounds(&format!("node {CLAIM} mark"));
-    let [_, red, green, blue] = s.window_theme().needs_you.to_be_bytes();
-    let y = u32::from(mark.center().y);
-    let runs = (u32::from(mark.left())..u32::from(mark.right()))
-        .map(|x| {
-            let color = frame.get_pixel(x, y).0;
-            color[0].abs_diff(red) <= 4
-                && color[1].abs_diff(green) <= 4
-                && color[2].abs_diff(blue) <= 4
-        })
-        .fold((0_u32, false), |(runs, previous), on| {
-            (runs.saturating_add(u32::from(on && !previous)), on)
-        })
-        .0;
-    assert_eq!(runs, 2, "Stuck must paint two needs-you bars");
+    s.bounds("1 stuck");
     for prefix in ["Graph count", "Graph legend"] {
         let mut left = gpui::px(0.);
         for word in [
-            "Building",
-            "Finishing up",
-            "On deck",
+            "Backlog",
+            "Ready",
+            "In progress",
+            "Review",
             "Blocked",
-            "Stuck",
             "Done",
-            "Needs your approval",
         ] {
             let bounds = s.bounds(&format!("{prefix} {word}"));
             assert!(bounds.left() > left, "{prefix} {word} is out of order");
@@ -462,20 +445,16 @@ fn status_vocabulary_graph_paints_two_pause_bars() {
 }
 
 const SHARED_STATES: [(&str, &str); 5] = [
-    ("atlas-1.3", "Building"),
-    ("atlas-1.2", "On deck"),
+    ("atlas-1.3", "In progress"),
+    ("atlas-1.2", "Ready"),
     ("atlas-1.1", "Blocked"),
-    (CLAIM, "Stuck"),
+    (CLAIM, "In progress"),
     ("atlas-1.5", "Done"),
 ];
 
 fn atlas_board(s: &mut Session) {
     go_action(s, Action::Board);
-    if s.visible("tile-atlas-1") {
-        s.hit("tile-atlas-1");
-        s.draw();
-    }
-    s.hit("Show Done");
+    s.click_target("Column Done");
     s.draw();
 }
 
@@ -488,16 +467,24 @@ fn status_vocabulary_list_words_and_filter_order() {
     let mut prev = gpui::px(0.);
     for (id, word) in SHARED_STATES {
         assert!(s.visible(&format!("List {id} {word}")), "{id}: {word}");
+    }
+    for word in [
+        "Backlog",
+        "Ready",
+        "In progress",
+        "Review",
+        "Blocked",
+        "Done",
+    ] {
         let filter = s.bounds(&format!("List status {word}"));
         assert!(filter.left() > prev, "{word} is out of order");
         prev = filter.left();
     }
-    s.hit("List status Stuck");
-    s.draw();
+    s.click_target("List status In progress");
     assert!(!s.visible(CLAIM));
-    s.hit("List status Stuck");
-    s.draw();
+    s.click_target("List status In progress");
     assert!(s.visible(CLAIM));
+    s.bounds("1 stuck");
 }
 
 #[test]
@@ -569,7 +556,7 @@ fn home_and_list_use_shared_borders_and_list_uses_accent_ids() {
             Theme::default().resolve(Some(Appearance::Dark)).pinned();
     });
     s.draw();
-    assert_border_ink(&mut s, "Home", Theme::control_border);
+    assert_border_ink(&mut s, "Project picker", Theme::control_border);
     // List rows paint accent ticket IDs.
     s.hit("List");
     s.draw();
@@ -676,7 +663,7 @@ fn graph_node_marks_clear_ids_and_pulse_ring_is_concentric() {
 }
 
 #[test]
-fn reader_footer_distinguishes_the_key_picker_and_result() {
+fn reader_chat_keeps_its_border_below_the_status() {
     let mut s = Session::sized(1198., 920.);
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().theme =
@@ -685,9 +672,7 @@ fn reader_footer_distinguishes_the_key_picker_and_result() {
     s.open_fixture_ticket("test-1.1");
     s.draw();
     assert_border_ink(&mut s, "Chat about this", Theme::control_border);
-    s.assert_no_ink("More actions for test-1.1", Theme::control_border);
-    s.assert_ink("reader Not decided", |t| t.needs_you);
-    s.assert_no_ink("reader Not decided", |t| t.wash(t.needs_you, 15));
+    assert!(s.bounds("Reader status Backlog").bottom() < s.bounds("Chat about this").top());
 }
 
 fn assert_border_ink(session: &mut Session, name: &str, role: impl FnOnce(Theme) -> u32) {

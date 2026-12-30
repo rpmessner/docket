@@ -189,14 +189,14 @@ fn one_line_footer_fits_whole_labels() {
         (
             658,
             "missing",
-            "Herdr: hc not found",
+            "Herdr offline",
             "Running: unknown · Approved work waits for Herdr",
             false,
         ),
         (
             900,
             "missing",
-            "Herdr: hc not found",
+            "Herdr offline",
             "Running: unknown · Approved work waits for Herdr",
             true,
         ),
@@ -244,7 +244,7 @@ fn footer_keeps_whole_words_below_the_pictured_width() {
     assert_unclipped(&mut s, "coordinator status", 12.5);
     assert_unclipped(&mut s, "running status", 11.8);
     assert!(s.bounds("build indicator").right() <= s.bounds("footer panel").right());
-    s.check_selectable("Herdr: hc not found", "Herdr: hc");
+    s.check_selectable("Herdr offline", "Herdr");
 
     let mut s = fixture(240, "missing");
     assert_unclipped(&mut s, "coordinator status", 12.5);

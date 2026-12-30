@@ -82,8 +82,7 @@ fn answered_questions_do_not_add_to_open_attention() {
         s.hit("Open");
         s.bounds("Questions 1");
         s.bounds("Pull requests 1");
-        s.bounds("Go approvals 1");
-        s.assert_desk_count(3);
+        s.assert_desk_count(2);
     }
 }
 
@@ -370,7 +369,7 @@ fn withdrawn_session(
     appearance: docket_platform::Appearance,
     with_open: bool,
 ) -> (Session, String) {
-    let mut s = Session::sized(width, 720.);
+    let mut s = Session::sized(width, 720.).on_list();
     let (mut questions, id) = withdrawn_fixture(&mut s);
     if !with_open {
         questions.retain(|q| q.header.status != State::Open);

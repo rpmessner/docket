@@ -65,7 +65,7 @@ fn project(width: u16, height: f32, prefix: &str, setup: impl FnOnce(&std::path:
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     shell.model = Some(model);
     stub(dir.path(), "echo '[]'");
-    let mut s = Session::with_shell(shell, dir, f32::from(width), height);
+    let mut s = Session::with_shell(shell, dir, f32::from(width), height).on_list();
     if width == 658 {
         s.hit("Decisions");
     } else {

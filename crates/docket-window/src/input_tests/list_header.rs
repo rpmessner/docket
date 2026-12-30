@@ -191,33 +191,10 @@ fn harbour_session(width: f32, appearance: docket_platform::Appearance) -> Sessi
 }
 
 #[test]
-fn list_header_shows_quiet_legend_and_inline_search_hints() {
+fn list_header_shows_count_and_inline_search_hints() {
     let mut s = harbour_session(1198., docket_platform::Appearance::Dark);
-    let count = s.bounds("List count");
-    let sep = s.bounds("List Approved separator");
-    let legend = s.bounds("List Approved");
-    assert!(sep.left() > count.right() && legend.left() > sep.right());
-    assert!((legend.center().y - count.center().y).abs() <= px(2.));
-
-    let before_click = s.records().len();
-    s.hit("List Approved");
-    s.draw();
-    let clicks: Vec<_> = s
-        .records()
-        .into_iter()
-        .skip(before_click)
-        .filter_map(|record| {
-            let Detail::Click { hit } = record.detail else {
-                return None;
-            };
-            Some(hit)
-        })
-        .collect();
-    assert_eq!(
-        clicks,
-        [None],
-        "clicking the legend should not hit a control"
-    );
+    s.bounds("List count");
+    assert!(!s.visible("List Approved"));
     assert!(s.visible("harbour-3"));
     assert!(s.visible("harbour-1"));
 

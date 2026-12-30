@@ -661,10 +661,13 @@ fn decision_route(label: &str) -> Option<(&'static str, &'static str, Option<&'s
 
 fn schedule_card(root: &std::path::Path, id: &str) -> docket_core::column::Move {
     use docket_core::column::{Actor, Change, Event, Run};
+    // First load performs the one-time migration; owner moves follow it.
+    let repo = docket_core::Repository::load(root).expect("load fixture before moving cards");
+    let expected = repo.get(id).expect("fixture card").column_move();
     docket_core::Repository::move_column(
         root,
         id,
-        None,
+        expected,
         Change {
             actor: Actor::Owner,
             cause: Event::Schedule,
@@ -694,7 +697,7 @@ fn start_card(root: &std::path::Path, id: &str) {
     .unwrap_or_else(|error| panic!("start {id}: {error}"));
 }
 
-fn wait_for_step(root: &std::path::Path, id: &str, reason: &str, step: &str) {
+fn block_card(root: &std::path::Path, id: &str, reason: &str, target: &str) {
     use docket_core::column::{Actor, Change, Event, Run};
     let scheduled = schedule_card(root, id);
     docket_core::Repository::move_wait_column(
@@ -708,9 +711,9 @@ fn wait_for_step(root: &std::path::Path, id: &str, reason: &str, step: &str) {
             public_reason: Some(reason),
             at: jiff::Timestamp::now(),
         },
-        step,
+        target,
     )
-    .unwrap_or_else(|error| panic!("wait for {step} on {id}: {error}"));
+    .unwrap_or_else(|error| panic!("wait for {target} on {id}: {error}"));
 }
 
 fn proposed_task(
@@ -2331,7 +2334,7 @@ fn board_move_explains_a_busy_checkout_and_can_retry() {
     fs::create_dir(&lock).expect("busy");
     s.click_target("Column Backlog");
     saved_board::drag_card(&mut s, "test-1.1", "Ready");
-    let message = "Not saved. Another write has locked this repo. Try again.";
+    let message = "Another write has locked this repo";
     for _ in 0..100 {
         if s.visible(message) {
             break;

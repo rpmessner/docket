@@ -537,13 +537,7 @@ fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
                 assert!(s.visible("repo frame dockyard"));
                 assert!(s.visible("repo frame dotcraft"));
                 assert!(s.visible("repo frame skyline"));
-                let hidden = ["herald", "form-bench"]
-                    .into_iter()
-                    .filter(|name| !s.visible(&format!("repo frame {name}")))
-                    .count();
-                if hidden > 0 {
-                    s.bounds(&format!("+{hidden} more need you"));
-                }
+                s.bounds("+1 more need you");
             }
 
             let dockyard_mark = s.bounds("project mark dockyard DC");

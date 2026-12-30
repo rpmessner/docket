@@ -233,6 +233,8 @@ pub(super) fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
             )
             .unwrap();
     }
+    let step = store.list().unwrap().remove(0);
+    super::block_card(&root, ID, &step.instruction, &step.id);
     let body = concat!(
         r###""body":"## Summary\n\nRemember the last album and scroll position for each library. "###,
         r"When a display is disconnected, open the album on the remaining screen.\n\n## Checks\n\n",
@@ -253,7 +255,7 @@ pub(super) fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
 }
 pub(super) fn sample(width: u16, height: f32, subject: &str) -> Session {
     let (shell, dir) = sample_shell(subject);
-    Session::with_shell(shell, dir, f32::from(width), height)
+    Session::with_shell(shell, dir, f32::from(width), height).on_list()
 }
 fn open(s: &mut Session, screen: &str) {
     if screen == "list" {
@@ -364,7 +366,7 @@ fn rail_close() {
 }
 #[test]
 fn decisions_pointer_tip_sits_below_the_toggle() {
-    let mut s = Session::sized(1198., 720.);
+    let mut s = Session::sized(1198., 720.).on_list();
     for name in ["Hide decisions", "Show decisions"] {
         let button = s.bounds(name);
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
@@ -386,7 +388,7 @@ fn decisions_pointer_tip_sits_below_the_toggle() {
 #[test]
 fn rail_decisions_toggle() {
     use docket_wire::{Action, Reply, Request};
-    let mut s = Session::sized(1198., 720.);
+    let mut s = Session::sized(1198., 720.).on_list();
     let transitions = [
         ("Hide decisions", "Focused"),
         ("Show decisions", "SplitTickets"),
@@ -416,7 +418,7 @@ fn rail_decisions_toggle() {
         });
         assert!(matches!(reply, Reply::State(state) if state.layout == layout));
     }
-    let mut narrow = Session::sized(658., 720.);
+    let mut narrow = Session::sized(658., 720.).on_list();
     for tab in ["Decisions", "Tickets"] {
         narrow.hit(tab);
         assert!(!narrow.visible("Hide decisions") && !narrow.visible("Show decisions"));
@@ -452,17 +454,16 @@ fn rail_measure_list() {
                 "Show decisions"
             };
             let tool = s.bounds(name);
-            let backlog = s.bounds("Backlog");
-            assert!(tool.left() >= backlog.right() && tool.right() <= end + px(16.));
-            assert!(tool.top() >= backlog.top() && tool.bottom() <= backlog.bottom());
+            let graph = s.bounds("Graph");
+            assert!(tool.left() >= graph.right() && tool.right() <= end + px(16.));
+            assert!(tool.top() >= graph.top() && tool.bottom() <= graph.bottom());
         }
         for label in [
             "List status Blocked",
-            "List status On deck",
-            "List status Building",
-            "List status Finishing up",
-            "List status Needs your approval",
-            "List status Stuck",
+            "List status Backlog",
+            "List status Ready",
+            "List status In progress",
+            "List status Review",
             "List status Done",
             "Priority",
             "Age",
