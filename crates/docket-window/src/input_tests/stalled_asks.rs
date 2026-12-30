@@ -5,7 +5,7 @@ use docket_core::{
     column::{Actor, Change, Column, Event, Run},
     herdr::{Build, Turn},
 };
-use std::{fs, io::Write as _, path::Path, process::Command};
+use std::{collections::BTreeSet, fs, io::Write as _, path::Path, process::Command};
 
 const DEPENDENT: &str = "ax-1";
 
@@ -52,7 +52,7 @@ fn assert_saved_dependency_wait(foreign: bool) {
     });
     ticket(home, blocker, |t| t);
     start_card(&alpha, DEPENDENT);
-    shell.live = Some(Default::default());
+    shell.live = Some(BTreeSet::new());
     shell.terminals.insert(
         DEPENDENT.into(),
         Build {
