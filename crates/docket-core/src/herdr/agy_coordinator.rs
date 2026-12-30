@@ -29,7 +29,7 @@ pub(crate) fn guard_ready(home: &Path) -> Result<(), &'static str> {
     {
         return Err(MISSING_HOOKS);
     }
-    if !home.join(".config/docket/require-merge-approval").is_file() {
+    if !docket_platform::herdr::merge_approval_switch(home).is_file() {
         return Err(MERGE_GUARD_OFF);
     }
     Ok(())

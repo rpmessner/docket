@@ -179,7 +179,7 @@ impl Role {
 
 // The merge check in the shared shell guard is opt-in. Keep refusing tools if
 // the owner turns it off while this coordinator is still running.
-const REQUIRE_APPROVAL: &str = "from pathlib import Path; import os,runpy,sys; os.environ.pop('HOUSE_GUARD_HOOKS_DIR',None); runpy.run_path(sys.argv[1],run_name='__main__') if (Path.home()/'.config/docket/require-merge-approval').is_file() else print('{\"decision\":\"deny\",\"reason\":\"Docket merge approval is not enabled.\"}')";
+const REQUIRE_APPROVAL: &str = "from pathlib import Path; import os,runpy,sys; os.environ.pop('HOUSE_GUARD_HOOKS_DIR',None); runpy.run_path(sys.argv[1],run_name='__main__') if Path.home().resolve()==Path(sys.argv[3]).resolve() and Path(sys.argv[2]).is_file() else print('{\"decision\":\"deny\",\"reason\":\"Docket merge approval is not enabled.\"}')";
 
 pub(super) fn install_guard(work: &Path, role: Role) -> io::Result<()> {
     let unavailable = || io::Error::other("Antigravity chat needs the installed house guard");
@@ -194,8 +194,10 @@ pub(super) fn install_guard(work: &Path, role: Role) -> io::Result<()> {
     let command = match role {
         Role::OwnerChat => format!("{python} -IB {guard}"),
         Role::Coordinator => format!(
-            "{python} -IB -c {} {guard}",
-            shell_path(Path::new(REQUIRE_APPROVAL))?
+            "{python} -IB -c {} {guard} {} {}",
+            shell_path(Path::new(REQUIRE_APPROVAL))?,
+            shell_path(&docket_platform::herdr::merge_approval_switch(&home))?,
+            shell_path(&home)?,
         ),
     };
     let config = BTreeMap::from([(
