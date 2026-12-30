@@ -137,6 +137,14 @@ pub enum Run {
     StopAcknowledged,
 }
 
+/// A wait carried over from the retired workflow. It does not block or schedule work.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviousWait {
+    pub reason: String,
+    pub waits_on: String,
+}
+
 /// The latest move. Git retains earlier moves after they are committed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

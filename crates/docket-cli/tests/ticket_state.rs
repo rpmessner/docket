@@ -753,8 +753,9 @@ esac
             &home.join("hc"),
             concat!(
                 "#!/bin/sh\ncase \"$*\" in\n",
-                " 'ls --json') echo '{\"terminals\":[{\"address\":\"t7\",\"state\":\"live\"}]}' ;;\n",
+                " 'ls --json') echo '{\"terminals\":[{\"address\":\"t7\",\"state\":\"live\"},{\"address\":\"t8\",\"state\":\"live\"}]}' ;;\n",
                 " 'get t7 --json') echo '{\"address\":\"t7\",\"state\":\"live\",\"labels\":{\"ticket\":\"alpha-9\"},\"status\":{\"state\":\"working\"}}' ;;\n",
+                " 'get t8 --json') echo '{\"address\":\"t8\",\"state\":\"live\",\"labels\":{\"ticket\":\"alpha-8\"},\"status\":{\"state\":\"working\"}}' ;;\n",
                 " 'ls --all'*) echo '{\"terminals\":[]}' ;;\n",
                 " *) exit 1 ;;\nesac\n",
             ),
@@ -764,7 +765,11 @@ esac
         fs::create_dir(&holds).unwrap();
         write(
             &holds.join("alpha-4"),
-            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait for the owner","waits_on":"owner"}"#,
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait for the test machine","waits_on":"rescope"}"#,
+        );
+        write(
+            &holds.join("alpha-7"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Recheck the agreed scope","waits_on":"rescope"}"#,
         );
         let pauses = root.join(".git/docket/pause");
         fs::create_dir(&pauses).unwrap();
@@ -801,6 +806,12 @@ esac
         ] {
             assert_eq!(rows.get(id).map(String::as_str), Some(column), "{id}");
         }
+        let migrated = docket_core::Repository::load(&root).unwrap();
+        let previously_held = migrated.get("alpha-7").unwrap();
+        let previous = previously_held.previous_wait().unwrap();
+        assert_eq!(previous.waits_on, "rescope");
+        assert_eq!(previous.reason, "Recheck the agreed scope");
+        assert_eq!(previously_held.column_move(), None);
         let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
         assert!(ready.is_empty(), "{ready:?}");
     }

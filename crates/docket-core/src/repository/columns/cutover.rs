@@ -1,7 +1,7 @@
 mod evidence;
 
 use super::{Move, Repository, RepositoryError, invalid, io, path, read};
-use crate::column::Column;
+use crate::column::{Column, PreviousWait};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, fs, path::Path};
@@ -15,6 +15,8 @@ pub(super) struct Seed {
     moves: BTreeMap<String, Move>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     uncertain: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    previous_waits: BTreeMap<String, PreviousWait>,
 }
 
 fn publish(file: &Path, seed: &Seed) -> Result<(), RepositoryError> {
@@ -110,6 +112,20 @@ impl Repository {
             }
             let at = Timestamp::now();
             let owner_asks = crate::steps::Steps::import_owner_asks(&current, store)?;
+            let previous_waits: BTreeMap<_, _> = current
+                .holds
+                .records
+                .iter()
+                .map(|(id, hold)| {
+                    (
+                        id.clone(),
+                        PreviousWait {
+                            reason: hold.reason.clone(),
+                            waits_on: hold.waits_on.clone(),
+                        },
+                    )
+                })
+                .collect();
             let mut moves = BTreeMap::new();
             let mut uncertain = BTreeMap::new();
             for ticket in current.tickets.values().filter(|ticket| ticket.on_board()) {
@@ -155,6 +171,7 @@ impl Repository {
                     at,
                     moves,
                     uncertain,
+                    previous_waits,
                 },
             )
         })
@@ -169,6 +186,7 @@ impl Repository {
         };
         self.board_at = Some(seed.at);
         for ticket in self.tickets.values_mut() {
+            ticket.previous_wait = seed.previous_waits.remove(&ticket.id);
             let latest = if main.as_ref() == self.root {
                 ticket.column_move.take()
             } else {

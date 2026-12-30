@@ -165,6 +165,12 @@ impl Ticket {
         self.column_move.as_ref()
     }
 
+    /// Historical context from the board cutover, not an active wait.
+    #[must_use]
+    pub const fn previous_wait(&self) -> Option<&crate::column::PreviousWait> {
+        self.previous_wait.as_ref()
+    }
+
     pub(crate) fn load_mark(&mut self, go: GoMark) {
         if !self.is_backlogged() && self.status() != Status::Closed {
             self.record.decision = Decision::Go(Approval::Own { go });
@@ -289,6 +295,7 @@ pub struct Ticket {
     pub close_reason: Option<String>,
     #[serde(skip)]
     pub(crate) column_move: Option<crate::column::Move>,
+    pub(crate) previous_wait: Option<crate::column::PreviousWait>,
     pub closed: Option<String>,
     pub created: String,
     pub discovered_from: Option<String>,

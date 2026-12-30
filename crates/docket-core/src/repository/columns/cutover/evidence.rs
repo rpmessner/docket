@@ -66,7 +66,9 @@ impl Evidence {
             .and_then(|builds| builds.get(&ticket.id))
             .map(|build| build.turn);
         let journal = loop_state(root, &ticket.id);
-        if turn == Some(Turn::Building) && journal != LoopState::Finishing {
+        if turn == Some(Turn::Building)
+            && !matches!(journal, LoopState::Finishing | LoopState::Retired)
+        {
             return place(Column::InProgress, "Live worker");
         }
         let pull = self.pulls.as_ref().and_then(|pulls| pulls.get(&ticket.id));
