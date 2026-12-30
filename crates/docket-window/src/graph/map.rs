@@ -111,7 +111,7 @@ pub(super) fn saved_summary(
             .is_none_or(|ticket| ticket.column() != Column::Done)
     });
     let epic = repo.get(id).map(docket_core::Ticket::column);
-    summary.group = if epic == Some(Column::Done) {
+    summary.group = if repo.epic_cards_done(id) {
         EpicGroup::Finished
     } else if summary.ready > 0
         || working
