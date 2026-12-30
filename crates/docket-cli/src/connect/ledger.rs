@@ -10,7 +10,11 @@ use docket_wire::connect::{
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Records {
@@ -112,7 +116,11 @@ impl Refused {
 
 impl Ledger {
     pub(crate) fn read() -> io::Result<Self> {
-        let file = docket_platform::data_dir()?.join(LEDGER_FILE);
+        Self::read_in(&docket_platform::data_dir()?)
+    }
+
+    pub(crate) fn read_in(data: &Path) -> io::Result<Self> {
+        let file = data.join(LEDGER_FILE);
         let records = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Records::default(),

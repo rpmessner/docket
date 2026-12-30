@@ -211,7 +211,7 @@ fn observe(
         Reader::Window,
         Read {
             snapshot: herdr::window_observer(),
-            history: super::machine_history(),
+            data_dir: docket_platform::data_dir(),
             poll: Some(poll),
             pulls: |root: &Path| super::Pulls {
                 reviews: reviews.get(root).cloned(),
@@ -251,6 +251,7 @@ mod tests {
 
     struct Fixture {
         config: Config,
+        data_dir: PathBuf,
         history: History,
         projects: Projects,
         poll: Poll,
@@ -279,12 +280,14 @@ mod tests {
                 .expect("new ticket")
                 .write_all(TICKET.as_bytes())
                 .expect("ticket");
+            let data_dir = scratch.path().join("data");
             Self {
                 config: Config {
                     repos: vec![root],
                     ..Config::default()
                 },
-                history: History::new(&scratch.path().join("data")),
+                history: History::new(&data_dir),
+                data_dir,
                 projects: Projects::default(),
                 poll: Poll::default(),
                 reads: 0,
@@ -352,7 +355,7 @@ mod tests {
                             Ok(snapshot)
                         },
                         pulls: |_: &Path| super::super::Pulls::default(),
-                        history: Ok(self.history.clone()),
+                        data_dir: Ok(self.data_dir.clone()),
                         poll: Some(&mut self.poll),
                         notify: |_: &[WaitLine]| {},
                     },
@@ -409,6 +412,18 @@ mod tests {
         assert_eq!(reading.lines, []);
         assert_eq!(reading.waiting, []);
         assert_eq!(fixture.history.read().expect("history"), before);
+    }
+
+    #[test]
+    fn a_window_read_uses_the_connect_lock_in_its_data_directory() {
+        let mut fixture = Fixture::new();
+        fs::create_dir(&fixture.data_dir).expect("data directory");
+        let connection =
+            fs::File::create(fixture.data_dir.join("connect.lock")).expect("connect lock");
+        connection.try_lock().expect("foreman connected");
+        assert_eq!(fixture.read(1, &[]).granted, []);
+        drop(connection);
+        fixture.grant_and_settle();
     }
 
     #[test]
