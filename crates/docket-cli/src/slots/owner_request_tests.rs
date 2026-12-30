@@ -27,35 +27,7 @@ fn owner_request_is_saved_attribution_and_cannot_get_a_start_grant() {
         .unwrap()
         .1;
     let quote = "Private message: restore the navigation menu";
-    for (options, terminal, refusal) in [
-        (
-            BTreeMap::from([
-                ("--body", body),
-                ("--owner-request", quote),
-                ("--provenance", "{}"),
-            ]),
-            Some("t84"),
-            "not both",
-        ),
-        (
-            BTreeMap::from([("--body", body), ("--owner-request", " \n")]),
-            Some("t84"),
-            "nonblank quote",
-        ),
-        (
-            BTreeMap::from([("--body", body), ("--owner-request", quote)]),
-            None,
-            "requires HC_TERMINAL_ID",
-        ),
-    ] {
-        let refusal = Repository::write(root, |repo| {
-            crate::write::new_ticket(repo, &["Restore navigation"], options, &[], terminal)
-        })
-        .unwrap_err()
-        .to_string()
-        .contains(refusal);
-        assert!(refusal);
-    }
+    assert_refusals(root, body, quote);
     let before = jiff::Timestamp::now();
     let saved = Repository::write(root, |repo| {
         crate::write::new_ticket(
@@ -80,9 +52,42 @@ fn owner_request_is_saved_attribution_and_cannot_get_a_start_grant() {
     assert!(!root.join(".git/docket/go").exists());
     assert_eq!(ticket.column(), Column::Backlog);
     assert!(repo.ready(None, None).is_empty());
+    assert_no_grant(root, &repo);
+}
 
+fn assert_refusals(root: &Path, body: &str, quote: &str) {
+    for (options, terminal, refusal) in [
+        (
+            BTreeMap::from([
+                ("--body", body),
+                ("--owner-request", quote),
+                ("--provenance", "{}"),
+            ]),
+            Some("t84"),
+            "not both",
+        ),
+        (
+            BTreeMap::from([("--body", body), ("--owner-request", " \n")]),
+            Some("t84"),
+            "nonblank quote",
+        ),
+        (
+            BTreeMap::from([("--body", body), ("--owner-request", quote)]),
+            None,
+            "requires HC_TERMINAL_ID",
+        ),
+    ] {
+        let error = Repository::write(root, |repo| {
+            crate::write::new_ticket(repo, &["Restore navigation"], options, &[], terminal)
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains(refusal), "{error}");
+    }
+}
+
+fn assert_no_grant(root: &Path, repo: &Repository) {
     let config = Config::default();
-    let machine = Machine::load(&repo, &config).unwrap();
+    let machine = Machine::load(repo, &config).unwrap();
     let settings = SlotSettings {
         total: 1,
         projects: vec![ProjectSlots {
@@ -94,7 +99,7 @@ fn owner_request_is_saved_attribution_and_cannot_get_a_start_grant() {
     };
     let (_, slots) = machine
         .read_with(
-            &repo,
+            repo,
             &config,
             &settings,
             Reader::Coordinator(None),

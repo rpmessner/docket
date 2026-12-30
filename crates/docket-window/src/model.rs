@@ -129,25 +129,7 @@ pub(crate) fn approval_error(error: &docket_core::RepositoryError) -> String {
     if let Some(problem) = error.incomplete() {
         return problem.to_string().trim_end_matches('.').to_owned();
     }
-    let docket_core::RepositoryError::Invalid { path, reason } = error else {
-        return cause(error);
-    };
-    let message = match reason.trim_end_matches('.') {
-        "Ready work changed. Review the Go list" => "Ready work changed. Review Work approvals",
-        "Go mark changed. Review the ticket" => "Approval changed. Review the ticket",
-        "Ticket changed. Review it before changing go" => {
-            "Ticket changed. Review it before changing approval"
-        }
-        "Still in Backlog: no approved epic. Mark go to bring it back" => {
-            "Still in Backlog: no approved epic. Choose Approve to bring it back"
-        }
-        "Undo would leave this ticket without Go. Mark go instead" => {
-            "Undo would leave this ticket without approval. Choose Approve instead"
-        }
-        "Missing Go mark" => "Missing approval",
-        _ => return cause(error),
-    };
-    format!("{}: {message}", name(path))
+    cause(error)
 }
 
 pub(super) fn cause(error: &docket_core::RepositoryError) -> String {

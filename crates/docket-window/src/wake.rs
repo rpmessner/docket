@@ -138,7 +138,7 @@ impl Shell {
         if let Some(timed) = self.timed_warning(root, false) {
             return Some(timed);
         }
-        let waiting = docket_core::coordinator::Route::waiting(0, self.failed_answers(root))?;
+        let waiting = docket_core::coordinator::Route::waiting_answers(self.failed_answers(root))?;
         if link.state(false) == docket_core::coordinator::link::State::Choose {
             return Some(crate::connection::choice(&name, link, "Questions"));
         }

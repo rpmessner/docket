@@ -1,5 +1,5 @@
 //! Local delivery receipts, not owner steering. Never store an address or a paste.
-use crate::{Repository, Status, Triage};
+use crate::Repository;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -23,27 +23,21 @@ pub enum Outcome {
     Dropped(String),
 }
 
-impl Ready {
-    #[must_use]
-    pub fn new(repo: &Repository, id: &str) -> Option<Self> {
-        Some(Self {
-            mark: repo.go_source(id)?.own_go()?.at.clone(),
-            claimed: repo.get(id)?.status() == Status::InProgress,
-            outcome: Outcome::Waiting,
-        })
-    }
-
-    #[must_use]
-    pub fn current(&self, repo: &Repository, id: &str) -> bool {
-        Self::new(repo, id)
-            .is_some_and(|now| now.mark == self.mark && (self.claimed || !now.claimed))
-    }
+// Kept to round-trip old notice files when recording a new delivery.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum LegacyTriage {
+    StillWanted,
+    Park,
+    BringBack,
+    MarkGo,
+    CloseStale,
+    CloseFinished,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Subject {
     Decision(String),
-    Triage(String, Option<Triage>),
+    Triage(String, Option<LegacyTriage>),
     Removed(String),
     Proposal(String),
     Closed(String, u64, Option<String>),

@@ -559,13 +559,7 @@ impl Shell {
                 .children(error())
                 .child(status())
         };
-        let chooser = || {
-            if fit.measuring {
-                self.coordinator_chooser(root, true, t, cx)
-            } else {
-                self.connection_panel(root, t, cx)
-            }
-        };
+        let chooser = || self.footer_chooser(root, fit, t, cx);
         let Some((id, label, event)) = action else {
             return Some(fallback().children(chooser()));
         };
@@ -665,6 +659,20 @@ impl Shell {
                 cx.notify();
             }));
         }));
+    }
+
+    fn footer_chooser(
+        &self,
+        root: &Path,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if fit.measuring {
+            self.coordinator_chooser(root, true, t, cx)
+        } else {
+            self.connection_panel(root, t, cx)
+        }
     }
 
     pub(super) fn connection_panel(

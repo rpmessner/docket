@@ -249,7 +249,7 @@ fn check_proposals(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut 
                     command: None,
                 });
             }
-            if !problem.gaps.is_empty() && repo.waiting_for_approval(ticket) {
+            if !problem.gaps.is_empty() && crate::work_approval::needs_proposal(ticket) {
                 warnings.push(problem.to_string());
             }
         }

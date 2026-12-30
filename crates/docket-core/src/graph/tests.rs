@@ -42,7 +42,7 @@ fn write_ticket(tickets: &Path, id: &str, parent: Option<&str>, blockers: &str, 
 }
 
 fn label(repo: &Repository, id: &str) -> &'static str {
-    eligibility_with_parent(repo, repo.get(id).unwrap(), None, ClosedParent::Blocks).label()
+    state_with_backlog(repo, repo.get(id).unwrap(), None).label()
 }
 
 #[test]
@@ -157,7 +157,6 @@ fn the_diagram_does_not_change_shared_or_serialized_state() {
     let ticket = repo.get("test-1.1").unwrap();
     assert_eq!(diagram_state(&repo, ticket, None), DiagramState::Backlog);
     assert_eq!(display_state(&repo, ticket, None), State::Blocked);
-    assert_eq!(eligibility(&repo, ticket, None), State::Blocked);
     assert_eq!(
         repo.ready(None, None)
             .iter()
