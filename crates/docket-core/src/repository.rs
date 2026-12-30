@@ -1,6 +1,7 @@
 mod blockers;
 mod columns;
 pub use blockers::ForeignBlocker;
+pub use columns::CutoverRow;
 mod store;
 pub(crate) use store::work_branch;
 pub use store::{FirstReceipt, PauseBuilds, PauseImpact, PauseReceipt, message, steps};
@@ -78,6 +79,7 @@ struct EpicWork {
 
 #[derive(Debug)]
 pub struct Repository {
+    board_at: Option<jiff::Timestamp>,
     work: BTreeMap<String, EpicWork>,
     pub root: PathBuf,
     pub(crate) config: crate::config::Config,
@@ -205,10 +207,12 @@ impl Repository {
         } else {
             Self::local_snapshot(root, None, None)?
         };
-        repo.first = docket_platform::data_dir()
-            .and_then(|data| crate::first::List::read(&data))
-            .unwrap_or_else(|_| crate::first::List::default());
-        repo.settle_pauses(roots, cleanup)?;
+        if !repo.board_active() {
+            repo.first = docket_platform::data_dir()
+                .and_then(|data| crate::first::List::read(&data))
+                .unwrap_or_else(|_| crate::first::List::default());
+            repo.settle_pauses(roots, cleanup)?;
+        }
         repo.resolve_with(roots);
         Ok(repo)
     }
@@ -288,7 +292,9 @@ impl Repository {
         store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
         let mut repo = Self::local_snapshot(root, sources, store)?;
-        if let Some(store) = store {
+        if !repo.board_active()
+            && let Some(store) = store
+        {
             repo.settle_local_pauses_locked(store)?;
         }
         repo.resolve_blockers();
@@ -391,6 +397,7 @@ impl Repository {
             ticket.column_move = columns::read(&path)?;
         }
         let mut repository = Self {
+            board_at: None,
             root: root.into(),
             work: BTreeMap::new(),
             legacy,
@@ -409,23 +416,32 @@ impl Repository {
             config: crate::config::Config::load(root)?,
             tickets,
         };
+        repository.load_board()?;
         repository.validate()?;
-        let mut marks = repository.legacy.clone();
+        repository.load_admission(root, store)?;
+        Ok(repository)
+    }
+
+    fn load_admission(&mut self, root: &Path, store: Option<&Path>) -> Result<(), RepositoryError> {
+        let mut marks = self.legacy.clone();
         if let Some(dir) = store {
-            repository.join_store(dir, &mut marks)?;
+            self.join_store(dir, &mut marks)?;
+        }
+        if self.board_active() {
+            return Ok(());
         }
         for (id, go) in marks {
-            if let Some(ticket) = repository.tickets.get_mut(&id) {
+            if let Some(ticket) = self.tickets.get_mut(&id) {
                 if ticket.is_backlogged() {
-                    repository.conflicts.insert(id);
+                    self.conflicts.insert(id);
                 } else {
                     ticket.load_mark(go);
                 }
             }
         }
-        repository.read_follows(root);
-        repository.resolve_inheritance();
-        Ok(repository)
+        self.read_follows(root);
+        self.resolve_inheritance();
+        Ok(())
     }
 
     /// Prefer docket.toml, then the Docket registry, then unambiguous ticket IDs.
@@ -493,6 +509,9 @@ impl Repository {
         ticket_type: Option<&str>,
         live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
+        if self.board_active() {
+            return self.ready_columns(status, ticket_type);
+        }
         let mut tickets = self.list(status, ticket_type);
         tickets.retain(|ticket| {
             ticket.ticket_type != TicketType::Epic
@@ -698,6 +717,9 @@ impl Repository {
         ticket_type: Option<&str>,
         live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
+        if self.board_active() {
+            return Vec::new();
+        }
         let mut tickets = self.list(status, ticket_type);
         tickets.retain(|t| {
             t.ticket_type != TicketType::Epic
@@ -709,6 +731,14 @@ impl Repository {
                 .cmp(&b.priority)
                 .then_with(|| natural_cmp(&a.id, &b.id))
         });
+        tickets
+    }
+
+    fn ready_columns(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+        let mut tickets = self.list(status, ticket_type);
+        tickets
+            .retain(|ticket| ticket.on_board() && ticket.column() == crate::column::Column::Ready);
+        tickets.sort_by_key(|ticket| (ticket.priority, &ticket.created));
         tickets
     }
 

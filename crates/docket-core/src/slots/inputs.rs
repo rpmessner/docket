@@ -128,6 +128,16 @@ pub fn job(
     unblocks: &BTreeMap<String, u32>,
     zone: &TimeZone,
 ) -> Option<Job> {
+    let (repo, ticket) = find(repos, id)?;
+    if repo.board_active() {
+        let created: Date = ticket.created.parse().into_iter().next()?;
+        let filed = created
+            .to_zoned(zone.clone())
+            .into_iter()
+            .next()?
+            .timestamp();
+        return job_at(repos, id, kind, None, &BTreeMap::new(), filed);
+    }
     job_at(repos, id, kind, size, unblocks, go_clock(repos, id, zone)?)
 }
 

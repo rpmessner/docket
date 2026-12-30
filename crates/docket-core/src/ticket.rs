@@ -135,6 +135,13 @@ impl Record {
 }
 
 impl Ticket {
+    /// Epics and planning maps group work; other planning tickets are ordinary cards.
+    #[must_use]
+    pub fn on_board(&self) -> bool {
+        self.ticket_type != TicketType::Epic
+            && !self.labels.iter().any(|label| label == "wayfinder:map")
+    }
+
     /// The board column, independent of Go and all legacy or live projections.
     #[must_use]
     pub const fn column(&self) -> crate::column::Column {

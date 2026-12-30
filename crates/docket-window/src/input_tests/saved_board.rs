@@ -79,6 +79,50 @@ fn review_desk_overlays_the_same_four_columns_at_972() {
 }
 
 #[test]
+fn switching_a_project_opens_the_board_without_cards_for_grouping_tickets() {
+    use docket_core::{CutoverRow, Role};
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    let map = COMPLETE
+        .replace("test-1", "test-2")
+        .replace("labels: []", "labels: [wayfinder:map]");
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .expect("planning map")
+        .write_all(map.as_bytes())
+        .expect("write map");
+    for id in ["test-1", "test-2"] {
+        fs::File::create_new(root.join(format!("tickets/{id}.column.json"))).expect("old column").write_all(br#"{"from":"ready","column":"blocked","cause":"wait","actor":"coordinator","at":"2026-12-29T00:00:00Z","public_reason":"Old planning wait"}"#).expect("write column");
+    }
+    let repo = Repository::load(&root).expect("legacy repo");
+    repo.switch_to_board(
+        &[CutoverRow {
+            id: "test-1.1",
+            column: Column::Ready,
+            reason: "Scheduled",
+            target: None,
+            pull: None,
+            dependency: false,
+        }],
+        jiff::Timestamp::now(),
+        Role::Owner,
+    )
+    .expect("switch fixture");
+    let model = shell.model.as_mut().expect("model");
+    let project = model
+        .repos
+        .iter_mut()
+        .find(|repo| repo.root == root)
+        .expect("alpha");
+    *project = Repository::load(&root).expect("board repo").into();
+    let mut s = Session::with_shell(shell, dir, 972., 595.);
+    assert!(s.visible("Board card test-1.1"));
+    assert!(!s.visible("Board card test-1"));
+    assert!(!s.visible("Board card test-2"));
+    assert!(!s.visible("Old planning wait"));
+    assert!(s.visible("Column Blocked (0)"));
+}
+
+#[test]
 fn the_review_desk_closes_from_the_header_row() {
     let mut s = board();
     s.hit("Open Review desk");
@@ -118,7 +162,7 @@ fn scrolling_one_long_column_does_not_move_the_board() {
             .expect("write");
     }
     reload(&mut s, &root);
-    assert!(s.visible("Column Backlog (30)"));
+    assert!(s.visible("Column Backlog (29)"));
     s.hit("Column Backlog");
     let viewport = s.bounds("Column Backlog");
     let other = s.bounds("Column Ready");
@@ -182,13 +226,13 @@ fn keyboard_can_choose_and_save_a_destination_from_backlog() {
     let lane = s.bounds("Column Ready");
     key(&mut s, "tab");
     key(&mut s, "space");
-    assert!(s.visible("Move test-1 to Ready?  ← / → choose · Enter move · Esc cancel"));
+    assert!(s.visible("Move test-1.1 to Ready?  ← / → choose · Enter move · Esc cancel"));
     assert_eq!(s.bounds("Column Ready"), lane);
     key(&mut s, "right");
-    assert!(s.visible("Move test-1 to Done?  ← / → choose · Enter move · Esc cancel"));
+    assert!(s.visible("Move test-1.1 to Done?  ← / → choose · Enter move · Esc cancel"));
     key(&mut s, "left");
     key(&mut s, "enter");
     assert_eq!(s.state().screen, "Home");
     assert_eq!(s.bounds("Column Ready"), lane);
-    moved(&mut s, &root, "test-1", Column::Ready);
+    moved(&mut s, &root, "test-1.1", Column::Ready);
 }

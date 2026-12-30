@@ -137,6 +137,18 @@ impl Repository {
         marks: &mut std::collections::BTreeMap<String, GoMark>,
     ) -> Result<(), RepositoryError> {
         directory(dir)?;
+        let limit = dir.join(paths::BUILD_LIMIT);
+        if limit.is_symlink() || limit.try_exists().map_err(|e| io(&limit, e))? {
+            self.repo_limit = Some(
+                read(&limit)?
+                    .trim()
+                    .parse()
+                    .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
+            );
+        }
+        if self.board_active() {
+            return Ok(());
+        }
         let migrated = dir.join(paths::MIGRATED);
         let has_migrations = directory(&migrated)?;
         for (id, mark) in &self.legacy {
@@ -152,15 +164,6 @@ impl Repository {
                     marks.remove(id);
                 }
             }
-        }
-        let limit = dir.join(paths::BUILD_LIMIT);
-        if limit.is_symlink() || limit.try_exists().map_err(|e| io(&limit, e))? {
-            self.repo_limit = Some(
-                read(&limit)?
-                    .trim()
-                    .parse()
-                    .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
-            );
         }
         self.read_holds(&dir.join(paths::HOLD))?;
         self.read_pauses(&dir.join(paths::PAUSE))?;
@@ -361,6 +364,12 @@ impl Repository {
         let root = self.root.clone();
         let mut sources = std::collections::BTreeMap::new();
         let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
+        if repo.board_active() {
+            return Err(invalid(
+                &root,
+                "this project uses the board; move the card instead",
+            ));
+        }
         let affected = repo.affected(Some(id));
         let ticket = repo
             .tickets

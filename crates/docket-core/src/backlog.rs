@@ -56,6 +56,29 @@ pub(crate) fn decided(ticket: &Ticket) -> bool {
     })
 }
 
+impl Ticket {
+    /// Legacy files retain dated deferral notes after a Go reopens the ticket.
+    /// A date near the direct Go cannot settle which action the owner intended at cutover.
+    #[must_use]
+    pub fn deferral_near_own_go(&self) -> bool {
+        use jiff::civil::Date;
+        let Some((at, _)) = self.own_go().and_then(|mark| mark.at.split_once('T')) else {
+            return false;
+        };
+        let Ok(day) = at.parse::<Date>() else {
+            return false;
+        };
+        crate::ages::notes(&self.body)
+            .filter_map(note)
+            .filter(|(_, reason)| *reason == Some("Deferred by request"))
+            .any(|(date, _)| {
+                date.parse::<Date>().is_ok_and(|date| {
+                    date == day || day.yesterday().is_ok_and(|previous| date == previous)
+                })
+            })
+    }
+}
+
 impl Repository {
     #[must_use]
     pub fn can_use_epic_approval(&self, ticket: &Ticket) -> bool {

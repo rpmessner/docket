@@ -287,6 +287,12 @@ impl Repository {
     }
     #[must_use]
     pub fn blocker_closed(&self, ticket: &Ticket, id: &str) -> bool {
+        if self.board_active()
+            && let Some(blocker) = self.get(id)
+        {
+            return blocker.column() == crate::column::Column::Done
+                || (!blocker.on_board() && blocker.status() == Status::Closed);
+        }
         matches!(
             self.get(id)
                 .map(Ticket::status)
