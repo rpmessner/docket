@@ -35,6 +35,13 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
             .get("--reason")
             .copied()
             .ok_or_else(|| usage("provide a public --reason"))?;
+        if last.column() == Column::Blocked
+            && last.actor() == Actor::Coordinator
+            && last.public_reason() == Some(reason)
+            && last.wait_target() == args.options.get("--waits-on").copied()
+        {
+            return output::json(last).map_err(CliError::Stdout);
+        }
         if matches!(last.cause(), Event::PullMerged | Event::ResumeCloseOut) {
             Repository::move_pull_column(
                 root,
@@ -48,7 +55,7 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
                 && !ask_is_pending(root, id, target).unwrap_or(false)
             {
                 return Err(usage(
-                    "wait target must be a dependency or an open question or step for this card",
+                    "wait target must be a dependency, open ask or binding stop for this card",
                 )
                 .into());
             }
@@ -57,9 +64,16 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
             Repository::move_column(root, id, Some(last), change(Event::Wait, Some(reason)))?
         }
     } else {
-        if last.column() != Column::Blocked
-            || !matches!(last.actor(), Actor::Owner | Actor::Coordinator)
+        if last.actor() == Actor::Coordinator
+            && matches!(last.cause(), Event::ClearWait | Event::ResumeCloseOut)
         {
+            return output::json(last).map_err(CliError::Stdout);
+        }
+        let coordinator_can_clear = matches!(last.actor(), Actor::Owner | Actor::Coordinator)
+            || (last.actor() == Actor::Foreman
+                && last.cause() == Event::Wait
+                && last.wait_target().is_none());
+        if last.column() != Column::Blocked || !coordinator_can_clear {
             return Err(usage("the card is not waiting on a coordinator's clearance").into());
         }
         if ticket
@@ -92,6 +106,15 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
 }
 
 pub(super) fn ask_is_pending(root: &Path, ticket: &str, target: &str) -> io::Result<bool> {
+    if let Some(id) = target.strip_prefix("instruction:") {
+        let repo = Repository::load(root).map_err(io::Error::other)?;
+        let record = repo.get(ticket).ok_or_else(|| usage("card not found"))?;
+        let items =
+            docket_core::instruction::read(ticket, &record.body).map_err(io::Error::other)?;
+        return Ok(docket_core::instruction::binding_stops(&items)
+            .iter()
+            .any(|item| item.id == id));
+    }
     if target.contains("-q-") {
         let row = Questions::open(root)
             .and_then(|store| store.show(target))

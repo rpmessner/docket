@@ -486,6 +486,33 @@ impl<'a> Card<'a> {
         self.apply(Event::Wait, actor, Run::Idle, Some(reason), at)
     }
 
+    pub(super) fn wait_for_ask(
+        &mut self,
+        id: &str,
+        reason: &str,
+        at: Timestamp,
+    ) -> Result<(), RepositoryError> {
+        if self.last.wait_target() == Some(id)
+            || column::step(self.last.column(), Event::Wait).is_err()
+        {
+            return Ok(());
+        }
+        self.last = Repository::move_wait_column(
+            self.root,
+            self.id,
+            &self.last,
+            Change {
+                cause: Event::Wait,
+                actor: Actor::Foreman,
+                run: Run::Idle,
+                public_reason: Some(reason),
+                at,
+            },
+            id,
+        )?;
+        Ok(())
+    }
+
     fn pull_move(
         &mut self,
         cause: Event,

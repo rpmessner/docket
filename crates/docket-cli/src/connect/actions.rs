@@ -6,7 +6,6 @@ use docket_core::{
     capacity::{BuildSettings, Limits},
     column::{Actor, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
-    pickup::HoldKind,
     question::{
         self, Action, DesignOptions, Draft, Kind, Questions,
         delivery::{self, ForemanOfferProblem},
@@ -150,9 +149,17 @@ pub(super) fn stop_reason(run: &Run) -> Option<String> {
     let Ok(repo) = Repository::load(&run.root) else {
         return None;
     };
-    let holds = repo.observed_holds(&[]);
-    let hold = holds.get(&run.ticket)?;
-    (hold.kind() == Some(HoldKind::Instruction)).then(|| hold.reason.clone())
+    let card = repo.get(&run.ticket)?.column_move()?;
+    let target = card.wait_target()?.strip_prefix("instruction:")?;
+    let ticket = repo.get(&run.ticket)?;
+    let Ok(items) = docket_core::instruction::read(&ticket.id, &ticket.body) else {
+        return None;
+    };
+    docket_core::instruction::binding_stops(&items)
+        .iter()
+        .any(|item| item.id == target)
+        .then(|| card.public_reason().map(str::to_owned))
+        .flatten()
 }
 
 pub(super) fn file(
@@ -254,7 +261,7 @@ fn file_question(
             if let Some(mut card) =
                 crate::board_events::Card::load(&run.root, &run.ticket).map_err(board_refusal)?
             {
-                card.wait(Actor::Foreman, &question_wait(id), Timestamp::now())
+                card.wait_for_ask(id, &question_wait(id), Timestamp::now())
                     .map_err(board_refusal)?;
             }
             Ok(Filed::Question(question.header.id))
@@ -471,12 +478,16 @@ pub(super) fn finish<'a>(
                 Some(facts)
             })
         {
-            // Finish the run and free its slot, not the ticket. The legacy hold
-            // keeps the old queue from offering a second build before close-out.
-            if !repo.observed_holds(&[]).contains_key(&run.ticket) {
-                repo.hold_after_foreman_merge(&run.ticket, pull)
-                    .map_err(repo_refusal)?;
-            }
+            // Finish the run and free its slot, not the ticket. The saved
+            // close-out card stays in Review until the coordinator finishes.
+            crate::board_events::observe_pull(
+                &run.root,
+                &run.ticket,
+                pull,
+                crate::board_events::PullEvent::Merged,
+                Timestamp::now(),
+            )
+            .map_err(board_refusal)?;
             return Ok(());
         }
     }
