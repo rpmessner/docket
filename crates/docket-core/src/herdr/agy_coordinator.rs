@@ -44,8 +44,12 @@ pub fn is_guard_error(message: &str) -> bool {
 /// # Errors
 /// Reports an unreadable saved choice.
 pub fn choice() -> io::Result<Option<String>> {
-    let saved = Store::open()?.read()?.coordinators;
-    Ok(saved.strip_prefix("agy:").map(str::to_owned))
+    let saved = match Store::open()?.read() {
+        // A non-directory parent cannot contain a saved model choice.
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => return Ok(None),
+        result => result?,
+    };
+    Ok(saved.coordinators.strip_prefix("agy:").map(str::to_owned))
 }
 
 pub(crate) fn owns(t: &Terminal, main: &Path) -> bool {
