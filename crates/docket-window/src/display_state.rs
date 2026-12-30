@@ -1,4 +1,5 @@
 //! Saved card display and supplemental local observations.
+mod diagnostics;
 mod review;
 use crate::{
     Shell,
@@ -117,19 +118,10 @@ impl Display {
     fn new(answer: Answer<'_>, now: Timestamp) -> Self {
         let status = StatusLabel(answer.state);
         let reason = if let Some(Deck::Queued { place }) = answer.deck {
-            let suffix = match (place.rem_euclid(100), place.rem_euclid(10)) {
-                (11..=13, _) => "th",
-                (_, 1) => "st",
-                (_, 2) => "nd",
-                (_, 3) => "rd",
-                _ => "th",
-            };
-            let place = format!("{place}{suffix} in line");
-            Some(if answer.reason == Some("Continues a build") {
-                format!("{place} · Continues a build")
-            } else {
-                place
-            })
+            Some(line_caption(
+                place,
+                answer.reason == Some("Continues a build"),
+            ))
         } else {
             answer
                 .reason
@@ -274,29 +266,7 @@ impl Shell {
     }
 
     pub(crate) fn saved_ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
-        let col = ticket.column();
-        if col == Column::Review {
-            return self.review_display(repo, ticket);
-        }
-        let mut display = self.ticket_display(repo, ticket);
-        let saved = StatusLabel::from_column(col);
-        if display.status != saved {
-            display.reason = None;
-            #[cfg(test)]
-            {
-                display.raw_reason = None;
-            }
-        }
-        if col == Column::Blocked
-            && let Some(reason) = ticket
-                .column_move()
-                .and_then(docket_core::column::Move::public_reason)
-        {
-            display.reason = Some(reason.to_owned());
-        }
-        display.status = saved;
-        display.column = Some(col);
-        display
+        self.column_display(repo, ticket)
     }
 
     pub(super) fn build_record(&self, repo: &Repository, ticket: &Ticket) -> Option<&BuildRecord> {
@@ -570,15 +540,27 @@ impl Shell {
             .map(|repo| {
                 repo.list(None, None)
                     .into_iter()
-                    .filter(|ticket| {
-                        ticket_state::decide(&self.ticket_facts(repo, ticket), self.ticket_clock())
-                            .state
-                            == Some(State::Stuck)
-                    })
+                    .filter(|ticket| self.card_is_stuck(repo, ticket))
                     .count()
             })
             .sum()
     }
+}
+
+fn line_caption(place: usize, continues: bool) -> String {
+    let suffix = match (place.rem_euclid(100), place.rem_euclid(10)) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    let tail = if continues {
+        " · Continues a build"
+    } else {
+        ""
+    };
+    format!("{place}{suffix} in line{tail}")
 }
 
 fn caption_age(secs: i64) -> String {

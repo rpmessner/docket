@@ -331,9 +331,8 @@ impl Shell {
         if self.decision_image() {
             drop(self.viewer_event(crate::viewer::Event::Close, None));
         }
-        let board = self.saved_columns_view();
         let panel = &mut self.desk.needs_you;
-        if board && panel.kind == Some(Kind::Go) {
+        if panel.kind == Some(Kind::Go) {
             panel.select(Filter::Open, None, panel.open_by_age);
         }
         let focus = if self.desk.results {

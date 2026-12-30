@@ -869,6 +869,9 @@ fn status_order(saved: bool) -> impl Iterator<Item = (StatusLabel, &'static str)
 }
 
 impl Shell {
+    pub(super) fn saved_columns_view(&self) -> bool {
+        !self.watched() && (self.home_finder() || self.screen.list() || self.screen.graph())
+    }
     fn graph_status(&self, card: &diagram::Card) -> Display {
         self.graph_status_in(self.repo(), card)
     }

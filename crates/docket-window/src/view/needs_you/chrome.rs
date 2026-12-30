@@ -153,13 +153,7 @@ impl Shell {
     pub(in crate::view) fn review_desk_header(&self, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.needs_you;
         let history = panel.filter != Filter::Open && !self.desk.results;
-        let [questions, steps, pulls, go] = if self.saved_columns_view() {
-            self.board_decision_counts()
-        } else if self.all_projects() {
-            self.all_counts()
-        } else {
-            self.project_counts(self.repo)
-        };
+        let [questions, steps, pulls, go] = self.board_decision_counts();
         let total = [questions, steps, pulls, go]
             .into_iter()
             .fold(self.delivery_count(), usize::saturating_add);
@@ -333,7 +327,7 @@ impl Shell {
             .children(
                 choices
                     .into_iter()
-                    .filter(|(kind, _)| !self.saved_columns_view() || *kind != Some(Kind::Go))
+                    .filter(|(kind, _)| *kind != Some(Kind::Go))
                     .map(|(kind, n)| {
                         let name = kind.map_or("All decisions", Kind::label);
                         activate(

@@ -367,23 +367,6 @@ impl Shell {
             self.backlog.editor = Some(editor);
         }
     }
-    pub(crate) fn approve_parked(&mut self, root: PathBuf, id: &str, cx: &mut Context<Self>) {
-        self.park_event((root, Backlog), id, Event::MarkGo, cx);
-    }
-    pub(crate) fn reader_park(
-        &self,
-        repo: &Repository,
-        id: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        [Place::Go, Backlog].into_iter().find_map(|place| {
-            let key = (repo.root.as_path(), place);
-            self.parked_row(key).filter(|r| r.id == id)?;
-            self.park_field(id, key, t, cx)
-                .or_else(|| self.park_message(key, t, cx))
-        })
-    }
     pub(crate) fn park_field(
         &self,
         id: &str,

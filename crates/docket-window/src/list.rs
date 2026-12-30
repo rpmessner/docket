@@ -5,15 +5,17 @@ mod tests;
 
 use crate::{
     Shell,
-    display_state::{Display, ORDER, StatusLabel},
+    display_state::{Display, ORDER},
     epic_progress::EpicProgress,
 };
 use docket_core::ticket_state::State as TicketState;
-use docket_core::{TicketType, column::Column, graph::State};
+use docket_core::{TicketType, column::Column};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
 };
+#[cfg(test)]
+use {crate::display_state::StatusLabel, docket_core::graph::State};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {

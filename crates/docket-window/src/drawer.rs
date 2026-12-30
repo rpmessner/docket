@@ -444,17 +444,7 @@ impl Shell {
                         t,
                     )),
             )
-            .children(
-                ticket
-                    .filter(|ticket| {
-                        !self.saved_columns_view()
-                            && !document
-                            && ticket.status() != Status::Closed
-                            && self.unreadable_record(repo, ticket).is_none()
-                    })
-                    .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
-            )
-            .when(self.saved_columns_view() && !document, |body| {
+            .when(!document, |body| {
                 body.children(
                     ticket
                         .and_then(|ticket| self.reader_chat(&ticket.id, t, cx))
@@ -535,7 +525,7 @@ impl Shell {
         let Some(reading) = self.reader_ticket_status(repo, ticket) else {
             let mut progress = EpicProgress::default();
             for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
-                progress.add(self.ticket_display(repo, child).status.lane());
+                progress.add(crate::display_state::StatusLabel::from_column(child.column()).lane());
             }
             return div()
                 .flex()
@@ -577,12 +567,6 @@ impl Shell {
                             .child(text(reason)),
                     )
                 },
-            )
-            .when(
-                !self.saved_columns_view()
-                    && repo.pause_for(&ticket.id).is_some()
-                    && self.build_reading(&ticket.id) != Some(true),
-                |row| row.child(crate::pause::badge(t).map(crate::hit!("Reader status Paused"))),
             )
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
@@ -725,7 +709,7 @@ impl Shell {
                             Ok((
                                 other_repo,
                                 other,
-                                self.ticket_display(other_repo, other).status,
+                                crate::display_state::StatusLabel::from_column(other.column()),
                             )),
                         ))
                     } else {

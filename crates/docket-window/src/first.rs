@@ -1,10 +1,6 @@
 use crate::{Shell, kit, theme::Theme, triage_page::Selection};
-use docket_core::{
-    Approval, Decision, FirstReceipt, Repository, Role, Status, Ticket, first::Move,
-};
-use gpui::{
-    Div, FocusHandle, FontWeight, KeyDownEvent, Stateful, Window, div, prelude::*, px, rgb,
-};
+use docket_core::{Decision, FirstReceipt, Repository, Role, Status, Ticket, first::Move};
+use gpui::{Div, KeyDownEvent, Stateful, div, prelude::*, rgb};
 use std::{
     io::{self, Write as _},
     path::PathBuf,
@@ -60,7 +56,6 @@ pub(super) struct Panel {
     state: State,
     target: Option<Target>,
     board_origin: Option<Target>,
-    position: Option<FocusHandle>,
     pending: Option<Write>,
     receipt: Option<(FirstReceipt, &'static str)>,
 }
@@ -71,7 +66,6 @@ impl Default for Panel {
             state: State::Idle,
             target: None,
             board_origin: None,
-            position: None,
             pending: None,
             receipt: None,
         }
@@ -160,73 +154,9 @@ impl Shell {
         }
     }
 
-    fn toggle_first(&mut self, target: &Target, w: &mut Window, cx: &mut Context<Self>) {
-        if self.first_target().as_ref() != Some(target) || self.first.state == State::Saving {
-            return;
-        }
-        let event = if self.first.state == State::Preview {
-            Event::Dismiss
-        } else {
-            Event::Open
-        };
-        if self
-            .first
-            .advance(event)
-            .is_some_and(|effects| effects.contains(&Effect::Focus))
-        {
-            self.first.target = Some(target.clone());
-            let focus = self.first.position.get_or_insert_with(|| cx.focus_handle());
-            w.focus(focus, cx);
-            cx.notify();
-        }
-    }
-
     pub(super) fn close_first_preview(&mut self) {
         if self.first.state == State::Preview {
             self.first.advance(Event::Dismiss);
-        }
-    }
-
-    pub(super) fn first_open_key(
-        &mut self,
-        key: &KeyDownEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !activate(key)
-            || !matches!(self.first.state, State::Idle | State::Preview)
-            || !self
-                .first
-                .position
-                .as_ref()
-                .is_some_and(|focus| focus.is_focused(w))
-        {
-            return false;
-        }
-        let Some(target) = self.first_target() else {
-            return false;
-        };
-        self.toggle_first(&target, w, cx);
-        true
-    }
-
-    pub(super) fn first_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.first.state == State::Preview {
-            self.dismiss_first(w, cx);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn dismiss_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(effects) = self.first.advance(Event::Dismiss) {
-            if effects.contains(&Effect::Focus)
-                && let Some(focus) = &self.first.position
-            {
-                w.focus(focus, cx);
-            }
-            cx.notify();
         }
     }
 
@@ -375,28 +305,6 @@ impl Shell {
         cx.notify();
     }
 
-    // Exclude confirmed inactive entries, not entries in unreadable projects.
-    fn first_entries<'a>(&'a self, repo: &'a Repository) -> Vec<(&'a str, Option<&'a Ticket>)> {
-        let repos = || {
-            self.model.iter().flat_map(|model| {
-                model
-                    .repos
-                    .iter()
-                    .filter_map(crate::model::Checkout::readable)
-            })
-        };
-        repo.first_list()
-            .ids()
-            .iter()
-            .filter_map(|id| {
-                let ticket = repo
-                    .get(id)
-                    .or_else(|| repos().find_map(|source| source.get(id)));
-                ticket.is_none_or(eligible).then_some((id.as_str(), ticket))
-            })
-            .collect()
-    }
-
     pub(super) fn triage_board_move_notice(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         self.first.board_origin.as_ref()?;
         let target = self.first.target.as_ref()?;
@@ -521,8 +429,10 @@ impl Shell {
                 })
                 .child(div().flex_1().child(text))
                 .child(
-                    button(t, "first-cancel", action, true)
-                        .on_click(cx.listener(|s, _, w, cx| s.dismiss_first(w, cx))),
+                    button(t, "first-cancel", action, true).on_click(cx.listener(|s, _, _, cx| {
+                        s.close_first_preview();
+                        cx.notify();
+                    })),
                 )
                 .child(Self::first_button(
                     t,
@@ -638,191 +548,6 @@ impl Shell {
         }
     }
 
-    pub(crate) fn first_control(
-        &self,
-        repo: &Repository,
-        ticket: &Ticket,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        if !eligible(ticket) {
-            return None;
-        }
-        let target = Target::new(repo, ticket);
-        let entries = self.first_entries(repo);
-        let Some(index) = entries.iter().position(|(id, _)| *id == ticket.id) else {
-            return approved(ticket).then(|| {
-                div().child(Self::first_button(
-                    t,
-                    "first-add",
-                    "Do first",
-                    self.first_write(target, Move::Add),
-                    false,
-                    cx,
-                ))
-            });
-        };
-        let own = self.first.target.as_ref() == Some(&target);
-        let open = own && self.first.state == State::Preview;
-        let state = if own && matches!(self.first.state, State::Saving | State::Failed) {
-            kit::State::Disabled
-        } else {
-            open.into()
-        };
-        let place = index.saturating_add(1);
-        let total = entries.len();
-        let toggle = target.clone();
-        let control = kit::dropdown(
-            t,
-            "first-position",
-            Some("First:"),
-            format!("{place} of {total}"),
-            state,
-        )
-        .map(crate::hit!("First position"))
-        .when_some(
-            self.first.position.as_ref().filter(|_| own),
-            InteractiveElement::track_focus,
-        )
-        .on_click(cx.listener(move |s, _, w, cx| {
-            if state != kit::State::Disabled {
-                s.toggle_first(&toggle, w, cx);
-            }
-        }));
-        let toggle = target.clone();
-        let control = control.on_key_down(cx.listener(move |s, key: &KeyDownEvent, w, cx| {
-            if activate(key) && state != kit::State::Disabled {
-                s.toggle_first(&toggle, w, cx);
-                cx.stop_propagation();
-            }
-        }));
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .on_key_down(cx.listener(|s, key: &KeyDownEvent, w, cx| {
-                    if key.keystroke.key == "escape" && s.first_escape(w, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(control)
-                .when(open, |parent| {
-                    parent.child(gpui::deferred(
-                        div()
-                            .absolute()
-                            .right_0()
-                            .bottom_0()
-                            .pb(px(36.))
-                            .w(px(370.))
-                            .child(Self::first_preview(&entries, index, &target, t, cx)),
-                    ))
-                }),
-        )
-    }
-
-    fn first_preview(
-        entries: &[(&str, Option<&Ticket>)],
-        index: usize,
-        target: &Target,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let neighbors = index.saturating_sub(1)..=index.saturating_add(1);
-        let rows = entries
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| neighbors.contains(i));
-        kit::menu_panel(t)
-            .gap_1()
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("First across projects"),
-            )
-            .children(rows.map(|(i, (id, ticket))| {
-                let project = id.split_once('-').map_or(*id, |(project, _)| project);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .when(i == index, |row| {
-                        row.bg(rgb(t.picker_fill(12)))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .child(div().min_w(px(14.)).child(i.saturating_add(1).to_string()))
-                    .child(
-                        div().flex_1().child(
-                            ticket
-                                .map_or(*id, |ticket| ticket.title.as_str())
-                                .to_owned(),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child(project.to_owned()),
-                    )
-            }))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(Self::first_button(
-                        t,
-                        "first-earlier",
-                        "Move earlier",
-                        (index > 0).then(|| (target.clone(), Write::Move(Move::Earlier))),
-                        false,
-                        cx,
-                    ))
-                    .child(Self::first_button(
-                        t,
-                        "first-later",
-                        "Move later",
-                        (index.saturating_add(1) < entries.len())
-                            .then(|| (target.clone(), Write::Move(Move::Later))),
-                        false,
-                        cx,
-                    ))
-                    .child(Self::first_button(
-                        t,
-                        "first-remove",
-                        "Not first",
-                        Some((target.clone(), Write::Move(Move::Remove))),
-                        false,
-                        cx,
-                    )),
-            )
-    }
-
-    pub(crate) fn first_menu(
-        &self,
-        repo: &Repository,
-        ticket: &Ticket,
-    ) -> Option<crate::menu::row::Item> {
-        let target = Target::new(repo, ticket);
-        if !eligible(ticket) || approved(ticket) || repo.first_list().index(&ticket.id).is_some() {
-            return None;
-        }
-        let (target, write) = self.first_write(target, Move::Add)?;
-        Some(crate::menu::row::Item::action(
-            "Do first",
-            crate::theme::Icon::Pin,
-            move |s, _, cx| {
-                s.save_first(target.clone(), write.clone(), false, cx);
-            },
-        ))
-    }
-
     fn first_write(&self, target: Target, movement: Move) -> Option<(Target, Write)> {
         (!matches!(self.first.state, State::Saving | State::Failed))
             .then_some((target, Write::Move(movement)))
@@ -866,13 +591,6 @@ impl Shell {
 
 fn eligible(ticket: &Ticket) -> bool {
     ticket.status() != Status::Closed && !ticket.is_backlogged()
-}
-
-fn approved(ticket: &Ticket) -> bool {
-    matches!(
-        ticket.decision(),
-        Decision::Go(Approval::Own { .. } | Approval::Inherited { .. })
-    )
 }
 
 fn directly_paused(repo: &Repository, ticket: &Ticket) -> bool {

@@ -268,12 +268,7 @@ impl Shell {
     }
     fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let [questions, steps, pulls, approvals] = self.project_counts(index);
-        let approvals = if self.saved_columns_view() {
-            0
-        } else {
-            approvals
-        };
+        let [questions, steps, pulls, _] = self.project_counts(index);
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
@@ -295,9 +290,9 @@ impl Shell {
             self.begin_visit();
             self.desk.pull = None;
         }
-        if event == Event::ShowGo && approvals == 0 && self.project_review_count(index) > 0 {
+        if event == Event::ShowGo && self.project_review_count(index) > 0 {
             self.show_results(cx);
-        } else if event != Event::ShowGo || !self.saved_columns_view() {
+        } else if event != Event::ShowGo {
             self.navigate(event, cx);
         }
     }
@@ -445,17 +440,10 @@ impl Shell {
             {
                 return;
             }
-            if !s.saved_columns_view() && s.first_open_key(e, window, cx) {
-                cx.stop_propagation();
-                window.prevent_default();
-                return;
-            }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if !s.first_escape(window, cx) {
-                    s.navigate(Event::Close, cx);
-                }
+                s.navigate(Event::Close, cx);
             } else if e.keystroke.key == "tab" {
                 if e.keystroke.modifiers.shift {
                     window.focus_prev(cx);

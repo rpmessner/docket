@@ -521,11 +521,8 @@ impl Shell {
             Event::Wide
         });
     }
-    pub(super) fn saved_columns_view(&self) -> bool {
-        !self.watched() && (self.home_finder() || self.screen.list() || self.screen.graph())
-    }
     pub(super) fn board_page(&self) -> bool {
-        self.saved_columns_view() && self.settings.is_none() && self.home_finder()
+        !self.watched() && self.settings.is_none() && self.home_finder()
     }
     pub(super) fn decisions_visible(&self) -> bool {
         !self.desk.layout.reading()

@@ -26,13 +26,9 @@ fn send(s: &mut Session, action: Action) {
     s.draw();
 }
 
-fn save_review(root: &Path) {
+fn save_moves(root: &Path, moves: &[(Actor, Event, Run, Option<&str>)]) {
     let mut last = None;
-    for (actor, cause, run) in [
-        (Actor::Owner, Event::Schedule, Run::Idle),
-        (Actor::Coordinator, Event::PickUp, Run::Running),
-        (Actor::Worker, Event::HandOff, Run::HandedOff),
-    ] {
+    for &(actor, cause, run, public_reason) in moves {
         last = Some(
             Repository::move_column(
                 root,
@@ -42,12 +38,83 @@ fn save_review(root: &Path) {
                     actor,
                     cause,
                     run,
-                    public_reason: None,
+                    public_reason,
                     at: jiff::Timestamp::now(),
                 },
             )
             .unwrap(),
         );
+    }
+}
+
+const START: [(Actor, Event, Run, Option<&str>); 2] = [
+    (Actor::Owner, Event::Schedule, Run::Idle, None),
+    (Actor::Coordinator, Event::PickUp, Run::Running, None),
+];
+
+fn save_review(root: &Path) {
+    save_moves(
+        root,
+        &[
+            START[0],
+            START[1],
+            (Actor::Worker, Event::HandOff, Run::HandedOff, None),
+        ],
+    );
+}
+
+#[test]
+fn non_review_captions_keep_the_live_stage_and_saved_wait_text() {
+    use docket_core::{
+        board_evidence::Stage,
+        herdr::{Build, Turn},
+    };
+    for waiting in [false, true] {
+        let (mut shell, dir) = Session::fixture_shell();
+        let root = dir.path().join("alpha");
+        let (label, reason) = if waiting {
+            save_moves(
+                &root,
+                &[
+                    START[0],
+                    START[1],
+                    (
+                        Actor::Coordinator,
+                        Event::Wait,
+                        Run::Idle,
+                        Some("Waiting for the test machine"),
+                    ),
+                ],
+            );
+            ("Blocked", "Waiting for the test machine")
+        } else {
+            save_moves(&root, &START);
+            ("In progress", "Designing")
+        };
+        let mut model = crate::model::Model::default();
+        model.add_repo(Repository::load(&root).unwrap());
+        let mut record = crate::display_state::BuildRecord::default();
+        record.stage = Some(Stage::Design);
+        model
+            .status_records
+            .insert(root, [("test-1.1".into(), record)].into());
+        shell.model = Some(model);
+        shell.live = Some(["test-1.1".into()].into());
+        shell.terminals.insert(
+            "test-1.1".into(),
+            Build {
+                terminal: "t1".into(),
+                turn: Turn::Building,
+                gate: None,
+                usage_limit: None,
+            },
+        );
+        let mut s = Session::with_shell(shell, dir, 1642., 685.);
+        send(&mut s, Action::List);
+        assert!(s.visible(&format!("List test-1.1 · {reason}")));
+        s.hit(&format!("List test-1.1 {label}"));
+        assert!(s.visible(&format!("Reader status {label}")));
+        assert!(s.visible(&format!("Reader test-1.1 · {reason}")));
     }
 }
 

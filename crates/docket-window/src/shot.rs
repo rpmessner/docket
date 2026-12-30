@@ -57,11 +57,7 @@ impl Shell {
             screenshot_mode: self.screenshot_mode,
             evidence: self.evidence.clone(),
             screen: self.screen,
-            home: if self.saved_columns_view() {
-                self.home.board_snapshot()
-            } else {
-                crate::home::Home::default()
-            },
+            home: self.home.board_snapshot(),
             desk: self.desk.clone(),
             divider: self.divider.clone(),
             strip: self.strip.clone(),

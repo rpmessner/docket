@@ -1,9 +1,11 @@
-use super::{Filters, ORDER, Row, Sort, State, StatusLabel};
+#[cfg(test)]
+use super::State;
+use super::{Filters, Row, Sort};
 use crate::{
     Event, Shell,
     editor::Editor,
     menu::{Subject, mark},
-    theme::{Icon, Theme},
+    theme::Theme,
 };
 use gpui::{
     Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb, uniform_list,
@@ -50,7 +52,6 @@ fn ticket_identity(
 fn ticket_text(
     row: &Row,
     repo: Option<&docket_core::Repository>,
-    approval: Option<String>,
     wide: bool,
     t: Theme,
     index: usize,
@@ -86,12 +87,6 @@ fn ticket_text(
         .flex_col()
         .gap(px(if wide { 2. } else { 1. }))
         .child(div().truncate().child(cell(0, row.title.clone())));
-    let approval = approval.map(|label| ApprovalSign {
-        label,
-        theme: t,
-        #[cfg(test)]
-        id: row.id.clone(),
-    });
     if let Some(progress) = row.progress {
         return heading.child(
             div()
@@ -100,7 +95,6 @@ fn ticket_text(
                 .items_center()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(meta))
-                .children(approval)
                 .when(row.display.column.is_some(), |row_view| {
                     let label = row.display.label();
                     row_view.child(
@@ -119,7 +113,6 @@ fn ticket_text(
         .min_w_0()
         .items_center()
         .gap(px(6.))
-        .children(approval)
         .child(ticket_meta(row, meta, parent, t, cx));
     let status = row.display.status;
     let label = row.display.label();
@@ -171,90 +164,8 @@ fn ticket_meta(
         })
 }
 
-struct ApprovalTip {
-    label: String,
-    theme: Theme,
-    sign: Entity<gpui::Bounds<gpui::Pixels>>,
-}
-
-impl Render for ApprovalTip {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sign = *self.sign.read(cx);
-        let tip = cx.new(|_| crate::connection::Tip(self.label.clone(), self.theme));
-        let available = u32::from(w.viewport_size().width)
-            .saturating_sub(u32::from(sign.right()))
-            .saturating_sub(24);
-        gpui::anchored()
-            .anchor(gpui::Anchor::LeftCenter)
-            .position(sign.right_center())
-            .offset(gpui::point(px(6.), px(0.)))
-            .child(
-                div()
-                    .max_w(gpui::Pixels::from(f64::from(available)))
-                    .child(tip),
-            )
-    }
-}
-
-#[derive(IntoElement)]
-struct ApprovalSign {
-    label: String,
-    theme: Theme,
-    #[cfg(test)]
-    id: String,
-}
-
-impl RenderOnce for ApprovalSign {
-    fn render(self, w: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
-        let label = self.label;
-        let t = self.theme;
-        let bounds = w.use_state(cx, |_, _| gpui::Bounds::default());
-        let measured = bounds.clone();
-        let sign = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .on_children_prepainted(move |children, _, cx| {
-                if let Some(icon) = children.first() {
-                    measured.update(cx, |bounds, _| *bounds = *icon);
-                }
-            })
-            .id("approval")
-            .role(gpui::Role::Image)
-            .aria_label(label.clone())
-            .child(Icon::Approved.draw(14., t.color(State::Ready)));
-        #[cfg(test)]
-        {
-            let mut node = gpui::accesskit::Node::new(sign.a11y_role().expect("approval role"));
-            sign.write_a11y_info(&mut node);
-            assert_eq!(node.label(), Some(label.as_str()));
-        }
-        sign.map(crate::hit!(format!("List sign {}", self.id)))
-            .tooltip(move |_, cx| {
-                cx.new(|_| ApprovalTip {
-                    label: label.clone(),
-                    theme: t,
-                    sign: bounds.clone(),
-                })
-                .into()
-            })
-    }
-}
-
 fn line() -> Div {
     div().flex().items_center().gap_2().flex_wrap()
-}
-fn approved_legend(t: Theme) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .cursor_default()
-        .text_xs()
-        .text_color(rgb(t.muted))
-        .child(Icon::Approved.draw(13., t.color(State::Ready)))
-        .map(crate::hit!("List Approved"))
-        .child("= Approved")
 }
 fn saved_column_controls(
     t: Theme,
@@ -424,64 +335,13 @@ impl Shell {
         self.click(Some("List filters"));
         cx.notify();
     }
-    fn status_controls(&self, t: Theme, f: &Filters, compact: bool, cx: &Context<Self>) -> Div {
+    fn status_controls(t: Theme, f: &Filters, compact: bool, cx: &Context<Self>) -> Div {
         use crate::kit;
-        let mut controls = kit::choice_group(t).when(compact, Styled::flex_wrap);
-        if self.saved_columns_view() {
-            return saved_column_controls(t, f, compact, controls, cx);
-        }
-        for (index, state) in ORDER.into_iter().enumerate() {
-            let label = StatusLabel(Some(state));
-            let on = f.status.contains(&state);
-            let button = kit::control(
-                t,
-                state.label(),
-                state.label().into(),
-                kit::Kind::Status,
-                label.emphasis(t),
-                on.into(),
-            )
-            .aria_toggled(if on {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .when(on, |button| {
-                let ink = label.emphasis(t);
-                let fill = t.wash(ink, 15);
-                button
-                    .bg(rgb(fill))
-                    .border_color(rgb(fill))
-                    .text_color(rgb(ink))
-            })
-            .child(label.mark(t, 11.).when(!on, |s| s.opacity(0.65)))
-            .child(state.label());
-            controls = controls.child(
-                kit::arrows(button, index == 0, index.saturating_add(1) == ORDER.len())
-                    .when(compact, |button| button.px(px(5.)))
-                    .map(crate::hit!(format!("List status {}", state.label())))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.change(
-                            |f| {
-                                if !f.status.remove(&state) {
-                                    f.status.insert(state);
-                                }
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        }
-        controls
+        let controls = kit::choice_group(t).when(compact, Styled::flex_wrap);
+        saved_column_controls(t, f, compact, controls, cx)
     }
 
-    pub(crate) fn list_controls(
-        &self,
-        t: Theme,
-        f: &Filters,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn list_controls(t: Theme, f: &Filters, compact: bool, cx: &Context<Self>) -> Div {
         use crate::kit;
         let mut sorting = kit::choice_group(t);
         for (id, name, sort) in [
@@ -509,7 +369,7 @@ impl Shell {
                 line()
                     .when(compact, Styled::gap_1)
                     .child("Status")
-                    .child(self.status_controls(t, f, compact, cx)),
+                    .child(Self::status_controls(t, f, compact, cx)),
             )
             .child(
                 line()
@@ -518,39 +378,14 @@ impl Shell {
                     .child(sorting),
             )
     }
-    fn list_heading(&self, t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
-        let mut heading = line().child("List").child(
+    fn list_heading(t: Theme, matches: usize) -> Div {
+        line().child("List").child(
             div()
                 .text_xs()
                 .text_color(rgb(t.muted))
                 .map(crate::hit!("List count"))
                 .child(Theme::count_bracket(matches)),
-        );
-        if self.saved_columns_view() {
-            return heading;
-        }
-        heading = heading
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .map(crate::hit!("List Approved separator"))
-                    .child("·"),
-            )
-            .child(approved_legend(t));
-        if filters.status.len() == 1
-            && let Some(state) = filters.status.first()
-        {
-            heading = heading.child(
-                t.filter("Status", true)
-                    .flex()
-                    .child(format!(" · {} ×", state.label()))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.change(|f| f.status = ORDER.into(), cx);
-                    })),
-            );
-        }
-        heading
+        )
     }
     pub(crate) fn list_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let Some(search) = &self.search else {
@@ -562,7 +397,7 @@ impl Shell {
             total,
             matches,
         } = self.results();
-        let heading = self.list_heading(t, &filters, matches, cx);
+        let heading = Self::list_heading(t, matches);
         let mut view = div()
             .flex()
             .flex_col()
@@ -600,7 +435,12 @@ impl Shell {
                             }),
                     ),
             )
-            .child(self.list_controls(t, &filters, self.ticket_width() < COLUMN_PANE_MIN, cx));
+            .child(Self::list_controls(
+                t,
+                &filters,
+                self.ticket_width() < COLUMN_PANE_MIN,
+                cx,
+            ));
         if entries.is_empty() {
             return view.child(div().py_3().child(filters.empty(total)));
         }
@@ -665,10 +505,6 @@ impl Shell {
             .as_ref()
             .and_then(|m| m.repos.iter().find(|r| r.root == root)?.readable());
         let root = root.to_owned();
-        let approval = repo
-            .and_then(|repo| repo.get(&id))
-            .filter(|_| !self.saved_columns_view())
-            .and_then(|ticket| crate::go::wording(ticket).label);
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
@@ -692,7 +528,7 @@ impl Shell {
                 d.bg(rgb(t.surface))
             })
             .hover(|d| d.bg(rgb(t.surface)))
-            .child(ticket_text(r, repo, approval, wide, t, index, cx))
+            .child(ticket_text(r, repo, wide, t, index, cx))
             .child(
                 div()
                     .flex_none()
@@ -730,22 +566,5 @@ impl Shell {
                     s.activate(Event::Pick, Some(id.clone()), cx);
                 }
             }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn approved_legend_is_non_interactive_static_text() {
-        let t = Theme::default();
-        let mut legend = approved_legend(t);
-        assert_eq!(legend.style().mouse_cursor, Some(gpui::CursorStyle::Arrow));
-        assert_eq!(legend.style().border_color, None);
-        assert_eq!(legend.style().background, None);
-        assert_eq!(legend.style().text.color, Some(rgb(t.muted).into()));
-        assert!(legend.interactivity().element_id.is_none());
-        assert!(legend.a11y_role().is_none());
     }
 }

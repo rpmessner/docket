@@ -87,7 +87,11 @@ impl Shell {
     }
 }
 
-fn elapsed(now: Option<Timestamp>, since: Option<Timestamp>, limit: SignedDuration) -> bool {
+pub(super) fn elapsed(
+    now: Option<Timestamp>,
+    since: Option<Timestamp>,
+    limit: SignedDuration,
+) -> bool {
     now.zip(since)
         .is_some_and(|(now, since)| now.duration_since(since) >= limit)
 }
