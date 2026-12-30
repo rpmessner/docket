@@ -644,7 +644,7 @@ impl Shell {
         let no_blockers = self.drawer.waiting.is_empty() && self.drawer.unblocks.is_empty();
         if no_blockers
             && self.unreadable_record(repo, ticket).is_none()
-            && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none()
+            && self.waiting_step(repo, ticket).is_none()
         {
             body = body.child(
                 div()

@@ -156,24 +156,6 @@ impl Catalog {
     }
 }
 impl Repository {
-    pub(super) fn configured_ask_root(id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
-        let catalog = Catalog::configured(roots, BTreeSet::new());
-        let Ok(repo) = catalog.target(id) else {
-            return None;
-        };
-        Some(repo.root.clone())
-    }
-    pub(super) fn configured_target(
-        &self,
-        id: &str,
-        roots: &[PathBuf],
-    ) -> Option<(PathBuf, Status)> {
-        let catalog = Catalog::load(&self.root, roots);
-        let Ok(repo) = catalog.target(id) else {
-            return None;
-        };
-        Some((repo.root.clone(), repo.get(id)?.status()))
-    }
     pub(super) fn foreign(&self, id: &str) -> bool {
         let Some((prefix, _)) = id.split_once('-') else {
             return false;

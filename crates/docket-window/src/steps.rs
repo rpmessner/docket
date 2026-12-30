@@ -490,6 +490,32 @@ impl Shell {
             .child(pane.plain(cx, format!("Agent's next step: {follow_up}")))
     }
 
+    pub(super) fn waiting_step(
+        &self,
+        repo: &docket_core::Repository,
+        ticket: &docket_core::Ticket,
+    ) -> Option<&OwnerStep> {
+        use docket_core::column::{Column, Move};
+        if ticket.column() != Column::Blocked
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.contains(&ticket.id))
+        {
+            return None;
+        }
+        let target = ticket.column_move().and_then(Move::wait_target)?;
+        self.model
+            .as_ref()?
+            .complete_steps(&repo.root)
+            .iter()
+            .find(|s| {
+                s.id == target
+                    && s.ticket.as_deref() == Some(ticket.id.as_str())
+                    && s.state == State::Open
+            })
+    }
+
     pub(super) fn trial_card(
         &self,
         id: &str,
@@ -500,10 +526,7 @@ impl Shell {
         let index = self.step_action_index()?;
         let model = self.model.as_ref()?;
         let repo = model.repos.get(index)?.readable()?;
-        let hold = repo.owner_hold(id, self.live.as_ref())?;
-        let step = model.complete_steps(&repo.root).iter().find(|s| {
-            s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
-        })?;
+        let step = self.waiting_step(repo, repo.get(id)?)?;
         let row = div()
             .flex()
             .flex_col()

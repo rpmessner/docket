@@ -227,7 +227,7 @@ impl Shell {
                     .iter()
                     .any(|row| row.ticket.as_ref() == Some(&ticket.id))
         });
-        BadRecord::for_ticket(repo, ticket, question)
+        BadRecord::for_ticket(ticket, question)
     }
 
     pub(crate) fn ticket_clock(&self) -> Timestamp {

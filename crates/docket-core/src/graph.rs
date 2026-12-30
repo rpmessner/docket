@@ -166,13 +166,7 @@ fn state_with_backlog(
     ticket: &Ticket,
     live: Option<&BTreeSet<String>>,
 ) -> DiagramState {
-    if (ticket.status() != Status::Closed && repo.unreadable_hold(&ticket.id))
-        || repo.owner_hold(&ticket.id, live).is_some()
-    {
-        DiagramState::Work(State::Blocked)
-    } else {
-        eligibility_with_parent(repo, ticket, live, ClosedParent::Blocks)
-    }
+    eligibility_with_parent(repo, ticket, live, ClosedParent::Blocks)
 }
 
 #[derive(Clone, Copy)]
@@ -211,7 +205,7 @@ fn eligibility_with_parent(
 ) -> DiagramState {
     if ticket.status() == Status::Closed {
         DiagramState::Work(State::Closed)
-    } else if building(ticket, live) && repo.owner_hold(&ticket.id, live).is_none() {
+    } else if building(ticket, live) {
         DiagramState::Work(State::Building)
     } else if ticket.parent.as_deref().is_none_or(|id| {
         repo.get(id).is_some_and(|parent| {
