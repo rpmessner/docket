@@ -2,7 +2,7 @@
 id: docket-8xg.2
 title: "Put work first in the start order"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #665: Do first and the First control; First goes ahead of priority tiers for slots"
 ---
 
 ## For you

@@ -1,0 +1,9 @@
+# Triage drag and epic tickets: design report
+
+Open [the five comparisons](design.md). I recommend **A**, with tickets under the epic card. Compare [A's paused epic](design/A-epic-first.png) with [B's strip](design/B-epic-first.png), then check [the one-ticket pause](design/A-epic-child-pause.png). Both options use the same [drag indicator](design/A-drag.png), [refusal message](design/A-drop-refused.png), and [pause review](design/A-pause-review.png).
+
+The local prototype is `d0878115` on `proto/docket-8xg.4-design`. It is reference only. Nothing was pushed or built for merge. To try it in the same private fixture, run `python3 /tmp/docket-8xg4-design/capture.py start` and then `python3 /tmp/docket-8xg4-design/capture.py open A fail` (or `open B fail`). The first eligible drop fails with `fail`; omit it for successful drops. The fixture is headless. Use the pictures for review or `capture.py do` for virtual pointer input. Close it with `capture.py close`.
+
+Both dev builds succeeded, and all 7 existing Triage tests passed. `cargo fmt --all --check`, `git diff --check`, and `docket check` passed. I exercised both options in private Sway and checked all 15 PNGs at 1600 × 1000. I also checked Escape mid-drag, drag in both directions within First, and the one-project path. The fixture's on-disk First order and pause record were unchanged. The private window, Sway, and Herdr are closed.
+
+A keeps each action next to its ticket, but expansion can push lower cards below the strip. B preserves lane positions at the cost of a taller strip. Both use existing type and controls. The light-theme insertion line measured 7.36:1 against the background, and the refusal is spelled out, not conveyed by colour alone. The build still needs real save-and-rollback, scheduler, keyboard traversal, and narrow-width checks. Existing Triage also lists Beacon when the Harbor tab is selected in the two-project fixture; I left that behavior alone.

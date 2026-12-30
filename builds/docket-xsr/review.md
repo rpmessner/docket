@@ -1,0 +1,14 @@
+# docket-xsr review r1: send back
+
+Core design is sound: the existing ranker under the machine lock, a docket-fsm run table, dedupe receipts, the pinned approval reader, and finish-merged re-checks. No way found to start or merge without Go or Approve. Findings to fix, most severe first:
+
+1. Slot leak from a run stuck in offered. run.rs has `Offered | Finished + Finish => OutOfDate`; actions::claim refuses Closed/Deferred. If the owner closes or defers an offered ticket before foreman's first progress, progress is refused, finish is refused, and the run counts against the slot limit forever. Foreman also can't decline an offer it can't use. Give foreman a way out of offered (for example `Offered + Finish` with stopped/failed releasing the slot), or have owner_events send Stop when an offered ticket closes or defers. Add a CLI fixture for this path.
+2. Go isn't checked again at claim. Claim can come long after the offer, and claim checks only Closed/Deferred. A ticket whose Go was withdrawn while offered can still be claimed and started. Re-check start conditions at claim (refuse, with a way out as in 1), or Stop offered runs that are no longer startable. Test it.
+3. Grants that aren't offered fall to the legacy route silently. Ledger::offer returns Ok(false) when the checkout fails or a Resume grant has no owner-stopped run; the grant lapses, the pause lifts on foreman's next read, and this repeats with no reason given. Record why (in the reading, the ticket, or a refusal foreman sees), so the owner and foreman can tell.
+4. A merge ask can wait forever. Verdict::Closed covers both MERGED and CLOSED, so a PR merged outside the run at the approved head answers OutOfDate, and foreman can't finish as merged. Likewise a question the owner answers with Accept or Review gives answer() None, so the run waits with no signal. Answer merged-at-the-approved-head as merged, and give foreman a signal for non-answers. Test both.
+5. Optional, only if small: connect::view probing connect.lock can refuse a reconnecting foreman as unavailable. Check without taking the lock if that's easy; otherwise note it in the report.
+
+Also: before reporting, run `cargo clippy --workspace --all-targets --locked -- -D warnings` and fmt, not only focused Clippy. The coordinator is running the workspace lint and merge-guard comparison now and will send any failure.
+docket-xsr review r3: pass. Merge with #644 keeps main's passive preview and foreman's slot accounting, regression test added; schema unchanged; workspace clippy, connect, slot suites pass at 5fc5ae49.
+docket-xsr review r4: pass. Merge with #655 keeps show's not_found refusal and foreman status; contract files identical to main; tests pass at 09a9e3cb.
+docket-xsr review r5: pass. connect gets its own catalog job and route test entry; no exemption; bin tests pass at 3fe6b405.

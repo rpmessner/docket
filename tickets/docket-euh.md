@@ -2,7 +2,7 @@
 id: docket-euh
 title: "Controls that look like what they do"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "All tickets closed"
 ---
 
 ## For you

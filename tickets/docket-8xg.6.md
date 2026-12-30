@@ -2,7 +2,7 @@
 id: docket-8xg.6
 title: "Triage replaces Timeline"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.4","docket-8xg.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in #678: Timeline removed; Triage card menu with Undo"
 ---
 
 ## For you

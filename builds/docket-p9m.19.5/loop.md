@@ -1,0 +1,25 @@
+# Loop: docket-p9m.19.5
+
+- Build name: docket-p9m.19.5-pilot-review
+- Tickets: docket-p9m.19.5
+- Worktree: ~/dev/utils/docket-worktrees/docket-p9m.19.5-pilot-review
+- Branch: research/docket-p9m.19.5-pilot-review
+- Base SHA: 30602ff23f8e89db94595f1f3fdb112a87aba8cb
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-p9m.19.5/brief.md
+- Report: ~/dev/utils/docket/builds/docket-p9m.19.5/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-p9m.19.5.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T00:15:27Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-p9m.19.5-pilot-review --branch research/docket-p9m.19.5-pilot-review", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T00:15:27Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-p9m.19.5-pilot-review --branch research/docket-p9m.19.5-pilot-review", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t101k
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T00:15:43Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t101k", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T00:22:38Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t805", "cause": "owner", "state": "build", "fact": "pilot review done; enforcement needs the owner's answer", "reason": "owner decides enforcement from the pilot brief", "evidence": "docket-q-d6d218323a8a555d"}
+- Stage log: {"at": "2026-12-28T00:24:23Z", "kind": "stage", "from": "build", "to": "end", "graph": "allowed", "reason": "retired without a pull request", "evidence": "retire --close Stopped by the owner (docket-q-d6d218323a8a555d): 'the time saved in fewer merges seems to have been dwarfed by time cost in tasks blocking other tasks'. Enforcement stays off; evidence kept in builds/docket-p9m.19.4/week-end.json and builds/docket-p9m.19.5/decision.md and report.md.", "foreman": "t805"}

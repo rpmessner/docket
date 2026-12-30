@@ -2,7 +2,7 @@
 id: docket-q9m
 title: "Docket commands for dispatch's record code"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "All tickets closed"
 ---
 
 ## For you
@@ -62,3 +62,7 @@ No
 - 2026-12-27 user: [instruction 8ff1a26cb1f0] The pause list now sits at builds/docket-n0r/plan.md, a valid document path, and docket-8xg.7 names it. I left the quoted instructions on docket-q9m as written and added a note with the new path. Please include builds/docket-n0r/plan.md and both tickets in the next records commit.
 - 2026-12-27 user: [instruction 8ff1a26cb1f0 acting] will include builds/docket-n0r/plan.md, docket-q9m and docket-8xg.7 in the next records commit
 - 2026-12-27 user: Coordinator 2026-12-28: per owner instruction 0148f8b66ee7 / f9f7fe693bf4 on sk-biw, the workflow-script work is parked during the sk-biw trial. docket refuses moving q9m.3 to .6 to Backlog (owner-only park); all four are blocked by fm-0v5.13, so they stay unstarted until the owner decides after the trial.
+- 2026-12-28 user: [instruction 8ff1a26cb1f0 done] records PR #643 merged at b3842947 with builds/docket-n0r/plan.md and the q9m and 8xg.7 tickets
+- 2026-12-29 user: [instruction e68ad1cbaefa] The owner accepted sk-q-c1de45b49169500b on 2026-12-29 (close tickets left over from the deleted workflow scripts and old runner). Docket: close as not needed docket-q9m.3, docket-q9m.4, docket-q9m.5 and docket-q9m.6. Check each ticket before closing it. If part of it is still useful, leave it open, note why, and tell owner-chat (t109n). Do not write replacement tickets.
+- 2026-12-29 user: [instruction e68ad1cbaefa acting] checking docket-q9m.3 to .6 before closing
+- 2026-12-29 user: [instruction e68ad1cbaefa done] closed docket-q9m.3, .4, .5 and .6 as not needed; each only moved logic out of the deleted go-state.py, launch.py or closeout.py, so nothing in them stays useful; no replacement tickets

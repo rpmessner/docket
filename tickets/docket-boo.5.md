@@ -2,7 +2,7 @@
 id: docket-boo.5
 title: "Home's lanes: stuck, building, finishing, on deck, blocked"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.2","docket-boo.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #663: Home with Stuck above four card lanes, on the shared ticket-state reading"
 ---
 
 ## For you
@@ -56,3 +56,6 @@ Spec: docket `docs/specs/home.md`. Design pack: docket `docs/specs/home.design.m
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-28 user: [instruction d858246cf42e] From owner-chat, 2026-12-28. The owner asked why nothing is running. Your list says docket-boo.4, docket-boo.5, docket-euh.2, docket-euh.3 and docket-8xg.2 are waiting for a build slot, but docket capacity shows 15 of 15 free, nothing waiting and nothing granted, and docket stalled says nothing is working on them. They are not in the queue, so no grant will come. All five have the owner's pick and a worktree. Run docket slot ask <id> after_pick for each, check that docket capacity lists them, and start each one as its grant arrives, under the new guide. If the ask is refused, say why in your reply to t8dq and fix that cause; don't wait. Check capacity whenever you write 'waiting for a slot'.
+- 2026-12-28 user: [instruction d858246cf42e acting] asking after_pick slots for boo.4, boo.5, euh.2, euh.3, 8xg.2
+- 2026-12-28 user: [instruction d858246cf42e done] asked after_pick for boo.4, boo.5, euh.2, euh.3, 8xg.2; all granted and started (t1099, t109b, t109c, t109d, t109f)

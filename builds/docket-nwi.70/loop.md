@@ -1,0 +1,27 @@
+# Loop: docket-nwi.70
+
+- Build name: docket-nwi.70-slot-show
+- Tickets: docket-nwi.70
+- Worktree: ~/dev/utils/docket-worktrees/docket-nwi.70-slot-show
+- Branch: feat/docket-nwi.70-slot-show
+- Base SHA: 44abba5bde0587149783dcddf11e50bf8b1cd94c
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-nwi.70/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.70/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-nwi.70.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T01:02:05Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.70-slot-show --branch feat/docket-nwi.70-slot-show", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T01:02:06Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.70-slot-show --branch feat/docket-nwi.70-slot-show", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t102r
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T01:02:22Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t102r", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T01:10:20Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1035", "check": "gate", "head": "1144c84b4304c4d1cc18d0d19477ce9d1ee3adf0", "evidence": "gates started for feat/docket-nwi.70-slot-show by t1035"}
+- Stage log: {"at": "2026-12-28T02:50:36Z", "kind": "check", "check": "gate", "head": "1144c84b4304c4d1cc18d0d19477ce9d1ee3adf0", "result": "fail", "stage": "build", "foreman": "t1035", "evidence": "builds/docket-nwi.70/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-28T02:52:05Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t104s", "check": "gate", "head": "213f26aaf05f30a9d53398d68ffb11ec813685fe", "evidence": "gates started for feat/docket-nwi.70-slot-show by t104s"}
+- Stage log: {"at": "2026-12-28T03:57:13Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t805", "outcome": "resume", "resume_at": "build", "reason": "parked for the sk-biw trial at the owner plan (instruction 68e3ebf2f9af); clean commit 213f26aa kept", "evidence": "hc kill t102r"}

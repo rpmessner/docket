@@ -1,0 +1,9 @@
+Merged #681 (machine holds) and #683 (folded outage warning) into the feature branch without conflicts. Final head: `6ccbf063`. Nothing pushed.
+
+The [wide and narrow pairs](evidence/manifest.json) use the same Harbor fixture, stub forge, isolated Herdr and release profile in private Sway at 1600 × 1000. The Building lanes match the previously approved layout pixel for pixel. The [machine-hold extra](evidence/r3-status-machine-hold-wide.png) shows `harbor_mac` under Dates and machines, expanded to the held ticket beside the Building status lines.
+
+To try it, open Home with a fix round running. Open the review desk to narrow the Building lane. The ticket number gives way first, but hovering the card still offers Copy number. I copied `harbor-27` and checked the same facts in `docket ticket-state`. The live replay reset the clock when only the round counter changed and when a new stage appeared. A repeat write in the same round kept the clock running. A cold read without timing evidence showed `Fix round 4` without an age. The existing tooltip overlap with the Finishing up heading is unchanged on both sides. No scratch windows remain.
+
+Focused tests passed: 8 CLI `ticket_state`, 18 core `ticket_state`, 20 Home (including #683's two tests), and 2 display-state. The full gate passed formatting and stopped at Clippy on Rust 1.101. The same eight diagnostics matched `a363939e` by message and location; the baseline needed a CLI-only Clippy run to collect `connect.rs` after workspace Clippy stopped in the other crates. None is in a file changed by this PR. The later gate steps passed separately: all 2,802 workspace tests, dependency checks, lint floor, text guard, and 116 script tests. `docket check` passed.
+
+Captured: a363939e707d7530ed7be5bd960c0ed073130363 6ccbf063d09d08ca10b9462672201a32e7848e90

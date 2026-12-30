@@ -2,7 +2,7 @@
 id: docket-q9m.6
 title: "docket records plan: which files a close-out publishes as records"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-q9m
 blocked_by: ["docket-ivk","docket-p9m.12","fm-0v5.13"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Not needed: it moved logic out of closeout.py, which is deleted; owner accepted closing these leftovers (sk-q-c1de45b49169500b, instruction e68ad1cbaefa on docket-q9m)"
 ---
 
 ## For you

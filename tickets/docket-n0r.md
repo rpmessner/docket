@@ -2,7 +2,7 @@
 id: docket-n0r
 title: "Project settings, part one: approvals and stages"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "All tickets closed"
 ---
 
 ## For you

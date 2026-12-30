@@ -1,0 +1,1764 @@
+{
+  "mode": "score-only; comparison period for enforcement under the same merge policy",
+  "scoring_rule": "docket-467@40833877",
+  "merge_policy": "merge-strategy@ada53f24",
+  "requested_start": "2026-12-20T21:27:00+00:00",
+  "observed_through_exclusive": "2026-12-28T00:13:36.850228+00:00",
+  "problems": [],
+  "projects": {
+    "docket": {
+      "repo": "rpmessner/docket",
+      "target": "main",
+      "window_start": "2026-12-20T21:27:00+00:00",
+      "window_end_exclusive": "2026-12-27T21:27:00+00:00",
+      "pending": null,
+      "merges": {
+        "conflict_send_backs": 17,
+        "distinct_sent_back_prs": 16,
+        "conflict_heads_on_other_targets_excluded": 6,
+        "landed_prs": 143,
+        "send_backs_per_100_landed": 11.89,
+        "landed_prs_with_tip_merge": 112,
+        "tip_merge_share_percent": 78.32,
+        "cached_target_tip": "30602ff23f8e89db94595f1f3fdb112a87aba8cb",
+        "cached_target_tip_commit_time": "2026-12-27T23:57:25+00:00",
+        "landed_data_missing": null
+      },
+      "scoring": {
+        "verdict_observations": {
+          "exact_overlap": 48680,
+          "unknown_footprint": 29623,
+          "unavailable_roster": 49469
+        },
+        "scored_grants": 378,
+        "scored_starts": 400,
+        "unscored_grants": 37,
+        "unscored_starts": 80,
+        "unknowns": {
+          "observations": 127772,
+          "missing_roster_or_input_reasons": {
+            "pull_roster": 49469
+          }
+        },
+        "hypothetical_waits": {
+          "observed_clear": 0,
+          "censored": 377,
+          "median_seconds": null,
+          "p90_seconds": null
+        },
+        "idle_slot_time_with_other_eligible_work": null,
+        "idle_slot_time_missing": "wait history lacks per-read free slots and complete eligible jobs with scores"
+      },
+      "conflict_audit": {
+        "observed_misses": null,
+        "exact_overlap_at_start": null,
+        "unknown_outcomes": 17,
+        "records": [
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/515",
+            "head": "762255a50c0c86fcea4a98b6e9ad68d57450d890",
+            "sent_back_at": "2026-12-22T20:49:03.935200844Z",
+            "ticket": "docket-nwi.37",
+            "start_at": "2026-12-21T23:04:52Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "29730edbf4c0191cd17c404208c147a63857b16d",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/551",
+            "head": "ee6161bb54b8b1710ceb20d89bcd4647aa60dbf5",
+            "sent_back_at": "2026-12-23T14:59:43.359160898Z",
+            "ticket": "docket-p9m.22",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/560",
+            "head": "4fe97fb4d11546f407cbcb9eaba5d19d7d95988a",
+            "sent_back_at": "2026-12-23T14:59:52.441318796Z",
+            "ticket": "docket-nwi.45",
+            "start_at": "2026-12-22T20:55:56Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "f8e364126ac4675e58befc9342632ba623d49a88",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/562",
+            "head": "22416fe04601230bf6c5ffefd58dd84ee6ccde1c",
+            "sent_back_at": "2026-12-23T14:59:57.132375247Z",
+            "ticket": "docket-nwi.51",
+            "start_at": "2026-12-23T01:31:45Z",
+            "start_verdict": "unknown_footprint",
+            "start_tip": "9da5efc5811d919e5dd25fa582dfe23b8ec46847",
+            "start_roster_at": "2026-12-23T01:31:33.707302672Z",
+            "start_verdict_detail": {
+              "kind": "unknown_footprint",
+              "candidate": true,
+              "blockers": [
+                {
+                  "source": "docket-1ph.1"
+                },
+                {
+                  "source": "docket-1ph.10",
+                  "head": "be587859f71a2d6f5632c62029f464948ccb17ae"
+                },
+                {
+                  "source": "docket-1ph.11",
+                  "head": "fb113c28678c6797f01659f24104ad9dfa4a717c"
+                },
+                {
+                  "source": "docket-1ph.12",
+                  "head": "5e9f9d2262bf45f5c68b88967abc85e53742768e"
+                },
+                {
+                  "source": "docket-1ph.4",
+                  "head": "9cfdcdad500777752d1fdfe22be2135e78a8ff5a"
+                },
+                {
+                  "source": "docket-2tn",
+                  "head": "7335f3637a22c857778a202b5dfa4aad9cceb0c2"
+                },
+                {
+                  "source": "docket-5de"
+                },
+                {
+                  "source": "docket-c9s.3"
+                },
+                {
+                  "source": "docket-c9s.4"
+                },
+                {
+                  "source": "docket-dnc.25",
+                  "head": "3d01e0712be4123762e35b148e5795677616532b"
+                },
+                {
+                  "source": "docket-e7x.4",
+                  "head": "e576a41a6ab50ca58dc3feae5dc8ea1ebbb06aa9"
+                },
+                {
+                  "source": "docket-e7x.5",
+                  "head": "246ce0937fc72b0c75499228360769d971386e80"
+                },
+                {
+                  "source": "docket-e7x.6",
+                  "head": "344b8a0248578b12acf6ebccd315ee1d237f79a3"
+                },
+                {
+                  "source": "docket-e7x.8",
+                  "head": "6f86e6b99fc0fde0535d703efc5efbecbcdd6440"
+                },
+                {
+                  "source": "docket-e8q",
+                  "head": "ae84b62b8d2145b1fc7ffed9f144524dd4238fba"
+                },
+                {
+                  "source": "docket-gi0",
+                  "head": "d6d4cdba2bacd135326910c649cc33f1893cb844"
+                },
+                {
+                  "source": "docket-jh1",
+                  "head": "76804b3a7d55d9537637ed17ddad395320fac54f"
+                },
+                {
+                  "source": "docket-krs"
+                },
+                {
+                  "source": "docket-lqi.20"
+                },
+                {
+                  "source": "docket-mrx",
+                  "head": "1d0c7334d974976566e4e02938a209aa69bf8a1e"
+                },
+                {
+                  "source": "docket-nwi.15"
+                },
+                {
+                  "source": "docket-nwi.34",
+                  "head": "3c47dce001cd8ef5c6fb9af19ebf332c021fd658"
+                },
+                {
+                  "source": "docket-nwi.36",
+                  "head": "d42f403fbcd7291fd400a62233cb5c225d82ab60"
+                },
+                {
+                  "source": "docket-nwi.38",
+                  "head": "7e6188d93147a9460d86622c3eaebab5ee517c51"
+                },
+                {
+                  "source": "docket-nwi.40",
+                  "head": "568a38d696bd83e0c38cc7dfdefaf4bbd966055d"
+                },
+                {
+                  "source": "docket-nwi.44",
+                  "head": "9c97cf8abd3a3c8f3861c88ddecd9a66cc9f957e"
+                },
+                {
+                  "source": "docket-nwi.45",
+                  "head": "7042ea8cef0077b18826270193cef012c90718d6"
+                },
+                {
+                  "source": "docket-nwi.46",
+                  "head": "97a1e848e962f484a55647a2a0fc9cf5331e9f66"
+                },
+                {
+                  "source": "docket-nwi.47",
+                  "head": "b590a073e098f12b3094d5a5e1134c369272dc58"
+                },
+                {
+                  "source": "docket-nwi.48",
+                  "head": "c154bceb78e9564e56c0e0e80ed2d2eda5772dba"
+                },
+                {
+                  "source": "docket-nwi.49",
+                  "head": "8a786790e7a46355ab31fc9c1c41c0101e9b4753"
+                },
+                {
+                  "source": "docket-p9m.19"
+                },
+                {
+                  "source": "docket-p9m.19.13",
+                  "head": "4a2b25232bb9cfb9acfe8544e6f718173300404e"
+                },
+                {
+                  "source": "docket-p9m.19.14",
+                  "head": "1dca42ef3b10d53bcb8454c1df51fd63a7d4c558"
+                },
+                {
+                  "source": "docket-p9m.19.15",
+                  "head": "39cda7f71e5cb9f47b181ca1ec1518c83f4c4c67"
+                },
+                {
+                  "source": "docket-p9m.19.16",
+                  "head": "c4e7b03a1d8f5a3198ea33e94e1ef59c9022e676"
+                },
+                {
+                  "source": "docket-p9m.22",
+                  "head": "951eab3c28497ca4c7e1c0a1e422f2cbda08d01e"
+                },
+                {
+                  "source": "docket-p9m.23",
+                  "head": "55f2ff1b8054adfbb49ff3b6f800717a7588ea9b"
+                },
+                {
+                  "source": "docket-pos",
+                  "head": "afe326b8ae109611f56884f46344f463575b9140"
+                },
+                {
+                  "source": "docket-raf",
+                  "head": "c87e8e8f72fc4e9cbfd5c795ed486e1732d8b9be"
+                },
+                {
+                  "source": "docket-sh3",
+                  "head": "6b33376a75e3fc7a7b6f70aae8fb4690b1e9592f"
+                },
+                {
+                  "source": "docket-sh3.7",
+                  "head": "a9ebb736e103f097256f49daefdbb5675c3e86bc"
+                },
+                {
+                  "source": "docket-w5n",
+                  "head": "dcf40759077540183f66d334ceaaa403584c8ab0"
+                },
+                {
+                  "source": "docket-wjy",
+                  "head": "6c1c48cadc93e53266a0ec6f4023fd5bcbb30cd6"
+                },
+                {
+                  "source": "docket-xg4.15",
+                  "head": "bae95499547791830d277a75c5958e29d27c3a66"
+                },
+                {
+                  "source": "docket-xg4.16",
+                  "head": "a772f20324d753c7124331cd1190333be8ae261a"
+                },
+                {
+                  "source": "docket-xg4.17",
+                  "head": "03aebafb51488242dcd46b8dfbe180b14ad2f963"
+                },
+                {
+                  "source": "docket-xg4.18",
+                  "head": "591aa2ef4d99f2cb23b09be3fbea3dc2237e4228"
+                },
+                {
+                  "source": "docket-xg4.19",
+                  "head": "e8e9767d8ad730c67424dcdf0cee459c9613d514"
+                },
+                {
+                  "source": "docket-xg4.20",
+                  "head": "b1792a0792da9806bb6d93b6db05a1c4269a79b1"
+                },
+                {
+                  "source": "docket-xg4.21",
+                  "head": "8c504139f03943175b6ad69dca6bc8c52e989b38"
+                },
+                {
+                  "source": "docket-xg4.22",
+                  "head": "3c1dd76f3ad07541ea44d97d62f14cdeace1b73c"
+                },
+                {
+                  "source": "docket-xg4.35",
+                  "head": "c1c61210135ec5f3186b628a0e32d7b98748e16c"
+                },
+                {
+                  "source": "docket-xg4.37.2"
+                },
+                {
+                  "source": "docket-xg4.39",
+                  "head": "fb2420a36923bb10ca46297aac38c9a95e829215"
+                },
+                {
+                  "source": "docket-xg4.41"
+                },
+                {
+                  "source": "docket-xg4.42",
+                  "head": "63bf85f380fec9a77cccb1494319763956226ebb"
+                },
+                {
+                  "source": "docket-xg4.43",
+                  "head": "40833877aa09603d4933ec455ff2bb578aa23583"
+                },
+                {
+                  "source": "docket-xg4.47",
+                  "head": "5de2dfb6f7ba2637e0b6eaed074c94d81acf7b10"
+                },
+                {
+                  "source": "docket-ys4",
+                  "head": "cab80fe6de700bd602f4d76461ad2f4eebc2a4d6"
+                },
+                {
+                  "source": "docket-yye",
+                  "head": "29c68ef655837af3bec349be6acdd29819fcccb1"
+                }
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/546",
+            "head": "a54efc8cc8a08650c78d553d784c425f5be93faa",
+            "sent_back_at": "2026-12-23T15:10:05.421726364Z",
+            "ticket": "docket-c9s.3",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/549",
+            "head": "4a60de1da510d5c60bd722ace9ff4bf4dcb52e3a",
+            "sent_back_at": "2026-12-23T15:10:07.609790067Z",
+            "ticket": "docket-xg4.42",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/556",
+            "head": "11b8556a4bd218fa0dc93534b1c9077d0bdc1769",
+            "sent_back_at": "2026-12-23T15:10:10.109806136Z",
+            "ticket": "docket-ys4",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/554",
+            "head": "1122c20e6f368c714c3b06cdab743c310fe9e2fb",
+            "sent_back_at": "2026-12-23T15:10:12.314716489Z",
+            "ticket": "docket-1ph.10",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/561",
+            "head": "1f9effca3d291743c3eddc1277b8ec72b2d7bb09",
+            "sent_back_at": "2026-12-23T15:10:14.540924088Z",
+            "ticket": "docket-nwi.46",
+            "start_at": "2026-12-22T21:50:55Z",
+            "start_verdict": "unknown_footprint",
+            "start_tip": "f8e364126ac4675e58befc9342632ba623d49a88",
+            "start_roster_at": "2026-12-22T21:50:43.839963005Z",
+            "start_verdict_detail": {
+              "kind": "unknown_footprint",
+              "candidate": true,
+              "blockers": [
+                {
+                  "source": "docket-1ph.1"
+                },
+                {
+                  "source": "docket-1ph.10",
+                  "head": "be587859f71a2d6f5632c62029f464948ccb17ae"
+                },
+                {
+                  "source": "docket-1ph.11",
+                  "head": "fb113c28678c6797f01659f24104ad9dfa4a717c"
+                },
+                {
+                  "source": "docket-1ph.12",
+                  "head": "747519afe9ccbcacf14131b28b7d571077759621"
+                },
+                {
+                  "source": "docket-1ph.2"
+                },
+                {
+                  "source": "docket-1ph.4",
+                  "head": "dedd7c9a55a8073d0d5a5320777a058c6f14ca1c"
+                },
+                {
+                  "source": "docket-1ph.8"
+                },
+                {
+                  "source": "docket-2tn",
+                  "head": "7335f3637a22c857778a202b5dfa4aad9cceb0c2"
+                },
+                {
+                  "source": "docket-39o"
+                },
+                {
+                  "source": "docket-5de"
+                },
+                {
+                  "source": "docket-663"
+                },
+                {
+                  "source": "docket-6fl"
+                },
+                {
+                  "source": "docket-7kz"
+                },
+                {
+                  "source": "docket-a5b"
+                },
+                {
+                  "source": "docket-c9s.3"
+                },
+                {
+                  "source": "docket-c9s.4",
+                  "head": "dd018726089b7caf211c8fa87c5dbb71b1da3a78"
+                },
+                {
+                  "source": "docket-dnc.25",
+                  "head": "3d01e0712be4123762e35b148e5795677616532b"
+                },
+                {
+                  "source": "docket-e7x.2"
+                },
+                {
+                  "source": "docket-e7x.4",
+                  "head": "8b093680885b9e17c2ce651e679aec8561be7fa3"
+                },
+                {
+                  "source": "docket-e7x.5",
+                  "head": "f5050519ed71f06843f2fe2bb0fc5ac8f9515a19"
+                },
+                {
+                  "source": "docket-e7x.6",
+                  "head": "585edeb1cbd15644fb272e21fd3fc6a7d074046d"
+                },
+                {
+                  "source": "docket-e7x.8",
+                  "head": "6f86e6b99fc0fde0535d703efc5efbecbcdd6440"
+                },
+                {
+                  "source": "docket-e8q",
+                  "head": "7729493c6b211c9fae8ae12f08909287d399be2d"
+                },
+                {
+                  "source": "docket-el0"
+                },
+                {
+                  "source": "docket-fbu"
+                },
+                {
+                  "source": "docket-gi0",
+                  "head": "d6d4cdba2bacd135326910c649cc33f1893cb844"
+                },
+                {
+                  "source": "docket-jh1",
+                  "head": "2d16b446a444705bd93de491a7edfe79cd464ac2"
+                },
+                {
+                  "source": "docket-krs"
+                },
+                {
+                  "source": "docket-lqi.20"
+                },
+                {
+                  "source": "docket-mrx"
+                },
+                {
+                  "source": "docket-nwi.15"
+                },
+                {
+                  "source": "docket-nwi.28"
+                },
+                {
+                  "source": "docket-nwi.29"
+                },
+                {
+                  "source": "docket-nwi.31"
+                },
+                {
+                  "source": "docket-nwi.33",
+                  "head": "8e968886eababe84ac0b5a6474ed6085f59ad6ea"
+                },
+                {
+                  "source": "docket-nwi.34",
+                  "head": "3c47dce001cd8ef5c6fb9af19ebf332c021fd658"
+                },
+                {
+                  "source": "docket-nwi.36",
+                  "head": "a24b33ab721eee20ab005a1e330ab47dee19c81b"
+                },
+                {
+                  "source": "docket-nwi.37",
+                  "head": "9f04e2c4022a12d11593b330e825b40894fe83f9"
+                },
+                {
+                  "source": "docket-nwi.38",
+                  "head": "bcf9c860cba4d51b756ad0eda59dfbde1e892977"
+                },
+                {
+                  "source": "docket-nwi.40",
+                  "head": "568a38d696bd83e0c38cc7dfdefaf4bbd966055d"
+                },
+                {
+                  "source": "docket-nwi.43",
+                  "head": "185b2edd97267b40003bbe8532a7c5fbaf17d7c4"
+                },
+                {
+                  "source": "docket-nwi.45",
+                  "head": "7042ea8cef0077b18826270193cef012c90718d6"
+                },
+                {
+                  "source": "docket-p9m.13"
+                },
+                {
+                  "source": "docket-p9m.19"
+                },
+                {
+                  "source": "docket-p9m.19.2"
+                },
+                {
+                  "source": "docket-p9m.19.6"
+                },
+                {
+                  "source": "docket-p9m.19.7"
+                },
+                {
+                  "source": "docket-p9m.20"
+                },
+                {
+                  "source": "docket-p9m.21"
+                },
+                {
+                  "source": "docket-p9m.22",
+                  "head": "951eab3c28497ca4c7e1c0a1e422f2cbda08d01e"
+                },
+                {
+                  "source": "docket-p9m.23",
+                  "head": "55f2ff1b8054adfbb49ff3b6f800717a7588ea9b"
+                },
+                {
+                  "source": "docket-pos",
+                  "head": "afe326b8ae109611f56884f46344f463575b9140"
+                },
+                {
+                  "source": "docket-raf",
+                  "head": "b0d8ce9b3fcb4d5774b90baf004d2bbfdc8791ea"
+                },
+                {
+                  "source": "docket-sh3",
+                  "head": "6b33376a75e3fc7a7b6f70aae8fb4690b1e9592f"
+                },
+                {
+                  "source": "docket-sh3.7",
+                  "head": "a9ebb736e103f097256f49daefdbb5675c3e86bc"
+                },
+                {
+                  "source": "docket-vra",
+                  "head": "e57a3164c6c707b53b578455112833c732f65b15"
+                },
+                {
+                  "source": "docket-w5n",
+                  "head": "a0fce3da1a56b19a5f5ebd171f9bc217829ef3c3"
+                },
+                {
+                  "source": "docket-wjy",
+                  "head": "6c1c48cadc93e53266a0ec6f4023fd5bcbb30cd6"
+                },
+                {
+                  "source": "docket-xg4.15",
+                  "head": "bae95499547791830d277a75c5958e29d27c3a66"
+                },
+                {
+                  "source": "docket-xg4.16",
+                  "head": "a772f20324d753c7124331cd1190333be8ae261a"
+                },
+                {
+                  "source": "docket-xg4.17",
+                  "head": "03aebafb51488242dcd46b8dfbe180b14ad2f963"
+                },
+                {
+                  "source": "docket-xg4.18",
+                  "head": "591aa2ef4d99f2cb23b09be3fbea3dc2237e4228"
+                },
+                {
+                  "source": "docket-xg4.19",
+                  "head": "e8e9767d8ad730c67424dcdf0cee459c9613d514"
+                },
+                {
+                  "source": "docket-xg4.20",
+                  "head": "b1792a0792da9806bb6d93b6db05a1c4269a79b1"
+                },
+                {
+                  "source": "docket-xg4.21",
+                  "head": "8c504139f03943175b6ad69dca6bc8c52e989b38"
+                },
+                {
+                  "source": "docket-xg4.22",
+                  "head": "3c1dd76f3ad07541ea44d97d62f14cdeace1b73c"
+                },
+                {
+                  "source": "docket-xg4.26"
+                },
+                {
+                  "source": "docket-xg4.29"
+                },
+                {
+                  "source": "docket-xg4.35",
+                  "head": "10d59bd59b83702df18c3aab0135f60ded26cb5a"
+                },
+                {
+                  "source": "docket-xg4.37.1"
+                },
+                {
+                  "source": "docket-xg4.37.2"
+                },
+                {
+                  "source": "docket-xg4.38"
+                },
+                {
+                  "source": "docket-xg4.39",
+                  "head": "fb2420a36923bb10ca46297aac38c9a95e829215"
+                },
+                {
+                  "source": "docket-xg4.41"
+                },
+                {
+                  "source": "docket-xg4.42",
+                  "head": "63bf85f380fec9a77cccb1494319763956226ebb"
+                },
+                {
+                  "source": "docket-xg4.43",
+                  "head": "40833877aa09603d4933ec455ff2bb578aa23583"
+                },
+                {
+                  "source": "docket-xg4.45"
+                },
+                {
+                  "source": "docket-xg4.47",
+                  "head": "5de2dfb6f7ba2637e0b6eaed074c94d81acf7b10"
+                },
+                {
+                  "source": "docket-ys4",
+                  "head": "a7e829bba80a361cddd58a945677786393a43817"
+                },
+                {
+                  "source": "docket-yye",
+                  "head": "29c68ef655837af3bec349be6acdd29819fcccb1"
+                },
+                {
+                  "source": "https://github.com/rpmessner/docket/pull/515",
+                  "head": "762255a50c0c86fcea4a98b6e9ad68d57450d890"
+                }
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/554",
+            "head": "3326851a11261a7393b54713d0f40f8f7b886519",
+            "sent_back_at": "2026-12-23T19:30:05.640497436Z",
+            "ticket": "docket-1ph.10",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/576",
+            "head": "efa24deddb7b637836aa5eb3887c5fd256361855",
+            "sent_back_at": "2026-12-24T04:58:22.581444529Z",
+            "ticket": "docket-c9s.7",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/580",
+            "head": "7572174c7e1d9efde740df458b5b4edb0fd3fa05",
+            "sent_back_at": "2026-12-24T15:10:50.122101411Z",
+            "ticket": "docket-nwi.57",
+            "start_at": "2026-12-24T04:24:21Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "f0b9d14a47ba9e59f39e7d67f58d98aa525ff9bc",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/627",
+            "head": "f77ffad3c81e2e1e0976ac399dd9d187b4edf3b6",
+            "sent_back_at": "2026-12-27T03:37:52.74618921Z",
+            "ticket": "docket-n0r.15",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/632",
+            "head": "5341370fb9b0dfe538e1741061b6a106710ca534",
+            "sent_back_at": "2026-12-27T16:17:31.333046578Z",
+            "ticket": "docket-n0r.7",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/633",
+            "head": "79f7d3f597b427c8da3ed54b7ff3147775cd9ba8",
+            "sent_back_at": "2026-12-27T16:17:33.563180375Z",
+            "ticket": "docket-n0r.9",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/642",
+            "head": "c20c1d3219989d4ea223f0677c3fd4cd87d8f525",
+            "sent_back_at": "2026-12-27T19:12:16.353780798Z",
+            "ticket": "docket-n0r.16",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/docket/pull/643",
+            "head": "ca751ec11c4fbd5942bab0e1ca8670d2b05d031c",
+            "sent_back_at": "2026-12-27T20:19:11.169570547Z",
+            "ticket": "docket-1d6",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          }
+        ]
+      },
+      "trial_merge_sample": {
+        "pair_predictions": 671,
+        "pairs_without_later_candidate_pin": 48,
+        "pinned_pairs_not_sampled": 618,
+        "pairs": [
+          {
+            "ticket": "docket-2tn",
+            "prediction_at": "2026-12-21T16:13:20Z",
+            "candidate_pr": "https://github.com/rpmessner/docket/pull/555",
+            "candidate_head": "5a2da3103b65a055ed622933d428968e0aef42fe",
+            "blocker": "docket-7h9",
+            "blocker_head": "04b0dd3b029499195cf029e0d2a84dd5e66fb8f6",
+            "predicted_paths": [
+              "crates/docket-window/src/view.rs"
+            ],
+            "pilot_tip": "4b438090dfa7922a3cd327c71baa33ab37d7cbaa",
+            "result": "clean_after_blocker"
+          },
+          {
+            "ticket": "docket-2tn",
+            "prediction_at": "2026-12-21T16:13:20Z",
+            "candidate_pr": "https://github.com/rpmessner/docket/pull/555",
+            "candidate_head": "5a2da3103b65a055ed622933d428968e0aef42fe",
+            "blocker": "docket-c9s.2",
+            "blocker_head": "65f468bb6a47917661baf6faa4702a7a54a45002",
+            "predicted_paths": [
+              "crates/docket-window/src/view.rs"
+            ],
+            "pilot_tip": "4b438090dfa7922a3cd327c71baa33ab37d7cbaa",
+            "result": "conflict_after_blocker"
+          },
+          {
+            "ticket": "docket-2tn",
+            "prediction_at": "2026-12-21T16:13:20Z",
+            "candidate_pr": "https://github.com/rpmessner/docket/pull/555",
+            "candidate_head": "5a2da3103b65a055ed622933d428968e0aef42fe",
+            "blocker": "docket-dnc.37.3",
+            "blocker_head": "87e8c8a9b6f5daa20a41e661927cf232ca594e51",
+            "predicted_paths": [
+              "builds/docket-2tn/brief-r2.md",
+              "builds/docket-2tn/brief.md",
+              "builds/docket-2tn/pr.md",
+              "builds/docket-2tn/report-r2.md",
+              "builds/docket-2tn/report.md",
+              "crates/docket-window/src/view.rs",
+              "crates/docket-window/src/view/needs_you.rs",
+              "crates/docket-window/src/view/panes.rs",
+              "crates/docket-window/src/view/picker.rs",
+              "tickets/docket-2tn.md"
+            ],
+            "pilot_tip": "4b438090dfa7922a3cd327c71baa33ab37d7cbaa",
+            "result": "clean_after_blocker"
+          },
+          {
+            "ticket": "docket-2tn",
+            "prediction_at": "2026-12-21T16:13:20Z",
+            "candidate_pr": "https://github.com/rpmessner/docket/pull/555",
+            "candidate_head": "5a2da3103b65a055ed622933d428968e0aef42fe",
+            "blocker": "docket-e7x.3",
+            "blocker_head": "87e8c8a9b6f5daa20a41e661927cf232ca594e51",
+            "predicted_paths": [
+              "crates/docket-window/src/view.rs",
+              "crates/docket-window/src/view/needs_you.rs",
+              "crates/docket-window/src/view/panes.rs",
+              "crates/docket-window/src/view/picker.rs"
+            ],
+            "pilot_tip": "4b438090dfa7922a3cd327c71baa33ab37d7cbaa",
+            "result": "clean_after_blocker"
+          },
+          {
+            "ticket": "docket-2tn",
+            "prediction_at": "2026-12-21T16:13:20Z",
+            "candidate_pr": "https://github.com/rpmessner/docket/pull/555",
+            "candidate_head": "5a2da3103b65a055ed622933d428968e0aef42fe",
+            "blocker": "docket-xg4.29",
+            "blocker_head": "7ee3dfc0683dd65cd148ed655183652641fdd8c8",
+            "predicted_paths": [
+              "crates/docket-window/src/view.rs"
+            ],
+            "pilot_tip": "4b438090dfa7922a3cd327c71baa33ab37d7cbaa",
+            "result": "blocker_already_conflicts_with_tip"
+          }
+        ]
+      }
+    },
+    "sk": {
+      "repo": "rpmessner/skills",
+      "target": "main",
+      "window_start": "2026-12-20T21:27:00+00:00",
+      "window_end_exclusive": "2026-12-27T21:27:00+00:00",
+      "pending": null,
+      "merges": {
+        "conflict_send_backs": 26,
+        "distinct_sent_back_prs": 24,
+        "conflict_heads_on_other_targets_excluded": 0,
+        "landed_prs": 135,
+        "send_backs_per_100_landed": 19.26,
+        "landed_prs_with_tip_merge": 112,
+        "tip_merge_share_percent": 82.96,
+        "cached_target_tip": "f2a669134ee5c1eda4465dd98460bffc2301ece0",
+        "cached_target_tip_commit_time": "2026-12-27T23:41:45+00:00",
+        "landed_data_missing": null
+      },
+      "scoring": {
+        "verdict_observations": {
+          "unavailable_roster": 20080,
+          "exact_overlap": 25251,
+          "unknown_footprint": 5348
+        },
+        "scored_grants": 284,
+        "scored_starts": 234,
+        "unscored_grants": 0,
+        "unscored_starts": 0,
+        "unknowns": {
+          "observations": 50679,
+          "missing_roster_or_input_reasons": {
+            "pull_roster": 20080
+          }
+        },
+        "hypothetical_waits": {
+          "observed_clear": 0,
+          "censored": 298,
+          "median_seconds": null,
+          "p90_seconds": null
+        },
+        "idle_slot_time_with_other_eligible_work": null,
+        "idle_slot_time_missing": "wait history lacks per-read free slots and complete eligible jobs with scores"
+      },
+      "conflict_audit": {
+        "observed_misses": null,
+        "exact_overlap_at_start": null,
+        "unknown_outcomes": 26,
+        "records": [
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/298",
+            "head": "67ef0a0508b42fee260d8d93fb2112aa39caa083",
+            "sent_back_at": "2026-12-21T19:23:52.198661678Z",
+            "ticket": "sk-xr6.51",
+            "start_at": "2026-12-21T18:05:48Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "294f39eed2995a17b6c57935484dbd6220c9ece0",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/302",
+            "head": "89bee550cd293ee5d742813de964f2cf4b7e1454",
+            "sent_back_at": "2026-12-21T19:54:52.372386318Z",
+            "ticket": "sk-xr6.38",
+            "start_at": "2026-12-20T23:12:43Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "498a41ffc0e6eb25a355b615c928dbaaec40a7c2",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/311",
+            "head": "21381bea931ab6ec53e807b2cf94f37ac18433a3",
+            "sent_back_at": "2026-12-21T22:08:41.265647691Z",
+            "ticket": "sk-xr6.58",
+            "start_at": "2026-12-21T20:38:04Z",
+            "start_verdict": "unknown_footprint",
+            "start_tip": "db165e140dea7e5c70ac310bcccfe84dcb186aaa",
+            "start_roster_at": "2026-12-21T20:37:45.633865634Z",
+            "start_verdict_detail": {
+              "kind": "unknown_footprint",
+              "candidate": true,
+              "blockers": [
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/256",
+                  "head": "c475028d28bf19d60317f354079f7ab725741e4a"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/263",
+                  "head": "a3f37b2028ebced5bf99bc5c8e2551cd7b90e36b"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/302",
+                  "head": "89bee550cd293ee5d742813de964f2cf4b7e1454"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/307",
+                  "head": "7681be36d1335fc6a9fa4ae82db161138db43ac1"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/308",
+                  "head": "b0a42d6a6228ad12cbc9399771aebd28fe5ebd28"
+                },
+                {
+                  "source": "sk-1fi",
+                  "head": "cfca11f1f2480aac1c99b72215cb50ee18cf2efd"
+                },
+                {
+                  "source": "sk-3k1",
+                  "head": "f6b5f68a6b1a5da6e1befc2e1514aea931e20ad9"
+                },
+                {
+                  "source": "sk-6us",
+                  "head": "b61ef8719a200e7bf393d880d8834b6ca60e55de"
+                },
+                {
+                  "source": "sk-77o",
+                  "head": "99a20fd5d1e0419e5047a67371d8aa9d05443dba"
+                },
+                {
+                  "source": "sk-cez",
+                  "head": "f11dede9be1fe106a1051e645488e3922e56d586"
+                },
+                {
+                  "source": "sk-xr6.21",
+                  "head": "b9dff3aace0d7f6b56ca5259d398a0da639257c5"
+                },
+                {
+                  "source": "sk-xr6.23",
+                  "head": "f6dbac5fc96fd4e34b0530371009ab5722dddc05"
+                },
+                {
+                  "source": "sk-xr6.35",
+                  "head": "fa03cd4137d62eef28ffe1c8dbb74cfe8cef4131"
+                },
+                {
+                  "source": "sk-xr6.38",
+                  "head": "f4d317ccfcb8c02d1033f05a1f95093434b72ecc"
+                },
+                {
+                  "source": "sk-xr6.54",
+                  "head": "c793e5f8ed80a1b959d487983ac1ea05552632d0"
+                },
+                {
+                  "source": "sk-xr6.55",
+                  "head": "19d24905105275aec910ba24cb7f63366bc5f41f"
+                },
+                {
+                  "source": "sk-xr6.61",
+                  "head": "c6386b682b7c2c226568543279525b416a5d4188"
+                }
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/319",
+            "head": "ca8837814f283a7a1002650806a2b2e50bcb8005",
+            "sent_back_at": "2026-12-22T00:56:08.041387951Z",
+            "ticket": "sk-6us",
+            "start_at": "2026-12-20T05:27:29Z",
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/314",
+            "head": "d9dc4ee2e8c07bb5cc4c6676e9af16f57e1a8349",
+            "sent_back_at": "2026-12-22T00:56:11.281584101Z",
+            "ticket": "sk-xr6.67",
+            "start_at": "2026-12-21T21:37:36Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "bc7d9a408676549efa7047d61cb4af31eeca9c5f",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/323",
+            "head": "9bc95f1e371b072b532f13fa2732a09c7eaa82d9",
+            "sent_back_at": "2026-12-22T00:56:21.296694527Z",
+            "ticket": "sk-xr6.35",
+            "start_at": "2026-12-20T21:34:00Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "498a41ffc0e6eb25a355b615c928dbaaec40a7c2",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/320",
+            "head": "7905b02aff396189ab399b78dd600640d34af1d3",
+            "sent_back_at": "2026-12-22T01:04:22.833708425Z",
+            "ticket": "sk-zss.6",
+            "start_at": "2026-12-21T22:25:38Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "6538341aac230397d1986f8af09e4bffe7465e00",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/343",
+            "head": "ef35ec363e6b4f5a84ca983f2e969d9e8a3337e5",
+            "sent_back_at": "2026-12-23T15:36:33.094639663Z",
+            "ticket": "sk-xr6.78",
+            "start_at": "2026-12-22T23:06:01Z",
+            "start_verdict": "unknown_footprint",
+            "start_tip": "2773f5126fc098ba9718b2843438ff264ad06a48",
+            "start_roster_at": "2026-12-22T23:05:46.912557459Z",
+            "start_verdict_detail": {
+              "kind": "unknown_footprint",
+              "candidate": true,
+              "blockers": [
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/256",
+                  "head": "c475028d28bf19d60317f354079f7ab725741e4a"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/323",
+                  "head": "9bc95f1e371b072b532f13fa2732a09c7eaa82d9"
+                },
+                {
+                  "source": "sk-3k1",
+                  "head": "f6b5f68a6b1a5da6e1befc2e1514aea931e20ad9"
+                },
+                {
+                  "source": "sk-cez",
+                  "head": "e353da43c12970cc45ae82a7f94a7f82691bba25"
+                },
+                {
+                  "source": "sk-xr6.21",
+                  "head": "90c5c9de21ef9b9dc747b5188b517356a0097e26"
+                },
+                {
+                  "source": "sk-xr6.29",
+                  "head": "27e3266dac000ed0b83a441f4c22c75249b3a2c3"
+                },
+                {
+                  "source": "sk-xr6.35",
+                  "head": "0b9fb9d3a31e23bda3c0c78dd032d110371376d3"
+                },
+                {
+                  "source": "sk-xr6.75",
+                  "head": "fe344894660f57d287a18a5ca156c2d10e57082f"
+                },
+                {
+                  "source": "sk-xr6.76",
+                  "head": "a3013246bb27fed4eeef163458f23179d4d06ad9"
+                },
+                {
+                  "source": "sk-xr6.77",
+                  "head": "c1fde770d0f492a1e689707787d7b919434a568d"
+                },
+                {
+                  "source": "sk-xr6.80",
+                  "head": "313dd951a774b9e3e61fc5a5b52d43cae32262d3"
+                },
+                {
+                  "source": "sk-xr6.81",
+                  "head": "7abebd9c7baf7516fc3c703e848a6fdfc9fb3712"
+                }
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/341",
+            "head": "35fa1d1fbc4c76f498229add16222b1d41227df5",
+            "sent_back_at": "2026-12-23T15:36:35.501634211Z",
+            "ticket": "sk-xr6.84",
+            "start_at": "2026-12-23T02:53:55Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "b3abcea2e551ca3495e7aa9ae1171699e0a481aa",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/346",
+            "head": "308ab4b7d17f47f6b52e797c2c0e20ebbd8d2b5a",
+            "sent_back_at": "2026-12-23T16:03:09.053016957Z",
+            "ticket": "sk-xr6.87",
+            "start_at": "2026-12-23T07:42:40Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "9f532f24e527a72b6d50d1e93d2c42bb62af9f98",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/341",
+            "head": "d52a1c660f3d34c82d33b4a0ed4649967bdfd7c7",
+            "sent_back_at": "2026-12-23T19:04:46.629609472Z",
+            "ticket": "sk-xr6.84",
+            "start_at": "2026-12-23T02:53:55Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "b3abcea2e551ca3495e7aa9ae1171699e0a481aa",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/342",
+            "head": "5fcd251f8607ef8191b4e6c8f81e7adf5b06a5d6",
+            "sent_back_at": "2026-12-23T19:04:48.709603705Z",
+            "ticket": "sk-xr6.65",
+            "start_at": "2026-12-23T04:00:19Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "e42337c66f632a4dec4662e065c60e4c79591c57",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/349",
+            "head": "fa64cebc6cadb98f3637b5017196aaba12903c16",
+            "sent_back_at": "2026-12-23T19:49:38.81768214Z",
+            "ticket": "sk-xr6.89",
+            "start_at": "2026-12-23T17:50:44Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "6bf2d4296d6d7597ceab3854a832d8de1e998051",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/359",
+            "head": "6cd7c3e44aa6cf3ddfee25858dd65c577005ee75",
+            "sent_back_at": "2026-12-24T16:38:00.18656564Z",
+            "ticket": "sk-xr6.95",
+            "start_at": "2026-12-24T01:59:19Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "4b67e32cb50d101476d0ee8a0355a6c993f5305a",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/359",
+            "head": "0a9cf0d33cde37e26806d1c7684810ed56b19046",
+            "sent_back_at": "2026-12-25T03:22:18.418302007Z",
+            "ticket": "sk-xr6.95",
+            "start_at": "2026-12-24T01:59:19Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "4b67e32cb50d101476d0ee8a0355a6c993f5305a",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/371",
+            "head": "b42688076796c188fe2fef968e3c369b748080be",
+            "sent_back_at": "2026-12-25T05:28:18.724608446Z",
+            "ticket": "sk-78y",
+            "start_at": "2026-12-24T17:13:48Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "ed2d5639328d6147f52ae8ffe5bf777f3611db92",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/386",
+            "head": "cb12598e77c6ab30959e2c0be51913bcc55310fd",
+            "sent_back_at": "2026-12-25T23:49:18.548777203Z",
+            "ticket": "sk-xr6.108",
+            "start_at": "2026-12-25T18:45:37Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "aa7472c5c8f5d1422103b6ae5f493cd874409d93",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/383",
+            "head": "c851a187af1cc0afc648782d83878e9afb8a3b55",
+            "sent_back_at": "2026-12-26T00:17:27.429402014Z",
+            "ticket": "sk-4v2.1",
+            "start_at": "2026-12-25T18:23:03Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "eb49bd1d00405173448184db14351dffc64a380a",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/399",
+            "head": "cbbf9764d64e32ffaeac66f833d99bcde6aaf667",
+            "sent_back_at": "2026-12-26T16:56:57.406282425Z",
+            "ticket": "sk-xr6",
+            "start_at": null,
+            "start_verdict": null,
+            "start_tip": null,
+            "start_roster_at": null,
+            "start_verdict_detail": null,
+            "missing": "no initial start in this period before send-back"
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/398",
+            "head": "470a201d4082546869ad19ad135ba03d98ccd35f",
+            "sent_back_at": "2026-12-26T21:12:23.726472659Z",
+            "ticket": "sk-4v2.2",
+            "start_at": "2026-12-26T04:52:08Z",
+            "start_verdict": "unknown_footprint",
+            "start_tip": "ff944265115a0ee951b516b7887accff5a62d11f",
+            "start_roster_at": "2026-12-26T04:52:03.475800264Z",
+            "start_verdict_detail": {
+              "kind": "unknown_footprint",
+              "candidate": true,
+              "blockers": [
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/381",
+                  "head": "3b67e9cffa5c4a6988c5b4ea32a5869ddb8a17c7"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/384",
+                  "head": "dac16509a7bc7e1343ca367e7cc66f965b21f574"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/385",
+                  "head": "82d677ea0eb8f6297e80ab92fd2c3ca461175c6e"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/386",
+                  "head": "cb12598e77c6ab30959e2c0be51913bcc55310fd"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/392",
+                  "head": "c6f6cf577db02095df1dce309e05d18456537db0"
+                },
+                {
+                  "source": "sk-04s.3",
+                  "head": "169685cb0f36332f257533987ddd2262464605ea"
+                },
+                {
+                  "source": "sk-04s.4",
+                  "head": "52ec3bb6341806d7b2f5ba2299fbfd5ea39ac38c"
+                },
+                {
+                  "source": "sk-04s.6",
+                  "head": "9f27c09bed85d6752735ae2ec8c692bf33aa6696"
+                },
+                {
+                  "source": "sk-0kq.12",
+                  "head": "806687e881a6aa34981a58d0c2b289f21bd5b551"
+                },
+                {
+                  "source": "sk-3k1",
+                  "head": "f6b5f68a6b1a5da6e1befc2e1514aea931e20ad9"
+                },
+                {
+                  "source": "sk-xr6.108",
+                  "head": "55d10ab60e7c90bfe81a842f3aca7ec9fb92fd87"
+                },
+                {
+                  "source": "sk-xr6.112",
+                  "head": "3f735d6c72fcb9d2d136bf56bb6568dd4e61c748"
+                }
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/407",
+            "head": "d0ac8dc527a9a0907e22ba8af91d78d82b51fc8d",
+            "sent_back_at": "2026-12-27T16:50:40.818945769Z",
+            "ticket": "sk-04s.9",
+            "start_at": "2026-12-26T16:43:39Z",
+            "start_verdict": "unknown_footprint",
+            "start_tip": "06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4",
+            "start_roster_at": "2026-12-26T16:43:37.333673132Z",
+            "start_verdict_detail": {
+              "kind": "unknown_footprint",
+              "candidate": true,
+              "blockers": [
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/385",
+                  "head": "806687e881a6aa34981a58d0c2b289f21bd5b551"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/386",
+                  "head": "f3bc9050a8e8840e5c330eb404fc7d9f25af7e70"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/393",
+                  "head": "97d9b4a8568c6c2c568f79a9d71205dac17bcd0c"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/395",
+                  "head": "57279c8765133491e846c3da0708f20f1ea9b87a"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/396",
+                  "head": "e14ce6ada25ae2e1b8f3928b2c770a8ae5fb3338"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/397",
+                  "head": "39085cec9f3d19ed0817219526b08b3376a87a35"
+                },
+                {
+                  "source": "https://github.com/rpmessner/skills/pull/398",
+                  "head": "470a201d4082546869ad19ad135ba03d98ccd35f"
+                },
+                {
+                  "source": "sk-04s.11"
+                },
+                {
+                  "source": "sk-04s.5",
+                  "head": "06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4"
+                },
+                {
+                  "source": "sk-04s.8",
+                  "head": "06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4"
+                },
+                {
+                  "source": "sk-3k1",
+                  "head": "f6b5f68a6b1a5da6e1befc2e1514aea931e20ad9"
+                },
+                {
+                  "source": "sk-4v2.4",
+                  "head": "97d9b4a8568c6c2c568f79a9d71205dac17bcd0c"
+                }
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/411",
+            "head": "be25d53730cf9591b4723287f553122c3d889ba9",
+            "sent_back_at": "2026-12-27T16:50:43.683345926Z",
+            "ticket": "sk-04s.14",
+            "start_at": "2026-12-26T21:33:50Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "a30f996be55d7fa9d443768cdd4544420ce6c594",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/409",
+            "head": "4edddc3bfec04831001990f1fe30918b81df594e",
+            "sent_back_at": "2026-12-27T17:33:27.550479277Z",
+            "ticket": "sk-04s.11",
+            "start_at": "2026-12-26T16:43:49Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/418",
+            "head": "1b0676d4c7b430e17164e1a5e3ea71249ac0e4d4",
+            "sent_back_at": "2026-12-27T18:04:02.218949865Z",
+            "ticket": "sk-xr6.117",
+            "start_at": "2026-12-26T22:05:59Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "a30f996be55d7fa9d443768cdd4544420ce6c594",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/410",
+            "head": "06d8b0be92d6b480176e23e4c2cd68de31bf9fb7",
+            "sent_back_at": "2026-12-27T19:52:08.549425711Z",
+            "ticket": "sk-04s.12",
+            "start_at": "2026-12-26T17:54:38Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "69924057e38989c56beb0b1caf8085fe07475b8c",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          },
+          {
+            "pull": "https://github.com/rpmessner/skills/pull/416",
+            "head": "528497a7c52a3dd24f95362ee721b057f30b0b78",
+            "sent_back_at": "2026-12-27T20:42:42.87705518Z",
+            "ticket": "sk-xr6.115",
+            "start_at": "2026-12-26T19:58:38Z",
+            "start_verdict": "unavailable_roster",
+            "start_tip": "2dd95f4ad3d5314433ee16da064b9b78cbf27173",
+            "start_roster_at": null,
+            "start_verdict_detail": {
+              "kind": "unavailable_roster",
+              "missing": [
+                "pull_roster"
+              ]
+            },
+            "missing": null
+          }
+        ]
+      },
+      "trial_merge_sample": {
+        "pair_predictions": 446,
+        "pairs_without_later_candidate_pin": 42,
+        "pinned_pairs_not_sampled": 399,
+        "pairs": [
+          {
+            "ticket": "sk-xr6.43",
+            "prediction_at": "2026-12-21T15:29:03Z",
+            "candidate_pr": "https://github.com/rpmessner/skills/pull/287",
+            "candidate_head": "1cfeda299128d495f9722625cecd1f1da6c5e97e",
+            "blocker": "https://github.com/rpmessner/skills/pull/256",
+            "blocker_head": "c475028d28bf19d60317f354079f7ab725741e4a",
+            "predicted_paths": [
+              "skills/dispatch/scripts/test_closeout.py"
+            ],
+            "pilot_tip": "feb7effbe938b9d728ebf6ef6da21c8ce18900d8",
+            "result": "blocker_already_conflicts_with_tip"
+          },
+          {
+            "ticket": "sk-xr6.43",
+            "prediction_at": "2026-12-21T15:29:03Z",
+            "candidate_pr": "https://github.com/rpmessner/skills/pull/287",
+            "candidate_head": "1cfeda299128d495f9722625cecd1f1da6c5e97e",
+            "blocker": "https://github.com/rpmessner/skills/pull/263",
+            "blocker_head": "a3f37b2028ebced5bf99bc5c8e2551cd7b90e36b",
+            "predicted_paths": [
+              "skills/dispatch/scripts/test_closeout.py"
+            ],
+            "pilot_tip": "feb7effbe938b9d728ebf6ef6da21c8ce18900d8",
+            "result": "blocker_already_conflicts_with_tip"
+          },
+          {
+            "ticket": "sk-xr6.43",
+            "prediction_at": "2026-12-21T15:29:03Z",
+            "candidate_pr": "https://github.com/rpmessner/skills/pull/287",
+            "candidate_head": "1cfeda299128d495f9722625cecd1f1da6c5e97e",
+            "blocker": "sk-1fi",
+            "blocker_head": "cfca11f1f2480aac1c99b72215cb50ee18cf2efd",
+            "predicted_paths": [
+              "skills/dispatch/scripts/test_closeout.py"
+            ],
+            "pilot_tip": "feb7effbe938b9d728ebf6ef6da21c8ce18900d8",
+            "result": "blocker_already_conflicts_with_tip"
+          },
+          {
+            "ticket": "sk-xr6.43",
+            "prediction_at": "2026-12-21T15:29:03Z",
+            "candidate_pr": "https://github.com/rpmessner/skills/pull/287",
+            "candidate_head": "1cfeda299128d495f9722625cecd1f1da6c5e97e",
+            "blocker": "sk-6us",
+            "blocker_head": "b61ef8719a200e7bf393d880d8834b6ca60e55de",
+            "predicted_paths": [
+              "skills/dispatch/scripts/test_closeout.py"
+            ],
+            "pilot_tip": "feb7effbe938b9d728ebf6ef6da21c8ce18900d8",
+            "result": "blocker_already_conflicts_with_tip"
+          },
+          {
+            "ticket": "sk-xr6.43",
+            "prediction_at": "2026-12-21T15:29:03Z",
+            "candidate_pr": "https://github.com/rpmessner/skills/pull/287",
+            "candidate_head": "1cfeda299128d495f9722625cecd1f1da6c5e97e",
+            "blocker": "sk-77o",
+            "blocker_head": "99a20fd5d1e0419e5047a67371d8aa9d05443dba",
+            "predicted_paths": [
+              "skills/dispatch/scripts/test_closeout.py"
+            ],
+            "pilot_tip": "feb7effbe938b9d728ebf6ef6da21c8ce18900d8",
+            "result": "blocker_already_conflicts_with_tip"
+          }
+        ]
+      }
+    },
+    "dot": {
+      "repo": "rpmessner/dotfiles",
+      "target": "master",
+      "window_start": "2026-12-21T00:00:10+00:00",
+      "window_end_exclusive": "2026-12-28T00:00:10+00:00",
+      "pending": null,
+      "merges": {
+        "conflict_send_backs": 0,
+        "distinct_sent_back_prs": 0,
+        "conflict_heads_on_other_targets_excluded": 0,
+        "landed_prs": 25,
+        "send_backs_per_100_landed": 0.0,
+        "landed_prs_with_tip_merge": 6,
+        "tip_merge_share_percent": 24.0,
+        "cached_target_tip": "5da3a3840cef650a1e5caafa55cb8efa164eb28d",
+        "cached_target_tip_commit_time": "2026-12-27T16:20:00+00:00",
+        "landed_data_missing": null
+      },
+      "scoring": {
+        "verdict_observations": {
+          "unknown_footprint": 257,
+          "unavailable_roster": 524,
+          "exact_overlap": 380
+        },
+        "scored_grants": 30,
+        "scored_starts": 31,
+        "unscored_grants": 0,
+        "unscored_starts": 0,
+        "unknowns": {
+          "observations": 1161,
+          "missing_roster_or_input_reasons": {
+            "pull_roster": 524
+          }
+        },
+        "hypothetical_waits": {
+          "observed_clear": 0,
+          "censored": 29,
+          "median_seconds": null,
+          "p90_seconds": null
+        },
+        "idle_slot_time_with_other_eligible_work": null,
+        "idle_slot_time_missing": "wait history lacks per-read free slots and complete eligible jobs with scores"
+      },
+      "conflict_audit": {
+        "observed_misses": null,
+        "exact_overlap_at_start": null,
+        "unknown_outcomes": 0,
+        "records": []
+      },
+      "trial_merge_sample": {
+        "pair_predictions": 5,
+        "pairs_without_later_candidate_pin": 3,
+        "pinned_pairs_not_sampled": 0,
+        "pairs": [
+          {
+            "ticket": "dot-t1g",
+            "prediction_at": "2026-12-22T18:52:54Z",
+            "candidate_pr": "https://github.com/rpmessner/dotfiles/pull/153",
+            "candidate_head": "17769ce5df647388ff8eaa5b6356f5f939701ee2",
+            "blocker": "dot-80t",
+            "blocker_head": null,
+            "predicted_paths": [
+              "AGENTS.md"
+            ],
+            "pilot_tip": "d80263d65afeca270637a3cac3272db9691cf92e",
+            "result": "missing_recorded_head_or_tip"
+          },
+          {
+            "ticket": "dot-rqr",
+            "prediction_at": "2026-12-25T17:16:13Z",
+            "candidate_pr": "https://github.com/rpmessner/dotfiles/pull/164",
+            "candidate_head": "67177c99232f12c8ec5eefc40ddef3094cb43b2d",
+            "blocker": "dot-b1r",
+            "blocker_head": "7ee771edb466f181800d5981b8238fc020fa82a4",
+            "predicted_paths": [
+              "AGENTS.md"
+            ],
+            "pilot_tip": "7ee771edb466f181800d5981b8238fc020fa82a4",
+            "result": "clean_after_blocker"
+          }
+        ]
+      }
+    }
+  },
+  "historical_context_docket_p9m_7": {
+    "docket": {
+      "conflict_send_backs": 26,
+      "landed_prs": 403,
+      "tip_merge_share_percent": 68
+    },
+    "sk": {
+      "conflict_send_backs": 9,
+      "landed_prs": 231,
+      "tip_merge_share_percent": 45
+    },
+    "dot": {
+      "conflict_send_backs": 0,
+      "landed_prs": 133,
+      "tip_merge_share_percent": 33
+    }
+  }
+}

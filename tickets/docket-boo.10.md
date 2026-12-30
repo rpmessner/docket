@@ -2,7 +2,7 @@
 id: docket-boo.10
 title: "Time in stage and fix round on cards"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.9"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in #682: Home cards show time in stage and fix round on the status line"
 ---
 
 ## For you

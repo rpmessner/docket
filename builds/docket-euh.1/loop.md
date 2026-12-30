@@ -1,0 +1,45 @@
+# Loop: docket-euh.1
+
+- Build name: docket-euh.1-controls
+- Tickets: docket-euh.1
+- Worktree: ~/dev/utils/docket-worktrees/docket-euh.1-controls
+- Branch: feat/docket-euh.1-controls
+- Base SHA: 5147a8d6492cb21d91028c12e933b669b0d3845c
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-euh.1/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-euh.1/report-r2.md
+- Fix rounds: 0
+- Rule copy: existing settings version 0 ~/.local/share/docket/rule-copies/docket/docket-euh.1.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T19:34:54Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-euh.1-controls-design --branch design/docket-euh.1-controls", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T19:34:54Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-euh.1-controls-design --branch design/docket-euh.1-controls", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T19:35:12Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9pp", "foreman": "t805"}
+- Design: docket-euh.1 docket-q-db38132a1c6b5ce6 23f2586c30b0fb25dc01cf9144294e47cbe98b4db91c507c11c7835d2a0615d8 A: build as drawn
+- Launch: attempted
+- Terminal: t9rp
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T20:02:25Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9rp", "foreman": "t805", "gate": "design-question"}
+- Stage log: {"at": "2026-12-27T21:25:09Z", "kind": "check", "check": "gate", "head": "c2a958f7296e20c1e2a32d8172198e01c540701f", "result": "pass", "stage": "build", "foreman": "t9tb", "evidence": "builds/docket-euh.1/gates.json"}
+- Stage log: {"at": "2026-12-27T21:26:28Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD c2a958f7296e20c1e2a32d8172198e01c540701f", "foreman": "t805", "head": "c2a958f7296e20c1e2a32d8172198e01c540701f"}
+- Reviewed: ~/dev/utils/docket/builds/docket-euh.1/report-r2.md at 2026-12-27T21:26:33Z
+- Stage log: {"at": "2026-12-27T21:26:35Z", "kind": "event", "event": "check-start", "stage": "review", "foreman": "t805", "check": "gate", "head": "64d8a8ebe54ea1baa9131f95de96f511406c4f6e", "evidence": "gates started for feat/docket-euh.1-controls by t805"}
+- Stage log: {"at": "2026-12-27T22:20:33Z", "kind": "check", "check": "gate", "head": "64d8a8ebe54ea1baa9131f95de96f511406c4f6e", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-euh.1/gates.json"}
+- Stage log: {"at": "2026-12-27T22:20:34Z", "kind": "check", "check": "review", "head": "64d8a8ebe54ea1baa9131f95de96f511406c4f6e", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-euh.1/pr.md"}
+- Stage log: {"at": "2026-12-27T22:20:34Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 64d8a8ebe54ea1baa9131f95de96f511406c4f6e", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T22:20:34Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 64d8a8ebe54ea1baa9131f95de96f511406c4f6e", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T22:20:54Z", "kind": "check", "check": "gate", "head": "ed6f0151f62d496bd7d7a6c5d31c58aaa5ee8d1f", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-euh.1/gates.json", "tested": "64d8a8ebe54ea1baa9131f95de96f511406c4f6e"}
+- Stage log: {"at": "2026-12-27T22:21:04Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/647 at ed6f0151f62d496bd7d7a6c5d31c58aaa5ee8d1f", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/647", "head": "ed6f0151f62d496bd7d7a6c5d31c58aaa5ee8d1f", "target": "main", "base": "02e88714d4faddf3f32f05234f6a55849075099d"}}
+- Stage log: {"at": "2026-12-28T16:16:19Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 98d69e58fe3014b6073069f03c3a2e9885162ded", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T16:16:25Z", "kind": "event", "event": "check-start", "stage": "review", "foreman": "t805", "check": "gate", "head": "7eca624cfb18871e907339d590d100642f42cf3a", "evidence": "gates started for feat/docket-euh.1-controls by t805"}
+- Stage log: {"at": "2026-12-28T16:35:40Z", "kind": "check", "check": "gate", "head": "7eca624cfb18871e907339d590d100642f42cf3a", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-euh.1/gates.json"}
+- Stage log: {"at": "2026-12-28T16:35:41Z", "kind": "check", "check": "review", "head": "7eca624cfb18871e907339d590d100642f42cf3a", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-euh.1/pr.md"}
+- Stage log: {"at": "2026-12-28T16:35:41Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 7eca624cfb18871e907339d590d100642f42cf3a", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T16:35:41Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 7eca624cfb18871e907339d590d100642f42cf3a", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T16:35:56Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/647 at 7eca624cfb18871e907339d590d100642f42cf3a", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/647", "head": "7eca624cfb18871e907339d590d100642f42cf3a", "target": "main", "base": "d25465185f52fc12290bf797e4a39fc583af0895"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/647", "head": "7eca624cfb18871e907339d590d100642f42cf3a", "status": "started"}
+- Stage log: {"at": "2026-12-28T16:48:23Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/647 at 7eca624cfb18871e907339d590d100642f42cf3a", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T16:48:47Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/647", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T16:48:57Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #647: controls that look like what they do", "foreman": "t805"}

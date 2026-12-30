@@ -2,7 +2,7 @@
 id: docket-boo.7
 title: "One epic on Home"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.6"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #675: click an epic on Home to see only its tickets"
 ---
 
 ## For you

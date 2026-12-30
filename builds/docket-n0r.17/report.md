@@ -1,0 +1,5 @@
+Commit `a9a1538a` on `fix/docket-n0r.17-review-skip-rule`. The skipped-review recheck and `docket repo rules` now share the same rule lookup. It applies the ticket's exceptions after combining the current settings and build copy. An unreadable ticket rule still blocks the merge. The settings store and UI are unchanged.
+
+Before the fix, the CLI allowed a skipped review under a stricter ticket rule and refused one under an owner-approved looser rule. Both pinned-head regressions now pass, along with the unreadable-rule test. The `verify-merge` unit tests and full comparison passed with no discrepancies across Python, shell and Pi. The comparison ran 66 CLI and 11 core receipt tests. Formatting and `docket check` passed, with existing ticket warnings only. The workspace gate is left for integration.
+
+To try both cases in scratch repositories, run `cargo test -p docket-cli --no-default-features --locked --test receipt ticket_rule`. The tests compare `docket repo rules --pull` with `docket pull show` and confirm an agent cannot set the looser rule.

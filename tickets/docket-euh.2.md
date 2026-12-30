@@ -2,7 +2,7 @@
 id: docket-euh.2
 title: "Links and folds stop looking like buttons"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #661: links and folds stop looking like buttons"
 ---
 
 ## For you

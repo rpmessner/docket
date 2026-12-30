@@ -2,7 +2,7 @@
 id: docket-n0r.17
 title: "Skipped-review recheck follows the ticket's own approval rule"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-n0r.7
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #650"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-boo.4
 title: "The same words in List, Graph and the open ticket"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.2","docket-boo.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #664: one ticket-state reading for List, Graph, reader, Board and footer; aligned status column"
 ---
 
 ## For you

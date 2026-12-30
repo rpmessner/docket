@@ -2,7 +2,7 @@
 id: docket-n0r.10
 title: "Move projects over to settings"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.4","docket-n0r.5","fm-0v5.31","sk-04s.10","sk-04s.3","sk-04s.4"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-28
+close_reason: "Merged in #648: move a project between types, compare and return"
+stage: "end"
 ---
 
 ## For you

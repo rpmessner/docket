@@ -1,0 +1,11 @@
+# Triage build report
+
+Captured: 6307c4ec76767c617582ca5edbb43e78435b4364 96e14c2319d0f47b1c79f8ad9de9faed5cfcc771
+
+**Try it:** Open **Triage** beside **Timeline**. Select a First card to see what it waits for and what it holds up. Pause one of its blockers: the warning names the First choice. After confirming, that choice says “You paused this” with **Resume**. The selected blocker’s strip offers **Undo**. Triage uses Home’s blocker read; it stops at a pause and shows more than one cause. Backlog and Close as stale don’t offer Undo when restoring the ticket would require a new approval. Core’s approval rule is unchanged.
+
+**Verified:** `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` passed, as did `docket check`. Used keyboard and pointer on the scratch window to reorder First, pause, resume, undo, and use the strip menu. The rendered tests cover both approval refusals and an approved epic park that can be undone. Forced a failed pause write, retried it, then undid it. Home and Triage both identified the night-lighting approval for the east pier.
+
+**Pictures:** [Four before/after pairs](evidence/manifest.json), [pause and Undo](evidence/extra/paused-and-undo-head.png), [Home’s reason](evidence/extra/home-cause-main.png), [Park](evidence/extra/park-without-undo-head.png) and [Close](evidence/extra/close-without-undo-head.png) without an unusable Undo. The pairs use ordinary dev-profile binaries in private Sway against the same fresh Harbor/Beacon fixture, private Herdr socket and fake forge. [Large dark](evidence/extra/large-dark-head.png), [normal light](evidence/extra/normal-light-head.png), [normal dark](evidence/extra/normal-dark-head.png), [narrow light](evidence/extra/narrow-light-head.png), and [narrow dark](evidence/extra/narrow-dark-head.png) supplement large light. Loading, empty, first-time, unreadable, save failure and cycle captures are in `evidence/extra/`. Scratch windows are closed.
+
+**Timing:** With 150 open tickets at 1600 × 1000, long In turn lists render only the rows near the viewport. In 11-open batches on the #663 integration, Triage medians were 112–114 ms and Board medians were 97–158 ms (upstream and same-binary control), from command to compositor paint. The spread doesn’t establish a strict ordering. Dragging, epic drill-down, and removing Timeline remain out of scope.

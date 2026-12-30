@@ -2,7 +2,7 @@
 id: docket-q9m.5
 title: "docket slot check: find, carry over and redeem a build's grant in one command"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-q9m
 blocked_by: ["docket-nwi.22","docket-p9m.19.5","fm-0v5.13"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Not needed: it moved logic out of go-state.py, launch.py or closeout.py, which are deleted; owner accepted closing these leftovers (sk-q-c1de45b49169500b, instruction e68ad1cbaefa on docket-q9m)"
 ---
 
 ## For you

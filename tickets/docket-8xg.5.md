@@ -2,7 +2,7 @@
 id: docket-8xg.5
 title: "Triage on another machine's tab"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in #676: read-only Triage on another machine's tab"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-fn8
 title: "Decide how docket differs per machine: settings, extension points, or a plugin system like Herdr's"
 type: task
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "stale"
 ---
 
 ## For you

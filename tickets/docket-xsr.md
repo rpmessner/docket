@@ -2,7 +2,7 @@
 id: docket-xsr
 title: "Foreman connects to docket through one command"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #656: docket connect, the lasting connection foreman uses to run builds"
 ---
 
 ## For you
