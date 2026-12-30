@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/707",
+      "head": "5cdbcf5fa3e32a5f648410da4c721ad5d1237abf",
+      "result": "pass",
+      "commands": [
+        "nice -n 19 env XDG_DATA_HOME=<empty private dir> bash scripts/gate.sh",
+        "timeout 900 bash .agents/skills/verify-slots/verify-slots.sh",
+        "timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh"
+      ],
+      "at": "2026-12-30T04:30:54.020859256Z"
+    }
+  ]
+}
