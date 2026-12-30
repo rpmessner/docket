@@ -60,10 +60,23 @@ fn large_body(id: &str, pin: &str) -> String {
 }
 
 fn open_pictures_for_range_label() -> Session {
-    // At this window height the Pictures viewport shows three rows plus 8 px.
-    let (mut s, _store, _, text) = fixture(658, false, 981., large_proposal, large_body);
+    use gpui::{px, size};
+    let (mut s, _store, _, text) = fixture(658, false, 920., large_proposal, large_body);
     refresh(&mut s, &text);
     s.hit("View 10 changes");
+    s.draw();
+    let first = s.bounds("Open comparison 1");
+    let row = s.bounds("Open comparison 2").top() - first.top();
+    // The card's action row is inset by 12px padding and its 1px border.
+    let top = first.top() - px(13.);
+    let footer = s.bounds("Showing 1–4 of 10");
+    let height = px(920.) + row + row + row + px(8.) - (footer.top() - top);
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            w.resize(size(px(658.), height));
+            w.bounds_changed(cx);
+        })
+        .unwrap();
     s.draw();
     s
 }
@@ -77,7 +90,10 @@ fn assert_range_label(s: &mut Session, expected: &str) {
             .find(|name| name.starts_with("Showing "))
             .cloned()
     });
-    assert_eq!(label.as_deref(), Some(expected));
+    let label = label.expect("the list displays its range");
+    let panel = s.bounds("Pull request changes");
+    let footer = s.bounds(&label);
+    assert_eq!(label, expected, "panel {panel:?}, footer {footer:?}");
 }
 
 #[test]

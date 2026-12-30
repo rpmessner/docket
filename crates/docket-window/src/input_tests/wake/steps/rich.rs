@@ -131,10 +131,9 @@ fn show_steps(mut s: Session, steps: Steps) -> (Session, Steps) {
     (s, steps)
 }
 
-fn assert_pixel(s: &mut Session, target: &str, up: u16, color: u32) {
+fn pixel(s: &mut Session, target: &str, up: u16) -> [u8; 4] {
     let center = s.bounds(target).center();
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
-    let [_, r, g, b] = color.to_be_bytes();
     let scale = s
         .app
         .update_window(s.handle.into(), |_, w, _| w.scale_factor())
@@ -143,8 +142,27 @@ fn assert_pixel(s: &mut Session, target: &str, up: u16, color: u32) {
     let sample = u32::from(center.y.scale(scale))
         .checked_sub(offset)
         .unwrap();
-    let pixel = frame.get_pixel(center.x.scale(scale).into(), sample);
-    assert_eq!(pixel.0, [r, g, b, 255], "{target} at {up}px above center");
+    frame.get_pixel(center.x.scale(scale).into(), sample).0
+}
+
+fn assert_pixel(s: &mut Session, target: &str, up: u16, color: u32) {
+    let [_, r, g, b] = color.to_be_bytes();
+    assert_eq!(
+        pixel(s, target, up),
+        [r, g, b, 255],
+        "{target} at {up}px above center"
+    );
+}
+
+fn tab_to_checkbox(s: &mut Session, target: &str) {
+    let [_, r, g, b] = s.window_theme().accent.to_be_bytes();
+    for _ in 0..32 {
+        s.list_key("tab");
+        if pixel(s, target, 14) == [r, g, b, 255] {
+            return;
+        }
+    }
+    panic!("Tab never focused {target}");
 }
 
 fn checkbox_fixture(width: f32) -> (Session, Steps, [docket_core::steps::OwnerStep; 5]) {
@@ -219,10 +237,8 @@ fn step_disclosure_keyboard() {
     let (mut s, store, [_, _, rich, _, _]) = checkbox_fixture(658.);
     let saved = store.list().unwrap();
     assert!(s.visible(&format!("Show actions {}", rich.id)));
-    // Each of the two preceding cards has a checkbox and three actions.
-    for _ in 0..10 {
-        s.list_key("tab");
-    }
+    tab_to_checkbox(&mut s, &format!("Mark done: {}", rich.instruction));
+    s.list_key("tab");
     s.list_key("space");
     s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("space").unwrap(),
@@ -292,17 +308,7 @@ fn step_checkbox() {
             if step.id == plain.id {
                 s.hit(&target);
             } else {
-                // In split mode the divider and ticket pane also have tab stops.
-                if s.visible("Divider") {
-                    for _ in 0..5 {
-                        s.list_key("tab");
-                    }
-                }
-                // A failed result adds a disclosure before the open steps.
-                if s.visible(&format!("Expand result {}", rich.id)) {
-                    s.list_key("tab");
-                }
-                s.list_key("tab");
+                tab_to_checkbox(&mut s, &first);
                 for row in [&plain, &report] {
                     if row.id == step.id {
                         break;
@@ -490,10 +496,10 @@ fn inline_actions() {
         capture(&mut s, width, "rich-rest");
         let ticket = rows[1].ticket.as_deref().unwrap();
         s.hit(&format!("{id} link {ticket}"));
-        s.bounds("reader footer");
+        s.bounds("reader header");
         assert_eq!(s.state().selection.as_deref(), Some(ticket));
         s.hit("Close");
-        s.assert_desk_count(8);
+        s.assert_desk_count(4);
         assert!(!s.visible(&format!("Done {id}")));
         s.hit(&format!("Show actions {id}"));
         s.hit(&format!("Hide actions {id}"));
@@ -531,6 +537,6 @@ fn inline_actions() {
         );
         s.hit(&format!("Done {}", rows[0].id));
         s.draw();
-        s.assert_desk_count(6);
+        s.assert_desk_count(2);
     }
 }

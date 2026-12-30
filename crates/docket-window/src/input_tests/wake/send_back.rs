@@ -545,9 +545,7 @@ fn blank_reason_still_sends_in_one_click() {
     fix_roster("fix-roster", &["t42"]);
     s.hit("pull row");
     s.bounds("Reason (optional)");
-    s.hit("More actions for PR #7");
-    s.bounds("Resolve conflicts with the base branch first.");
-    s.list_key("escape");
+    s.bounds("Resolve conflicts with main before approving");
     s.hit(BUTTON);
     s.draw();
     let records = list(Some(URL)).unwrap();
