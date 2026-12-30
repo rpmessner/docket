@@ -1,7 +1,9 @@
+mod board_fixture;
 mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
+    use docket_core::column::{Actor, Event, Run};
     use serde::Deserialize;
     use std::{fs, io::Write as _, os::unix::fs::DirBuilderExt as _, path::Path, process::Command};
 
@@ -53,8 +55,8 @@ mod tests {
     #[derive(Debug, Deserialize)]
     struct Accounted {
         kind: String,
-        why: Option<String>,
-        reason: Option<String>,
+        id: Option<String>,
+        ticket: Option<String>,
     }
     #[derive(Deserialize)]
     struct Row {
@@ -70,26 +72,24 @@ mod tests {
         assert!(out.status.success(), "{args:?}: {out:?}");
         out.stdout
     }
-    fn accounted(root: &Path, dir: &Path) -> Accounted {
+    fn accounted(root: &Path, dir: &Path, id: &str) -> Option<Accounted> {
         let report: Report = serde_json::from_slice(&run(root, dir, &["stalled"])).expect("json");
         report
             .tickets
             .into_iter()
-            .find(|row| row.id == "aa-1")
-            .expect("row")
-            .accounted
+            .find(|row| row.id == id)
+            .map(|row| row.accounted)
     }
 
     #[test]
-    fn an_open_owner_step_on_a_backlog_root_makes_the_dependent_wait() {
+    fn a_root_step_and_a_dependent_board_wait_are_distinct() {
         let tmp = tempfile::tempdir().expect("tmp");
         let root = tmp.path();
         let (a, b) = (root.join("alpha"), root.join("beta"));
         repo(&a, "aa");
         repo(&b, "bb");
         ticket(&a, "aa-1", "task", "open", "null");
-        ticket(&b, "bb-1", "task", "deferred", "bb-2");
-        ticket(&b, "bb-2", "epic", "open", "null");
+        ticket(&b, "bb-1", "task", "open", "null");
         fs::DirBuilder::new()
             .mode(0o700)
             .create(root.join("docket"))
@@ -114,43 +114,55 @@ esac
 "#,
             0o700,
         );
-        run(root, &a, &["go", "aa-1", "--owner"]);
+        super::board_fixture::move_card(&a, "aa-1", Actor::Owner, Event::Schedule, Run::Idle);
         run(root, &a, &["dep", "add", "aa-1", "bb-1"]);
-
-        // Without an ask the Backlog root is a stall.
-        let before = accounted(root, &a);
-        assert_eq!(before.kind, "stalled", "{before:?}");
-        assert!(
-            before.why.as_deref().unwrap().contains("Backlog"),
-            "{before:?}"
+        run(
+            root,
+            &a,
+            &[
+                "column",
+                "wait",
+                "aa-1",
+                "--reason",
+                "Waiting on beta",
+                "--waits-on",
+                "bb-1",
+            ],
         );
+        assert!(accounted(root, &b, "bb-1").is_none());
 
-        // An open step on the root's epic, filed in the root's repo, is a wait.
+        // The root's own Step surfaces in its project; the dependant names its blocker.
         let step: Step = serde_json::from_slice(&run(
             root,
             &b,
             &[
                 "step",
                 "create",
-                "Approve the epic",
+                "Connect the display",
                 "--then",
-                "Go",
+                "Verify the layout",
                 "--ticket",
-                "bb-2",
+                "bb-1",
             ],
         ))
         .expect("step");
         let id = step.id;
-        let waiting = accounted(root, &a);
+        let asked = accounted(root, &b, "bb-1").unwrap();
+        assert_eq!(asked.kind, "asked", "{asked:?}");
+        assert_eq!(asked.id.as_deref(), Some(id.as_str()));
+        let waiting = accounted(root, &a, "aa-1").unwrap();
         assert_eq!(waiting.kind, "blocked_by", "{waiting:?}");
-        assert!(
-            waiting.reason.as_deref().unwrap().contains(&id),
-            "{waiting:?}"
-        );
+        assert_eq!(waiting.ticket.as_deref(), Some("bb-1"));
 
-        // A finished ask stops covering it.
         run(root, &b, &["step", "done", &id, "--owner"]);
-        let after = accounted(root, &a);
-        assert_eq!(after.kind, "stalled", "{after:?}");
+        assert!(accounted(root, &b, "bb-1").is_none());
+        assert!(
+            !docket(root, &a, &["column", "clear", "aa-1"])
+                .status
+                .success()
+        );
+        run(root, &b, &["close", "bb-1", "--reason", "Verified"]);
+        run(root, &a, &["column", "clear", "aa-1"]);
+        assert!(accounted(root, &a, "aa-1").is_none());
     }
 }
