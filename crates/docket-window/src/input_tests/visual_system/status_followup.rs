@@ -130,7 +130,7 @@ fn epic_progress_counts_all_children_even_in_a_filtered_list() {
         s.visible("atlas-1 3 of 9 done"),
         "count closed children even if filtered out"
     );
-    assert!(s.visible("atlas-1 children Blocked"));
+    assert!(!s.visible("atlas-1 children Blocked"));
     assert!(s.visible("atlas-2 1 of 3 done"));
     assert!(s.visible("atlas-2 children Blocked"));
 }

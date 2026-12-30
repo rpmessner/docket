@@ -462,8 +462,6 @@ fn atlas_board(s: &mut Session) {
 fn status_vocabulary_list_words_and_filter_order() {
     let mut s = atlas_status_fixture(1198.);
     go_action(&mut s, Action::List);
-    s.hit("List status Done");
-    s.draw();
     let mut prev = gpui::px(0.);
     for (id, word) in SHARED_STATES {
         assert!(s.visible(&format!("List {id} {word}")), "{id}: {word}");
@@ -491,7 +489,6 @@ fn status_vocabulary_list_words_and_filter_order() {
 fn status_vocabulary_reader_words() {
     let mut s = atlas_status_fixture(658.);
     go_action(&mut s, Action::List);
-    s.hit("Done");
     for (id, word) in SHARED_STATES {
         go_action(&mut s, Action::Select(id.into()));
         assert!(s.visible(&format!("Reader status {word}")), "{id}: {word}");
@@ -505,8 +502,13 @@ fn status_vocabulary_children_column() {
     go_action(&mut s, Action::List);
     go_action(&mut s, Action::Select(ATLAS.into()));
     let mut aligned = None;
-    for (id, word) in SHARED_STATES {
-        let badge = s.bounds(&format!("Children {id} {word}"));
+    for (id, column) in SHARED_STATES {
+        let badge_word = match column {
+            "In progress" => "Building",
+            "Ready" => "On deck",
+            _ => column,
+        };
+        let badge = s.bounds(&format!("Children {id} {badge_word}"));
         assert_eq!(
             *aligned.get_or_insert(badge.left()),
             badge.left(),
@@ -533,7 +535,6 @@ fn status_vocabulary_captures() {
         }
         let name = if width > 1000. { "1198" } else { "658" };
         go_action(&mut s, Action::List);
-        s.hit("Done");
         capture(&mut s, Some(&dir), "list", name, false);
         atlas_board(&mut s);
         capture(&mut s, Some(&dir), "board", name, false);

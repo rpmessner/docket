@@ -155,22 +155,12 @@ fn board_keeps_stuck_work_in_progress_and_list_shows_the_diagnostic_count() {
 }
 
 #[test]
-fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
+fn stuck_chip_returns_to_the_board_without_reclassifying_cards() {
     let mut s = fixture(1198., false).on_list();
-    s.bounds("4 stuck");
-    s.shell
-        .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
-    s.draw();
-    assert_eq!(s.state().screen, "List");
-    for n in 1..=13 {
-        let found = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.list_contains(&id(n)));
-        assert_eq!(found, n <= 4, "{} in the Stuck List", id(n));
-        if n <= 4 {
-            s.bounds(&format!("List {} In progress", id(n)));
-        }
-    }
+    s.click_target("4 stuck");
+    assert_eq!(s.state().tickets, "Home");
+    s.bounds("Column In progress (12)");
+    s.bounds("Column Blocked (0)");
 }
 
 #[test]
@@ -192,10 +182,8 @@ fn a_herdr_outage_keeps_the_last_successful_stuck_count() {
 fn unreadable_question_leaves_its_saved_wait_blocked_on_board_and_list() {
     let mut s = fixture(658., true);
     s.bounds("Column Blocked (1)");
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.view_all(State::Blocked, cx);
-    });
-    s.draw();
+    s.click_target("List");
+    s.type_search("harbor-13");
     s.bounds("List harbor-13 Blocked");
     s.open_fixture_ticket("harbor-13");
     s.bounds("Reader status Blocked");
@@ -363,6 +351,7 @@ fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
     s.draw();
     assert!(!s.visible("project stalled alpha"));
     assert!(!s.visible("alpha · 1 grant ran out unused"));
+    s.type_search("harbor-11");
     s.bounds("List harbor-11 In progress");
 }
 

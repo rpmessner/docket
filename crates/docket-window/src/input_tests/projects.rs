@@ -634,7 +634,7 @@ fn all_projects_restores_the_project_card_and_draft() {
 
 #[test]
 fn all_projects_question_opens_its_own_ticket() {
-    for (width, link) in [(658., "evidence"), (1198., "question ticket test-1.1")] {
+    for width in [658., 1198.] {
         let mut s = projects(width, 5);
         let (_, id) = s.ask(None);
         s.hit("beta");
@@ -646,7 +646,7 @@ fn all_projects_question_opens_its_own_ticket() {
             s.click_target("Decisions");
         }
         s.hit(&format!("decision alpha {id}"));
-        s.hit(link);
+        s.click_target("question ticket test-1.1");
         assert!(s.state().all_projects);
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
         s.shell.update(&mut s.app, |shell, _| {

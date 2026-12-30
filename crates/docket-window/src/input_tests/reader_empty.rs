@@ -346,7 +346,7 @@ fn child_rows_align_titles_with_a_shared_status_column() {
         let sample_x = u32::from(row0.left()).saturating_add(40);
         assert_row_hairlines(&mut s, width, &ordered, sample_x);
 
-        s.bounds("Children harbor-4k2.3 In progress");
+        s.bounds("Children harbor-4k2.3 Building");
         s.assert_ink("Children harbor-4k2.4 Blocked", |t| t.wash(t.colors[2], 15));
         s.bounds("Children harbor-4k2.5 Backlog");
         s.assert_ink("Children harbor-4k2.1 Done", |t| t.wash(t.closed, 15));

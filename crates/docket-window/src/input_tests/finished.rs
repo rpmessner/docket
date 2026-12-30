@@ -1,5 +1,8 @@
 use super::*;
-use docket_core::{Repository, status::Event};
+use docket_core::{
+    Repository,
+    column::{Actor, Change, Event, Run},
+};
 
 fn open(width: f32, done: usize, title: &str) -> Session {
     let mut s = Session::sized(width, 689.);
@@ -14,20 +17,31 @@ fn open(width: f32, done: usize, title: &str) -> Session {
         .into_iter()
         .enumerate()
     {
-        Repository::write(&root, |repo| {
+        let ticket = Repository::write(&root, |repo| {
             let mut ticket = if index == 0 {
                 repo.get("test-1.1").unwrap().clone()
             } else {
                 proposed_task(repo, title.into(), Some("test-1".into()))?
             };
             ticket.title = title.into();
-            if index < done {
-                ticket.transition(Event::Close, "2026-12-14");
-                ticket.close_reason = Some("Verified".into());
-            }
             Ok(ticket)
         })
         .unwrap();
+        if index < done {
+            Repository::move_column(
+                &root,
+                &ticket.id,
+                ticket.column_move(),
+                Change {
+                    actor: Actor::Owner,
+                    cause: Event::CloseWithoutDelivery,
+                    run: Run::Idle,
+                    public_reason: Some("Verified"),
+                    at: jiff::Timestamp::now(),
+                },
+            )
+            .unwrap();
+        }
     }
     s.shell.update(&mut s.app, |shell, cx| {
         let mut model = Model::default();
