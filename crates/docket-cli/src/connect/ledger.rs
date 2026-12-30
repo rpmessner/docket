@@ -137,7 +137,7 @@ impl Ledger {
 
     pub(super) fn end_disconnected(
         &mut self,
-        main: &std::path::Path,
+        main: &Path,
         ticket: &str,
         by: &str,
         reason: &str,
