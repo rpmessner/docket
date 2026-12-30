@@ -225,15 +225,10 @@ impl Shell {
                         reason,
                     },
                     Some(pickup::HoldKind::Instruction) => Target::Other { project, reason },
-                    _ => pickup::map_epic(repo, ticket).map_or(
-                        Target::Owner {
-                            ticket: key,
-                            reason,
-                        },
-                        |id| Target::Planning {
-                            map: reference(project, id),
-                        },
-                    ),
+                    _ => Target::Owner {
+                        ticket: key,
+                        reason,
+                    },
                 }
             }
         }
@@ -245,7 +240,6 @@ impl Shell {
             Target::Ticket { ticket } | Target::Owner { ticket, .. } => {
                 Some(Link::Ticket(owned(ticket)))
             }
-            Target::Planning { map } => Some(Link::Ticket(owned(map))),
             Target::Question { ask } => {
                 if let Some(question) = ask.project.and_then(|root| {
                     self.checkout_questions(root)

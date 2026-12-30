@@ -160,7 +160,6 @@ fn label<'a>(
         }
         Target::Step { ask } => format!("Owner step · {}", ask_title(ask).unwrap_or(&group.label)),
         Target::Pull { .. } => format!("Pull request · {}", group.label),
-        Target::Planning { .. } => format!("Planning · {}", group.label),
         Target::Owner { .. }
         | Target::Date { .. }
         | Target::Machine { .. }

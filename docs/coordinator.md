@@ -36,6 +36,15 @@ If a check needs a native Mac picture, ask the owner through a step on the Mac. 
 how to reach it, the appearance, the size, and where to save the original PNG. The owner takes the
 picture by hand. See M15 in [Mac desktop and release](specs/macos.md#desktop-and-release).
 
+## Switch a project to the board
+
+This is a one-way switch for the project, not a window preference. Update the CLI and window first. Stop legacy launchers for this project, including old windows and any coordinator or Foreman client that starts from Go. Let pending launches settle; live runs may continue.
+
+1. In the project's main checkout, run `docket column preview --json > /tmp/board-preview.json`. Read the proposals and the `uncertain` list. Epics and planning maps only group cards.
+2. The owner records a column for each uncertain card in a JSON object, for example `{"app-2":"backlog","app-3":"review"}`. If a pull head or proposal changes, preview again before proceeding.
+3. Only the owner runs `docket column switch /tmp/board-preview.json --owner --legacy-stopped --resolve /tmp/board-resolutions.json`. Omit `--resolve` if the list is empty. Commit `tickets/.board-cutover.json`; it saves the initial columns and marks the switch. Do not remove it or run an older launcher afterwards.
+4. Use `docket ready` to read the saved Ready column and `docket capacity` for slot grants. `docket column wait` and `docket column clear` replace coordinator holds. The owner schedules cards in the board. Open questions, steps, merge receipts and build history are not rewritten.
+
 ## Install and relaunch the owner's Linux window
 
 1. Install after the merge from a clean worktree at the verified tip of the work branch. Check the

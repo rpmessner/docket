@@ -6,7 +6,7 @@ use docket_core::question::delivery::Wake;
 use docket_core::{
     Repository, Status,
     capacity::{BuildSettings, Limits},
-    column::{Actor, Event as ColumnEvent, Run as ColumnRun},
+    column::{Actor, Column, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
     herdr::{self, BuildObservation, Snapshot},
     pickup::Pickup,
@@ -195,6 +195,7 @@ fn project_facts(
         .map(|ticket| (ticket.id.clone(), collision::intent(&ticket.body)))
         .collect();
     let roster = if enforce
+        || repo.board_active()
         || repo
             .ready_go_with_live(None, None, Some(&BTreeSet::new()))
             .iter()
@@ -317,6 +318,14 @@ impl Machine {
     ) -> io::Result<SlotSettings> {
         let mut settings = settings.clone();
         let root = self.reader(reader);
+        if reader.board_active() {
+            settings.parked.remove(&root);
+        }
+        for (root, repo) in &self.others {
+            if repo.board_active() {
+                settings.parked.remove(root);
+            }
+        }
         if !settings.repos.contains(&root) {
             settings.repos.push(root.clone());
         }
@@ -390,7 +399,7 @@ impl Machine {
                 Err(_unreadable) => continue,
             };
             projects.push(Project {
-                parked: config.is_parked(root),
+                parked: !repo.board_active() && config.is_parked(root),
                 repo,
                 facts,
                 collision,
@@ -539,13 +548,32 @@ impl Machine {
             Err(error) => Slots::Paused(error),
             Ok((dir, history, lock)) => {
                 let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
-                let first = docket_core::first::List::read_settled(&dir, &sources)?;
-                let first = first.places(&sources);
+                for repo in &sources {
+                    if !repo.board_mode_current().map_err(io::Error::other)? {
+                        return Err(io::Error::other(
+                            "project switched while reading slots; retry",
+                        ));
+                    }
+                }
+                // Read First against all sources so settling it cannot remove another project's entries.
+                let first = if sources.iter().all(|repo| repo.board_active()) {
+                    BTreeMap::new()
+                } else {
+                    let list = docket_core::first::List::read_settled(&dir, &sources)?;
+                    let legacy: Vec<_> = sources
+                        .iter()
+                        .copied()
+                        .filter(|repo| !repo.board_active())
+                        .collect();
+                    list.places(&legacy)
+                };
                 for project in &mut projects {
-                    project.facts.pauses = project
-                        .repo
-                        .pauses_for_slots(&config.repos)
-                        .map_err(io::Error::other)?;
+                    if !project.repo.board_active() {
+                        project.facts.pauses = project
+                            .repo
+                            .pauses_for_slots(&config.repos)
+                            .map_err(io::Error::other)?;
+                    }
                 }
                 let request = RankRequest {
                     coordinator,
@@ -581,6 +609,12 @@ impl Machine {
                                 action,
                                 observed_at,
                             );
+                            for project in &projects {
+                                crate::board_events::warn(
+                                    project.repo.prefix().unwrap_or("project"),
+                                    crate::board_events::settle_waits(project.repo, observed_at),
+                                );
+                            }
                             if let Some(offer) = offer {
                                 offered =
                                     offer_grants(offer, &projects, &snapshot, &reading.granted)?;
@@ -985,6 +1019,32 @@ fn classify(
     }
 }
 
+fn classify_card(project: &Project<'_>, ticket: &docket_core::Ticket) -> Option<(Bucket, JobKind)> {
+    if !ticket.on_board()
+        || ticket.status() == Status::Closed
+        || ticket
+            .blocked_by
+            .iter()
+            .any(|id| !project.repo.blocker_closed(ticket, id))
+    {
+        return None;
+    }
+    match ticket.column() {
+        Column::Ready if project.facts.design_pick_approved(ticket) => {
+            Some((Bucket::Startable, JobKind::AfterPick))
+        }
+        Column::Ready if project.facts.design_round(ticket) => {
+            Some((Bucket::Startable, JobKind::DesignRound))
+        }
+        Column::Ready if project.facts.design(ticket).is_none() => {
+            Some((Bucket::Startable, JobKind::New))
+        }
+        Column::InProgress => Some((Bucket::Staying, JobKind::New)),
+        Column::Review => Some((Bucket::Review, JobKind::New)),
+        Column::Ready | Column::Backlog | Column::Blocked | Column::Done => None,
+    }
+}
+
 impl RankInput {
     fn new(
         projects: &[Project<'_>],
@@ -1008,6 +1068,40 @@ impl RankInput {
         for project in projects {
             owner_stopped.extend(project.facts.confirmed_owner_stops().cloned());
             let sizes = sizes(&project.repo.root);
+            if project.repo.board_active() {
+                for ticket in project.repo.list(None, None) {
+                    let id = &ticket.id;
+                    if project.facts.terminal(ticket) {
+                        built.insert(id.clone());
+                    }
+                    if matches!(ticket.column(), Column::Done | Column::Review) {
+                        done.insert(id.clone());
+                    }
+                    let Some((bucket, kind)) = classify_card(project, ticket) else {
+                        continue;
+                    };
+                    let Some(job) =
+                        inputs::job(&repos, id, kind, sizes.get(id).copied(), &unblocks, &zone)
+                    else {
+                        continue;
+                    };
+                    if ticket.labels.iter().any(|label| label == "design")
+                        && matches!(
+                            work_approval::check(ticket).visual,
+                            Some(Visual::Specified(_))
+                        )
+                    {
+                        specified.insert(id.clone());
+                    }
+                    match bucket {
+                        Bucket::Startable => startable.push(job),
+                        Bucket::Staying => staying.push(job),
+                        Bucket::Review => review.push(job),
+                    }
+                }
+                done.extend(retired_builds(project));
+                continue;
+            }
             for ticket in project.repo.list(None, None) {
                 let pickup = project.facts.base_pickup(ticket);
                 let design = project.facts.design(ticket);

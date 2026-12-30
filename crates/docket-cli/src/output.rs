@@ -1306,6 +1306,23 @@ pub(crate) fn tickets(
         List::Ready => repo.ready_with_live(status, kind, live),
         List::All => repo.list(status, kind),
     };
+    if repo.board_active() && matches!(list, List::Ready) {
+        if scope.is_some() {
+            let owns = queue_filter(repo, scope, snapshot.as_ref())?;
+            tickets.retain(|ticket| owns(&ticket.id));
+        }
+        if use_json {
+            return json(&tickets);
+        }
+        let mut out = io::stdout().lock();
+        if tickets.is_empty() {
+            return writeln!(out, "No cards in Ready.");
+        }
+        for ticket in tickets {
+            summary(&mut out, ticket, "")?;
+        }
+        return Ok(());
+    }
     if matches!(list, List::Go { unclaimed: false }) {
         include_paused(repo, status, kind, &mut tickets);
     }

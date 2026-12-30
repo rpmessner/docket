@@ -359,8 +359,18 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Write if args.cmd.path == "pull unpair" => {
             pull::unpair(&args)?;
         }
+        Job::Write if args.cmd.path == "column switch" => {
+            column_preview::switch(&checkout()?, &args)?;
+        }
+        Job::Write if matches!(args.cmd.path, "column wait" | "column clear") => {
+            board_events::command::run(&checkout()?, &args)?;
+        }
         Job::Write if args.cmd.path == "triage" => {
-            ages::triage(&checkout()?, &args)?;
+            let root = checkout()?;
+            if Repository::load(&root)?.board_active() {
+                return Err(usage("this project uses the board; move the card instead").into());
+            }
+            ages::triage(&root, &args)?;
         }
         Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
             capacity::set(&args)?;
@@ -505,6 +515,16 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
         return output::repo_status(&label, next, args.json).map_err(CliError::Stdout);
     }
     let repository = Repository::load(&root)?;
+    if repository.board_active()
+        && args.cmd.path == "ready"
+        && ["--go", "--unmarked", "--unclaimed"]
+            .iter()
+            .any(|flag| args.options.contains_key(flag))
+    {
+        return Err(
+            usage("this project uses the board; use docket ready or docket capacity").into(),
+        );
+    }
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();

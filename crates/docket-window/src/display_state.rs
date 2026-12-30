@@ -344,11 +344,6 @@ impl Shell {
             pull,
             pull_as_of,
             approved: matches!(ticket.decision(), Decision::Go(_)),
-            planning: docket_core::pickup::map_work(ticket)
-                && !ticket
-                    .labels
-                    .iter()
-                    .any(|label| label == "wayfinder:research"),
             blocker: self.status_blockers(repo, ticket).next(),
             slot: self.status_slot(repo, &ticket.id),
             ..Facts::default()
@@ -518,7 +513,7 @@ impl Shell {
             )
     }
 
-    fn status_slot(&self, repo: &Repository, id: &str) -> Slot {
+    pub(crate) fn status_slot(&self, repo: &Repository, id: &str) -> Slot {
         if self.parked(&repo.root) || self.machines.selected.is_some() {
             return Slot::None;
         }

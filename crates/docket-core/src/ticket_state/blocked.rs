@@ -30,9 +30,6 @@ pub enum Target<'a> {
     Machine {
         name: &'a str,
     },
-    Planning {
-        map: TicketRef<'a>,
-    },
     Owner {
         ticket: TicketRef<'a>,
         reason: &'a str,
@@ -244,7 +241,6 @@ fn describe<'a>(
             format!("{prefix} {}", at.strftime("%-d %B"))
         }
         Target::Machine { name } => name.to_owned(),
-        Target::Planning { .. } => "Planning you're doing in chat".into(),
         Target::Owner { reason, .. } | Target::Other { reason, .. } => reason.to_owned(),
         Target::Question { ask } | Target::Step { ask } => ask.id.to_owned(),
         Target::Pull { .. } => "Review the pull request".into(),
@@ -261,8 +257,7 @@ fn category(target: Target<'_>, by_key: &Catalog<'_, '_>) -> Category {
         Category::WaitingForYou
     } else {
         match target {
-            Target::Planning { .. }
-            | Target::Owner { .. }
+            Target::Owner { .. }
             | Target::Question { .. }
             | Target::Step { .. }
             | Target::Pull { .. } => Category::WaitingForYou,
@@ -281,7 +276,6 @@ fn target_order(a: Target<'_>, b: Target<'_>) -> Ordering {
     let anchor = |target| match target {
         Target::Ticket { ticket }
         | Target::Cycle { anchor: ticket }
-        | Target::Planning { map: ticket }
         | Target::Owner { ticket, .. } => Some(ticket),
         Target::Question { ask } | Target::Step { ask } => Some(ask),
         Target::Date { .. }

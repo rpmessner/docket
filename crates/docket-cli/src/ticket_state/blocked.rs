@@ -181,15 +181,10 @@ impl<'a> Lookup<'a> {
                     reason,
                 },
                 Some(HoldKind::Instruction) => Target::Other { project, reason },
-                _ => pickup::map_epic(&record.repo, ticket).map_or(
-                    Target::Owner {
-                        ticket: key,
-                        reason,
-                    },
-                    |id| Target::Planning {
-                        map: TicketRef { project, id },
-                    },
-                ),
+                _ => Target::Owner {
+                    ticket: key,
+                    reason,
+                },
             },
         }
     }

@@ -175,6 +175,15 @@ const TICKET_STATE: &[(Job, &str)] = &[
     (Job::Read, "ticket-state"),
     (Job::Read, "ticket-state --all-projects --json"),
     (Job::Read, "column preview --json"),
+    (
+        Job::Write,
+        "column switch preview.json --owner --legacy-stopped --resolve resolutions.json",
+    ),
+    (
+        Job::Write,
+        "column wait ID --reason waiting --waits-on app-3",
+    ),
+    (Job::Write, "column clear ID"),
 ];
 
 #[test]

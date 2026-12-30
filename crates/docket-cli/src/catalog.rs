@@ -290,8 +290,8 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "column",
-        "Read the saved-column migration preview.",
-        "preview",
+        "Preview, switch or record a wait on the saved board.",
+        "preview | switch | wait | clear",
         GROUP,
         &[],
         ["column preview", "column preview --json"],
@@ -305,7 +305,63 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Proposes one column per ticket and lists uncertain cases. Does not save moves or change legacy records.",
         &[],
         ["column preview", "column preview --json"],
-        "tickets: one proposal per ticket, with reason and evidence; uncertain: cases to check before switching."
+        "tickets: one proposal per card, with reason and evidence; uncertain: cases to resolve before switching."
+    ),
+    command!(
+        Write,
+        "column switch",
+        "Switch this project to the saved board (one-way).",
+        "<preview-file> --owner --legacy-stopped [--resolve <file>]",
+        "In the main checkout, save column preview --json before switching. Stop all legacy launchers for the project, including old windows, and let pending launches settle. The command rechecks the preview. Resolve every uncertain card in a JSON object mapping ticket IDs to columns. Do not run an older launcher after switching.",
+        &[
+            (
+                "--owner",
+                "",
+                "Required. The owner decides whether to switch."
+            ),
+            (
+                "--legacy-stopped",
+                "",
+                "Required. Confirm the old launchers are stopped."
+            ),
+            (
+                "--resolve",
+                "<file>",
+                "JSON object of owner resolutions, one for each uncertain card."
+            )
+        ],
+        [
+            "column switch preview.json --owner --legacy-stopped",
+            "column switch preview.json --owner --legacy-stopped --resolve answers.json"
+        ],
+        "The board cutover record to commit. Questions, merge receipts and build history are unchanged."
+    ),
+    command!(
+        Write,
+        "column wait",
+        "Move a scheduled card to Blocked.",
+        "<ticket> --reason <text> [--waits-on <id>]",
+        "Record what stops the next action. Use a public reason; details committed with the card are not private.",
+        &[
+            ("--reason", "<text>", "Public reason for the wait."),
+            (
+                "--waits-on",
+                "<id>",
+                "Optional question, step, or dependency ID."
+            )
+        ],
+        ["column wait app-1 --reason 'Waiting for test hardware'"],
+        "The updated card move."
+    ),
+    command!(
+        Write,
+        "column clear",
+        "Clear a coordinator's recorded wait.",
+        "<ticket>",
+        "Return a Blocked card to Ready after verifying the wait has cleared. A pull approval is never cleared by this command.",
+        &[],
+        ["column clear app-1"],
+        "The updated card move."
     ),
     command!(
         Read,

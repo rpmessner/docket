@@ -5,10 +5,10 @@ use crate::{
     theme::{Icon, Theme, WarningTone},
 };
 use docket_core::{
-    Repository, Ticket as Record, TicketType,
-    column::{Column, Move},
+    Repository, Ticket as Record,
+    column::{Column, Event, Move},
     graph::State,
-    ticket_state::{self, Answer, Cause, Deck, Wait},
+    ticket_state::{Cause, Facts, Slot, Wait},
 };
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 use jiff::Timestamp;
@@ -24,56 +24,49 @@ fn ordinal(place: usize) -> String {
     format!("{place}{suffix}")
 }
 
-struct Caption {
-    stage: Option<String>,
-    progress: Option<String>,
+fn metadata(ticket: &Record, facts: &Facts<'_>, now: Timestamp) -> Option<String> {
+    match ticket.column() {
+        Column::Review if facts.pending_gate_at.is_some() => {
+            Some(docket_core::ticket_state::TESTS_RUNNING.into())
+        }
+        Column::Review | Column::InProgress => {
+            nonnegative_age(now.duration_since(ticket.column_move()?.at()).as_secs())
+                .map(crate::view::elapsed_label)
+        }
+        Column::Ready => match facts.slot {
+            Slot::Granted { .. } => Some("Starting".into()),
+            Slot::Queued { place: 1, .. } => Some("Next".into()),
+            Slot::Queued { place, .. } => Some(ordinal(place)),
+            Slot::None | Slot::Lapsed { .. } => None,
+        },
+        Column::Backlog | Column::Blocked | Column::Done => None,
+    }
 }
 
-fn metadata(repo: &Repository, ticket: &Record, status: Answer<'_>, now: Timestamp) -> Caption {
-    let age = || {
-        status
-            .age_seconds(now)
-            .and_then(nonnegative_age)
-            .or_else(|| nonnegative_age(now.duration_since(ticket.column_move()?.at()).as_secs()))
-            .map(crate::view::elapsed_label)
+fn saved_wait<'a>(ticket: &'a Record, facts: &Facts<'a>) -> Option<Wait<'a>> {
+    let moved = ticket.column_move()?;
+    let explanation = moved.public_reason()?;
+    let cause = if let Some(url) = moved.pull() {
+        Cause::Pull { url }
+    } else if let Some(id) = moved.wait_target().filter(|id| id.contains("-q-")) {
+        Cause::Question { id }
+    } else if let Some(id) = moved.wait_target().filter(|id| id.contains("-s-")) {
+        Cause::Step { id }
+    } else if let Some(id) = moved
+        .wait_target()
+        .filter(|id| ticket.blocked_by.iter().any(|b| b == id))
+    {
+        Cause::Ticket { id }
+    } else if moved.cause() == Event::ScheduleBlocked {
+        return facts.blocker;
+    } else {
+        Cause::Other
     };
-    let detail = match ticket.column() {
-        Column::Review => match status.reason {
-            Some(ticket_state::TESTS_RUNNING) => Some(ticket_state::TESTS_RUNNING.into()),
-            Some(stage)
-                if status.state == Some(ticket_state::State::FinishingUp)
-                    && stage != "Finishing up" =>
-            {
-                Some(stage.into())
-            }
-            _ => age(),
-        },
-        Column::Ready => match status.deck {
-            Some(Deck::Starting) => Some("Starting".into()),
-            Some(Deck::Queued { place: 1 }) => Some("Next".into()),
-            Some(Deck::Queued { place }) => Some(ordinal(place)),
-            Some(Deck::Unranked) | None => None,
-        },
-        Column::InProgress => age(),
-        Column::Backlog | Column::Blocked | Column::Done => None,
-    };
-    let progress = (ticket.ticket_type == TicketType::Epic).then(|| {
-        let (done, total) = repo
-            .list(None, None)
-            .into_iter()
-            .filter(|child| child.parent.as_deref() == Some(&ticket.id))
-            .fold((0_usize, 0_usize), |(done, total), child| {
-                (
-                    done.saturating_add(usize::from(child.column() == Column::Done)),
-                    total.saturating_add(1),
-                )
-            });
-        format!("{done}/{total} done")
-    });
-    Caption {
-        stage: detail,
-        progress,
-    }
+    Some(Wait {
+        cause,
+        explanation,
+        since: Some(moved.at()),
+    })
 }
 
 fn blocked_link(repo: &Repository, ticket: &Record, cause: Cause<'_>) -> Option<Link> {
@@ -193,9 +186,14 @@ impl Shell {
         };
         let now = self.ticket_clock();
         let facts = self.ticket_facts(repo, ticket);
-        let status = ticket_state::decide(&facts, now);
-        let blocked = (ticket.column() == Column::Blocked)
-            .then(|| blocked_line(repo, ticket, facts.wait.or(facts.blocker), t, cx));
+        let blocked = (ticket.column() == Column::Blocked).then(|| {
+            let wait = if repo.board_active() {
+                saved_wait(ticket, &facts)
+            } else {
+                facts.wait.or(facts.blocker)
+            };
+            blocked_line(repo, ticket, wait, t, cx)
+        });
         let face = stack()
             .group("card-number")
             .flex_none()
@@ -215,7 +213,7 @@ impl Shell {
                     .child(ticket.title.clone()),
             )
             .children(blocked)
-            .child(self.board_card_meta(repo, ticket, metadata(repo, ticket, status, now), t, cx));
+            .child(self.board_card_meta(repo, ticket, metadata(ticket, &facts, now), t, cx));
         let id = gpui::SharedString::from(format!("board:{}:{}", repo.root.display(), ticket.id));
         let label = format!("{} · {}", ticket.id, ticket.title);
         let element = crate::kit::flat_button(t, id, &label, face)
@@ -231,7 +229,7 @@ impl Shell {
         &self,
         repo: &Repository,
         ticket: &Record,
-        caption: Caption,
+        caption: Option<String>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -257,21 +255,12 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .children(
-                        caption
-                            .stage
-                            .map(|stage| div().min_w_0().truncate().child(stage)),
-                    )
+                    .children(caption.map(|stage| div().min_w_0().truncate().child(stage)))
                     .child(
                         div()
                             .flex_none()
                             .whitespace_nowrap()
                             .child(ticket.id.clone()),
-                    )
-                    .children(
-                        caption
-                            .progress
-                            .map(|progress| div().min_w_0().truncate().child(progress)),
                     ),
             )
             .when(ticket.priority < 2, |line| {

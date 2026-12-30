@@ -522,7 +522,8 @@ impl Shell {
         });
     }
     pub(super) fn saved_columns_view(&self) -> bool {
-        self.saved_board
+        let repos = self.ticket_repos();
+        (self.saved_board || (!repos.is_empty() && repos.iter().all(|repo| repo.board_active())))
             && self.machines.selected.is_none()
             && !self.watched()
             && (self.home_finder() || self.screen.list() || self.screen.graph())

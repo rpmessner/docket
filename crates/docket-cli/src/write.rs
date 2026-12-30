@@ -86,8 +86,23 @@ fn set_project_type(root: &Path, kind: &str, args: &Args<'_>) -> Result<(), CliE
 }
 
 pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
+    if matches!(
+        args.cmd.path,
+        "go" | "pause"
+            | "resume"
+            | "hold"
+            | "release"
+            | "first"
+            | "park"
+            | "unpark"
+            | "park-unmarked"
+    ) && Repository::load(root)?.board_active()
+    {
+        return Err(usage("this project uses the board; move the card instead").into());
+    }
     if args.cmd.path == "new"
         && let Some(quote) = args.options.remove("--owner-request")
+        && !Repository::load(root)?.board_active()
     {
         let ticket = Repository::file_request(root, quote, |repo| {
             new::create(repo, &args.words, args.options, &args.pictures)
@@ -387,6 +402,11 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     }
     let mut removed = None;
     let mut finished = None;
+    if matches!(args.cmd.path, "close" | "reopen")
+        && let [id] = args.words.as_slice()
+    {
+        crate::board_events::verify_manual_status(root, id, args.cmd.path == "close")?;
+    }
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
         ("close", [id]) => {
             finished = repo
@@ -410,6 +430,9 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             Ok(ticket)
         }
         ("update", [id]) => {
+            if repo.board_active() && options.contains_key("--status") {
+                return Err(usage("this project uses the board; move the card instead"));
+            }
             let starts = options.get("--status").is_some_and(|v| *v == "in_progress");
             let mut ticket = update::apply(existing(repo, id)?, options)?;
             if starts && repo.record_started_alone(id)? {
@@ -436,6 +459,8 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     }
     if args.cmd.path == "close" {
         crate::board_events::complete(root, &ticket.id, false)?;
+    } else if args.cmd.path == "reopen" {
+        crate::board_events::reopen(root, &ticket.id)?;
     }
     if let Some(notice) = finished {
         writeln!(io::stderr().lock(), "{notice}")?;

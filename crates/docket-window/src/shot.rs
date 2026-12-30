@@ -59,8 +59,8 @@ impl Shell {
             screenshot_mode: self.screenshot_mode,
             evidence: self.evidence.clone(),
             screen: self.screen,
-            saved_board: self.saved_board,
-            home: if self.saved_board {
+            saved_board: self.saved_columns_view(),
+            home: if self.saved_columns_view() {
                 self.home.board_snapshot()
             } else {
                 crate::home::Home::default()

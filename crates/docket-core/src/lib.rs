@@ -53,12 +53,12 @@ pub use codec::{ParseError, parse, print};
 pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
+pub use repository::{CutoverRow, ForeignBlocker, message, steps};
 pub use repository::{
     EpicParkPreview, EpicRestore, EpicRestoreReceipt, FirstReceipt, GoReceipt, ParkedEpic,
     PauseBuilds, PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage,
     TriageReceipt, WindowTriageUndo, Withdrawal,
 };
-pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{
     Approval, Decision, Role, StartedBy, Status, Ticket, TicketType, natural_cmp, valid_id,
 };

@@ -368,7 +368,12 @@ impl Model {
         self.parked = self
             .repos
             .iter()
-            .filter(|r| self.routing.is_parked(&r.root))
+            .filter(|r| {
+                self.routing.is_parked(&r.root)
+                    && !r
+                        .readable()
+                        .is_some_and(docket_core::Repository::board_active)
+            })
             .map(|r| r.root.clone())
             .collect();
         self.routes.retain(|root, _| !self.parked.contains(root));

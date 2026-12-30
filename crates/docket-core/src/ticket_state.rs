@@ -214,7 +214,6 @@ pub struct Facts<'a> {
     pub released_at: Option<Timestamp>,
     pub pending_gate_at: Option<Timestamp>,
     pub approved: bool,
-    pub planning: bool,
     pub blocker: Option<Wait<'a>>,
 }
 
@@ -384,7 +383,6 @@ const RULES: &[Guard] = &[
     ended,
     finishing,
     unapproved,
-    planning,
     dependency,
     claim,
 ];
@@ -664,16 +662,6 @@ fn unapproved<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
     (!r.facts.approved).then(|| Match {
         cause: Some(Cause::Owner),
         ..Match::new(Event::Unapproved, None, None)
-    })
-}
-
-fn planning<'a>(r: &Read<'a, '_>) -> Option<Match<'a>> {
-    (r.facts.planning && r.facts.blocker.is_none()).then(|| {
-        Match::wait(Wait {
-            explanation: "Planning you're doing in chat",
-            cause: Cause::Owner,
-            since: None,
-        })
     })
 }
 

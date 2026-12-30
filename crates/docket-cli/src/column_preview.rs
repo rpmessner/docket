@@ -1,5 +1,6 @@
 //! Read legacy evidence for a one-time migration proposal, never for admission.
-use crate::{CliError, output, stalled};
+use crate::{CliError, args::Args, output, stalled, usage};
+mod switch;
 use docket_core::{
     Approval, Decision, Repository, Status, Ticket, TicketType,
     column::Column,
@@ -20,9 +21,11 @@ use std::{
     io::{self, Write},
     path::Path,
 };
+pub(super) use switch::run as switch;
 
 #[derive(Serialize)]
 struct Report<'a> {
+    checkout: &'a Path,
     tickets: Vec<Row<'a>>,
     uncertain: Vec<Uncertain<'a>>,
 }
@@ -34,6 +37,8 @@ struct Row<'a> {
     reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pull: Option<(&'a str, &'a str)>,
 }
 
 #[derive(Serialize)]
@@ -109,6 +114,7 @@ impl Asks {
 
 struct Pull {
     url: String,
+    head: String,
     conflict: bool,
 }
 
@@ -135,6 +141,7 @@ fn open_pulls(root: &Path) -> Option<Pulls> {
         for id in forge::review_tickets(&p.head_ref_name, &row.body) {
             result.entry(id).or_default().push(Pull {
                 url: p.url.clone(),
+                head: p.head_ref_oid.clone(),
                 conflict: p.readiness() == Readiness::Conflicts,
             });
         }
@@ -269,6 +276,7 @@ impl Inputs<'_> {
             column,
             reason,
             target,
+            pull: None,
         };
         if ticket.column_move().is_some() {
             return (row(ticket.column(), "Saved column", None), vec![]);
@@ -297,7 +305,7 @@ impl Inputs<'_> {
         let undo_pending = ticket
             .owner_request()
             .is_some_and(|request| request.seconds_left(self.now) > 0);
-        let proposed = if turn == Some(Turn::Building) && !finishing {
+        let mut proposed = if turn == Some(Turn::Building) && !finishing {
             if wait.is_some() || pause.is_some() || parked {
                 unsure.push("A live worker and a wait or pause both refer to this ticket");
             }
@@ -339,6 +347,9 @@ impl Inputs<'_> {
         } else {
             row(Column::Ready, "Go suggests this work was scheduled", None)
         };
+        if let Some(pull) = pull {
+            proposed.pull = Some((&pull.url, &pull.head));
+        }
         (proposed, unsure)
     }
 
@@ -402,30 +413,36 @@ fn loop_evidence(main: &Path, id: &str) -> LoopEvidence {
     }
 }
 
-pub(super) fn run(root: &Path, json: bool) -> Result<(), CliError> {
-    let config = Config::read()?;
-    let repo = Repository::load_for_column_preview(root, &config.repos)?;
-    let main = Repository::main_checkout(root)?;
+fn inputs<'a>(repo: &'a Repository, config: &'a Config, main: &'a Path) -> Inputs<'a> {
     let now = Timestamp::now();
     let builds = herdr::window_snapshot().into_iter().next().map(|mut live| {
-        live.inspect_usage_limits(&repo);
-        live.terminals_for(&repo)
+        live.inspect_usage_limits(repo);
+        live.terminals_for(repo)
     });
-    let inputs = Inputs {
-        repo: &repo,
-        config: &config,
-        main: &main,
+    Inputs {
+        repo,
+        config,
+        main,
         builds,
-        pulls: open_pulls(root),
-        asks: Asks::read(&repo),
+        pulls: open_pulls(&repo.root),
+        asks: Asks::read(repo),
         now,
-        parked: config.is_parked(root),
-    };
+        parked: config.is_parked(&repo.root),
+    }
+}
+
+fn report<'a>(inputs: &'a Inputs<'_>) -> Report<'a> {
     let mut report = Report {
+        checkout: inputs.main,
         tickets: Vec::new(),
         uncertain: Vec::new(),
     };
-    for ticket in repo.list(None, None) {
+    for ticket in inputs
+        .repo
+        .list(None, None)
+        .into_iter()
+        .filter(|ticket| ticket.on_board())
+    {
         let (row, reasons) = inputs.ticket(ticket);
         if !reasons.is_empty() {
             report.uncertain.push(Uncertain {
@@ -435,6 +452,18 @@ pub(super) fn run(root: &Path, json: bool) -> Result<(), CliError> {
         }
         report.tickets.push(row);
     }
+    report
+}
+
+pub(super) fn run(root: &Path, json: bool) -> Result<(), CliError> {
+    let config = Config::read()?;
+    let repo = Repository::load_for_column_preview(root, &config.repos)?;
+    let main = Repository::main_checkout(root)?;
+    if main != root {
+        return Err(usage("preview from the main checkout").into());
+    }
+    let inputs = inputs(&repo, &config, &main);
+    let report = report(&inputs);
     if json {
         return output::json(&report).map_err(CliError::Stdout);
     }

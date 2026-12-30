@@ -1,5 +1,8 @@
+mod cutover;
+
 use super::{Repository, RepositoryError, invalid, io};
 use crate::column::{Actor, Change, Event, Move};
+pub use cutover::CutoverRow;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -44,7 +47,20 @@ impl Repository {
         expected: Option<&Move>,
         change: Change<'_>,
     ) -> Result<Move, RepositoryError> {
-        Self::save_column(root, id, expected, change, None)
+        Self::save_column(root, id, expected, change, None, None)
+    }
+
+    /// Record a real wait and the public identifier of the event that clears it.
+    /// # Errors
+    /// Refuses stale moves and unusable wait targets.
+    pub fn move_wait_column(
+        root: &Path,
+        id: &str,
+        expected: &Move,
+        change: Change<'_>,
+        target: &str,
+    ) -> Result<Move, RepositoryError> {
+        Self::save_column(root, id, Some(expected), change, None, Some(target))
     }
 
     /// Save a move for a verified pull observation or coordinator close-out.
@@ -58,7 +74,7 @@ impl Repository {
         change: Change<'_>,
         pull: &str,
     ) -> Result<Move, RepositoryError> {
-        Self::save_column(root, id, Some(expected), change, Some(pull))
+        Self::save_column(root, id, Some(expected), change, Some(pull), None)
     }
 
     fn save_column(
@@ -67,6 +83,7 @@ impl Repository {
         expected: Option<&Move>,
         change: Change<'_>,
         pull: Option<&str>,
+        wait_target: Option<&str>,
     ) -> Result<Move, RepositoryError> {
         Self::with_write_lock(root, || {
             let repo = Self::local_snapshot(root, None, None)?;
@@ -96,20 +113,32 @@ impl Repository {
             if let (Some(last), Some(url)) = (expected, pull) {
                 pull_move(last, change.cause, url).map_err(|error| invalid(&path, error))?;
             }
-            let moved = change
+            let mut moved = change
                 .apply(ticket.column(), pull)
                 .map_err(|e| invalid(&path, e))?;
+            if let Some(target) = wait_target {
+                moved
+                    .set_wait_target(target)
+                    .map_err(|error| invalid(&path, error))?;
+            }
             // One line makes concurrent moves of the same ticket a Git conflict, not a mixed receipt.
             let mut text =
                 serde_json::to_string(&moved).map_err(|e| invalid(&path, e.to_string()))?;
             text.push('\n');
+            if repo.board_active() && Self::main_checkout(root)? != root {
+                return Err(invalid(&path, "move cards in the main checkout"));
+            }
+            if !ticket.on_board() && repo.board_active() {
+                return Err(invalid(&path, "epics and planning maps do not have cards"));
+            }
+            let sidecar = read(&path)?;
             Self::publish(
                 &path,
                 &text,
-                expected.is_some(),
+                sidecar.is_some(),
                 "read-only column record",
                 || {
-                    if read(&path)?.as_ref() != expected {
+                    if read(&path)? != sidecar {
                         return Err(invalid(&path, "column changed since read"));
                     }
                     Ok(())

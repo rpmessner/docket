@@ -33,7 +33,6 @@ mod tests {
         holds_up: usize,
         tickets: Vec<TicketRef>,
         ticket: Option<TicketRef>,
-        map: Option<TicketRef>,
         #[serde(default)]
         cycle_members: Vec<TicketRef>,
     }
@@ -399,7 +398,7 @@ exit 1
     }
 
     #[test]
-    fn blocked_json_groups_loaded_foreign_chains_cycles_planning_and_dates() {
+    fn blocked_json_groups_chains_cycles_and_dates_without_a_planning_state() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let a = root.join("alpha");
@@ -424,22 +423,14 @@ exit 1
         let hold = r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait until the window opens","waits_on":"until:2020-12-27T00:00:00Z","recheck":{"reset_at":"2020-12-27T00:00:00Z"}}"#;
         write(&expired, hold);
         let all = state(root, root, true);
-        assert_eq!(all.blocked.count, 7);
+        assert_eq!(all.blocked.count, 5);
         let observed: Vec<_> = all
             .blocked
             .causes
             .iter()
             .map(|g| (g.kind.as_str(), g.holds_up))
             .collect();
-        assert_eq!(
-            observed,
-            [("planning", 2), ("ticket", 2), ("cycle", 2), ("date", 1)]
-        );
-        assert!(all.blocked.causes.iter().any(|g| {
-            g.map.as_ref().is_some_and(|map| {
-                map.id == "alpha-4" && map.project.as_deref() == Some(a.as_path())
-            })
-        }));
+        assert_eq!(observed, [("ticket", 2), ("cycle", 2), ("date", 1)]);
         assert!(
             all.blocked
                 .causes
@@ -451,7 +442,7 @@ exit 1
             format!("repos = [{b:?}]\n"),
         );
         let one = state(root, &a, false).blocked;
-        assert_eq!(one.count, 5);
+        assert_eq!(one.count, 3);
         let circle = one
             .causes
             .iter()
@@ -664,6 +655,15 @@ exit 1
         extra_ticket(&root, "alpha-7", "task", "null", "", "");
         fs::remove_file(root.join(".git/docket/go/alpha-7")).unwrap();
         extra_ticket(&root, "alpha-8", "task", "null", "", "");
+        extra_ticket(&root, "alpha-9", "task", "null", "alpha-1", "wayfinder:map");
+        extra_ticket(
+            &root,
+            "alpha-9.1",
+            "task",
+            "alpha-9",
+            "",
+            "wayfinder:research",
+        );
         let holds = root.join(".git/docket/hold");
         fs::create_dir(&holds).unwrap();
         write(
@@ -708,13 +708,19 @@ esac
                 ("alpha-1", "review"),
                 ("alpha-2", "backlog"),
                 ("alpha-3", "done"),
-                ("alpha-4", "ready"),
                 ("alpha-4.1", "backlog"),
                 ("alpha-5", "blocked"),
                 ("alpha-6", "blocked"),
                 ("alpha-7", "in_progress"),
                 ("alpha-8", "blocked"),
+                ("alpha-9.1", "ready"),
             ]
+        );
+        assert!(
+            !preview
+                .uncertain
+                .iter()
+                .any(|row| matches!(row.id.as_str(), "alpha-4" | "alpha-9"))
         );
         for id in ["alpha-1", "alpha-8"] {
             assert!(preview.uncertain.iter().any(|r| r.id == id));
@@ -731,6 +737,133 @@ esac
         let saved: Preview = read_json(home, &root, &["column", "preview", "--json"]);
         assert!(saved.rows().contains(&("alpha-1", "ready")));
         assert_eq!(ticket(state(home, &root, false), "alpha-1").column, "ready");
+    }
+
+    #[test]
+    fn board_switch_requires_fresh_owner_resolutions_and_keeps_live_work_and_receipts() {
+        use docket_core::{Repository, column::Column, pull::receipt::Store};
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        extra_ticket(&root, "alpha-4", "task", "null", "", "");
+        extra_ticket(&root, "alpha-5", "task", "null", "", "");
+        extra_ticket(&root, "alpha-6", "task", "null", "", "");
+        extra_ticket(&root, "alpha-7", "task", "null", "", "");
+        for id in ["alpha-5", "alpha-6"] {
+            let path = root.join(format!("tickets/{id}.md"));
+            let text = fs::read_to_string(&path)
+                .unwrap()
+                .replace("status: open", "status: in_progress");
+            write(&path, text);
+        }
+        executable::install(
+            &home.join("hc"),
+            r#"#!/bin/sh
+case "$*" in
+  'ls --json') printf '%s\n' '{"terminals":[{"address":"t7","state":"live"}]}' ;;
+  'get t7 --json') printf '%s\n' '{"address":"t7","state":"live","labels":{"ticket":"alpha-4"},"status":{"state":"working"}}' ;;
+  'ls --all --json') printf '%s\n' '{"terminals":[]}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            0o755,
+        );
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nexec /usr/bin/cat \"$HOME/listing.json\"\n",
+            0o755,
+        );
+        let url = "https://github.com/example/alpha/pull/1";
+        let head = "a".repeat(40);
+        let receipt = Store::local(url, &root, false).unwrap();
+        receipt.publish(&head).unwrap();
+        let roster = |head: &str| {
+            format!(
+                r#"[{{"number":1,"title":"Fixture","url":"{url}","headRefName":"feat/alpha-1-fixture","headRefOid":"{head}","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}}]"#
+            )
+        };
+        let listing = home.join("listing.json");
+        write(&listing, roster(&head));
+        let preview: serde_json::Value = read_json(home, &root, &["column", "preview", "--json"]);
+        let preview_path = home.join("preview.json");
+        write(&preview_path, preview.to_string());
+        let answers_path = home.join("answers.json");
+        write(
+            &answers_path,
+            r#"{"alpha-1":"review","alpha-5":"backlog","alpha-6":"backlog"}"#,
+        );
+        let preview_path = preview_path.to_str().unwrap();
+        let answers_path = answers_path.to_str().unwrap();
+        let switch = |flags: &[&str]| {
+            docket(home, &root)
+                .args(["column", "switch", preview_path])
+                .args(flags)
+                .output()
+                .unwrap()
+        };
+        let owner = ["--owner", "--legacy-stopped", "--resolve", answers_path];
+        let seed = root.join("tickets/.board-cutover.json");
+        for flags in [
+            &[][..],
+            &["--owner"][..],
+            &["--owner", "--legacy-stopped"][..],
+        ] {
+            assert!(!switch(flags).status.success());
+            assert!(!seed.exists());
+        }
+        write(&listing, roster(&"b".repeat(40)));
+        let stale = switch(&owner);
+        assert!(!stale.status.success());
+        assert!(
+            String::from_utf8_lossy(&stale.stderr).contains("preview is stale"),
+            "{stale:?}"
+        );
+        assert!(!seed.exists());
+        write(&listing, roster(&head));
+        let out = switch(&owner);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            !switch(&owner).status.success(),
+            "cutover is not repeatable"
+        );
+        let repo = Repository::load(&root).unwrap();
+        assert!(repo.board_active());
+        for (id, column) in [
+            ("alpha-1", Column::Review),
+            ("alpha-4", Column::InProgress),
+            ("alpha-5", Column::Backlog),
+            ("alpha-6", Column::Backlog),
+            ("alpha-7", Column::Ready),
+        ] {
+            assert_eq!(repo.get(id).unwrap().column(), column, "{id}");
+        }
+        assert_eq!(
+            repo.get("alpha-1").unwrap().column_move().unwrap().pull(),
+            Some(url)
+        );
+        assert_eq!(
+            receipt.check(&head),
+            docket_core::pull::receipt::Verdict::OwnerApproved
+        );
+        let ready: Vec<serde_json::Value> = read_json(home, &root, &["ready", "--json"]);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready.first().unwrap()["id"], "alpha-7");
+        for verb in ["go", "pause", "hold", "first"] {
+            let out = docket(home, &root)
+                .args([verb, "alpha-7"])
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{verb}");
+        }
+        let other = home.join("beta");
+        project(&other, "beta");
+        extra_ticket(&other, "beta-1", "task", "null", "", "");
+        assert!(!Repository::load(&other).unwrap().board_active());
+        assert_eq!(
+            Repository::load(&other).unwrap().ready_go(None, None).len(),
+            1
+        );
     }
 
     #[test]

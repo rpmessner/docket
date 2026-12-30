@@ -1,5 +1,7 @@
 //! Project accepted build events onto already-scheduled cards. Neither a card
 //! move nor a refusal here authorizes a launch, answer or merge.
+pub(super) mod command;
+
 use docket_core::{
     Repository, RepositoryError, Status,
     column::{self, Actor, Change, Column, Event, Move, Run},
@@ -181,13 +183,99 @@ pub(super) fn observe_pull(
     card.pull_move(E::PullWait, Actor::Docket, url, Some(reason), at)
 }
 
+pub(super) fn verify_manual_status(root: &Path, id: &str, closing: bool) -> io::Result<()> {
+    let repo = Repository::load(root).map_err(io::Error::other)?;
+    if !repo.board_active() || !repo.get(id).is_some_and(docket_core::Ticket::on_board) {
+        return Ok(());
+    }
+    if Repository::main_checkout(root).map_err(io::Error::other)? != root {
+        return Err(crate::usage(
+            "close or reopen the card in the main checkout",
+        ));
+    }
+    let last = repo.get(id).and_then(docket_core::Ticket::column_move);
+    if closing && let Some(last) = last {
+        if last.pull().is_some()
+            && !matches!(
+                last.cause(),
+                Event::PullMerged | Event::ResumeCloseOut | Event::FinishCloseOut
+            )
+        {
+            return Err(crate::usage(
+                "finish the pull request and any required close-out before closing",
+            ));
+        }
+        if matches!(
+            last.column(),
+            Column::InProgress | Column::Review | Column::Blocked
+        ) {
+            let snapshot = docket_core::herdr::snapshot()?;
+            if snapshot
+                .terminals_for(&repo)
+                .get(id)
+                .is_some_and(|build| build.turn == docket_core::herdr::Turn::Building)
+            {
+                return Err(crate::usage(
+                    "the worker must hand off or acknowledge Stop first",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn reopen(root: &Path, id: &str) -> Result<(), RepositoryError> {
+    let repo = Repository::load(root)?;
+    if repo.board_active()
+        && let Some(ticket) = repo.get(id).filter(|ticket| ticket.on_board())
+        && ticket.column() == Column::Done
+    {
+        Repository::move_column(
+            root,
+            id,
+            ticket.column_move(),
+            Change {
+                cause: Event::Reopen,
+                actor: Actor::Coordinator,
+                run: Run::Idle,
+                public_reason: None,
+                at: Timestamp::now(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), RepositoryError> {
     // A legacy close in a records/build worktree is not a close-out in main.
     if Repository::main_checkout(root)? != root {
         return Ok(());
     }
     let repo = Repository::load(root)?;
-    let Some(last) = repo.get(id).and_then(docket_core::Ticket::column_move) else {
+    let Some(ticket) = repo.get(id) else {
+        return Ok(());
+    };
+    if repo.board_active() && !ticket.on_board() {
+        return Ok(());
+    }
+    let Some(last) = ticket.column_move() else {
+        if repo.board_active()
+            && let Some(reason) = ticket.close_reason.as_deref()
+        {
+            Repository::move_column(
+                root,
+                id,
+                None,
+                Change {
+                    cause: Event::CloseWithoutDelivery,
+                    actor: Actor::Coordinator,
+                    run: Run::Idle,
+                    public_reason: Some(reason),
+                    at: Timestamp::now(),
+                },
+            )?;
+            clear_dependents(root, id)?;
+        }
         return Ok(());
     };
     let mut card = Card {
@@ -203,13 +291,27 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
         )
     }) {
         card.pull_move(Event::FinishCloseOut, Actor::Docket, url, None, at)?;
-    } else if foreman {
-        let actor = if last.column() == Column::InProgress {
-            Actor::Worker
-        } else {
-            Actor::Docket
-        };
-        card.apply(Event::Complete, actor, Run::HandedOff, None, at)?;
+    } else if foreman || repo.board_active() {
+        match last.column() {
+            Column::InProgress => {
+                card.apply(Event::Complete, Actor::Worker, Run::HandedOff, None, at)?
+            }
+            Column::Review => {
+                card.apply(Event::Complete, Actor::Docket, Run::HandedOff, None, at)?
+            }
+            Column::Backlog | Column::Ready | Column::Blocked
+                if repo.board_active() && !foreman =>
+            {
+                card.apply(
+                    Event::CloseWithoutDelivery,
+                    Actor::Coordinator,
+                    Run::Idle,
+                    ticket.close_reason.as_deref(),
+                    at,
+                )?;
+            }
+            _ => {}
+        }
     }
     if card.last.column() == Column::Done {
         clear_dependents(root, id)?;
@@ -217,7 +319,62 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
     Ok(())
 }
 
-fn clear_dependents(root: &Path, id: &str) -> Result<(), RepositoryError> {
+/// Settle only waits whose recorded trigger can actually be read. A failed read leaves the card blocked.
+pub(super) fn settle_waits(repo: &Repository, now: Timestamp) -> Result<(), RepositoryError> {
+    if !repo.board_active() || Repository::main_checkout(&repo.root)? != repo.root {
+        return Ok(());
+    }
+    for ticket in repo
+        .list(None, None)
+        .into_iter()
+        .filter(|ticket| ticket.on_board())
+    {
+        let Some(last) = ticket.column_move() else {
+            continue;
+        };
+        if last.column() != Column::Blocked
+            || last.at() >= now
+            || last.pull().is_some()
+            || last.actor() == Actor::Foreman
+        {
+            continue;
+        }
+        let deps = last.cause() == Event::ScheduleBlocked
+            || last
+                .wait_target()
+                .is_some_and(|id| ticket.blocked_by.iter().any(|blocker| blocker == id));
+        let clear = if deps {
+            ticket
+                .blocked_by
+                .iter()
+                .all(|id| repo.blocker_closed(ticket, id))
+        } else if let Some(target) = last
+            .wait_target()
+            .filter(|id| id.contains("-q-") || id.contains("-s-"))
+        {
+            command::ask_is_pending(&repo.root, &ticket.id, target).is_ok_and(|pending| !pending)
+        } else {
+            false
+        };
+        if clear {
+            Repository::move_column(
+                &repo.root,
+                &ticket.id,
+                Some(last),
+                Change {
+                    cause: Event::ClearWait,
+                    actor: Actor::Docket,
+                    run: Run::Idle,
+                    public_reason: None,
+                    at: now,
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn clear_dependents(root: &Path, id: &str) -> Result<(), RepositoryError> {
     let mut roots = std::collections::BTreeSet::from([root.to_path_buf()]);
     match docket_core::coordinator::Config::read() {
         Ok(config) => roots.extend(config.repos.into_iter().map(docket_platform::expand_home)),
@@ -279,19 +436,14 @@ pub(super) struct Card<'a> {
 
 impl<'a> Card<'a> {
     pub(super) fn load(root: &'a Path, id: &'a str) -> Result<Option<Self>, RepositoryError> {
-        if !root
-            .join("tickets")
-            .join(format!("{id}.column.json"))
-            .exists()
-        {
-            return Ok(None);
-        }
         Ok(Self::from_repo(root, &Repository::load(root)?, id))
     }
 
     fn from_repo(root: &'a Path, repo: &Repository, id: &'a str) -> Option<Self> {
         let ticket = repo.get(id)?;
-        if matches!(ticket.status(), Status::Closed | Status::Deferred)
+        if (repo.board_active() && !ticket.on_board())
+            || (!repo.board_active()
+                && matches!(ticket.status(), Status::Closed | Status::Deferred))
             || matches!(ticket.column(), Column::Backlog | Column::Done)
         {
             return None;
