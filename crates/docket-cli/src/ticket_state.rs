@@ -45,6 +45,8 @@ struct Row<'a> {
 #[derive(Serialize)]
 struct Project<'a> {
     root: &'a Path,
+    #[serde(skip)]
+    board_active: bool,
     tickets: Vec<Row<'a>>,
     github: Observation,
     warnings: &'a [String],
@@ -755,6 +757,7 @@ impl Readers {
                 let records = records.iter().next();
                 Project {
                     root,
+                    board_active: records.is_some_and(|r| r.repo.board_active()),
                     tickets: records
                         .map_or_else(Vec::new, |r| r.rows(&slots, live, &herdr, github, now)),
                     github: github.observation(now),
@@ -826,7 +829,7 @@ fn human(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "  {} {} — {status}{conflict}", row.id, row.title)?;
                 continue;
             }
-            let label = if project.repo.is_some_and(Repository::board_active) {
+            let label = if project.board_active {
                 row.column.label()
             } else {
                 row.answer.state.map_or("Backlog", State::label)
