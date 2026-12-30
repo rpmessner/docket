@@ -189,6 +189,11 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
         install_receipt::run(args)?;
         return Ok(ExitCode::SUCCESS);
     }
+    if input == [docket_core::herdr::owner_chat::SESSION_HOOK] {
+        docket_core::herdr::owner_chat::record_session(io::stdin().lock())?;
+        io::stdout().lock().write_all(b"{}\n")?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if updater_command(&input)? {
         return Ok(ExitCode::SUCCESS);
     }

@@ -11,6 +11,7 @@ use std::{
 };
 
 mod build_shortcut;
+pub mod owner_chat;
 pub use build_shortcut::{BuildShortcut, LocalBuild};
 
 #[derive(Deserialize)]
@@ -83,6 +84,8 @@ pub(crate) struct Labels {
     pub(crate) role: Option<String>,
     #[serde(rename = "herdr.space")]
     pub(crate) space: Option<String>,
+    #[serde(rename = "session-agent")]
+    pub(crate) session_agent: Option<String>,
     #[serde(default, deserialize_with = "present_scope")]
     pub(crate) scope: Option<String>,
 }
@@ -214,7 +217,12 @@ impl Terminal {
             .filter(|a| !a.is_empty())
             .ok_or("no agent in terminal")?;
         let program = self.foreground.as_ref().ok_or("no foreground agent")?;
-        if program.name != app && !(app == "claude-code" && program.name == "claude") {
+        if program.name != app
+            && !matches!(
+                (app, program.name.as_str()),
+                ("claude-code", "claude") | ("antigravity", "agy")
+            )
+        {
             return Err("agent no longer in foreground");
         }
         Ok(&status.state)
@@ -1785,6 +1793,16 @@ printf true
 "cwd":"/w","argv":["{argv}"],"foreground":{{"name":"{foreground}","argv":["{argv}"]}}{status}}}"#
         );
         serde_json::from_str(&reply).unwrap()
+    }
+
+    #[test]
+    fn antigravity_is_reachable_for_question_delivery_only_with_its_agent_in_foreground() {
+        let status = r#", "status":{"app":"antigravity","state":"done"}"#;
+        assert_eq!(terminal("agy", "agy", status, 42).agent(), Ok("done"));
+        assert_eq!(
+            terminal("agy", "bash", status, 42).agent(),
+            Err("agent no longer in foreground")
+        );
     }
 
     fn turn_of(mut terminal: super::Terminal, now: u64, stage_is_build: bool) -> super::Turn {
