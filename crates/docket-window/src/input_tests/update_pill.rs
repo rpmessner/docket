@@ -587,7 +587,7 @@ fn seed_project(s: &Session) -> (docket_core::Repository, Vec<String>) {
         }
     }
     for id in &approved {
-        super::schedule_card(&root, id);
+        schedule_card(&root, id);
     }
     let mut repo = docket_core::Repository::load(&root).unwrap();
     repo.repo_limit = Some(6);

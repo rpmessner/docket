@@ -120,7 +120,7 @@ fn seed_harbour_list(repo_root: &std::path::Path) -> docket_core::Repository {
     }
 
     for id in ["harbour-1.1", "harbour-1.2", "harbour-2"] {
-        super::schedule_card(repo_root, id);
+        schedule_card(repo_root, id);
     }
     docket_core::Repository::load(repo_root).expect("reload harbour")
 }

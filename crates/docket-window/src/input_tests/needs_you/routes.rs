@@ -30,7 +30,7 @@ impl Session {
 
 #[test]
 fn narrow_back_returns_focus_to_the_row_and_resume_reopens_it() {
-    let mut s = Session::sized(658., 854.);
+    let mut s = Session::sized(658., 854.).on_list();
     let (_, id) = s.ask(None);
     s.hit("Decisions");
     s.click_target("decision Ready?");
@@ -50,7 +50,7 @@ fn narrow_back_returns_focus_to_the_row_and_resume_reopens_it() {
 
 #[test]
 fn question_footer_restores_accept_when_the_draft_is_cleared() {
-    let mut s = Session::sized(1198., 854.);
+    let mut s = Session::sized(1198., 854.).on_list();
     let (_, id) = s.ask(None);
     s.hit("decision Ready?");
     let menu = format!("More actions for {id}");
@@ -85,7 +85,7 @@ fn question_footer_restores_accept_when_the_draft_is_cleared() {
 
 #[test]
 fn a_typed_question_can_still_accept_the_recommendation_by_keyboard() {
-    let mut s = Session::sized(1198., 854.);
+    let mut s = Session::sized(1198., 854.).on_list();
     let (store, id) = s.ask(None);
     s.hit("decision Ready?");
     s.type_answer_draft(&id, "An alternative answer");
@@ -101,7 +101,7 @@ fn a_typed_question_can_still_accept_the_recommendation_by_keyboard() {
 
 #[test]
 fn draft_survives_queue_switching_and_resize_then_saves() {
-    let mut s = Session::sized(1198., 854.);
+    let mut s = Session::sized(1198., 854.).on_list();
     let (store, id) = s.ask(None);
     s.hit("decision Ready?");
     let draft = "Keep offline drafts for 30 days.";
@@ -154,7 +154,7 @@ fn a_stale_save_refusal_leaves_the_reopened_reader_and_draft_intact() {
 
 #[test]
 fn split_item_title_is_bounded_and_revealed_on_keyboard_focus() {
-    let mut s = Session::sized(1198., 854.);
+    let mut s = Session::sized(1198., 854.).on_list();
     let title = "Review the offline draft retention, conflict recovery, and mobile handover before choosing a rollout plan";
     drop(s.ask_named(None, "test-1.1", title, "test-1.1", "Yes"));
     s.hit(&format!("decision {title}"));
@@ -181,7 +181,6 @@ fn research_results_link_caption_aligns_with_the_queue_heading() {
     for width in [658., 1600.] {
         let mut s = desk(width, 854., Appearance::Light);
         sidebar_pictures::seed(&mut s);
-        s.hit("Open Review desk");
         assert_eq!(
             s.bounds("link caption Results · 1").left(),
             s.bounds("Desk queue heading").left(),
@@ -194,7 +193,6 @@ fn research_results_link_caption_aligns_with_the_queue_heading() {
 fn research_results_have_a_keyboard_return_to_the_queue() {
     let mut s = desk(658., 854., Appearance::Light);
     sidebar_pictures::seed(&mut s);
-    s.hit("Open Review desk");
     assert!(!s.visible("tab Results 1"));
     assert!(s.bounds("Research results").bottom() <= s.bounds("Queue order").top());
     s.click_target("Research results");

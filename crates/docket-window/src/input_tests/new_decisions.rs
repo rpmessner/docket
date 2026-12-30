@@ -1,8 +1,6 @@
 use super::{Model, Session, proposed_task, saved_board};
 use docket_core::{Repository, column::Column};
 
-pub(super) mod proposal;
-
 #[test]
 fn newly_filed_work_stays_in_backlog_until_a_board_move() {
     for width in [1198., 658.] {

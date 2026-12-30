@@ -82,7 +82,9 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
         cx.notify();
     });
     s.draw();
-    s.hit("Decisions");
+    if width < 860. {
+        s.click_target("Decisions");
+    }
     s
 }
 
@@ -307,6 +309,11 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     let mut s = Session::sized(658., 760.);
     let title = "Choose the platform label";
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
+    });
+    s.draw();
     s.hit("Decisions");
     s.hit(&format!("decision {title}"));
     s.row_action(&id, "Not now");

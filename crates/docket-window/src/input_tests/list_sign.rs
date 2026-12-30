@@ -416,7 +416,6 @@ fn shot_session(width: f32, full_width: bool, theme: Theme) -> Session {
     for id in ["beacon-a1", "beacon-b2", "beacon-c7"] {
         super::schedule_card(&root, id);
     }
-    let repo = Repository::load(&root).unwrap();
 
     let mut model = Model {
         theme,

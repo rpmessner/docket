@@ -676,6 +676,24 @@ fn schedule_card(root: &std::path::Path, id: &str) -> docket_core::column::Move 
     .unwrap_or_else(|error| panic!("schedule {id}: {error}"))
 }
 
+fn start_card(root: &std::path::Path, id: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    let ready = schedule_card(root, id);
+    docket_core::Repository::move_column(
+        root,
+        id,
+        Some(&ready),
+        Change {
+            actor: Actor::Coordinator,
+            cause: Event::PickUp,
+            run: Run::Running,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap_or_else(|error| panic!("start {id}: {error}"));
+}
+
 fn wait_for_step(root: &std::path::Path, id: &str, reason: &str, step: &str) {
     use docket_core::column::{Actor, Change, Event, Run};
     let scheduled = schedule_card(root, id);
@@ -912,22 +930,6 @@ impl Session {
         });
         assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
         self.draw();
-    }
-    fn focus_fixture_epic(&mut self, id: &str) {
-        let graph_target = format!("tile-{id}");
-        if self.visible(&graph_target) {
-            self.hit(&graph_target);
-        } else {
-            let title = self.shell.update(&mut self.app, |shell, _| {
-                shell
-                    .repo()
-                    .and_then(|repo| repo.get(id))
-                    .expect("fixture epic")
-                    .title
-                    .clone()
-            });
-            self.hit(&title);
-        }
     }
     fn filter_fixture_graph(&mut self, label: &str) {
         let selected = self

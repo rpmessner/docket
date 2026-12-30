@@ -137,7 +137,7 @@ fn save_order(s: &mut Session) {
 }
 
 #[test]
-fn the_running_list_has_row_tools_for_every_unparked_project() {
+fn the_running_list_has_row_tools_for_every_project() {
     let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
     save_order(&mut s);
     s.hit("Projects · 2 running");
@@ -153,7 +153,10 @@ fn the_running_list_has_row_tools_for_every_unparked_project() {
         s.hover_row(name);
         assert!(s.visible(&format!("Reorder {name}")), "{name} grip");
         assert!(s.visible(&format!("Settings {name}")), "{name} settings");
-        assert!(s.visible(&format!("Park {name}")), "{name} park");
+        assert!(
+            !s.visible(&format!("Park {name}")),
+            "{name} still has project parking"
+        );
         assert!(s.visible(&format!("Pin {name}")), "{name} pin");
     }
     // One row: the running label sits left of the tools.

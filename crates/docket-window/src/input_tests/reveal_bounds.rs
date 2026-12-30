@@ -25,7 +25,7 @@ fn reload(s: &mut Session, appearance: Option<docket_platform::Appearance>) {
 fn finished_board(width: f32, appearance: Option<docket_platform::Appearance>) -> Session {
     let mut s = Session::sized(width, 689.);
     let root = s.dir.path().join("alpha");
-    super::schedule_card(&root, "test-1.1");
+    schedule_card(&root, "test-1.1");
     Repository::write(&root, |repo| {
         let mut epic = repo.get("test-1").unwrap().clone();
         epic.title = TITLE.into();
