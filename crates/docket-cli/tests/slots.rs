@@ -99,14 +99,14 @@ mod tests {
     }
 
     #[test]
-    fn parking_a_project_moves_its_guaranteed_slot_into_shared() {
+    fn legacy_parking_does_not_move_a_project_slot_into_shared() {
         let dir = tempfile::tempdir().unwrap();
         let root = root_path(&dir);
         let me = root.display().to_string();
         let settings = format!("parked = [{:?}]\n[builds]\nglobal = 8\n", SIBLINGS[1]);
         checkout(&root, &settings, &[&me, SIBLINGS[0], SIBLINGS[1]]);
         let value = json(&root);
-        assert_eq!((value.guaranteed, value.shared), (2, Some(6)));
+        assert_eq!((value.guaranteed, value.shared), (3, Some(5)));
     }
 
     #[test]
@@ -348,13 +348,13 @@ mod tests {
         project(&home, &b, "pear");
         project(&home, &c, "plum");
         configure(&home, &[&a, &b, &c], "[builds]\nglobal = 4\n");
-        let busy_a = go(&home, &a, &[]);
-        let busy_b = go(&home, &b, &[]);
-        let ordinary = go(&home, &c, &[]);
-        let urgent = go(&home, &a, &["--priority", "0"]);
-        let leaf = go(&home, &b, &[]);
-        let middle = go(&home, &a, &["--blocked-by", &leaf]);
-        let top = go(&home, &b, &["--blocked-by", &middle]);
+        let busy_a = scheduled_ticket(&home, &a, &[]);
+        let busy_b = scheduled_ticket(&home, &b, &[]);
+        let ordinary = scheduled_ticket(&home, &c, &[]);
+        let urgent = scheduled_ticket(&home, &a, &["--priority", "0"]);
+        let leaf = scheduled_ticket(&home, &b, &[]);
+        let middle = scheduled_ticket(&home, &a, &["--blocked-by", &leaf]);
+        let top = scheduled_ticket(&home, &b, &["--blocked-by", &middle]);
         ok(&home, &b, &["first", &top, "add", "--owner"]);
         herdr(&home, &[(&busy_a, "working"), (&busy_b, "working")]);
         let shown = read(&home, &a);
@@ -411,10 +411,10 @@ mod tests {
         serde_json::from_slice(&ok(home, root, &args)).unwrap()
     }
 
-    /// A new Go ticket in `root`.
-    fn go(home: &Path, root: &Path, extra: &[&str]) -> String {
+    /// A new ticket scheduled on the board in `root`.
+    fn scheduled_ticket(home: &Path, root: &Path, extra: &[&str]) -> String {
         let id = create(home, root, extra).id;
-        ok(home, root, &["go", &id, "--owner"]);
+        schedule_card(root, &id);
         id
     }
 
@@ -503,8 +503,8 @@ mod tests {
         project(home, &root, "apple");
         configure(home, &[&root], "[builds]\nglobal = 1\n");
         herdr(home, &[]);
-        let first = go(home, &root, &["--priority", "1"]);
-        let second = go(home, &root, &[]);
+        let first = scheduled_ticket(home, &root, &["--priority", "1"]);
+        let second = scheduled_ticket(home, &root, &[]);
         let granted = read(home, &root).granted;
         assert_eq!(granted[0].ticket, first);
         ok(home, &root, &["pause", &first, "--owner"]);
@@ -614,7 +614,7 @@ mod tests {
         herdr(&home, &[]);
         // Closing a child cannot remove its parent's shared Go; a stale
         // checkout still sees the child as open under that Go.
-        let epic = go(&home, &main, &["--type", "epic"]);
+        let epic = scheduled_ticket(&home, &main, &["--type", "epic"]);
         let closed = create(&home, &main, &["--parent", &epic]).id;
         git(&main, &["add", "docket.toml", "tickets"]);
         git(&main, &["commit", "-m", "Open with Go"]);
@@ -757,7 +757,7 @@ mod tests {
         ))
         .unwrap()
         .id;
-        ok(home, root, &["go", &id, "--owner"]);
+        schedule_card(root, &id);
         id
     }
 
@@ -780,7 +780,7 @@ mod tests {
             ))
             .unwrap()
             .id;
-            ok(home, root, &["go", &id, "--owner"]);
+            schedule_card(root, &id);
             id
         } else {
             collision_ticket(home, root, "shared.rs", "0")
@@ -1118,7 +1118,7 @@ mod tests {
         project(&home, &root, "ex");
         configure(&home, &[&root], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &root, &[]);
+        let ticket = scheduled_ticket(&home, &root, &[]);
         let grant = read(&home, &root).granted[0].id.to_string();
         ok(&home, &root, &["slot", "redeem", &ticket, "new", &grant]);
         launch_turn(&home, &ticket, "working", 42, 0, Some(&grant));
@@ -1160,10 +1160,10 @@ mod tests {
         pull_roster(&home, &[]);
         let ticket = collision_ticket(&home, &root, "shared.rs", "1");
         herdr_turn(&home, &ticket, "done", 42, 1);
-        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        let stop = stop_card(&home, &root, &ticket);
         assert_eq!(read(&home, &root).paused, [ticket.as_str()]);
         herdr(&home, &[]);
-        ok(&home, &root, &["release", &ticket]);
+        resume_card(&home, &root, &ticket, &stop);
 
         let now = jiff::Timestamp::now();
         age_wait_history(
@@ -1296,9 +1296,9 @@ mod tests {
         collision_project(&home, &root);
         enforce(&home, &root);
         pull_roster(&home, &[]);
-        let ticket = go(&home, &root, &[]);
+        let ticket = scheduled_ticket(&home, &root, &[]);
         assert_eq!(read(&home, &root).next, [ticket.as_str()]);
-        let other = go(&home, &root, &[]);
+        let other = scheduled_ticket(&home, &root, &[]);
         let shown = read(&home, &root);
         assert_eq!(shown.next, [ticket.as_str()]);
         let CollisionVerdict::UnknownFootprint {
@@ -2274,7 +2274,7 @@ mod tests {
         let head = git(&root, &["rev-parse", "HEAD"]);
         git(&root, &["switch", "-q", "--detach", &base]);
         pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
-        let ticket = go(&home, &root, &["--priority", "0"]);
+        let ticket = scheduled_ticket(&home, &root, &["--priority", "0"]);
         let shown = read(&home, &root);
         let reason = collision_wait(&shown, &ticket, "unknown_footprint");
         assert_eq!(reason.candidate, Some(true));
@@ -2372,7 +2372,7 @@ mod tests {
             git(&root, &["switch", "-q", "--detach", &base]);
             let clear = collision_ticket(&home, &root, "other.rs", "2");
             let blocked = if unknown {
-                go(&home, &root, &["--priority", "0"])
+                scheduled_ticket(&home, &root, &["--priority", "0"])
             } else {
                 collision_ticket(&home, &root, "shared.rs", "0")
             };
@@ -2551,7 +2551,7 @@ mod tests {
         write_fixture(&tree.join("shared.rs"), "work in progress\n");
         let rival = collision_ticket(&home, &root, "shared.rs", "1");
         let disjoint = collision_ticket(&home, &root, "other.rs", "2");
-        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        stop_card(&home, &root, &ticket);
         herdr_turn(&home, &ticket, "done", 42, 1);
 
         let stopped = read(&home, &root);
@@ -2954,7 +2954,9 @@ mod tests {
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 8\n");
-        let ids: Vec<String> = (0..6).map(|_| go(&home, &home, &[])).collect();
+        let ids: Vec<String> = (0..6)
+            .map(|_| scheduled_ticket(&home, &home, &[]))
+            .collect();
         herdr(
             &home,
             &[
@@ -3013,7 +3015,7 @@ mod tests {
         let home = root_path(&full);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 8\n");
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let working: Vec<String> = (1..=8).map(|i| format!("other-{i}")).collect();
         let terminals: Vec<(&str, &str)> =
             working.iter().map(|t| (t.as_str(), "working")).collect();
@@ -3033,8 +3035,8 @@ mod tests {
         project(&home, &a, "apple");
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 3\n");
-        go(&home, &a, &[]);
-        go(&home, &b, &[]);
+        scheduled_ticket(&home, &a, &[]);
+        scheduled_ticket(&home, &b, &[]);
         herdr(&home, &[("other-1", "working"), ("other-2", "working")]);
         File::create(home.join("slow")).unwrap();
         let readers: Vec<_> = [&a, &b]
@@ -3074,12 +3076,12 @@ mod tests {
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first]);
         let file = home.join(".local/share/docket/wait-history.jsonl");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
         let before = std::fs::read(&file).unwrap();
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         let paused = "Slots paused: history not saved (Permission denied (os error 13))";
         assert_eq!(shown.slots_paused.as_deref(), Some(paused));
@@ -3096,7 +3098,7 @@ mod tests {
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[("apple-zzz", "working")]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
         ok(&home, &home, &["park", "--owner"]);
@@ -3122,7 +3124,7 @@ mod tests {
         project(&home, &home, "apple");
         configure(&home, &[&home], "");
         herdr(&home, &[]);
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         assert_eq!(shown.status, "global limit unset");
         assert!(
@@ -3205,7 +3207,7 @@ esac
         project(&home, &a, "apple");
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 3\n");
-        go(&home, &a, &[]);
+        scheduled_ticket(&home, &a, &[]);
         coordinator_herdr(&home, &a);
 
         let out = on(&home, &b, &["capacity", "--json"])
@@ -3250,7 +3252,7 @@ esac
         let a = home.join("a");
         project(&home, &a, "apple");
         configure(&home, &[&a], "[builds]\nglobal = 3\n");
-        go(&home, &a, &[]);
+        scheduled_ticket(&home, &a, &[]);
         herdr(&home, &[]);
 
         let shown = read(&home, &a);
@@ -3266,12 +3268,12 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
         // The first capacity read after launch sees only the ended turn.
         herdr(&home, &[(&id, "done")]);
-        let next = go(&home, &home, &[]);
+        let next = scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         let events: Vec<String> = lines(&home)
             .into_iter()
@@ -3294,7 +3296,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
         herdr_with_labels(
@@ -3335,7 +3337,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
         herdr_turn(&home, &id, "idle", 100, 0);
@@ -3379,9 +3381,9 @@ esac
         project(&home, &pear, "pear");
         configure(&home, &[&apple, &pear], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &apple, &[]);
+        let first = scheduled_ticket(&home, &apple, &[]);
         assert_eq!(read(&home, &apple).next, std::slice::from_ref(&first));
-        let waiting = go(&home, &pear, &[]);
+        let waiting = scheduled_ticket(&home, &pear, &[]);
 
         herdr_turn(&home, &first, "idle", 100, 0);
         let idle = read(&home, &pear);
@@ -3506,7 +3508,10 @@ esac
                 ],
             );
         }
-        ok(home, root, &["column", "clear", ticket]);
+        assert_eq!(
+            saved_card(root, ticket).column(),
+            docket_core::column::Column::Ready
+        );
     }
 
     #[test]
@@ -3540,27 +3545,6 @@ esac
         assert_eq!(resumed.waiting[0].job, "resume");
     }
 
-    const STOP_INSTRUCTION: &str = "instruction:f960114c3a07";
-
-    fn hold(home: &Path, root: &Path, ticket: &str, waits_on: &str) {
-        let out = on(
-            home,
-            root,
-            &[
-                "hold",
-                ticket,
-                "--waits-on",
-                waits_on,
-                "--reason",
-                "Wait here",
-            ],
-        )
-        .env("HC_TERMINAL_ID", "t1")
-        .output()
-        .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    }
-
     #[test]
     fn owner_stop_frees_the_slot_for_the_next_ticket() {
         let dir = tempfile::tempdir().unwrap();
@@ -3568,14 +3552,14 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
-        let waiting = go(&home, &home, &[]);
+        let waiting = scheduled_ticket(&home, &home, &[]);
 
         // Before its first working turn, an idle launch still holds a slot.
         herdr_turn(&home, &first, "idle", 100, 0);
         assert_eq!(read(&home, &home).free, Some(0));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
+        stop_card(&home, &home, &first);
 
         let stopped = read(&home, &home);
         assert_eq!(stopped.next, [waiting], "{stopped:?}");
@@ -3591,27 +3575,27 @@ esac
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
 
         herdr(&home, &[]);
-        let first = go(&home, &home, &["--priority", "1"]);
+        let first = scheduled_ticket(&home, &home, &["--priority", "1"]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
         herdr(&home, &[(&first, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
+        let first_stop = stop_card(&home, &home, &first);
         herdr(&home, &[(&first, "done")]);
         assert_eq!(read(&home, &home).paused, [first.as_str()]);
 
-        let second = go(&home, &home, &["--priority", "2"]);
+        let second = scheduled_ticket(&home, &home, &["--priority", "2"]);
         assert_eq!(read(&home, &home).next, [second.as_str()]);
         herdr(&home, &[(&second, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &second, STOP_INSTRUCTION);
-        let current = go(&home, &home, &["--priority", "3"]);
+        let second_stop = stop_card(&home, &home, &second);
+        let current = scheduled_ticket(&home, &home, &["--priority", "3"]);
         herdr(&home, &[]);
         assert_eq!(read(&home, &home).next, [current.as_str()]);
         herdr(&home, &[(&current, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
 
-        for ticket in [&second, &first] {
-            ok(&home, &home, &["release", ticket]);
+        for (ticket, stop) in [(&second, &second_stop), (&first, &first_stop)] {
+            resume_card(&home, &home, ticket, stop);
         }
         let full = read(&home, &home);
         assert_eq!(full.running, Some(1), "{full:?}");
@@ -3650,12 +3634,12 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let ticket = go(&home, &home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&ticket, "done")]);
-        hold(&home, &home, &ticket, STOP_INSTRUCTION);
+        let stop = stop_card(&home, &home, &ticket);
         assert_eq!(read(&home, &home).paused, [ticket.as_str()]);
 
-        ok(&home, &home, &["release", &ticket]);
+        resume_card(&home, &home, &ticket, &stop);
         let resumed = read(&home, &home);
         assert_eq!(tickets(&resumed.granted), [ticket.as_str()], "{resumed:?}");
         assert_eq!(resumed.granted[0].job, "resume");
@@ -3668,12 +3652,12 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
         ok(&home, &home, &["slot", "self", &first]);
-        let second = go(&home, &home, &[]);
+        let second = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
+        stop_card(&home, &home, &first);
 
         let stopped = read(&home, &home);
         assert_eq!(stopped.running, Some(0), "{stopped:?}");
@@ -3689,12 +3673,12 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
         herdr(&home, &[(&first, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
-        let second = go(&home, &home, &[]);
+        stop_card(&home, &home, &first);
+        let second = scheduled_ticket(&home, &home, &[]);
 
         for status in ["working", "future_status"] {
             herdr(&home, &[(&first, status)]);
@@ -3716,18 +3700,31 @@ esac
     }
 
     #[test]
-    fn a_dependency_hold_does_not_cancel_an_idle_launch() {
+    fn a_dependency_wait_does_not_cancel_an_idle_launch() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
-        let dependency = go(&home, &home, &[]);
+        let dependency = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &first, "idle", 100, 0);
         assert_eq!(read(&home, &home).free, Some(0));
-        hold(&home, &home, &first, &dependency);
+        ok(&home, &home, &["dep", "add", &first, &dependency]);
+        ok(
+            &home,
+            &home,
+            &[
+                "column",
+                "wait",
+                &first,
+                "--reason",
+                "Wait here",
+                "--waits-on",
+                &dependency,
+            ],
+        );
 
         let held = read(&home, &home);
         assert_eq!(held.free, Some(0));
@@ -3746,9 +3743,9 @@ esac
             project(&home, &home, "apple");
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[]);
-            let first = go(&home, &home, &[]);
+            let first = scheduled_ticket(&home, &home, &[]);
             assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
-            let waiting = go(&home, &home, &[]);
+            let waiting = scheduled_ticket(&home, &home, &[]);
 
             herdr_turn(&home, &first, "idle", 100, 0);
             for _ in 0..2 {
@@ -3783,8 +3780,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
-        let chat = go(&home, &home, &[]);
-        let scratch = go(&home, &home, &[]);
+        let chat = scheduled_ticket(&home, &home, &[]);
+        let scratch = scheduled_ticket(&home, &home, &[]);
         seed_expired_grants(&home, &[&chat, &scratch]);
         herdr_with_labels(
             &home,
@@ -3847,8 +3844,8 @@ esac
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let apple = go(&home, &a, &[]);
-        let pear = go(&home, &b, &[]);
+        let apple = scheduled_ticket(&home, &a, &[]);
+        let pear = scheduled_ticket(&home, &b, &[]);
         seed_expired_grants(&home, &[&apple]);
 
         // Pear's coordinator reads: apple's grant lapses and pear gets the slot.
@@ -3924,8 +3921,8 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &home, &[]);
-        let other = go(&home, &home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
+        let other = scheduled_ticket(&home, &home, &[]);
         let data = home.join(".local/share/docket");
         std::fs::create_dir_all(&data).unwrap();
         let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
@@ -3975,14 +3972,18 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &root, &[]);
+        let first = scheduled_ticket(&home, &root, &[]);
         let original = read(&home, &root);
         assert_eq!(tickets(&original.granted), [&first]);
         let grant = &original.granted[0];
         assert!(grant.admission.is_none());
 
-        let second = go(&home, &root, &[]);
-        ok(&home, &root, &["hold", &first, "--reason", "Wait"]);
+        let second = scheduled_ticket(&home, &root, &[]);
+        ok(
+            &home,
+            &root,
+            &["column", "wait", &first, "--reason", "Wait"],
+        );
         assert_eq!(read(&home, &root).next, [second.as_str()]);
 
         let err = refused(
@@ -4020,7 +4021,7 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        go(&home, &root, &[]);
+        scheduled_ticket(&home, &root, &[]);
         let grant = read(&home, &root).granted.remove(0);
         let path = home.join(".local/share/docket/wait-history.jsonl");
         let before = std::fs::read_to_string(&path).unwrap();
@@ -4067,7 +4068,7 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        go(&home, &root, &[]);
+        scheduled_ticket(&home, &root, &[]);
         let grant = read(&home, &root).granted.remove(0);
         let path = home.join(".local/share/docket/wait-history.jsonl");
         let before = std::fs::read(&path).unwrap();
@@ -4262,7 +4263,7 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &root, &[]);
+        let ticket = create(&home, &root, &[]).id;
         let scheduled = schedule_card(&root, &ticket);
         let first = read(&home, &root).granted.remove(0);
         let id = first.id.to_string();
@@ -4332,7 +4333,7 @@ esac
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let base = collision_project(&home, &home);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let record = format!("tickets/{id}.md");
         pull_roster(
             &home,
@@ -4355,8 +4356,8 @@ esac
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let base = collision_project(&home, &home);
-        let own = go(&home, &home, &[]);
-        let carried = go(&home, &home, &[]);
+        let own = scheduled_ticket(&home, &home, &[]);
+        let carried = scheduled_ticket(&home, &home, &[]);
         let record = format!("tickets/{carried}.md");
         for (branch, body) in [
             (format!("feat/{own}-index"), String::new()),
@@ -4400,7 +4401,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let error = refused(&home, &home, &["slot", "ask", &id, "fix_round"]);
         assert!(
             error.contains(&format!(
@@ -4422,8 +4423,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
-        let busy = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        let busy = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done"), (&busy, "working")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         let waiting = read(&home, &home).waiting;
@@ -4446,8 +4447,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
-        let next = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        let next = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         let before = read(&home, &home);
@@ -4482,7 +4483,7 @@ esac
             let home = root_path(&dir);
             project(&home, &home, "apple");
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
-            let fix = go(&home, &home, &[]);
+            let fix = scheduled_ticket(&home, &home, &[]);
             herdr_turn(&home, &fix, "done", 42, 1);
             ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
             let id = read(&home, &home).granted[0].id.to_string();
@@ -4506,7 +4507,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         for job in ["fix_round", "resume"] {
             if job == "resume" {
@@ -4535,7 +4536,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         let withdraw = ["slot", "withdraw", &fix, "fix_round"];
@@ -4568,12 +4569,12 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
-        ok(&home, &home, &["hold", &fix, "--reason", "Wait"]);
+        ok(&home, &home, &["column", "wait", &fix, "--reason", "Wait"]);
         ok(&home, &home, &["slot", "withdraw", &fix, "fix_round"]);
-        ok(&home, &home, &["release", &fix]);
+        ok(&home, &home, &["column", "clear", &fix]);
         let shown = read(&home, &home);
         assert!(
             shown.granted.is_empty() && shown.waiting.is_empty(),
@@ -4590,8 +4591,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
-        let new = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        let new = scheduled_ticket(&home, &home, &[]);
         // The fix round's build ended: its terminal is idle.
         herdr(&home, &[(&fix, "done")]);
         let asked: Asked = serde_json::from_slice(&ok(
@@ -4659,7 +4660,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         let asked: DispatchFields = serde_json::from_slice(&ok(
             &home,
@@ -4667,7 +4668,7 @@ esac
             &["slot", "ask", &fix, "fix_round", "--json"],
         ))
         .unwrap();
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let capacity: Capacity =
             serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
         let contract: docket_core::consumer_contract::Contract =
@@ -4773,11 +4774,11 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &fix, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
-        let next = go(&home, &home, &[]);
+        let next = scheduled_ticket(&home, &home, &[]);
 
         // Advance the grant's age without replacing the evidence the CLI saved.
         let history = docket_core::slots::history::History::new(&home.join(".local/share/docket"));
@@ -4818,7 +4819,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &id, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
         let grant = &read(&home, &home).granted[0];
@@ -4839,8 +4840,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let held = go(&home, &home, &[]);
-        let id = go(&home, &home, &[]);
+        let held = scheduled_ticket(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&held, "done"), (&id, "done")]);
         ok(&home, &home, &["slot", "ask", &held, "after_pick"]);
         ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
@@ -4862,7 +4863,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &fix, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
 
@@ -4879,7 +4880,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         coordinator_herdr(&home, &home);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let folder = home.join("builds").join(&id);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
@@ -4943,8 +4944,8 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        go(&home, &home, &[]);
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         let me = shown.granted[0].ticket.clone();
         let other = shown.waiting[0].ticket.clone();
@@ -4979,7 +4980,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
         read(&home, &home);
         ok(&home, &home, &["slot", "self", &ticket]);
 
@@ -5053,7 +5054,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
         coordinator_herdr(&home, &a);
-        let fix = go(&home, &a, &[]);
+        let fix = scheduled_ticket(&home, &a, &[]);
         let folder = a.join("builds").join(&fix);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
@@ -5072,7 +5073,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         );
         install_ordered_self_fix_readers(&home, &fix);
         assert_eq!(pickup(&home, &a, &fix), "in_review");
-        let waiting = go(&home, &b, &[]);
+        let waiting = scheduled_ticket(&home, &b, &[]);
         let asked: Asked = serde_json::from_slice(&ok(
             &home,
             &a,
@@ -5134,7 +5135,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             ],
         ))
         .unwrap();
-        ok(home, home, &["go", &created.id, "--owner"]);
+        schedule_card(home, &created.id);
         created.id
     }
 
@@ -5165,7 +5166,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[]);
             let id = if kind == "new" {
-                go(&home, &home, &[])
+                scheduled_ticket(&home, &home, &[])
             } else {
                 go_design(&home)
             };
@@ -5197,7 +5198,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[]);
             let id = if kind == "new" {
-                go(&home, &home, &[])
+                scheduled_ticket(&home, &home, &[])
             } else {
                 go_design(&home)
             };
@@ -5361,7 +5362,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             project(&home, &home, "apple");
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[("other-1", "working")]);
-            let id = go(&home, &home, &[]);
+            let id = scheduled_ticket(&home, &home, &[]);
             let before = read(&home, &home);
             assert_eq!(before.waiting[0].job, "new");
             let old_grant = if already_granted {
@@ -5444,7 +5445,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let grant = read(&home, &home).granted[0].id.to_string();
         ok(&home, &home, &["slot", "redeem", &id, "new", &grant]);
         correct_visual_change(&home, &id);
@@ -5854,7 +5855,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 3\n");
         herdr(&home, &[]);
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         assert_eq!((shown.remaining, shown.free), (Some(3), Some(2)));
     }
@@ -5883,7 +5884,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[("other-1", "working")]);
         for _ in 0..4 {
-            go(&home, &home, &[]);
+            scheduled_ticket(&home, &home, &[]);
         }
         let shown = read(&home, &home);
         let third = shown
@@ -5924,8 +5925,8 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
-        let running = go(&home, &home, &[]);
-        let granted = go(&home, &home, &[]);
+        let running = scheduled_ticket(&home, &home, &[]);
+        let granted = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&running, "working")]);
         let occupied = read(&home, &home);
         assert_eq!(occupied.running, Some(1));
@@ -5933,7 +5934,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let report = String::from_utf8(ok(&home, &home, &["stalled", "--json"])).unwrap();
         assert!(!report.contains("\"slot_waits\":"), "{report}");
 
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&running, "working"), (&fix, "done")]);
         let asked: Asked = serde_json::from_slice(&ok(
             &home,
@@ -5966,7 +5967,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &["--labels", "wayfinder:task"]);
+        let id = scheduled_ticket(&home, &home, &["--labels", "wayfinder:task"]);
         let shown = read(&home, &home);
         assert!(
             shown.granted.is_empty() && shown.waiting.is_empty(),
