@@ -785,8 +785,18 @@ mod tests {
     use super::*;
     #[test]
     fn sections_sort_open_first_and_restrict_document_paths() {
-        use std::{fs::File, io::Write};
+        use docket_core::column::{Actor, Change, Event, Run};
+        use std::{fs::File, io::Write, process::Command};
+        docket_core::herdr::isolate_client(None).expect("no live Herdr");
         let tmp = tempfile::tempdir().expect("repo");
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(tmp.path())
+                .status()
+                .expect("git init")
+                .success()
+        );
         let tickets = tmp.path().join("tickets");
         let docs = tmp.path().join("builds/test-1");
         std::fs::create_dir_all(&tickets).expect("tickets");
@@ -798,15 +808,9 @@ mod tests {
             ("test-3", "[]"),
             ("test-4", "[test-1]"),
         ] {
-            let mut text = template
+            let text = template
                 .replace("test-1", id)
                 .replace("blocked_by: []", &format!("blocked_by: {blocked}"));
-            if id == "test-2" {
-                text = text
-                    .replace("status: open", "status: closed")
-                    .replace("closed: null", "closed: 2026-12-13")
-                    .replace("close_reason: null", "close_reason: done");
-            }
             File::create_new(tickets.join(format!("{id}.md")))
                 .expect("ticket")
                 .write_all(text.as_bytes())
@@ -819,6 +823,20 @@ mod tests {
                 .expect("write");
         }
         std::os::unix::fs::symlink(tickets.join("test-1.md"), docs.join("link.md")).expect("link");
+        Repository::load(tmp.path()).expect("migrate fixture");
+        Repository::move_column(
+            tmp.path(),
+            "test-2",
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::CloseWithoutDelivery,
+                run: Run::Idle,
+                public_reason: Some("Not needed"),
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .expect("move blocker to Done");
         let repo = Repository::load(tmp.path()).expect("load");
         let ticket = repo.get("test-1").expect("ticket");
         let sections = Sections::read(&repo, ticket, None, true);
