@@ -7,6 +7,7 @@ fn connected(width: f32, name: &str) -> Session {
     stub(s.dir.path(), "echo '[]'");
     coordinator_at(&root);
     reload(&mut s, None);
+    s.hit("List");
     fs::remove_file(env::temp_dir().join("root")).unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().unwrap();
