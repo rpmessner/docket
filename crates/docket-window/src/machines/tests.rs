@@ -445,6 +445,7 @@ impl Machines {
     }
 
     pub(crate) fn strip_fixture_with_state(&mut self, names: &[&str], state: &str) {
+        self.use_legacy_ui(true);
         self.observe(Some(
             names
                 .iter()
@@ -462,6 +463,7 @@ impl Machines {
     }
 
     pub(crate) fn fixture(&mut self, mode: &str, questions: Vec<Question>) {
+        self.use_legacy_ui(true);
         let mut machine = route("core");
         if mode == "offline" {
             machine.state = "unreachable".into();

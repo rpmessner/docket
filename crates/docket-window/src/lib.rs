@@ -814,24 +814,17 @@ pub use go::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run() -> io::Result<()> {
-    run_on(None)
-}
-
-/// Open the window with an optional initial Herdr alias.
-/// # Errors
-/// Returns setup and window creation failures.
-pub fn run_on(initial: Option<String>) -> io::Result<()> {
-    launch(initial, None)
+    launch(None)
 }
 
 /// Open the window with the shared capacity reader used by the CLI.
 /// # Errors
 /// Returns setup and window creation failures.
-pub fn run_with_slots(initial: Option<String>, read_slots: SlotReader) -> io::Result<()> {
-    launch(initial, Some(read_slots))
+pub fn run_with_slots(read_slots: SlotReader) -> io::Result<()> {
+    launch(Some(read_slots))
 }
 
-fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result<()> {
+fn launch(read_slots: Option<SlotReader>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -854,13 +847,7 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
                     shell.pairing.peer = peer;
                 }
                 shell.slots = ranked.then_some(SlotReading::Loading);
-                let restored_machine = initial.or_else(|| {
-                    shell
-                        .pending_session
-                        .as_ref()
-                        .and_then(|s| s.machine.clone())
-                });
-                shell.start_machines(restored_machine, cx);
+                shell.start_machines(cx);
                 shell
             })
         });

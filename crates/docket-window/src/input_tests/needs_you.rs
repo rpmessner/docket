@@ -423,7 +423,7 @@ fn local_count_tracks_not_now_and_reopen() {
     let title = "Choose the platform label";
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
     let row = format!("decision {title}");
-    s.bounds("Local  1");
+    s.bounds("1 needs you");
     s.bounds("repo 0 needs you 1");
     s.assert_desk_count(1);
     s.hit(&row);
@@ -433,8 +433,8 @@ fn local_count_tracks_not_now_and_reopen() {
     s.wait(201);
     local_count_shot(&mut s, "local-set-aside");
     assert!(
-        s.visible("Local  0"),
-        "Local still counts the set-aside question"
+        s.visible("0 needs you"),
+        "the count still includes the set-aside question"
     );
     assert!(!s.visible("repo 0 needs you 1") && !s.visible(&row));
     s.assert_desk_count(0);
@@ -457,7 +457,7 @@ fn local_count_tracks_not_now_and_reopen() {
         store.show(&id).unwrap().header.status,
         question::State::Open
     );
-    s.bounds("Local  1");
+    s.bounds("1 needs you");
     s.bounds("repo 0 needs you 1");
     s.hit("Back to list");
     s.bounds(&row);
@@ -493,12 +493,15 @@ fn local_count_opens_other_projects_decisions() {
     });
     s.draw();
     let row = format!("decision {title}");
-    s.bounds("Local  1");
+    s.bounds("1 needs you");
     assert!(!s.state().all_projects && !s.visible(&row));
     local_count_shot(&mut s, "local-click-start");
-    s.hit("Local machine");
+    s.hit("Local decisions");
     local_count_shot(&mut s, "local-click-result");
-    assert!(s.state().all_projects, "Local did not open All projects");
+    assert!(
+        s.state().all_projects,
+        "the count did not open All projects"
+    );
     s.bounds(&row);
     s.assert_desk_count(1);
 }

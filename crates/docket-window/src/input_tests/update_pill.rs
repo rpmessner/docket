@@ -103,7 +103,7 @@ fn pill_renders_all_states_from_updater_status_and_clicks_relaunch() {
     );
     assert_eq!(pill_state(&s), PillState::Fresh);
     assert!(s.visible("Relaunch to update"));
-    let local = s.bounds("Local machine");
+    let local = s.bounds("Local decisions");
     let pill = s.bounds("Relaunch to update");
     let picker = s.bounds("Project picker");
     assert!(pill.left() >= local.right());
@@ -486,7 +486,7 @@ fn capture_update_pill_evidence() {
             s.visible(expected_label),
             "{name} after should show {expected_label}"
         );
-        let local = s.bounds("Local machine");
+        let local = s.bounds("Local decisions");
         let pill = s.bounds(expected_label);
         let picker = s.bounds("Project picker");
         assert!(pill.left() >= local.right());
