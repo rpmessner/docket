@@ -77,7 +77,8 @@ fn list(width: f32) -> Session {
         child.priority = 0;
         child.title = "Restore a project from a search result on a second display".into();
         Ok(child)
-    }).unwrap();
+    })
+    .unwrap();
     start_card(&root, "test-1.1");
     reload(&mut s, None);
     s.hit("List");
