@@ -73,6 +73,8 @@ struct EpicWork {
     children: usize,
     closed: usize,
     open_descendants: usize,
+    board_descendants: usize,
+    done_cards: usize,
 }
 
 #[derive(Debug)]
@@ -467,6 +469,15 @@ impl Repository {
         (work.open_descendants == 0).then_some(work.children)
     }
 
+    /// Whether a non-deferred epic has saved work and every descendant card is Done.
+    #[must_use]
+    pub fn epic_cards_done(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|epic| !epic.is_backlogged())
+            && self.work.get(id).is_some_and(|work| {
+                work.board_descendants > 0 && work.done_cards == work.board_descendants
+            })
+    }
+
     /// Counts the closed and total direct children of an epic, including Backlog.
     #[must_use]
     pub fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
@@ -708,6 +719,12 @@ impl Repository {
                     }
                     if ticket.status() != Status::Closed {
                         entry.open_descendants = entry.open_descendants.saturating_add(1);
+                    }
+                    if ticket.on_board() {
+                        entry.board_descendants = entry.board_descendants.saturating_add(1);
+                        if ticket.column() == crate::column::Column::Done {
+                            entry.done_cards = entry.done_cards.saturating_add(1);
+                        }
                     }
                 }
                 if ancestor.ticket_type == TicketType::Epic

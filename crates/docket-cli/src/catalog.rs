@@ -623,12 +623,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> --body TEXT [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nNew cards start in Backlog. Only the owner can move them to Ready.\n--owner-request records the owner's words as provenance, not permission to start.\nRequires HC_TERMINAL_ID. Dotfiles must allow only a live role=owner-chat session\nin its own main checkout, never a coordinator or build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nNew cards start in Backlog. Only the owner can move them to Ready.\n--owner-request attributes the ticket to the owner without storing the quote or granting permission to start. Do not combine it with --provenance.\nRequires HC_TERMINAL_ID. Dotfiles must allow only a live role=owner-chat session\nin its own main checkout, never a coordinator or build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
         fields!(
             (
                 "--owner-request",
                 "TEXT",
-                "Quote the owner's direct message exactly. Creation only."
+                "Supply the owner's direct quote for attribution; the quote itself is not saved. Creation only."
             ),
             PICTURE,
             (
