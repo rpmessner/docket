@@ -86,6 +86,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Inbox, "inbox"),
         (Window, "ui"),
         (Window, "ui install-launcher"),
+        (Window, "ui relaunch SHA"),
         (Window, "ui state"),
         (Window, "ui shot file"),
         (Window, "ui events"),

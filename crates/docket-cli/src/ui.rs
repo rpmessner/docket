@@ -1,3 +1,4 @@
+mod relaunch;
 mod summary;
 use crate::{Args, CliError, usage};
 use docket_wire::{Action, Reply, Request};
@@ -89,6 +90,16 @@ fn print_swipes() -> Result<(), CliError> {
     Err(usage("--swipe-log requires the window feature").into())
 }
 
+fn relaunch_window(words: &[&str]) -> io::Result<()> {
+    if !cfg!(feature = "window") {
+        return Err(usage("ui relaunch requires the window feature"));
+    }
+    let [sha] = words else {
+        return Err(usage("expected ui relaunch SHA"));
+    };
+    relaunch::run(sha)
+}
+
 pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
     if args.json {
         return Err(usage("ui does not support --json").into());
@@ -114,6 +125,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
             };
             return writeln!(io::stdout().lock(), "{message}").map_err(CliError::Stdout);
         }
+        "ui relaunch" => return relaunch_window(&args.words).map_err(Into::into),
         "ui send" => Request::Send(action(&args.words)?),
         "ui events" => Request::Events {
             since: args.options.get("--since").map_or(Ok(0), |s| {
@@ -254,6 +266,17 @@ fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire:
             Err(io::Error::other("unexpected window reply"))
         }
     }
+}
+
+#[cfg(feature = "window")]
+pub(super) fn start_replacement() -> io::Result<()> {
+    docket_platform::window_process::relaunch_runtime()?;
+    crate::require_config()?;
+    let path = env::var_os(docket_platform::window_process::PID_FILE)
+        .ok_or_else(|| usage("missing replacement handshake"))?;
+    let mut file = std::fs::File::create_new(path)?;
+    file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
+    docket_window::run_replacement(crate::slots::window::reader())
 }
 
 fn launch() -> Result<(), CliError> {

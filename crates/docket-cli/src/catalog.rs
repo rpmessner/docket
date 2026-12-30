@@ -1859,6 +1859,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Window,
+        "ui relaunch",
+        "Reopen the Linux window with an installed revision.",
+        "<sha>",
+        "Run from the freshly installed binary. Requires a running Docket window on Hyprland. Waits for project writes, verifies the replacement and publishes the install receipt.",
+        &[],
+        ["ui relaunch --help", "ui relaunch $(git rev-parse HEAD)"],
+        "No stdout. Exit 2 with a reason if the relaunch cannot be verified."
+    ),
+    command!(
+        Window,
         "ui state",
         "Read the running window.",
         "",

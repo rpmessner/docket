@@ -466,9 +466,7 @@ pub(super) fn finish<'a>(
                 "The approved pull request has not merged at this head.",
             ));
         }
-        if !post_merge_ready(run, pull, pin, after_merge)? {
-            return Ok(());
-        }
+        check_post_merge(run, pull, pin, after_merge)?;
     }
     if outcome == FinishOutcome::Failed {
         let reason = if run.has_started() {
@@ -495,18 +493,18 @@ pub(super) fn finish<'a>(
     Ok(())
 }
 
-fn post_merge_ready(
+fn check_post_merge(
     run: &Run,
     pull: &str,
     pin: &str,
     after_merge: &[String],
-) -> Result<bool, Refused> {
+) -> Result<(), Refused> {
     let repo = Repository::load(&run.root).map_err(repo_refusal)?;
     let ticket = repo
         .get(&run.ticket)
         .ok_or_else(|| Refused::new(RefusalCode::OutOfDate, "The run's ticket is gone."))?;
     if ticket.status() == Status::Closed {
-        return Ok(true);
+        return Ok(());
     }
     let required = docket_core::pull::receipt::post_merge_commands(&repo, ticket, || {
         let Ok(facts) = crate::pull::merged_facts(pull, pin) else {
@@ -514,18 +512,6 @@ fn post_merge_ready(
         };
         Some(facts)
     });
-    if after_merge.is_empty() && !required.as_ref().is_ok_and(Vec::is_empty) {
-        // Finish the run and free its slot, not the ticket. Close-out stays in Review.
-        crate::board_events::observe_pull(
-            &run.root,
-            &run.ticket,
-            pull,
-            crate::board_events::PullEvent::Merged,
-            Timestamp::now(),
-        )
-        .map_err(board_refusal)?;
-        return Ok(false);
-    }
     let required =
         required.map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
     let missing: std::collections::BTreeSet<_> = required
@@ -538,13 +524,15 @@ fn post_merge_ready(
         })
         .collect();
     if missing.is_empty() {
-        Ok(true)
-    } else {
-        Err(Refused::new(
-            RefusalCode::NotAllowed,
-            format!("Required after-merge commands not reported: {missing:?}."),
-        ))
+        return Ok(());
     }
+    let mut lines = vec!["Required after-merge commands not reported.".to_owned()];
+    for command in missing {
+        let quoted = serde_json::to_string(command)
+            .map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
+        lines.push(format!("missing: {quoted}"));
+    }
+    Err(Refused::new(RefusalCode::NotAllowed, lines.join("\n")))
 }
 
 fn edit(

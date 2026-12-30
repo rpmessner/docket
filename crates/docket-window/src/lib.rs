@@ -795,17 +795,24 @@ pub use builds::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run() -> io::Result<()> {
-    launch(None)
+    launch(None, true)
 }
 
 /// Open the window with the shared capacity reader used by the CLI.
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_with_slots(read_slots: SlotReader) -> io::Result<()> {
-    launch(Some(read_slots))
+    launch(Some(read_slots), true)
 }
 
-fn launch(read_slots: Option<SlotReader>) -> io::Result<()> {
+/// Start a replacement without activating it or requesting focus.
+/// # Errors
+/// Returns setup and window creation failures.
+pub fn run_replacement(read_slots: SlotReader) -> io::Result<()> {
+    launch(Some(read_slots), false)
+}
+
+fn launch(read_slots: Option<SlotReader>, activate: bool) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -816,7 +823,10 @@ fn launch(read_slots: Option<SlotReader>) -> io::Result<()> {
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         Shell::bind_shortcuts(cx);
-        let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
+        let mut options = docket_platform::window_options(WindowBounds::Windowed(bounds));
+        if !activate {
+            options.focus = false;
+        }
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 if let Some(set_badge) = docket_platform::DOCK_BADGE {
@@ -838,7 +848,7 @@ fn launch(read_slots: Option<SlotReader>) -> io::Result<()> {
                 }
                 drop(result.send(io::Error::other(e.to_string())));
                 cx.update(|cx| cx.quit());
-            } else {
+            } else if activate {
                 cx.update(|cx| cx.activate(true));
             }
         })
