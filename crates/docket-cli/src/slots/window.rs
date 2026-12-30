@@ -55,16 +55,9 @@ impl ProjectStamp {
             let store = git.join(store_paths::ROOT);
             stamp(&mut files, &store)?;
             stamp(&mut files, &store.join(store_paths::BUILD_LIMIT))?;
-            for name in [
-                store_paths::GO,
-                store_paths::KEPT,
-                store_paths::MIGRATED,
-                store_paths::HOLD,
-            ] {
-                stamp_entries(&mut files, &store.join(name), |_| true)?;
-            }
             stamp_entries(&mut files, &root.join("tickets"), |p| {
-                p.extension().is_some_and(|ext| ext == "md")
+                p.extension()
+                    .is_some_and(|ext| ext == "md" || ext == "json")
             })?;
         }
         Some(Self {
@@ -243,11 +236,16 @@ fn observe(
 mod tests {
     use super::*;
     use crate::slots::{History, JobKind, LOCK_WAIT, Reading, WaitLine};
-    use docket_core::{capacity::Limits, herdr::Snapshot, slots::history::Event};
+    use docket_core::{
+        capacity::Limits,
+        column::{Actor, Change, Event as ColumnEvent, Run},
+        herdr::Snapshot,
+        slots::history::Event,
+    };
     use jiff::Timestamp;
     use std::{io::Write as _, process::Command};
 
-    const TICKET: &str = "---\nid: app-1\nstatus: open\ntitle: First\ntype: task\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: '2026-12-20'\nclosed: null\nclose_reason: null\ngo: {by: owner, at: '2026-12-20T00:00:00Z'}\n---\nBody\n";
+    const TICKET: &str = "---\nid: app-1\nstatus: open\ntitle: First\ntype: task\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: '2026-12-20'\nclosed: null\nclose_reason: null\n---\nBody\n";
 
     struct Fixture {
         config: Config,
@@ -262,7 +260,11 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let scratch = tempfile::tempdir().expect("scratch");
-            let root = scratch.path().join("repo");
+            let root = scratch
+                .path()
+                .canonicalize()
+                .expect("physical path")
+                .join("repo");
             fs::create_dir(&root).expect("checkout directory");
             assert!(
                 Command::new("git")
@@ -280,6 +282,20 @@ mod tests {
                 .expect("new ticket")
                 .write_all(TICKET.as_bytes())
                 .expect("ticket");
+            drop(Repository::load(&root).expect("initial columns"));
+            Repository::move_column(
+                &root,
+                "app-1",
+                None,
+                Change {
+                    actor: Actor::Owner,
+                    cause: ColumnEvent::Schedule,
+                    run: Run::Idle,
+                    at: Timestamp::now(),
+                    public_reason: None,
+                },
+            )
+            .expect("schedule the card");
             let data_dir = scratch.path().join("data");
             Self {
                 config: Config {
@@ -375,43 +391,27 @@ mod tests {
     }
 
     #[test]
-    fn window_read_forecasts_an_approval_without_logging_or_granting_it() {
-        use docket_core::slots::reading::Forecast;
+    fn a_backlog_card_gets_no_slot_even_when_capacity_is_free() {
         let mut fixture = Fixture::new();
-        for (id, blocker) in [("app-2", "[]"), ("app-3", "[app-2]"), ("app-4", "[]")] {
-            let body = TICKET
-                .replace("id: app-1", &format!("id: {id}"))
-                .replace("blocked_by: []", &format!("blocked_by: {blocker}"))
-                // The Backlog, where an unapproved ticket waits for its Approve.
-                .replace("status: open", "status: deferred")
-                .replace("go: {by: owner, at: '2026-12-20T00:00:00Z'}\n", "")
-                // app-4 was kept in the Backlog, so no row asks about it.
-                .replace(
-                    "Body\n",
-                    if id == "app-4" {
-                        "Body\n\n## Notes\n- 2026-12-18 owner: Backlog\n"
-                    } else {
-                        "Body\n"
-                    },
-                );
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(fixture.root().join(format!("tickets/{id}.md")))
-                .expect("new ticket")
-                .write_all(body.as_bytes())
-                .expect("ticket");
-        }
-        fixture.grant_and_settle();
-        let before = fixture.history.read().expect("history");
-        let reading = fixture.read(1, &[]);
-        assert_eq!(reading.forecast.get("app-2"), Some(&Forecast::Place(1)));
-        assert_eq!(reading.forecast.get("app-3"), Some(&Forecast::Blocked));
-        assert!(!reading.forecast.contains_key("app-1"));
-        assert!(!reading.forecast.contains_key("app-4"), "no row shows it");
-        assert_eq!(reading.lines, []);
+        let body = TICKET.replace("id: app-1", "id: app-2");
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(fixture.root().join("tickets/app-2.md"))
+            .expect("new ticket")
+            .write_all(body.as_bytes())
+            .expect("ticket");
+        let reading = fixture.read(2, &[]);
+        assert_eq!(
+            reading
+                .granted
+                .iter()
+                .map(|grant| grant.ticket.as_str())
+                .collect::<Vec<_>>(),
+            ["app-1"]
+        );
         assert_eq!(reading.waiting, []);
-        assert_eq!(fixture.history.read().expect("history"), before);
+        assert_eq!(reading.forecast, BTreeMap::new());
     }
 
     #[test]
@@ -438,40 +438,65 @@ mod tests {
     }
 
     #[test]
-    fn edited_ticket_leaves_its_grant_on_the_next_poll() {
+    fn the_next_poll_observes_in_place_moves_out_of_and_into_ready() {
         let mut fixture = Fixture::new();
         fixture.grant_and_settle();
-        let closed = TICKET
-            .replace("status: open", "status: closed")
-            .replace("closed: null", "closed: '2026-12-20'")
-            .replace("go: {by: owner, at: '2026-12-20T00:00:00Z'}\n", "");
-        // An in-place edit does not change the ticket directory timestamp.
-        fs::OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(fixture.root().join("tickets/app-1.md"))
-            .expect("open ticket")
-            .write_all(closed.as_bytes())
-            .expect("close ticket in place");
-        let after = fixture.read(1, &[]);
-        assert_eq!(after.granted, []);
-        assert!(after.lines.iter().any(|line| line.event == Event::Left));
+        let file = fixture.root().join("tickets/app-1.column.json");
+        let edit = |from, to, cause| {
+            let saved = format!(
+                r#"{{"from":"{from}","column":"{to}","cause":"{cause}","actor":"owner","at":"{}"}}"#,
+                Timestamp::now()
+            );
+            // An in-place edit does not change the ticket directory timestamp.
+            fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&file)
+                .expect("open move")
+                .write_all(saved.as_bytes())
+                .expect("save move in place");
+        };
+        edit("ready", "backlog", "put_aside");
+        let aside = fixture.read(1, &[]);
+        assert_eq!(aside.granted, []);
+        assert!(aside.lines.iter().any(|line| line.event == Event::Left));
+        edit("backlog", "ready", "schedule");
+        let scheduled = fixture.read(1, &[]);
+        assert_eq!(
+            scheduled.granted.first().expect("new grant").ticket,
+            "app-1"
+        );
+        assert!(
+            scheduled
+                .lines
+                .iter()
+                .any(|line| line.event == Event::Granted)
+        );
     }
 
     #[test]
-    fn new_hold_releases_its_grant_on_the_next_poll() {
+    fn a_blocked_card_releases_its_grant_on_the_next_poll() {
         let mut fixture = Fixture::new();
         fixture.grant_and_settle();
-        Repository::load(fixture.root())
-            .expect("repo")
-            .hold(
-                "app-1",
-                "wait for scope",
-                "rescope",
-                "fixture",
-                &fixture.config.repos,
-            )
-            .expect("hold");
+        let repo = Repository::load(fixture.root()).expect("repo");
+        let last = repo
+            .get("app-1")
+            .and_then(docket_core::Ticket::column_move)
+            .expect("saved move");
+        Repository::move_wait_column(
+            fixture.root(),
+            "app-1",
+            last,
+            Change {
+                actor: Actor::Coordinator,
+                cause: ColumnEvent::Wait,
+                run: Run::Idle,
+                at: Timestamp::now(),
+                public_reason: Some("wait for scope"),
+            },
+            "scope review",
+        )
+        .expect("blocked move");
         let after = fixture.read(1, &[]);
         assert_eq!(after.granted, []);
         assert!(after.lines.iter().any(|line| line.event == Event::Left));

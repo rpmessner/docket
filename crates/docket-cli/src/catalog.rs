@@ -260,7 +260,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "wait | clear",
         GROUP,
         &[],
-        ["column wait app-1 --reason 'Waiting for test hardware'"],
+        [
+            "column wait app-1 --reason 'Waiting for test hardware'",
+            "column clear app-1"
+        ],
         GROUP_OUT
     ),
     command!(
