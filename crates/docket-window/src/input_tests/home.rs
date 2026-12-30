@@ -26,6 +26,105 @@ fn send(s: &mut Session, action: Action) {
     s.draw();
 }
 
+fn save_review(root: &Path) {
+    let mut last = None;
+    for (actor, cause, run) in [
+        (Actor::Owner, Event::Schedule, Run::Idle),
+        (Actor::Coordinator, Event::PickUp, Run::Running),
+        (Actor::Worker, Event::HandOff, Run::HandedOff),
+    ] {
+        last = Some(
+            Repository::move_column(
+                root,
+                "test-1.1",
+                last.as_ref(),
+                Change {
+                    actor,
+                    cause,
+                    run,
+                    public_reason: None,
+                    at: jiff::Timestamp::now(),
+                },
+            )
+            .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn review_diagnostics_are_identical_in_list_and_detail() {
+    use docket_core::ticket_state::Stage;
+    for reason in [
+        "Approved 5 min ago",
+        "Finished, waiting for review",
+        "Tests running",
+    ] {
+        let (mut shell, dir) = Session::fixture_shell();
+        let root = dir.path().join("alpha");
+        save_review(&root);
+        let now = jiff::Timestamp::now();
+        let mut model = crate::model::Model::default();
+        model.add_repo(Repository::load(&root).unwrap());
+        let mut evidence = crate::display_state::BuildRecord::default();
+        match reason {
+            "Approved 5 min ago" => {
+                let approved = now.checked_sub(jiff::SignedDuration::from_mins(5)).unwrap();
+                crate::pulls::tests::seed_status_approval(&mut shell.pulls, &root, approved);
+            }
+            "Finished, waiting for review" => evidence.report_at = Some(now),
+            "Tests running" => {
+                evidence.stage = Some(Stage::Review);
+                evidence.pending_gate_at = Some(now);
+            }
+            _ => panic!("unknown fixture"),
+        }
+        model
+            .status_records
+            .insert(root, [("test-1.1".into(), evidence)].into());
+        shell.model = Some(model);
+        let mut s = Session::with_shell(shell, dir, 1642., 685.);
+        send(&mut s, Action::List);
+        assert!(s.visible(&format!("List test-1.1 · {reason}")), "{reason}");
+        s.hit("List test-1.1 Review");
+        assert!(s.visible("Reader status Review"));
+        assert!(
+            s.visible(&format!("Reader test-1.1 · {reason}")),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn stuck_chip_remembers_a_live_diagnostic_after_herdr_fails() {
+    use docket_core::herdr::{Build, Turn};
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    save_review(&root);
+    let mut model = crate::model::Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    shell.live = Some(Default::default());
+    shell.terminals.insert(
+        "test-1.1".into(),
+        Build {
+            terminal: "t1".into(),
+            turn: Turn::Error,
+            gate: None,
+            usage_limit: None,
+        },
+    );
+    shell.remember_status_builds();
+    let mut s = Session::with_shell(shell, dir, 1198., 685.);
+    send(&mut s, Action::List);
+    assert!(s.visible("1 stuck"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
+        cx.notify();
+    });
+    s.draw();
+    assert!(s.visible("1 stuck"));
+}
+
 #[test]
 fn all_projects_epic_filter_narrows_cards_and_survives_graph_handoff() {
     let (mut shell, dir) = Session::fixture_shell();

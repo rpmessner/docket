@@ -161,6 +161,23 @@ pub(crate) fn seed_repo_pull(
     feed.listings.insert(root.to_owned(), cache);
 }
 
+pub(crate) fn seed_status_approval(feed: &mut super::Feed, root: &Path, at: jiff::Timestamp) {
+    use docket_core::pull::receipt::{Allowed, MergeEvaluation, ProjectType, TypedPolicy};
+    seed_repo_pull(feed, root, "alpha", super::Instant::now(), true);
+    let rows = feed.listings.get_mut(root).unwrap().rows.as_mut().unwrap();
+    let row = &mut rows[0];
+    row.merge_info = Some(
+        MergeEvaluation {
+            pull: &row.url,
+            head: &row.head_ref_oid,
+            project_type: ProjectType::Production,
+            typed: TypedPolicy::NotApplicable,
+            verdict: Ok(Allowed::Owner(at)),
+        }
+        .into(),
+    );
+}
+
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]

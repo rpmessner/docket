@@ -579,6 +579,7 @@ impl Shell {
                             .border_l_1()
                             .border_color(rgb(t.border))
                             .map(crate::hit!("reader status reason"))
+                            .map(crate::hit!(format!("Reader {} · {reason}", ticket.id)))
                             .child(text(reason)),
                     )
                 },
