@@ -2,7 +2,7 @@
 id: docket-8xg.4
 title: "Drag cards, and open an epic to its tickets"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-8xg
 blocked_by: ["docket-8xg.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #674: Triage drag, and epics open to their tickets"
 ---
 
 ## For you

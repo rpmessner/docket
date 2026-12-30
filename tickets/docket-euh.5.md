@@ -2,7 +2,7 @@
 id: docket-euh.5
 title: "Approve is a plain button on a ticket's own page"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #667: one-click Approve beside ⋯ on a ticket's page"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-aig
 title: "Spec: rethink what 'stalled' means and show the queue separately"
 type: task
-status: deferred
+status: closed
 priority: 3
 parent: null
 blocked_by: ["fm-0v5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "stale"
 ---
 
 ## For you

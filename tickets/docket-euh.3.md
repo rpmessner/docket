@@ -2,7 +2,7 @@
 id: docket-euh.3
 title: "One button and a menu in Backlog and Work approvals"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #662: one key and a floating ⋯ menu on approval rows"
 ---
 
 ## For you

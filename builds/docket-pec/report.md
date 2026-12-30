@@ -1,0 +1,5 @@
+Updated `Cargo.lock` only: zbus 5.19.2 and 6.10.0, zvariant 5.15.2, plus their lockfile transitive updates. Kept `deny.toml` unchanged; its unused RUSTSEC-2026-0724 ignore remains (cargo-deny warns, but advisories pass). Merged current `origin/main` through 2d401b26.
+
+Checks: `cargo deny check advisories` passes; full `cargo deny --locked check`, formatting, lint-floor, text guard and Python script tests passed before the latest main merges. Workspace tests report the already-known `owner_unfixable_picture_offers_send_back` failure (1252 passed, 1 failed). After the latest main merge, clippy still fails on existing `items_after_test_module`, `unnecessary_box_pin`, and `bufreader_stdin` findings; the #689 `unused_qualifications` warning is gone. No Cargo.toml changes.
+
+I built the default CLI binary, but could not verify opening a scratch window: the silent Hyprland launch did not create a window/process. No owner window or other docket process was touched. No further changes made beyond Cargo.lock and the main merges.

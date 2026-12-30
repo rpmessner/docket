@@ -2,7 +2,7 @@
 id: docket-boo.13
 title: "One working day with Home"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.11","docket-boo.9"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Owner moved past the trial day (step docket-s-4089b63c8d0c9e01 marked done, 2026-12-30): no problems reported."
 ---
 
 ## For you
@@ -47,3 +47,4 @@ Spec: docket `docs/specs/home.md`. Design pack: docket `docs/specs/home.design.m
 
 ## Notes
 - 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-29 docket: Backlog: Deferred by request

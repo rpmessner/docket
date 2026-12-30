@@ -2,7 +2,7 @@
 id: docket-euh.6
 title: "The same controls on another machine's tab, and a last check"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-euh
 blocked_by: ["docket-euh.2","docket-euh.4","docket-euh.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #670: another machine's tab uses one button and ⋯ on the right of each card"
 ---
 
 ## For you

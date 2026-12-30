@@ -2,7 +2,7 @@
 id: docket-boo
 title: "Home: what's building, on deck and blocked"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "All children closed; owner accepted Home on 2026-12-30. README on main already describes Home replacing the Board; nothing more changed for a reader."
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-boo.9
 title: "Home replaces the Board"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.4","docket-boo.7","docket-boo.8"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in #680: Home replaces the Board; Graph's Epic status menu"
 ---
 
 ## For you

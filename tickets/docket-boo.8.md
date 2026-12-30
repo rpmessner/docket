@@ -2,7 +2,7 @@
 id: docket-boo.8
 title: "Home on another machine's tab"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.6"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in #677: read-only Home on another machine's tab"
 ---
 
 ## For you

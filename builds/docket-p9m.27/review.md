@@ -1,0 +1,1 @@
+docket-p9m.27 review r2: pass. Merge with #653 keeps one committed blob reader, missing = no record, failure = error; older records refs searched for loop.md only after a clean miss; tests, clippy and verify-merge pass at 8146d879.

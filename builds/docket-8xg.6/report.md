@@ -1,0 +1,5 @@
+Design round only. [Design and 12 pictures](design.md). Pick A: keep ⋯ with the strip's other actions. Prototype `d32a5768` on `proto/docket-8xg.6-triage-replaces-timeline` is local reference only. To compare interactively in a scratch window, launch the prototype with `DOCKET_TRIAGE_PROTOTYPE=A` or `B`, open Triage, select an epic, and click ⋯. No real window or tickets were used.
+
+Built main and the prototype with `cargo build --locked -p docket-cli` in the normal dev profile. On all three runs I verified saved local navigation, remote read-only Triage, both menu entries, close confirmation and cancellation, and parking and Undo for an approved example epic. `docket check` passed with existing warnings. No full gate for the throwaway branch.
+
+The prototype does not delete Timeline code or change receipt rules. Current main withheld Undo when parking a directly approved standalone ticket. The build still needs to resolve that behavior, verify both actions and keyboard access, and update the README without changing `docket triage`.

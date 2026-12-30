@@ -1,0 +1,60 @@
+# Loop: docket-4a0
+
+- Build name: docket-4a0-gate-lanes
+- Tickets: docket-4a0
+- Worktree: ~/dev/utils/docket-worktrees/docket-4a0-gate-lanes
+- Branch: fix/docket-4a0-gate-lanes
+- Base SHA: 02e88714d4faddf3f32f05234f6a55849075099d
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-4a0.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T22:09:40Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-4a0-gate-lanes --branch fix/docket-4a0-gate-lanes", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T22:09:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-4a0-gate-lanes --branch fix/docket-4a0-gate-lanes", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T22:09:59Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9yd", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T22:19:02Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t9ym", "check": "gate", "head": "a337d02de7b622294672bf9eb1c786c32ad0b097", "evidence": "gates started for fix/docket-4a0-gate-lanes by t9ym"}
+- Stage log: {"at": "2026-12-27T22:47:00Z", "kind": "check", "check": "gate", "head": "a337d02de7b622294672bf9eb1c786c32ad0b097", "result": "pass", "stage": "build", "foreman": "t9ym", "evidence": "builds/docket-4a0/gates.json"}
+- Coordinator: t805
+- Brief: ~/dev/utils/docket/builds/docket-4a0/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-4a0/report-r2.md
+- Fix rounds: 1
+- Round HEAD: a337d02de7b622294672bf9eb1c786c32ad0b097
+- Previous terminal: t9yd
+- Launch: attempted
+- Terminal: t9yd
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-27T23:12:18Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-4a0/brief-r2.md", "foreman": "t805", "head": "a337d02de7b622294672bf9eb1c786c32ad0b097"}
+- Stage log: {"at": "2026-12-27T23:12:19Z", "kind": "check", "check": "review", "head": "a337d02de7b622294672bf9eb1c786c32ad0b097", "result": "findings", "stage": "review", "foreman": "t805", "evidence": "~/dev/utils/docket/builds/docket-4a0/brief-r2.md"}
+- Stage log: {"at": "2026-12-27T23:12:19Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-4a0/brief-r2.md", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T23:14:28Z", "kind": "event", "event": "check-start", "stage": "correct", "foreman": "t9zd", "check": "gate", "head": "b89689de5387a0a68d3d36fe79e99e58ea6ec650", "evidence": "gates started for fix/docket-4a0-gate-lanes by t9zd"}
+- Stage log: {"at": "2026-12-27T23:26:54Z", "kind": "check", "check": "gate", "head": "b89689de5387a0a68d3d36fe79e99e58ea6ec650", "result": "pass", "stage": "correct", "foreman": "t9zd", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-27T23:27:59Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD b89689de5387a0a68d3d36fe79e99e58ea6ec650", "foreman": "t805"}
+- Reviewed: ~/dev/utils/docket/builds/docket-4a0/report-r2.md at 2026-12-27T23:28:02Z
+- Stage log: {"at": "2026-12-27T23:28:04Z", "kind": "event", "event": "check-start", "stage": "review", "foreman": "t805", "check": "gate", "head": "861589d1d8bc2be4a564299a64a859092cd5bc85", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-27T23:42:33Z", "kind": "check", "check": "gate", "head": "861589d1d8bc2be4a564299a64a859092cd5bc85", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-27T23:42:33Z", "kind": "check", "check": "review", "head": "861589d1d8bc2be4a564299a64a859092cd5bc85", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-4a0/pr.md"}
+- Stage log: {"at": "2026-12-27T23:42:33Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 861589d1d8bc2be4a564299a64a859092cd5bc85", "foreman": "t805", "head": "861589d1d8bc2be4a564299a64a859092cd5bc85"}
+- Stage log: {"at": "2026-12-27T23:42:35Z", "kind": "event", "event": "check-start", "stage": "publish", "foreman": "t805", "check": "gate", "head": "b4ff6a3cfb45af052847efa98c740d5d4c577f48", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T00:18:32Z", "kind": "check", "check": "gate", "head": "b4ff6a3cfb45af052847efa98c740d5d4c577f48", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T00:18:34Z", "kind": "event", "event": "check-start", "stage": "publish", "foreman": "t805", "check": "gate", "head": "a0039127df51baba1c4227455211f8f0dd2f1ddc", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T01:27:22Z", "kind": "check", "check": "gate", "head": "a0039127df51baba1c4227455211f8f0dd2f1ddc", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T01:27:25Z", "kind": "event", "event": "check-start", "stage": "publish", "foreman": "t805", "check": "gate", "head": "f1260657b1e19806babbd1b08d6a0dd6acb64146", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T03:10:56Z", "kind": "check", "check": "gate", "head": "f1260657b1e19806babbd1b08d6a0dd6acb64146", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T03:11:08Z", "kind": "event", "event": "check-start", "stage": "publish", "foreman": "t805", "check": "gate", "head": "b395410ed87eea02dce53906d84972d38a6fd467", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T04:16:31Z", "kind": "check", "check": "gate", "head": "b395410ed87eea02dce53906d84972d38a6fd467", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T04:16:33Z", "kind": "event", "event": "check-start", "stage": "publish", "foreman": "t805", "check": "gate", "head": "d3125e221895805016bb73782fdd26e106c207ba", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T04:53:30Z", "kind": "check", "check": "gate", "head": "d3125e221895805016bb73782fdd26e106c207ba", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T04:53:37Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/651 at d3125e221895805016bb73782fdd26e106c207ba", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/651", "head": "d3125e221895805016bb73782fdd26e106c207ba", "target": "main", "base": "b186180bfef4e12efb36c2333f20dc872e00e392"}}
+- Stage log: {"at": "2026-12-28T16:40:06Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 04575392641b78242522682ced31891d64592257", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T16:40:15Z", "kind": "event", "event": "check-start", "stage": "review", "foreman": "t805", "check": "gate", "head": "019dbaf28df4f5b0c68f4815096e8309b86adfc3", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T16:54:11Z", "kind": "check", "check": "gate", "head": "019dbaf28df4f5b0c68f4815096e8309b86adfc3", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T16:54:11Z", "kind": "check", "check": "review", "head": "019dbaf28df4f5b0c68f4815096e8309b86adfc3", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-4a0/pr.md"}
+- Stage log: {"at": "2026-12-28T16:54:11Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 019dbaf28df4f5b0c68f4815096e8309b86adfc3", "foreman": "t805", "head": "019dbaf28df4f5b0c68f4815096e8309b86adfc3"}
+- Stage log: {"at": "2026-12-28T16:54:13Z", "kind": "event", "event": "check-start", "stage": "publish", "foreman": "t805", "check": "gate", "head": "688ae4b172389454475c88318b8825294fa165be", "evidence": "gates started for fix/docket-4a0-gate-lanes by t805"}
+- Stage log: {"at": "2026-12-28T17:06:12Z", "kind": "check", "check": "gate", "head": "688ae4b172389454475c88318b8825294fa165be", "result": "pass", "stage": "publish", "foreman": "t805", "evidence": "builds/docket-4a0/gates.json"}
+- Stage log: {"at": "2026-12-28T17:06:22Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/651 at 688ae4b172389454475c88318b8825294fa165be", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/651", "head": "688ae4b172389454475c88318b8825294fa165be", "target": "main", "base": "6d5667c93a915a6b199690b05c6a51af145fce8b"}}
+- Stage log: {"at": "2026-12-28T17:14:05Z", "kind": "event", "event": "check-start", "stage": "merge-approval", "foreman": "t805", "check": "gate", "head": "a7ad6e8a26d7f6376c0b4711c6dea6e8509f8405", "evidence": "gates started for trial merge by t805"}

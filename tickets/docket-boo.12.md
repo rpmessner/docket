@@ -2,7 +2,7 @@
 id: docket-boo.12
 title: "A hold can wait for a machine"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-boo
 blocked_by: ["docket-boo.9"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in #681: a hold can wait for a named machine"
 ---
 
 ## For you

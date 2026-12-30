@@ -2,7 +2,7 @@
 id: docket-p9m.27
 title: "Record a gate result for a pull request head, so plain coordinators can merge prototyping work"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-28
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in #657: gate records without closeout.py"
 ---
 
 ## For you

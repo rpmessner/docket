@@ -1,0 +1,27 @@
+# Loop: docket-nwi.71
+
+- Build name: docket-nwi.71-document-gates
+- Tickets: docket-nwi.71
+- Worktree: ~/dev/utils/docket-worktrees/docket-nwi.71-document-gates
+- Branch: chore/docket-nwi.71-document-gates
+- Base SHA: c79c12e1fe1c61bfb2c8da2d3ffa310189b5f41c
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/docket/builds/docket-nwi.71/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.71/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-nwi.71.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T03:03:54Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.71-document-gates --branch chore/docket-nwi.71-document-gates", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T03:03:54Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.71-document-gates --branch chore/docket-nwi.71-document-gates", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t1052
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T03:04:11Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t1052", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T03:09:34Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1054", "check": "gate", "head": "4ecddc58fc9a05f6725bb481cf3cd6f71218fd50", "evidence": "gates started for chore/docket-nwi.71-document-gates by t1054"}
+- Stage log: {"at": "2026-12-28T03:11:26Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1055", "check": "gate", "head": "b6fbe99c6612072e551c5c89e957663d0909117f", "evidence": "gates started for chore/docket-nwi.71-document-gates by t1055"}
+- Stage log: {"at": "2026-12-28T04:09:24Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t805", "outcome": "resume", "resume_at": "build", "reason": "stopped per owner instruction 62d679285b4a: only serves closeout.py, which is being deleted; clean commit b6fbe99c kept", "evidence": "hc kill t1052"}

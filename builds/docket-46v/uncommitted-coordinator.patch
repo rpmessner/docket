@@ -1,0 +1,99 @@
+diff --git i/docs/coordinator.md w/docs/coordinator.md
+index 14b6dd23..b56665c7 100644
+--- i/docs/coordinator.md
++++ w/docs/coordinator.md
+@@ -16,7 +16,11 @@ For the coordinator session of this repo. It records what cannot be read from th
+ - Declare release branches in `release_branches`, separate from the work branch. Never agent-merge
+   into one; `release_branch` in `docket pull show --json` is a refusal, not approval.
+ - Captures for pull request bodies live on the `pr-assets` branch, in its own worktree. Never put a
+-  capture of the owner's real window there: the repo is public.
++  capture of the owner's real window there: the repo is public. When the build left
++  `evidence/manifest.json`, close-out pushes the pictures and writes the `| Change | Before | After |`
++  table under Evidence itself: `pr.md` keeps only the Captured line, or check-body refuses every row as a
++  duplicate (2026-12-19, xg4.36). Keep abandoned attempts' records out of `builds/<ticket>/`: publish
++  refuses any file there that isn't a document path (2026-12-20, xg4.13; skills sk-xr6 adds the rule).
+ - The main checkout stays on `main`. Tickets are created there. Briefs, reports and evidence are written
+   there under `builds/<ticket>/` and copied into the build's branch at close-out.
+ - The restart record for every build (terminal, worktree, branch, base, model, rounds) is one
+@@ -57,6 +61,40 @@ Launch everything that is ready, one `launch.py` command after another from the
+ `launch.md`, Launch a build). Parallel builds that touch the same view are expected;
+ conflicts are fixed at integration, not avoided by running one at a time.
+ 
++A publish queue script that is already running never sees `sed -i` edits: bash keeps reading the old file.
++Keep the queue in a list file that the loop reads one line at a time, and edit that list instead.
++
++After committing a conflict fix in a build's worktree, run `launch.py review-start <ticket>` again before
++republishing: publish ties the review to the head, and it fails at the end of the gate otherwise. Run it before that
++publish starts: a review recorded while the publish is already gating doesn't count for that run.
++
++Design questions: `file-design-question.py` hides docket's error. A refusal there is usually "name each pictured
++change in the ask": the ask must contain every change name exactly as written. Publish design pictures to
++`pr-assets` as `<ticket>/<change>/<file>.png`, with one folder per change and width, and order the report's
++`Image:` lines option by option, each change's before before its after.
++
++A build parked to wait for another ticket's merge (a main fix, a sibling) must be held with
++`docket hold <id> --waits-on <that ticket> --reason '…'`. A message asking it to wait records nothing, and a build
++without its own Go raises no wake: on 2026-12-22 four builds sat 18 hours after their fix merged, and 2tn and
++xg4.47 another day.
++
++A coordinator merge commit in a build worktree must be titled exactly
++`chore(<id>): merge main into $(git -C <worktree> branch --show-current)`. Take the branch name from git, never
++from the worktree folder name, which can differ: publish's review check rejects any other title, after the full gate.
++
++On a design answer, retire the design round and run the after-pick `launch.py go` in the same turn. If retire
++stops part-way, finish by hand (archive the branch, remove the worktree) and launch anyway: xg4.42's Condense pick
++sat 24 hours behind a half-finished retire. Builds may not run `docket question`: save
++`docket question show <id> --json` to `builds/<ticket>/design-question.json` before launch and point the brief there.
++
++Publish refuses pictures once its main merge brings code changes after the capture head. A build with pictures then
++needs a recapture round: merge main, retake Before at main and After at the merged head, explain any pixel change. Send
++it close to the publish: each later code merge to main makes a waiting capture stale again. Mac pictures come from the
++work_mac session through an owner step. A round sent by hand with `hc send` leaves the brief and report numbers out of
++step, and `launch.py round` refuses: add a placeholder `brief-rN.md` naming the hand-sent round. If the previous brief
++holds only `## This round`, give the next round every fill section. Builders' scratch copies of main under `.pi/` hold
++symlinks that publish refuses; remove them before publishing.
++
+ ## Closing out a build
+ 
+ 1. Read the report. Merge the integration branch into the build branch if it moved.
+@@ -102,8 +140,16 @@ wait for a fresh Approve on the tab. Never ask for approval or file a question a
+    Stop if the install fails, HEAD moves or the worktree becomes dirty. Before the first receipt
+    carrying consumer contract version 1, follow the [consumer rollout](../README.md#consumer-contract).
+ 5. Relaunch the owner's window so it runs the new build: end the running `docket ui` on his docket
+-   workspace if open and start it there, silently, from his home folder. Confirm the new PID and
+-   `source_sha` with `docket ui state`. Only after success, use the installed CLI in the same shell
++   workspace if open and start it there, silently, from his home folder. First wait until no
++   registered project's `.git/.docket-write-lock` exists: ending the window mid-write loses the
++   owner's answer and leaves the lock behind (2026-12-19, a lost approval in skills; docket-11u).
++   Hyprland's config is Lua, so `hyprctl dispatch closewindow|exec` fails: end the PID from
++   `pgrep -f "$HOME/.cargo/bin/docket ui$"`, then start with
++   `hyprctl eval "hl.exec_cmd('env -C $HOME $HOME/.cargo/bin/docket ui', { workspace = '11' })"`
++   (set `HYPRLAND_INSTANCE_SIGNATURE` from `$XDG_RUNTIME_DIR/hypr/` if the shell lacks it).
++   Confirm the new PID and
++   `source_sha` with `docket ui state` (until docket-39o lands it fails on a large window state; use the
++   install checkout's `git rev-parse HEAD`). Only after success, use the installed CLI in the same shell
+    as step 4: `docket install-receipt publish "$sha"`. It checks the CLI and live window again.
+    `docket install-receipt --json` reads the last verified generation even with the window closed.
+    This is the only time the coordinator touches his window. Never drive, capture or close it for a test.
+@@ -145,3 +191,21 @@ is stalled. Run `docket stalled` before stopping. Chat is not a record.
+ 
+ New tickets are named to the owner in the same message that files them: id, repo, and whether it needs
+ his Go.
++
++Design questions: `--evidence` order follows the `--design-options` JSON order (options as given by
++`--option`, changes in the JSON's order), before then after. If you read the URLs from a file, end the
++file with a newline: `while read` drops an unterminated last line, and docket then refuses the
++question with "expected unique immutable design images in evidence order" (2026-12-20, xg4.29).
++
++Coordinator shells are zsh: an unquoted `$VAR` does not word-split, so `for c in $LIST` runs once with the whole string. Build lists as arrays (`L=(a b c); for c in "${L[@]}"`). A design question built that way failed with the generic "invalid question fields or evidence" (2026-12-20, p9m.13).
++A confirming design question that shows built captures must not reuse the build's evidence file names in pr-assets: publish refuses PR images equal to a question's proposal URLs ("use new pr-assets captures"). Name the question's files differently, or the build's `built-before.png` / `built-after.png`.
++
++A design question takes at most 16 images, each URL once and in exactly one option; every image must belong to an option change named in the ask. States that look the same in every option (loading, empty, error) go in each option as its own copy at its own path; to stay under 16, combine them into one picture per option (`montage ... -tile 4x1`).
++
++Build briefs with pictures must say every PNG basename is unique across all changes and extras (for example `before-<change>.png`, `after-<change>.png`): publish refuses a second `after.png` in another folder as a duplicate picture (2026-12-25, docket-ism; also p9m.26).
++
++Review #600-style changes by opening what the new control leads to, not only the control: docket-ism showed the right count on the Projects button but the menu it opened lost its arrows and type button (2026-12-25, docket-cuj).
++
++After every fix round, run `launch.py review-start <ticket>` again before `closeout.py publish`: publish refuses "no review recorded for this head" otherwise (2026-12-25, docket-nwi.62 and docket-yxv).
++
++scripts/gate.sh does not build docket-cli with --no-default-features; verify-merge does. #607 broke that build and only the next merge-policy build noticed (2026-12-25, docket-tjf).

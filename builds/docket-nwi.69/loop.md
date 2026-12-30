@@ -1,0 +1,48 @@
+# Loop: docket-nwi.69
+
+- Build name: docket-nwi.69-lock-flake
+- Tickets: docket-nwi.69
+- Worktree: ~/dev/utils/docket-worktrees/docket-nwi.69-lock-flake
+- Branch: fix/docket-nwi.69-lock-flake
+- Base SHA: 02e88714d4faddf3f32f05234f6a55849075099d
+- Coordinator: t805
+- Harness: pi
+- Model: openai-codex/gpt-6.2-luna
+- Brief: ~/dev/utils/docket/builds/docket-nwi.69/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.69/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/docket/docket-nwi.69.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T20:38:04Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.69-lock-flake --branch fix/docket-nwi.69-lock-flake", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T20:38:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name docket-nwi.69-lock-flake --branch fix/docket-nwi.69-lock-flake", "foreman": "t805"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9tr
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T20:38:18Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-luna", "evidence": "terminal t9tr", "foreman": "t805"}
+- Stage log: {"at": "2026-12-27T20:39:05Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t805", "outcome": "resume", "resume_at": "build", "reason": "Luna is not available on the ChatGPT account; restarting on Sol", "evidence": "hc: Codex error gpt-6.2-luna not supported"}
+- Stage log: {"at": "2026-12-27T20:39:35Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t805", "outcome": "resume", "resume_at": "build", "reason": "Luna is not available on the ChatGPT account (Codex error); stopping to restart on Sol", "evidence": "hc kill t9tr"}
+- Restart: 2026-12-27T20:40:34Z previous terminal t9tr, reason terminal gone
+- Restart HEAD: 02e88714d4faddf3f32f05234f6a55849075099d
+- Restart model: openai-codex/gpt-6.2-sol
+- Restart terminal: t9tv
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T20:40:35Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t805", "outcome": "resume", "resume_at": "build", "reason": "terminal gone; restarted in the existing worktree", "evidence": "launch.py restart: t9tr -> t9tv"}
+- Stage log: {"at": "2026-12-27T20:45:11Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t9v6", "check": "gate", "head": "7c5c72c22b626d335a6f724e8d6982b5413739d9", "evidence": "gates started for fix/docket-nwi.69-lock-flake by t9v6"}
+- Stage log: {"at": "2026-12-27T22:08:12Z", "kind": "check", "check": "gate", "head": "7c5c72c22b626d335a6f724e8d6982b5413739d9", "result": "pass", "stage": "build", "foreman": "t9v6", "evidence": "builds/docket-nwi.69/gates.json"}
+- Stage log: {"at": "2026-12-27T22:08:53Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 7c5c72c22b626d335a6f724e8d6982b5413739d9", "foreman": "t805", "head": "7c5c72c22b626d335a6f724e8d6982b5413739d9"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.69/report.md at 2026-12-27T22:08:56Z
+- Stage log: {"at": "2026-12-27T22:08:59Z", "kind": "check", "check": "gate", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-nwi.69/gates.json", "tested": "7c5c72c22b626d335a6f724e8d6982b5413739d9"}
+- Stage log: {"at": "2026-12-27T22:08:59Z", "kind": "check", "check": "review", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "result": "pass", "stage": "review", "foreman": "t805", "evidence": "builds/docket-nwi.69/pr.md"}
+- Stage log: {"at": "2026-12-27T22:08:59Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "foreman": "t805", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4"}
+- Stage log: {"at": "2026-12-27T22:09:05Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/646 at b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "foreman": "t805", "pull_pin": {"pull": "https://github.com/rpmessner/docket/pull/646", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "target": "main", "base": "02e88714d4faddf3f32f05234f6a55849075099d"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/646", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "status": "started"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/646", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "status": "cleared"}
+- Stage log: {"at": "2026-12-28T00:56:56Z", "kind": "event", "event": "check-start", "stage": "merge-approval", "foreman": "t805", "check": "gate", "head": "ec898dab2f11eb8270f8ebd196412fa231fc4993", "evidence": "gates started for trial merge by t805"}
+- Stage log: {"at": "2026-12-28T02:26:56Z", "kind": "check", "check": "gate", "head": "ec898dab2f11eb8270f8ebd196412fa231fc4993", "result": "pass", "stage": "merge-approval", "foreman": "t805", "evidence": "builds/docket-nwi.69/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/docket/pull/646", "head": "b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "status": "started"}
+- Stage log: {"at": "2026-12-28T02:27:09Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/646 at b88712a90288a9a8eea466fb289f7cfbbf57d8b4", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T02:27:26Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/646", "foreman": "t805"}
+- Stage log: {"at": "2026-12-28T02:27:34Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in #646", "foreman": "t805"}
