@@ -1,0 +1,9 @@
+# Docket self-install
+
+`83c3745c` on `feat/docket-uba.12-self-install` adds the agreed `.agents/closeout.toml` and `docket ui relaunch <sha>`. The relaunch opens a detached replacement on the old window's workspace, verifies its PID and SHA, then retires the old window under the project write locks and publishes the receipt. Merged finishes with missing commands now return `not_allowed` with `missing: "<command>"` lines, without consuming the run. The tests cover omitted, empty and incorrect lists, a corrected finish at the same approved head, and owner approval for `.agents/closeout.toml`.
+
+**Verified:** `cargo fmt --all --check`, workspace Clippy with `-D warnings`, the core, CLI, platform (with `window`) and window test suites, and CLI-only `--test connect` (41 passed). `docket check --all` reported no errors; existing project warnings remain. The exact `sh -c` declaration ran the real `scripts/install.py` against a Cargo recorder: empty wrapper, four jobs, nice 19, the checkout SHA, and invocation of the freshly installed path.
+
+**Try it:** In the build worktree, run `nice -n 19 env RUSTC_WRAPPER= CARGO_BUILD_JOBS=4 DOCKET_SOURCE_SHA=1111111111111111111111111111111111111111 cargo build -p docket-cli --locked`, then `python3 /tmp/docket-uba12-check/scratch-window.py`. The recording launcher checks workspace 15 and no initial focus. The native scratch window waits on both an initial and a late write lock, and still reports the new PID and SHA after `SIGKILL` to the caller's group. No-window and wrong-SHA cases refuse; the wrong-SHA case leaves the old window and receipt intact. The successful case publishes generation 8 from 7. Logs: `/tmp/docket-uba12-check/scratch.v5.log` and `/tmp/docket-uba12-check/connect.v5.log`.
+
+No live Foreman run or production install was attempted. The owner's window and data were not used, and no scratch window remains. Nothing was pushed.
