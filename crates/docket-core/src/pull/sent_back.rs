@@ -35,6 +35,35 @@ pub struct Record {
     pub delivery: Delivery,
 }
 
+impl Record {
+    /// The saved decision and its evidence, as free text for the Foreman answer.
+    #[must_use]
+    pub fn answer_text(&self) -> String {
+        let mut heading = String::from("Sent back");
+        if let Some(receipt) = read_receipt(self) {
+            heading = receipt.heading();
+            if let Some(detail) = receipt.detail() {
+                heading.push_str(": ");
+                heading.push_str(detail);
+            }
+        }
+        let mut lines = vec![heading];
+        if let Some(base) = &self.conflicts_with {
+            lines.push(format!("Conflicts with {base}"));
+        }
+        if !self.checks.is_empty() {
+            let names: Vec<_> = self
+                .checks
+                .iter()
+                .map(|check| check.name.as_str())
+                .collect();
+            lines.push(format!("Checks failed: {}", names.join(", ")));
+        }
+        lines.extend(self.design_gaps.iter().cloned());
+        lines.join("\n")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Receipt {
     #[serde(skip_serializing_if = "Option::is_none")]

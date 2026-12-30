@@ -834,6 +834,11 @@ impl Questions {
                 }
             }
         }
+        let notification = notification.filter(|_| {
+            question.header.ticket.as_deref().is_none_or(|ticket| {
+                matches!(crate::foreman::owns_ticket(&self.root, ticket), Ok(false))
+            })
+        });
         Ok(Change {
             question,
             notification,

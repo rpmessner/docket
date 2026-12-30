@@ -10,6 +10,7 @@ pub(super) enum Notice {
         record: Box<Record>,
         attempt: Attempt,
         watched: bool,
+        branch: String,
     },
 }
 impl Notice {
@@ -102,6 +103,7 @@ fn publish(
     previous: Option<&Record>,
     receipt: &sent_back::Receipt,
     watched: bool,
+    branch: String,
 ) -> Result<Notice, PublishError> {
     let attempt = if previous.is_some() {
         Attempt::publish(root, &record, previous)
@@ -125,6 +127,7 @@ fn publish(
         record: Box::new(record),
         attempt,
         watched,
+        branch,
     })
 }
 
@@ -273,6 +276,7 @@ impl Shell {
         let reason = reason.to_owned();
         let root = root.to_owned();
         let pull = p.clone();
+        let branch = p.head_ref_name.clone();
         self.pulls.sending.insert(key.clone(), Receipt::Saving);
         self.pulls.fix_errors.remove(&key);
         cx.notify();
@@ -280,7 +284,7 @@ impl Shell {
             let dir = root.clone();
             let saved = cx
                 .background_spawn(async move {
-                    publish(&dir, record, previous.as_ref(), &receipt, watched)
+                    publish(&dir, record, previous.as_ref(), &receipt, watched, branch)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
