@@ -4,6 +4,7 @@ use docket_core::{
     Repository, RepositoryError, Status,
     column::{self, Actor, Change, Column, Event, Move, Run},
     pickup::{Hold, HoldKind},
+    pull::receipt::Verdict,
 };
 use jiff::Timestamp;
 use std::{
@@ -41,6 +42,16 @@ pub(super) fn record_hold(root: &Path, id: &str, hold: &Hold) -> Result<(), Repo
         None => return Ok(()),
     };
     // The legacy hold still owns its private reason and any recheck command.
+    if matches!(card.last.cause(), Event::PullMerged | Event::ResumeCloseOut) {
+        let url = card.last.pull().unwrap_or_default().to_owned();
+        return card.pull_move(
+            Event::CloseOutWait,
+            Actor::Coordinator,
+            &url,
+            Some("Close-out is blocked. Check the coordinator's install or release instructions."),
+            at,
+        );
+    }
     card.wait(Actor::Coordinator, &reason, at)
 }
 
@@ -51,6 +62,18 @@ pub(super) fn release_hold(root: &Path, id: &str, at: Timestamp) -> io::Result<(
     };
     if card.last.column() != Column::Blocked {
         return Ok(());
+    }
+    if card.last.cause() == Event::CloseOutWait {
+        let url = card.last.pull().unwrap_or_default().to_owned();
+        return card
+            .pull_move(
+                Event::ResumeCloseOut,
+                Actor::Coordinator,
+                &url,
+                Some(MERGED),
+                at,
+            )
+            .map_err(io::Error::other);
     }
     let can_clear = match card.last.actor() {
         Actor::Coordinator => true,
@@ -68,6 +91,186 @@ pub(super) fn release_hold(root: &Path, id: &str, at: Timestamp) -> io::Result<(
     Ok(())
 }
 
+const MERGED: &str = "Merged. Finish any required install or release, then close the ticket.";
+const GATE_FAILED: &str = "The coordinator's gate failed. Fix and rerun the gate.";
+
+#[derive(Clone, Copy)]
+pub(super) enum PullEvent {
+    Open { verdict: Verdict, gate_passed: bool },
+    GateFailed,
+    Merged,
+    Closed,
+}
+
+pub(super) fn observe_pull(
+    root: &Path,
+    id: &str,
+    url: &str,
+    event: PullEvent,
+    at: Timestamp,
+) -> Result<(), RepositoryError> {
+    use Event as E;
+    let Some(mut card) = Card::load(root, id)? else {
+        return Ok(());
+    };
+    if card.last.at() >= at
+        || card.last.pull().is_some_and(|previous| previous != url)
+        || matches!(
+            card.last.cause(),
+            E::PullMerged | E::CloseOutWait | E::ResumeCloseOut
+        )
+        || (card.last.column() == Column::Blocked && card.last.cause() != E::PullWait)
+    {
+        return Ok(());
+    }
+    let reason = match event {
+        PullEvent::Merged => {
+            return card.pull_move(E::PullMerged, Actor::Docket, url, Some(MERGED), at);
+        }
+        PullEvent::Closed => "Pull request closed without merging.",
+        PullEvent::GateFailed => GATE_FAILED,
+        PullEvent::Open {
+            gate_passed: false, ..
+        } if card.last.public_reason() == Some(GATE_FAILED) => return Ok(()),
+        PullEvent::Open { verdict, .. } if crate::pull::is_approved(verdict) => {
+            return if card.last.cause() == E::PullWait {
+                card.pull_move(
+                    E::PullReady,
+                    Actor::Docket,
+                    url,
+                    Some("Ready to pick up for merge."),
+                    at,
+                )
+            } else {
+                card.handoff(at)
+            };
+        }
+        PullEvent::Open { verdict, .. } => match verdict {
+            Verdict::Unavailable | Verdict::Unconfigured | Verdict::WrongPull => return Ok(()),
+            Verdict::Missing | Verdict::Stale => {
+                "Waiting for approval of the current pull request commit."
+            }
+            Verdict::ChecksFailed => "Required checks failed. Fix and rerun the checks.",
+            Verdict::ChecksMissing | Verdict::ChecksPending => {
+                "Waiting for required checks on the current commit."
+            }
+            Verdict::ReviewSkipped => "Required review did not run. Return the change to review.",
+            other @ (Verdict::OwnerApproved
+            | Verdict::RecordsOnly
+            | Verdict::ApprovalCarried
+            | Verdict::TypePersonal
+            | Verdict::TypePrototyping
+            | Verdict::SettingsAllowed
+            | Verdict::Blocked
+            | Verdict::ReleaseBranch
+            | Verdict::Malformed
+            | Verdict::UnsupportedVersion
+            | Verdict::WrongTarget
+            | Verdict::Unrecorded
+            | Verdict::WorkBranchUnresolved
+            | Verdict::BaseBehind
+            | Verdict::NotOwner
+            | Verdict::NotWindow
+            | Verdict::Ambiguous
+            | Verdict::Closed) => crate::pull::message(other),
+        },
+    };
+    if card.last.cause() == E::PullWait && card.last.public_reason() == Some(reason) {
+        return Ok(());
+    }
+    card.pull_move(E::PullWait, Actor::Docket, url, Some(reason), at)
+}
+
+pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), RepositoryError> {
+    // A legacy close in a records/build worktree is not a close-out in main.
+    if Repository::main_checkout(root)? != root {
+        return Ok(());
+    }
+    let repo = Repository::load(root)?;
+    let Some(last) = repo.get(id).and_then(docket_core::Ticket::column_move) else {
+        return Ok(());
+    };
+    let mut card = Card {
+        root,
+        id,
+        last: last.clone(),
+    };
+    let at = Timestamp::now();
+    if let Some(url) = last.pull().filter(|_| {
+        matches!(
+            last.cause(),
+            Event::PullMerged | Event::CloseOutWait | Event::ResumeCloseOut
+        )
+    }) {
+        card.pull_move(Event::FinishCloseOut, Actor::Docket, url, None, at)?;
+    } else if foreman {
+        let actor = if last.column() == Column::InProgress {
+            Actor::Worker
+        } else {
+            Actor::Docket
+        };
+        card.apply(Event::Complete, actor, Run::HandedOff, None, at)?;
+    }
+    if card.last.column() == Column::Done {
+        clear_dependents(root, id)?;
+    }
+    Ok(())
+}
+
+fn clear_dependents(root: &Path, id: &str) -> Result<(), RepositoryError> {
+    let mut roots = std::collections::BTreeSet::from([root.to_path_buf()]);
+    match docket_core::coordinator::Config::read() {
+        Ok(config) => roots.extend(config.repos.into_iter().map(docket_platform::expand_home)),
+        Err(error) => warn(id, Err(error)),
+    }
+    let configured = roots.into_iter().collect::<Vec<_>>();
+    let repos: std::collections::BTreeMap<_, _> = configured
+        .iter()
+        .filter_map(|checkout| {
+            let Ok(repo) = Repository::load_with(checkout, Some(&configured)) else {
+                return None;
+            };
+            Some((checkout, repo))
+        })
+        .collect();
+    for (checkout, repo) in &repos {
+        for ticket in repo.list(None, None) {
+            let Some(last) = ticket.column_move() else {
+                continue;
+            };
+            if last.cause() != Event::ScheduleBlocked
+                || !ticket.blocked_by.iter().any(|blocker| blocker == id)
+                || !ticket.blocked_by.iter().all(|blocker| {
+                    repo.get(blocker).map_or_else(
+                        || {
+                            ticket
+                                .foreign_blockers
+                                .get(blocker)
+                                .and_then(|edge| edge.repo.as_ref())
+                                .and_then(|other| repos.get(other))
+                                .and_then(|other| other.get(blocker))
+                                .is_some_and(|t| t.column() == Column::Done)
+                        },
+                        |t| t.column() == Column::Done,
+                    )
+                })
+            {
+                continue;
+            }
+            if let Some(mut card) = Card::from_repo(checkout, repo, &ticket.id) {
+                card.apply(
+                    Event::ClearWait,
+                    Actor::Docket,
+                    Run::Idle,
+                    None,
+                    Timestamp::now(),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Card<'a> {
     root: &'a Path,
     id: &'a str,
@@ -76,6 +279,13 @@ pub(super) struct Card<'a> {
 
 impl<'a> Card<'a> {
     pub(super) fn load(root: &'a Path, id: &'a str) -> Result<Option<Self>, RepositoryError> {
+        if !root
+            .join("tickets")
+            .join(format!("{id}.column.json"))
+            .exists()
+        {
+            return Ok(None);
+        }
         Ok(Self::from_repo(root, &Repository::load(root)?, id))
     }
 
@@ -114,6 +324,30 @@ impl<'a> Card<'a> {
         at: Timestamp,
     ) -> Result<(), RepositoryError> {
         self.apply(Event::Wait, actor, Run::Idle, Some(reason), at)
+    }
+
+    fn pull_move(
+        &mut self,
+        cause: Event,
+        actor: Actor,
+        url: &str,
+        public_reason: Option<&str>,
+        at: Timestamp,
+    ) -> Result<(), RepositoryError> {
+        self.last = Repository::move_pull_column(
+            self.root,
+            self.id,
+            &self.last,
+            Change {
+                cause,
+                actor,
+                run: Run::HandedOff,
+                public_reason,
+                at,
+            },
+            url,
+        )?;
+        Ok(())
     }
 
     pub(super) fn apply(

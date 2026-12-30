@@ -1490,7 +1490,24 @@ fn asking_for_more_evidence_signals_the_run_instead_of_leaving_it_waiting() {
 
 #[test]
 fn a_push_after_approval_needs_a_new_pinned_answer_before_finish() {
+    merge_and_finish(false);
+}
+
+#[test]
+fn foreman_hands_off_a_required_install_without_closing_or_holding_the_slot() {
+    merge_and_finish(true);
+}
+
+fn merge_and_finish(install_required: bool) {
     let machine = Machine::new();
+    if install_required {
+        put(
+            &machine.root.join(".agents/closeout.toml"),
+            "target = 'local'\ninstall = 'true'\n",
+        );
+        git(&machine.root, &["add", ".agents/closeout.toml"]);
+        git(&machine.root, &["commit", "-m", "Declare install"]);
+    }
     let ticket = machine.ticket("Change code");
     schedule_card(&machine, &ticket);
     machine.exec(&["go", &ticket, "--owner"]);
@@ -1521,10 +1538,11 @@ fn a_push_after_approval_needs_a_new_pinned_answer_before_finish() {
     assert_eq!(card(&machine, &ticket).column(), Column::InProgress);
     peer.ack(&id);
     peer.apply(&merge(run, "m2", NEW_HEAD), "m2");
-    let review = card(&machine, &ticket);
-    assert_eq!(review.column(), Column::Review);
+    let waiting = card(&machine, &ticket);
+    assert_eq!(waiting.column(), Column::Blocked);
+    assert_eq!(waiting.pull(), Some(PULL));
     peer.apply(&merge(run, "m2", NEW_HEAD), "m2");
-    assert_eq!(card(&machine, &ticket), review);
+    assert_eq!(card(&machine, &ticket), waiting);
     peer.send(&finish(run, "f1", FinishOutcome::Merged, Some(NEW_HEAD)));
     peer.refused(RefusalCode::NotAllowed);
     machine.approve(NEW_HEAD);
@@ -1543,12 +1561,32 @@ fn a_push_after_approval_needs_a_new_pinned_answer_before_finish() {
         (AnswerOutcome::Approved, Some(NEW_HEAD))
     );
     peer.ack(&id);
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
     machine.pull(&ticket, NEW_HEAD, "MERGED");
-    peer.apply(
-        &finish(run, "f2", FinishOutcome::Merged, Some(NEW_HEAD)),
-        "f2",
-    );
+    let finished = finish(run, "f2", FinishOutcome::Merged, Some(NEW_HEAD));
+    peer.apply(&finished, "f2");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
-    assert_eq!(shown.status, "closed");
+    if install_required {
+        assert_eq!(shown.status, "in_progress");
+        let review = card(&machine, &ticket);
+        assert_eq!(review.column(), Column::Review);
+        peer.apply(&finished, "f2");
+        assert_eq!(card(&machine, &ticket), review);
+        let capacity: Capacity = machine.read(&["capacity", "--json"]);
+        assert_eq!(capacity.running, 0);
+        let hold = ["hold", &ticket, "--reason", "Install failed"];
+        machine.exec(&hold);
+        let blocked = card(&machine, &ticket);
+        assert_eq!(blocked.column(), Column::Blocked);
+        machine.exec(&["pull", "show", PULL]);
+        assert_eq!(card(&machine, &ticket), blocked);
+        machine.exec(&["release", &ticket]);
+        assert_eq!(card(&machine, &ticket).column(), Column::Review);
+        machine.exec(&hold);
+        machine.exec(&["close", &ticket, "--reason", "Install verified"]);
+    } else {
+        assert_eq!(shown.status, "closed");
+    }
+    assert_eq!(card(&machine, &ticket).column(), Column::Done);
     peer.disconnect();
 }

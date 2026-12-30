@@ -208,6 +208,66 @@ pub fn ticket_rule_answer(
     (project_type, Some(answer))
 }
 
+/// Whether the committed project instructions declare a post-merge install.
+/// # Errors
+/// The cached declaration exists but cannot be read or parsed.
+fn declares_install(main: &Path) -> io::Result<bool> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Declaration {
+        target: String,
+        install: String,
+    }
+    let Some(text) = merge_types::committed_blob(main, "HEAD", ".agents/closeout.toml")? else {
+        return Ok(false);
+    };
+    let parsed: Declaration = toml::from_str(&text).map_err(io::Error::other)?;
+    Ok(!parsed.target.trim().is_empty() && !parsed.install.trim().is_empty())
+}
+
+/// A Foreman merge may close the ticket only when no post-merge step applies.
+/// Unreadable rules retain the ticket for the coordinator instead of assuming a skip.
+#[must_use]
+pub fn post_merge_required(
+    repo: &Repository,
+    ticket: &crate::Ticket,
+    pull: impl FnOnce() -> Option<crate::rules::Pull>,
+) -> bool {
+    use crate::{
+        rules::{Stage, Ticket},
+        settings::format::StepPoint,
+    };
+    let Ok(declared) = declares_install(&repo.root) else {
+        return true;
+    };
+    let Some(store) = followed_store(&repo.root) else {
+        return declared;
+    };
+    let Some((document, _)) = store.effective_source(jiff::Timestamp::now()) else {
+        return true;
+    };
+    let Ok(copy) = store.existing_copy(&ticket.id) else {
+        return true;
+    };
+    let after_merge = |steps: &[crate::settings::format::CustomStep]| {
+        steps.iter().any(|step| step.point == StepPoint::AfterMerge)
+    };
+    if after_merge(&document.custom_steps)
+        || copy.as_ref().is_some_and(|c| after_merge(&c.custom_steps))
+    {
+        return true;
+    }
+    (declared || document.install_step.is_some() || copy.is_some_and(|c| c.install_step.is_some()))
+        && ticket_rule_answer(
+            &repo.root,
+            &ticket.id,
+            Ticket::read(repo, ticket),
+            pull().as_ref(),
+        )
+        .1
+        .is_none_or(|answer| answer.applies(Stage::Install))
+}
+
 fn followed_store(checkout: &Path) -> Option<crate::settings::Store> {
     let Ok(main) = super::super::recorded::main_root(checkout) else {
         return None;
@@ -629,6 +689,12 @@ impl<'a> Store<'a> {
         Some((ticket.parent()?.parent()?.to_path_buf(), id))
     }
 
+    /// The ticket named by a tracked pull branch, not a watch-only pull.
+    #[must_use]
+    pub fn tracked_build_location(&self, branch: &str) -> Option<(PathBuf, String)> {
+        self.build_location(branch).filter(|_| !self.watched)
+    }
+
     fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
         let (main, id) = self.build_location(head_ref_name)?;
         let stages = Stages::load(&main, &id, head_ref_name, head)?;
@@ -647,7 +713,7 @@ impl<'a> Store<'a> {
         outcome: Outcome,
         commands: &[&str],
     ) -> io::Result<String> {
-        let Some((main, id)) = self.build_location(head.branch).filter(|_| !self.watched) else {
+        let Some((main, id)) = self.tracked_build_location(head.branch) else {
             return Err(io::Error::other(
                 "expected a tracked pull branch that names a Docket ticket",
             ));

@@ -8,7 +8,8 @@ docket_fsm::machine! {
     states { Backlog, Ready, InProgress, Review, Blocked, Done }
     events {
         Schedule, ScheduleBlocked, PickUp, PickUpReview, HandOff, Complete,
-        FixNow, QueueFix, Wait, ClearWait, PutAside, CloseWithoutDelivery, Reopen
+        FixNow, QueueFix, Wait, ClearWait, PutAside, CloseWithoutDelivery, Reopen,
+        PullWait, PullReady, PullMerged, CloseOutWait, ResumeCloseOut, FinishCloseOut
     }
     effects {}
     refusals { WrongColumn }
@@ -26,6 +27,12 @@ docket_fsm::machine! {
         Ready | InProgress | Review | Blocked + PutAside => Backlog;
         Backlog | Ready | InProgress | Review | Blocked + CloseWithoutDelivery => Done;
         Done + Reopen => Backlog;
+        Ready | InProgress | Review | Blocked + PullWait => Blocked;
+        Blocked + PullReady => Ready;
+        Ready | InProgress | Review | Blocked + PullMerged => Review;
+        Review + CloseOutWait => Blocked;
+        Blocked + ResumeCloseOut => Review;
+        Review | Blocked + FinishCloseOut => Done;
     }
     refuse {
         Ready | InProgress | Review | Blocked | Done + Schedule => WrongColumn;
@@ -41,6 +48,12 @@ docket_fsm::machine! {
         Backlog | Done + PutAside => WrongColumn;
         Done + CloseWithoutDelivery => WrongColumn;
         Backlog | Ready | InProgress | Review | Blocked + Reopen => WrongColumn;
+        Backlog | Done + PullWait => WrongColumn;
+        Backlog | Ready | InProgress | Review | Done + PullReady => WrongColumn;
+        Backlog | Done + PullMerged => WrongColumn;
+        Backlog | Ready | InProgress | Blocked | Done + CloseOutWait => WrongColumn;
+        Backlog | Ready | InProgress | Review | Done + ResumeCloseOut => WrongColumn;
+        Backlog | Ready | InProgress | Done + FinishCloseOut => WrongColumn;
     }
 }
 
@@ -91,6 +104,12 @@ enum CauseFormat {
     PutAside,
     CloseWithoutDelivery,
     Reopen,
+    PullWait,
+    PullReady,
+    PullMerged,
+    CloseOutWait,
+    ResumeCloseOut,
+    FinishCloseOut,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -126,6 +145,8 @@ pub struct Move {
     at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pull: Option<String>,
 }
 
 impl Move {
@@ -149,7 +170,18 @@ impl Move {
         self.public_reason.as_deref()
     }
 
+    #[must_use]
+    pub const fn cause(&self) -> Event {
+        self.cause
+    }
+
+    #[must_use]
+    pub fn pull(&self) -> Option<&str> {
+        self.pull.as_deref()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        check_pull(self.cause, self.pull())?;
         if destination(self.from, self.cause, self.public_reason.as_deref())? != self.column {
             return Err("saved column does not match the move");
         }
@@ -169,7 +201,8 @@ pub struct Change<'a> {
 }
 
 impl Change<'_> {
-    pub(crate) fn apply(self, from: Column) -> Result<Move, &'static str> {
+    pub(crate) fn apply(self, from: Column, pull: Option<&str>) -> Result<Move, &'static str> {
+        check_pull(self.cause, pull)?;
         let column = destination(from, self.cause, self.public_reason)?;
         if !permits_actor(from, self.cause, self.actor) {
             return Err("actor cannot make this move");
@@ -186,8 +219,28 @@ impl Change<'_> {
             actor: self.actor,
             at: self.at,
             public_reason: self.public_reason.map(str::trim).map(str::to_owned),
+            pull: pull.map(str::to_owned),
         })
     }
+}
+
+fn check_pull(cause: Event, pull: Option<&str>) -> Result<(), &'static str> {
+    use Event as E;
+    let needs_pull = matches!(
+        cause,
+        E::PullWait
+            | E::PullReady
+            | E::PullMerged
+            | E::CloseOutWait
+            | E::ResumeCloseOut
+            | E::FinishCloseOut
+    );
+    if needs_pull != pull.is_some()
+        || pull.is_some_and(|url| crate::forge::pull_identity(url).is_none())
+    {
+        return Err("a pull move must name its GitHub pull request");
+    }
+    Ok(())
 }
 
 fn destination(
@@ -202,7 +255,7 @@ fn destination(
         .is_some_and(|reason| reason.trim().is_empty() || reason.contains(char::is_control))
         || (matches!(
             cause,
-            E::ScheduleBlocked | E::Wait | E::CloseWithoutDelivery
+            E::ScheduleBlocked | E::Wait | E::CloseWithoutDelivery | E::PullWait | E::CloseOutWait
         ) && public_reason.is_none())
     {
         return Err("provide a nonblank, single-line public reason");
@@ -226,8 +279,11 @@ pub fn permits_actor(from: Column, cause: Event, actor: Actor) -> bool {
         E::Complete if from == Column::InProgress => {
             matches!(actor, A::Worker | A::Owner | A::Coordinator)
         }
-        E::Complete => actor == A::Docket,
+        E::Complete | E::PullWait | E::PullReady | E::PullMerged | E::FinishCloseOut => {
+            actor == A::Docket
+        }
         E::ClearWait => matches!(actor, A::Docket | A::Coordinator),
         E::Wait => matches!(actor, A::Docket | A::Coordinator | A::Foreman),
+        E::CloseOutWait | E::ResumeCloseOut => actor == A::Coordinator,
     }
 }

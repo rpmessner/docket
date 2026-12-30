@@ -44,6 +44,30 @@ impl Repository {
         expected: Option<&Move>,
         change: Change<'_>,
     ) -> Result<Move, RepositoryError> {
+        Self::save_column(root, id, expected, change, None)
+    }
+
+    /// Save a move for a verified pull observation or coordinator close-out.
+    /// The caller verifies the forge response; the move never grants merge approval.
+    /// # Errors
+    /// Refuses stale reads, unrelated pulls, invalid close-out and failed writes.
+    pub fn move_pull_column(
+        root: &Path,
+        id: &str,
+        expected: &Move,
+        change: Change<'_>,
+        pull: &str,
+    ) -> Result<Move, RepositoryError> {
+        Self::save_column(root, id, Some(expected), change, Some(pull))
+    }
+
+    fn save_column(
+        root: &Path,
+        id: &str,
+        expected: Option<&Move>,
+        change: Change<'_>,
+        pull: Option<&str>,
+    ) -> Result<Move, RepositoryError> {
         Self::with_write_lock(root, || {
             let repo = Self::local_snapshot(root, None, None)?;
             let ticket = repo
@@ -69,8 +93,11 @@ impl Repository {
                     "this actor can make that move only for an epic",
                 ));
             }
+            if let (Some(last), Some(url)) = (expected, pull) {
+                pull_move(last, change.cause, url).map_err(|error| invalid(&path, error))?;
+            }
             let moved = change
-                .apply(ticket.column())
+                .apply(ticket.column(), pull)
                 .map_err(|e| invalid(&path, e))?;
             // One line makes concurrent moves of the same ticket a Git conflict, not a mixed receipt.
             let mut text =
@@ -91,4 +118,43 @@ impl Repository {
             Ok(moved)
         })
     }
+}
+
+fn pull_move(last: &Move, cause: Event, url: &str) -> Result<(), &'static str> {
+    use Event as E;
+    if last.pull().is_some_and(|saved| saved != url) {
+        return Err("card is already following a different pull request");
+    }
+    let allowed = match cause {
+        E::PullWait | E::PullMerged => {
+            !matches!(
+                last.cause(),
+                E::PullMerged | E::CloseOutWait | E::ResumeCloseOut
+            ) && (last.column() != crate::column::Column::Blocked || last.cause() == E::PullWait)
+        }
+        E::PullReady => last.cause() == E::PullWait,
+        E::CloseOutWait => matches!(last.cause(), E::PullMerged | E::ResumeCloseOut),
+        E::ResumeCloseOut => last.cause() == E::CloseOutWait,
+        E::FinishCloseOut => matches!(
+            last.cause(),
+            E::PullMerged | E::CloseOutWait | E::ResumeCloseOut
+        ),
+        E::Schedule
+        | E::ScheduleBlocked
+        | E::PickUp
+        | E::PickUpReview
+        | E::HandOff
+        | E::Complete
+        | E::FixNow
+        | E::QueueFix
+        | E::Wait
+        | E::ClearWait
+        | E::PutAside
+        | E::CloseWithoutDelivery
+        | E::Reopen => false,
+    };
+    if !allowed {
+        return Err("pull event does not match the card's current wait or close-out");
+    }
+    Ok(())
 }
