@@ -436,6 +436,14 @@ pub(super) struct Card<'a> {
 
 impl<'a> Card<'a> {
     pub(super) fn load(root: &'a Path, id: &'a str) -> Result<Option<Self>, RepositoryError> {
+        if !Repository::board_cutover_present(root)
+            && !root
+                .join("tickets")
+                .join(format!("{id}.column.json"))
+                .exists()
+        {
+            return Ok(None);
+        }
         Ok(Self::from_repo(root, &Repository::load(root)?, id))
     }
 

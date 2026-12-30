@@ -88,14 +88,7 @@ fn set_project_type(root: &Path, kind: &str, args: &Args<'_>) -> Result<(), CliE
 pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
     if matches!(
         args.cmd.path,
-        "go" | "pause"
-            | "resume"
-            | "hold"
-            | "release"
-            | "first"
-            | "park"
-            | "unpark"
-            | "park-unmarked"
+        "go" | "pause" | "resume" | "hold" | "release" | "first" | "park-unmarked"
     ) && Repository::load(root)?.board_active()
     {
         return Err(usage("this project uses the board; move the card instead").into());

@@ -3,6 +3,7 @@ use crate::column::Column;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
@@ -47,8 +48,21 @@ fn seed(main: &Path) -> Result<Option<Seed>, RepositoryError> {
     Ok(Some(seed))
 }
 
+fn board_checkout(root: &Path) -> Result<Option<Cow<'_, Path>>, RepositoryError> {
+    let git = root.join(".git");
+    if git.is_dir() {
+        return Ok(Some(Cow::Borrowed(root)));
+    }
+    if git.try_exists().map_err(|error| io(&git, error))? {
+        return Repository::main_checkout(root).map(|main| Some(Cow::Owned(main)));
+    }
+    Ok(None)
+}
+
 impl Repository {
-    pub(crate) fn board_cutover_present(main: &Path) -> bool {
+    /// Check for a cutover record in a main checkout without opening the repository.
+    #[must_use]
+    pub fn board_cutover_present(main: &Path) -> bool {
         main.join(FILE).exists()
     }
 
@@ -62,24 +76,22 @@ impl Repository {
     /// # Errors
     /// Reports a failed Git or cutover record read.
     pub fn board_mode_current(&self) -> Result<bool, RepositoryError> {
-        if !self.root.join(".git").exists() {
+        let Some(main) = board_checkout(&self.root)? else {
             return Ok(!self.board_active());
-        }
-        let main = Self::main_checkout(&self.root)?;
+        };
         Ok(seed(&main)?.map(|seed| seed.at) == self.board_at)
     }
 
     pub(in crate::repository) fn load_board(&mut self) -> Result<(), RepositoryError> {
-        if !self.root.join(".git").exists() {
+        let Some(main) = board_checkout(&self.root)? else {
             return Ok(());
-        }
-        let main = Self::main_checkout(&self.root)?;
+        };
         let Some(mut seed) = seed(&main)? else {
             return Ok(());
         };
         self.board_at = Some(seed.at);
         for ticket in self.tickets.values_mut() {
-            let latest = if main == self.root {
+            let latest = if main.as_ref() == self.root {
                 ticket.column_move.take()
             } else {
                 read(&path(&main, &ticket.id))?
