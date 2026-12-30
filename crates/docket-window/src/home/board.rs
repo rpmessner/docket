@@ -262,7 +262,7 @@ impl Shell {
                 let deck = match self.status_slot(repo, &ticket.id) {
                     ticket_state::Slot::Granted { .. } => Deck::Starting,
                     ticket_state::Slot::Queued { place, .. } => Deck::Queued { place },
-                    _ => Deck::Unranked,
+                    ticket_state::Slot::None | ticket_state::Slot::Lapsed { .. } => Deck::Unranked,
                 };
                 let project = project_order.iter().position(|root| *root == repo.root);
                 (

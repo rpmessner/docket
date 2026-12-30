@@ -83,15 +83,15 @@ fn switching_a_project_opens_the_board_without_cards_for_grouping_tickets() {
     use docket_core::{CutoverRow, Role};
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
-    fs::write(
-        root.join("tickets/test-2.md"),
-        COMPLETE
-            .replace("test-1", "test-2")
-            .replace("labels: []", "labels: [wayfinder:map]"),
-    )
-    .expect("planning map");
+    let map = COMPLETE
+        .replace("test-1", "test-2")
+        .replace("labels: []", "labels: [wayfinder:map]");
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .expect("planning map")
+        .write_all(map.as_bytes())
+        .expect("write map");
     for id in ["test-1", "test-2"] {
-        fs::write(root.join(format!("tickets/{id}.column.json")), r#"{"from":"ready","column":"blocked","cause":"wait","actor":"coordinator","at":"2026-12-29T00:00:00Z","public_reason":"Old planning wait"}"#).expect("old column");
+        fs::File::create_new(root.join(format!("tickets/{id}.column.json"))).expect("old column").write_all(br#"{"from":"ready","column":"blocked","cause":"wait","actor":"coordinator","at":"2026-12-29T00:00:00Z","public_reason":"Old planning wait"}"#).expect("write column");
     }
     let repo = Repository::load(&root).expect("legacy repo");
     repo.switch_to_board(

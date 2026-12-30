@@ -48,6 +48,10 @@ fn seed(main: &Path) -> Result<Option<Seed>, RepositoryError> {
 }
 
 impl Repository {
+    pub(crate) fn board_cutover_present(main: &Path) -> bool {
+        main.join(FILE).exists()
+    }
+
     /// Whether this checkout's project runs from saved columns, not legacy approval.
     #[must_use]
     pub fn board_active(&self) -> bool {

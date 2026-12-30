@@ -741,7 +741,7 @@ esac
 
     #[test]
     fn board_switch_requires_fresh_owner_resolutions_and_keeps_live_work_and_receipts() {
-        use docket_core::{Repository, column::Column, pull::receipt::Store};
+        use docket_core::pull::receipt::Store;
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let root = home.join("alpha");
@@ -785,9 +785,13 @@ esac
         };
         let listing = home.join("listing.json");
         write(&listing, roster(&head));
-        let preview: serde_json::Value = read_json(home, &root, &["column", "preview", "--json"]);
+        let preview = docket(home, &root)
+            .args(["column", "preview", "--json"])
+            .output()
+            .unwrap();
+        assert!(preview.status.success(), "{preview:?}");
         let preview_path = home.join("preview.json");
-        write(&preview_path, preview.to_string());
+        write(&preview_path, String::from_utf8(preview.stdout).unwrap());
         let answers_path = home.join("answers.json");
         write(
             &answers_path,
@@ -816,7 +820,9 @@ esac
         let stale = switch(&owner);
         assert!(!stale.status.success());
         assert!(
-            String::from_utf8_lossy(&stale.stderr).contains("preview is stale"),
+            std::str::from_utf8(&stale.stderr)
+                .unwrap()
+                .contains("preview is stale"),
             "{stale:?}"
         );
         assert!(!seed.exists());
@@ -827,7 +833,20 @@ esac
             !switch(&owner).status.success(),
             "cutover is not repeatable"
         );
-        let repo = Repository::load(&root).unwrap();
+        assert_eq!(
+            receipt.check(&head),
+            docket_core::pull::receipt::Verdict::OwnerApproved
+        );
+        assert_saved_board(home, &root, url);
+    }
+
+    fn assert_saved_board(home: &Path, root: &Path, url: &str) {
+        use docket_core::{Repository, column::Column};
+        #[derive(Deserialize)]
+        struct Capacity {
+            next: Vec<String>,
+        }
+        let repo = Repository::load(root).unwrap();
         assert!(repo.board_active());
         for (id, column) in [
             ("alpha-1", Column::Review),
@@ -842,18 +861,37 @@ esac
             repo.get("alpha-1").unwrap().column_move().unwrap().pull(),
             Some(url)
         );
-        assert_eq!(
-            receipt.check(&head),
-            docket_core::pull::receipt::Verdict::OwnerApproved
-        );
-        let ready: Vec<serde_json::Value> = read_json(home, &root, &["ready", "--json"]);
+        let ready: Vec<TicketRef> = read_json(home, root, &["ready", "--json"]);
         assert_eq!(ready.len(), 1);
-        assert_eq!(ready.first().unwrap()["id"], "alpha-7");
+        assert_eq!(ready.first().unwrap().id, "alpha-7");
+        write(
+            &home.join("docket/config.toml"),
+            format!("repos = [{root:?}]\nnotifications = false\n[builds]\nglobal = 2\n"),
+        );
+        let capacity: Capacity = read_json(home, root, &["capacity", "--json"]);
+        assert_eq!(capacity.next, ["alpha-7"]);
+        let wait = docket(home, root)
+            .args([
+                "column",
+                "wait",
+                "alpha-7",
+                "--reason",
+                "Fixture stops here",
+            ])
+            .output()
+            .unwrap();
+        assert!(wait.status.success(), "{wait:?}");
+        let capacity: Capacity = read_json(home, root, &["capacity", "--json"]);
+        assert_eq!(capacity.next, Vec::<String>::new());
+        let clear = docket(home, root)
+            .args(["column", "clear", "alpha-7"])
+            .output()
+            .unwrap();
+        assert!(clear.status.success(), "{clear:?}");
+        let ready: Vec<TicketRef> = read_json(home, root, &["ready", "--json"]);
+        assert_eq!(ready.first().unwrap().id, "alpha-7");
         for verb in ["go", "pause", "hold", "first"] {
-            let out = docket(home, &root)
-                .args([verb, "alpha-7"])
-                .output()
-                .unwrap();
+            let out = docket(home, root).args([verb, "alpha-7"]).output().unwrap();
             assert!(!out.status.success(), "{verb}");
         }
         let other = home.join("beta");

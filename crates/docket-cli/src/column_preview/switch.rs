@@ -25,7 +25,7 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     let [file] = args.words.as_slice() else {
         return Err(usage("provide a saved column preview --json file").into());
     };
-    let reviewed: serde_json::Value = json_file(file)?;
+    let reviewed = fs::read(file)?;
     let answers: BTreeMap<String, Column> = args
         .options
         .get("--resolve")
@@ -64,7 +64,8 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         ))
         .into());
     }
-    if serde_json::to_value(&report).map_err(io::Error::other)? != reviewed {
+    let current = serde_json::to_vec(&report).map_err(io::Error::other)?;
+    if current != reviewed.trim_ascii() {
         return Err(usage(
             "preview is stale or belongs to another checkout; run column preview --json again",
         )

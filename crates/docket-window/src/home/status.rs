@@ -220,10 +220,6 @@ impl Shell {
                     .as_ref()
                     .and_then(|m| m.status_holds.get(&repo.root)?.get(&ticket.id));
                 match hold.and_then(pickup::Hold::kind) {
-                    Some(pickup::HoldKind::Owner) => Target::Owner {
-                        ticket: key,
-                        reason,
-                    },
                     Some(pickup::HoldKind::Instruction) => Target::Other { project, reason },
                     _ => Target::Owner {
                         ticket: key,

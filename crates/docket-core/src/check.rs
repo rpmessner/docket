@@ -253,7 +253,7 @@ fn check_proposals(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut 
                 warnings.push(problem.to_string());
             }
         }
-        if ticket.unmarked() {
+        if !repo.board_active() && ticket.unmarked() {
             warnings.push(format!(
                 "ticket {} has no Go; run docket park-unmarked",
                 ticket.id
@@ -446,7 +446,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             None
         }
     };
-    if claims && let Some(repo) = &repo {
+    if claims && let Some(repo) = repo.as_ref().filter(|repo| !repo.board_active()) {
         let claimed = repo.list(Some("in_progress"), None);
         let snapshot = crate::herdr::snapshot();
         let ids = snapshot.as_ref().map(|s| s.building_ids_for(repo));
