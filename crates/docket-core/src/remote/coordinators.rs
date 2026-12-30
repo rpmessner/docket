@@ -6,7 +6,11 @@ use crate::{
         global::Global,
         link::{self, Ended, Session},
     },
-    herdr,
+    herdr::{
+        self,
+        agy_coordinator::{self, Start},
+        owner_chat::{self, Mode},
+    },
 };
 use docket_platform::{checkout, expand_home};
 use serde::{Deserialize, Serialize};
@@ -294,8 +298,12 @@ fn launch_reply(bytes: &[u8], global: bool) -> Result<Launched, &'static str> {
     })
 }
 
-fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'static str> {
-    use crate::herdr::owner_chat::{self, Mode};
+fn launch(
+    config: &Config,
+    r: &Request,
+    c: &Coordinator,
+    observed_agy: bool,
+) -> Result<Launched, &'static str> {
     let main = (!r.project.is_empty())
         .then(|| crate::Repository::main_checkout(Path::new(&r.project)))
         .transpose()
@@ -314,6 +322,26 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
         }
     }
     cmd.args(["--headless", "--json"]);
+    if let Some(main) = &main
+        && let Some(address) = start_agy_coordinator(main, r, c, observed_agy)?
+    {
+        if let Some(chat) = &c.chat {
+            return Ok(Launched {
+                address,
+                chat: Some(chat.clone()),
+            });
+        }
+        if let Some(Mode::Agy { model }) = mode {
+            return launch_agy(main, address, model.as_deref(), true);
+        }
+        let chat = owner_chat::ensure_claude(main, &address).map_err(|_error| {
+            "Antigravity coordinator started, but the Claude chat did not. Check Herdr on that machine."
+        })?;
+        return Ok(Launched {
+            address,
+            chat: Some(chat),
+        });
+    }
     match (&c.presence, r.op.as_str(), &r.args) {
         (Presence::Live { address }, "start_chat", Args::Address { address: expected })
             if !r.project.is_empty()
@@ -323,6 +351,16 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
         {
             if let (Some(main), Some(Mode::Agy { model })) = (&main, &mode) {
                 return launch_agy(main, address.clone(), model.as_deref(), false);
+            }
+            if let Some(main) = &main
+                && observed_agy
+            {
+                let chat = owner_chat::ensure_claude(main, address)
+                    .map_err(|_error| "Claude chat did not start. Check Herdr on that machine.")?;
+                return Ok(Launched {
+                    address: address.clone(),
+                    chat: Some(chat),
+                });
             }
             cmd.args(["--expect", address]);
         }
@@ -351,13 +389,42 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
     launch_reply(&output.stdout, r.project.is_empty())
 }
 
+fn start_agy_coordinator(
+    main: &Path,
+    r: &Request,
+    c: &Coordinator,
+    observed_agy: bool,
+) -> Result<Option<String>, &'static str> {
+    let start = |request| {
+        agy_coordinator::start(main, request, c.chat.as_deref()).map_err(|_error| {
+        "Antigravity coordinator did not start. Check the house guard and Herdr on that machine."
+    })
+    };
+    match (&c.presence, r.op.as_str(), &r.args) {
+        (Presence::Missing, "start", Args::Empty {})
+        | (Presence::Ended { .. }, "fresh", Args::Empty {}) => agy_coordinator::choice()
+            .map_err(|_error| "Cannot read the coordinator model")?
+            .as_deref()
+            .map(|model| start(Start::New { model }))
+            .transpose(),
+        (Presence::Ended { ended }, "resume", Args::Empty {}) if observed_agy => {
+            start(Start::Resume {
+                address: &ended.address,
+                stopped: false,
+            })
+            .map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
 fn launch_agy(
     main: &Path,
     address: String,
     model: Option<&str>,
     new_coordinator: bool,
 ) -> Result<Launched, &'static str> {
-    let chat = herdr::owner_chat::ensure(main, &address, model, new_coordinator)
+    let chat = owner_chat::ensure(main, &address, model, new_coordinator)
         .map_err(|_error| "Antigravity chat did not start. Check the house guard and Herdr.")?;
     Ok(Launched {
         address,
@@ -391,7 +458,12 @@ pub(crate) fn run_launcher(cmd: Command) -> Result<std::process::Output, &'stati
     )
     .map_err(|_error| "Cannot confirm launch. Check coordinator-start and Herdr.")
 }
-fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'static str> {
+fn perform(
+    config: &Config,
+    r: &Request,
+    c: &Coordinator,
+    observed_agy: bool,
+) -> Result<Launched, &'static str> {
     if let ("choose_coordinator", Args::Address { address }) = (r.op.as_str(), &r.args) {
         let selected = c
             .candidates
@@ -406,10 +478,11 @@ fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'
             chat: None,
         });
     }
-    launch(config, r, c)
+    launch(config, r, c, observed_agy)
 }
 pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
-    let Some(c) = Coordinator::observe(config, &herdr::coordinator_snapshot(), &r.project) else {
+    let snapshot = herdr::coordinator_snapshot();
+    let Some(c) = Coordinator::observe(config, &snapshot, &r.project) else {
         return Outcome::Refused {
             reason: "Project unavailable".into(),
         };
@@ -441,7 +514,11 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
             },
         };
     }
-    let Launched { address, chat } = match perform(config, r, &c) {
+    let observed_agy = !r.project.is_empty()
+        && config
+            .link(Path::new(&r.project), &snapshot)
+            .is_some_and(|link| link.agy);
+    let Launched { address, chat } = match perform(config, r, &c, observed_agy) {
         Ok(a) => a,
         Err(reason) => {
             return Outcome::Refused {

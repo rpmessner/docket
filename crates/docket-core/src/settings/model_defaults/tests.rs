@@ -13,7 +13,7 @@ fn machine(listed: &[&str], limited: &[&str], order: &[&str]) -> Catalog {
 }
 
 #[test]
-fn agy_is_offered_for_project_chat_but_not_coordinators_or_issue_chat() {
+fn agy_is_offered_for_project_coordinators_and_chat_but_not_issue_chat() {
     let catalog = machine(&[SOL, AGY, CODEX, OPUS, SONNET], &[], &[]);
     let ids = |kind| {
         catalog
@@ -23,7 +23,15 @@ fn agy_is_offered_for_project_chat_but_not_coordinators_or_issue_chat() {
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(Kind::Builds), [OPUS, SONNET, AGY, CODEX, SOL]);
-    assert_eq!(ids(Kind::Coordinators), [OPUS, SONNET]);
+    assert_eq!(ids(Kind::Coordinators), [OPUS, SONNET, AGY]);
+    assert_eq!(
+        catalog
+            .resolve(Kind::Coordinators, AGY, false)
+            .model
+            .unwrap()
+            .id,
+        AGY
+    );
     assert_eq!(ids(Kind::Chats), [AUTOMATIC, OPUS, SONNET, AGY]);
     assert_eq!(
         catalog.resolve(Kind::Chats, AGY, false).model.unwrap().id,
@@ -33,6 +41,14 @@ fn agy_is_offered_for_project_chat_but_not_coordinators_or_issue_chat() {
         catalog.resolve(Kind::Chats, AGY, true).model.unwrap().id,
         SONNET
     );
+}
+
+#[test]
+fn a_saved_agy_coordinator_never_falls_back_to_claude() {
+    let catalog = machine(&[OPUS, SONNET], &[], &[]);
+    let next = catalog.resolve(Kind::Coordinators, AGY, false);
+    assert_eq!(next.status, Status::Missing);
+    assert_eq!(next.model, None);
 }
 
 #[test]

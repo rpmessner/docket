@@ -19,6 +19,7 @@ mod tests {
 
     #[derive(Debug, Deserialize, Eq, PartialEq)]
     struct Next {
+        coordinators: Resolution,
         owner_chat: Resolution,
         issue_chat: Resolution,
     }
@@ -141,20 +142,33 @@ mod tests {
             "agy:gemini-4-neon-low"
         );
         assert_eq!(out.next.issue_chat.model.unwrap().id, SONNET);
-        assert!(
-            !run(
-                &home,
-                &[
-                    "model-defaults",
-                    "set",
-                    "coordinators=agy:gemini-4-neon-low",
-                    "--owner",
-                    "--json"
-                ]
-            )
-            .status
-            .success()
+        let coordinator = [
+            "model-defaults",
+            "set",
+            "coordinators=agy:gemini-4-neon-low",
+            "--owner",
+            "--json",
+        ];
+        assert!(!run(&home, &coordinator).status.success());
+        for path in [
+            ".claude/hooks/merge-approval.py",
+            ".claude/hooks/removal-check.py",
+            ".claude/hooks/hook-python.sh",
+        ] {
+            install(path, "fixture");
+        }
+        assert!(!run(&home, &coordinator).status.success());
+        install(".config/docket/require-merge-approval", "");
+        let out: Shown = ok(&run(&home, &coordinator));
+        assert_eq!(out.saved.coordinators, "agy:gemini-4-neon-low");
+        assert_eq!(
+            out.next.coordinators.model.unwrap().id,
+            "agy:gemini-4-neon-low"
         );
+        fs::remove_file(root.join(".config/docket/require-merge-approval")).unwrap();
+        let out: Shown = ok(&run(&home, &["model-defaults", "show", "--json"]));
+        assert_eq!(out.saved.coordinators, "agy:gemini-4-neon-low");
+        assert_eq!(out.next.coordinators.model, None);
     }
 
     #[test]

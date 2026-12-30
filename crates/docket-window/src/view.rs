@@ -778,7 +778,32 @@ impl Shell {
                 .child(footer.mx(px(0.)))
                 .child(warning);
         }
-        t.frame(footer, false)
+        let controls = t.frame(footer, false);
+        let Some(reason) = self.coordinator_guard_error() else {
+            return controls;
+        };
+        let (fill, edge, _) = t.badge_tinted(t.colors[2]);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(5.))
+            .child(
+                div()
+                    .id("agy-coordinator-guard-error")
+                    .map(crate::hit!(reason.to_owned()))
+                    .mx(Theme::inset())
+                    .min_w_0()
+                    .whitespace_normal()
+                    .border_l_2()
+                    .border_color(rgb(edge))
+                    .bg(rgb(fill))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_size(px(13.))
+                    .child(reason.to_owned()),
+            )
+            .child(controls)
     }
 
     fn grant_lapse_warning(&self, t: Theme) -> Option<Div> {
