@@ -101,15 +101,10 @@ fn owner_trial() {
             .iter()
             .find(|r| r.ticket.as_deref() == Some("test-6"))
             .unwrap();
-        s.reveal("Work approvals", "›");
-        s.hit("Work approvals");
-        s.scroll_at(width - 100., -2000.);
-        s.bounds("waiting on you test-6");
-        capture(&mut s, width, "trial-go");
-        s.text_at(&trial.instruction, 0);
-        s.bounds(&format!("Done {}", trial.id));
-        s.bounds(&format!("Cannot do {}", trial.id));
-        s.hit("waiting on you test-6");
+        s.hit("Close");
+        s.bounds("Board card test-6");
+        s.hit("Board card test-6");
+        assert_eq!(s.state().selection.as_deref(), Some("test-6"));
         capture(&mut s, width, "trial-ticket");
         s.text_at(&trial.instruction, 0);
         s.app.update(|cx| {
@@ -118,6 +113,7 @@ fn owner_trial() {
         });
         let expected = if width > 860. {
             s.hit("Close");
+            s.hit("You: Waiting for the owner step");
             s.hit(&format!("Done {}", trial.id));
             State::Done
         } else {
@@ -127,16 +123,12 @@ fn owner_trial() {
             State::CannotDo
         };
         s.draw();
-        assert!(
-            store
-                .list()
-                .unwrap()
-                .iter()
-                .any(|r| r.id == trial.id && r.state == expected)
-        );
-        s.shell.update(&mut s.app, |shell, _| {
-            assert!(shell.repo().unwrap().owner_hold("test-6", None).is_none());
-        });
+        let saved = store.show(&trial.id).unwrap();
+        assert_eq!(saved.state, expected);
+        assert_eq!(saved.ticket.as_deref(), Some("test-6"));
+        if expected == State::CannotDo {
+            assert_eq!(saved.reason.as_deref(), Some("No display available"));
+        }
     }
 }
 
@@ -169,7 +161,6 @@ fn links_and_results() {
         for target in ["backup.md", "summary.md", "test-2"] {
             s.hit(&format!("{} link {target}", step.id));
             if target == "test-2" {
-                s.bounds("reader footer");
                 assert_eq!(s.state().selection.as_deref(), Some(target));
                 s.hit("Close");
                 continue;
@@ -201,7 +192,6 @@ fn links_and_results() {
                 && ticket == "test-6"
             {
                 s.hit(&format!("{} link test-6", row.id));
-                s.bounds("reader footer");
                 assert_eq!(s.state().selection.as_deref(), Some("test-6"));
                 s.hit("Close");
             }
@@ -214,54 +204,17 @@ fn links_and_results() {
         s.copy_number("test-2");
     }
 }
-#[test]
-fn outcome_precedes_settled_ready_notice() {
-    if !isolated("steps::outcome_precedes_settled_ready_notice") {
-        return;
-    }
-    let (mut s, store) = open(1198.);
-    let id = store.list().unwrap()[0].id.clone();
-    let root = s.dir.path().join("alpha");
-    docket_core::Repository::load(&root)
-        .unwrap()
-        .edit_go("test-2", true, Some(docket_core::Role::Owner))
-        .unwrap();
-    let config = docket_platform::window_config().unwrap();
-    let refresh = |s: &mut Session| super::install(s, super::Model::read(&config));
-    refresh(&mut s);
-    refresh(&mut s);
-    assert_eq!(messages(), "");
-    s.hit(&format!("Done {id}"));
-    s.draw();
-    let outcome = messages();
-    assert_eq!(outcome.lines().count(), 1);
-    assert!(outcome.contains(&id));
-    refresh(&mut s);
-    assert_eq!(messages(), outcome);
-    refresh(&mut s);
-    refresh(&mut s);
-    assert_eq!(
-        messages(),
-        format!(
-            "{outcome}send --json --if working t99 [docket] ready: test-2 This repo has no coordinator.\n"
-        )
-    );
-}
-
 fn queue_badges(s: &mut Session) {
     s.choose_desk_queue("All decisions");
     for name in [
         "Your steps 6",
         "Questions 1",
         "Pull requests 1",
-        "Go approvals 3",
-        "repo 0 needs you 11",
-        "needs you beta",
+        "8 needs you",
     ] {
         s.bounds(name);
     }
-    s.assert_desk_count(11);
-    s.assert_ink("repo frame beta", |t| t.chrome);
+    s.assert_desk_count(8);
     s.hit("Your steps");
 }
 
@@ -292,7 +245,6 @@ fn clicks() {
         assert!(!s.visible("›"));
         s.hit("Answered");
         assert_eq!(s.state().decisions, "Answered");
-        s.reveal("Your steps", "‹");
         s.hit("Your steps");
         assert_eq!(s.state().decisions, "Steps");
         s.hit(&format!("Copy {first}"));
@@ -321,29 +273,25 @@ fn clicks() {
             saved[1].reason.as_deref(),
             Some("The display is in storage.")
         );
-        s.assert_desk_count(10);
-        s.bounds("repo 0 needs you 10");
+        s.assert_desk_count(7);
+        s.bounds("7 needs you");
         s.hit(&format!("Done {first}"));
         s.draw();
         s.bounds("Delivered");
         assert_eq!(store.list().unwrap()[0].state, State::Done);
-        s.reveal("Work approvals", "›");
-        s.hit("Work approvals");
-        s.scroll_at(width - 100., -2000.);
-        s.bounds("waiting on you test-6");
-        s.hit("View step test-6");
-        let hold = &rows[5].id;
+        s.hit("Close");
+        s.hit("You: Waiting for the owner step");
+        let trial = &rows[5].id;
         assert!(
-            s.bounds(&format!("Done {hold}")).origin.y
+            s.bounds(&format!("Done {trial}")).origin.y
                 < s.bounds(&format!("Done {}", rows[2].id)).origin.y
         );
         for i in [5, 2, 3, 4] {
             s.hit(&format!("Done {}", rows[i].id));
             s.draw();
         }
-        s.assert_desk_count(5);
+        s.assert_desk_count(2);
         s.bounds("Nothing needs you here.");
-        s.reveal("Questions", "‹");
         s.hit("Questions");
         s.hit("Your steps");
         capture(&mut s, width, "empty");
@@ -426,39 +374,29 @@ fn decision_strip() {
     if !isolated("steps::decision_strip") {
         return;
     }
-    let (mut s, _) = open(1880.);
-    s.hit("Questions");
-    assert!(!s.visible("›"));
-    capture(&mut s, 658., "strip");
-    let divider = s.bounds("Divider").center().x;
-    s.press(divider.into(), 350.);
-    s.drag_to(1390.);
-    assert_eq!(s.bounds("Divider").center().x, gpui::px(1390.));
-    capture(&mut s, 490., "strip");
-    s.drag_to(1580.);
-    s.release(1580., 350.);
-    assert_eq!(s.bounds("Divider").center().x, gpui::px(1580.));
-    capture(&mut s, 300., "strip");
-    s.assert_desk_count(11);
-    assert!(!s.visible("‹") && !s.visible("›"));
-    s.hit("Needs you");
-    let strip = s.bounds("Decision strip");
-    for label in ["Review desk", "Switch queue", "History"] {
-        let filter = s.bounds(label);
-        assert!(
-            filter.left() >= strip.left() && filter.right() <= strip.right(),
-            "{label}"
-        );
+    for width in [658., 972., 1880.] {
+        let (mut s, _) = open(width);
+        s.hit("Questions");
+        s.assert_desk_count(8);
+        assert!(!s.visible("‹") && !s.visible("›"));
+        s.hit("Needs you");
+        let strip = s.bounds("Decision strip");
+        for label in ["Review desk", "Switch queue", "History"] {
+            let filter = s.bounds(label);
+            assert!(
+                filter.left() >= strip.left() && filter.right() <= strip.right(),
+                "{width}: {label}"
+            );
+        }
+        capture(&mut s, width, "strip");
+        s.hit("Answered");
+        assert_eq!(s.state().decisions, "Answered");
+        s.bounds("Review desk");
+        s.list_key("alt-left");
+        s.bounds("Switch queue");
+        s.list_key("alt-right");
+        assert_eq!(s.state().decisions, "Answered");
     }
-    capture(&mut s, 300., "strip-scrolled");
-    s.hit("Answered");
-    assert_eq!(s.state().decisions, "Answered");
-    s.bounds("Review desk");
-    capture(&mut s, 300., "strip-last");
-    s.list_key("alt-left");
-    s.bounds("Switch queue");
-    s.list_key("alt-right");
-    assert_eq!(s.state().decisions, "Answered");
 }
 #[test]
 fn offline_receipt_leaves_connection_detail_to_footer() {

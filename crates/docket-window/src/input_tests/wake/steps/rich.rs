@@ -126,8 +126,6 @@ fn show_steps(mut s: Session, steps: Steps) -> (Session, Steps) {
         .write_all(format!("repos = [{root:?}]\n").as_bytes())
         .unwrap();
     install(&mut s, Model::read(&config));
-    s.hit("Backlog tab");
-    s.hit("needs you alpha");
     s.hit("Your steps");
     s.draw();
     (s, steps)
