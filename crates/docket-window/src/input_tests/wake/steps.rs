@@ -103,7 +103,8 @@ fn owner_trial() {
             .unwrap();
         s.hit("Close");
         s.bounds("Board card test-6");
-        s.hit("Board card test-6");
+        let card = s.bounds("Board card test-6");
+        s.click(card.center().x.into(), (card.top() + gpui::px(8.)).into());
         assert_eq!(s.state().selection.as_deref(), Some("test-6"));
         capture(&mut s, width, "trial-ticket");
         s.text_at(&trial.instruction, 0);
