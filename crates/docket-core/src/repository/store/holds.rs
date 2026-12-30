@@ -22,6 +22,8 @@ fn line(text: &str) -> bool {
 mod asks;
 use asks::Asks;
 
+const FOREMAN_CLOSE_OUT: &str = "foreman-close-out";
+
 impl Hold {
     fn valid(&self, id: &str) -> bool {
         let Some(target) = HoldKind::parse(&self.waits_on) else {
@@ -502,6 +504,22 @@ impl Repository {
         })
     }
 
+    /// Keep the already merged pull linked while the coordinator finishes close-out.
+    /// # Errors
+    /// Refuses an invalid pull URL, a ticket without ready approval, or a store failure.
+    pub fn hold_after_foreman_merge(&self, id: &str, url: &str) -> Result<Hold, RepositoryError> {
+        if crate::forge::pull_identity(url).is_none() {
+            return Err(invalid(&self.root, "expected the merged pull request URL"));
+        }
+        self.hold(
+            id,
+            "Merged. Finish any required install or release, then close the ticket.",
+            url,
+            FOREMAN_CLOSE_OUT,
+            &[],
+        )
+    }
+
     /// Whether the ticket holds on exactly this wait target.
     #[must_use]
     pub fn waits_on(&self, id: &str, target: &str) -> bool {
@@ -642,7 +660,8 @@ impl Repository {
         for (id, hold) in &self.holds.records {
             let mut row = hold.clone();
             let target = if let Some((url, started)) = closed {
-                if !hold.waits_on.eq_ignore_ascii_case(url)
+                if hold.by == FOREMAN_CLOSE_OUT
+                    || !hold.waits_on.eq_ignore_ascii_case(url)
                     || !hold
                         .at
                         .parse::<jiff::Timestamp>()

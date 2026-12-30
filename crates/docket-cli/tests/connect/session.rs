@@ -1574,6 +1574,15 @@ fn merge_and_finish(install_required: bool) {
         assert_eq!(card(&machine, &ticket), review);
         let capacity: Capacity = machine.read(&["capacity", "--json"]);
         assert_eq!(capacity.running, 0);
+        for _ in 0..2 {
+            let holds: BTreeMap<String, docket_core::pickup::Hold> =
+                machine.read(&["hold", "--list"]);
+            let close_out = holds.get(&ticket).expect("pending close-out hold");
+            assert_eq!(close_out.kind(), Some(docket_core::pickup::HoldKind::Pull));
+            assert_eq!(close_out.waits_on, PULL);
+            machine.exec(&["pull", "show", PULL]);
+            assert_eq!(card(&machine, &ticket), review);
+        }
         let hold = ["hold", &ticket, "--reason", "Install failed"];
         machine.exec(&hold);
         let blocked = card(&machine, &ticket);

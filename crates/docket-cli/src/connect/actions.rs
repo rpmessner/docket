@@ -459,14 +459,8 @@ pub(super) fn finish<'a>(
             // Finish the run and free its slot, not the ticket. The legacy hold
             // keeps the old queue from offering a second build before close-out.
             if !repo.observed_holds(&[]).contains_key(&run.ticket) {
-                repo.hold(
-                    &run.ticket,
-                    "Merged. Finish any required install or release, then close the ticket.",
-                    "rescope",
-                    "foreman",
-                    &[],
-                )
-                .map_err(repo_refusal)?;
+                repo.hold_after_foreman_merge(&run.ticket, pull)
+                    .map_err(repo_refusal)?;
             }
             return Ok(());
         }
