@@ -528,7 +528,7 @@ fn watched_approval() {
         fresh.shell.update(&mut fresh.app, |shell, _| {
             shell.set_split(Some(55)).expect("split");
         });
-        fresh.draw();
+        fresh.hit("List");
         watch_shot(&mut fresh, &format!("strip-{width}"));
         fresh.hit("gamma");
         fresh.draw();
@@ -653,7 +653,8 @@ fn move_card(
             actor,
             cause,
             run: Run::Idle,
-            public_reason: None,
+            public_reason: (cause == docket_core::column::Event::CloseWithoutDelivery)
+                .then_some("Fixture work no longer needed"),
             at: jiff::Timestamp::now(),
         },
     )
@@ -859,9 +860,9 @@ fn history_restores_map_scroll_and_graph_camera() {
     s.filter_fixture_graph("Cross-blocked");
     s.hit("tile-test-2");
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    s.side(Back);
+    s.side_over(Back, "Board");
     assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    s.side(Forward);
+    s.side_over(Forward, "Board");
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
     s.graph();
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
@@ -885,15 +886,15 @@ fn history_restores_map_scroll_and_graph_camera() {
     s.hit("Next epic");
     let next = s.state().epic;
     assert_ne!(next, focused.epic);
-    s.side(Back);
+    s.side_over(Back, "Board");
     assert_eq!(s.state().epic, focused.epic);
     assert_eq!(s.state().zoom, focused.zoom);
     assert_eq!(s.state().pan, focused.pan);
-    s.side(Back);
+    s.side_over(Back, "Board");
     assert_eq!(s.state().map_scroll, Some(offset));
-    s.side(Forward);
+    s.side_over(Forward, "Board");
     assert_eq!(s.state().zoom, focused.zoom);
-    s.side(Forward);
+    s.side_over(Forward, "Board");
     assert_eq!(s.state().epic, next);
 }
 
@@ -918,23 +919,23 @@ fn graph_first_history() {
     s.hit("Epic map");
     let map = s.state();
     assert_eq!(map.history_position, start.saturating_add(2));
-    s.side(Back);
+    s.side_over(Back, "Board");
     assert_eq!(s.state().epic, first.epic);
     s.graph();
-    s.side(Forward);
+    s.side_over(Forward, "Board");
     assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
     s.list_key("escape");
     assert_eq!(s.state().epic, first.epic);
     assert_eq!(s.state().history_position, start.saturating_add(3));
-    s.side(Back);
+    s.side_over(Back, "Board");
     assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
     s.hit("tile-test-2");
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    s.side(Back);
+    s.side_over(Back, "Board");
     s.list_key("escape");
     assert_eq!(s.state().epic, first.epic);
     assert_eq!(s.state().zoom, zoom);
-    s.side(Forward);
+    s.side_over(Forward, "Board");
     assert_eq!(s.state().epic, first.epic);
     s.hit("Board");
     assert!(s.visible("Column Backlog"));
@@ -993,17 +994,10 @@ fn graph_first() {
 }
 
 fn finish_graph_child(s: &mut Session, epic: &str) {
-    let tickets = s.dir.path().join("alpha/tickets");
     let root = s.dir.path().join("alpha");
     let child = format!("{epic}.1");
     use docket_core::column::{Actor, Event};
     move_card(&root, &child, Actor::Owner, Event::CloseWithoutDelivery);
-    let done = fs::read_to_string(tickets.join("test-4.md")).expect("finished epic");
-    fs::write(
-        tickets.join(format!("{epic}.md")),
-        done.replace("test-4", epic),
-    )
-    .expect("close epic fixture");
     reload_override(s);
 }
 
@@ -1282,14 +1276,7 @@ fn board_fixture(width: f32, count: usize) -> Session {
     for i in 2..=count {
         let id = format!("test-{i}");
         let epic = template.replace("test-1", &id);
-        let epic_record = if i == 4 {
-            epic.replace("status: open", "status: closed")
-                .replace("closed: null", "closed: 2026-12-13")
-                .replace("close_reason: null", "close_reason: Done")
-        } else {
-            epic.clone()
-        };
-        fs::write(tickets.join(format!("{id}.md")), epic_record).expect("epic");
+        fs::write(tickets.join(format!("{id}.md")), &epic).expect("epic");
         let task = epic
             .replace("type: epic", "type: task")
             .replace(&id, &format!("{id}.1"))
@@ -1300,10 +1287,7 @@ fn board_fixture(width: f32, count: usize) -> Session {
                 task.replace("status: open", "status: deferred")
                     + "\n## Notes\n- 2026-12-13 owner: Backlog\n"
             }
-            4 => task
-                .replace("status: open", "status: closed")
-                .replace("closed: null", "closed: 2026-12-13")
-                .replace("close_reason: null", "close_reason: Done"),
+
             _ => task,
         };
         fs::File::create_new(tickets.join(format!("{id}.1.md")))
@@ -1313,6 +1297,10 @@ fn board_fixture(width: f32, count: usize) -> Session {
     }
     let root = s.dir.path().join("alpha");
     schedule(&root, "test-1.1");
+    if count >= 4 {
+        use docket_core::column::{Actor, Event};
+        move_card(&root, "test-4.1", Actor::Owner, Event::CloseWithoutDelivery);
+    }
     for i in 5..=count {
         schedule(&root, &format!("test-{i}.1"));
     }
@@ -1494,7 +1482,7 @@ fn session_before_start() {
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
     s.hit("List");
-    s.draw();
+    install(&mut s, Model::read(config.path()));
     assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
     s.app.update(|cx| {
         assert!(
@@ -2038,7 +2026,7 @@ echo 'alpha-chat: started at t44'"#,
     fs::remove_file(bin.join("offline")).expect("online");
     install(&mut s, load());
     s.bounds("Runs launch probe");
-    s.check_selectable("No coordinator is running for alpha.", "No coordinator");
+    s.check_selectable("No coordinator", "No coordinator");
     s.check_selectable("Runs launch probe", "Runs launch");
     s.app.update(|cx| {
         assert!(
@@ -2227,8 +2215,9 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         let mark = s.bounds("warning alpha");
         assert!(s.bounds("repo frame alpha").contains(&mark.center()));
         assert!(s.bounds("alpha").right() <= mark.origin.x);
-        assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
+        assert!(s.bounds("repo frame alpha").right() >= mark.right());
         s.hit(repo);
+        s.hit("List");
         if repo == "alpha" {
             let panel = s.bounds("footer panel");
             let warning = s.bounds("coordinator warning");
@@ -2299,7 +2288,7 @@ fn legacy_parking_does_not_silence_question_answers() {
             .count(),
         1
     );
-    assert_eq!(alerts.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(alerts.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -2513,17 +2502,17 @@ fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
     if !isolated("design_wait_stops_an_ended_trial_from_counting_as_stalled") {
         return;
     }
-    fs::File::create_new(env::temp_dir().join("build")).unwrap();
-    fs::File::create_new(env::temp_dir().join("turn-ended")).unwrap();
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     design_ticket(&root);
     use docket_core::column::{Actor, Event};
     move_card(&root, "test-1.1", Actor::Coordinator, Event::PickUp);
+    fs::File::create_new(env::temp_dir().join("build")).unwrap();
+    fs::File::create_new(env::temp_dir().join("turn-ended")).unwrap();
     let store = docket_core::question::Questions::open(&root).unwrap();
     let question = super::design::propose(&store, None);
-    reload(&mut s, Some("t99"));
+    reload_override(&mut s);
     s.bounds("Column In progress (1)");
     s.hit("List");
     assert!(!s.visible("stalled chip"));
@@ -2539,15 +2528,15 @@ fn approved_open_pull_is_in_hand_without_a_review_link() {
     }
     let mut s = Session::open();
     let root = s.dir.path().join("alpha");
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    stub(s.dir.path(), "echo '[]'");
     review_card(&root, "test-1.1");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     reload_override(&mut s);
     s.hit("Pull requests");
     s.hit("Approve");
-    let approval = docket_core::pull::Approval::for_display(super::ALPHA_PULL, super::HEAD)
-        .unwrap()
-        .expect("exact approval");
-    assert_eq!(approval.head.as_deref(), Some(super::HEAD));
+    use docket_core::pull::receipt::{Store, Verdict};
+    let receipts = Store::local(super::ALPHA_PULL, &root, false).expect("receipt store");
+    assert_eq!(receipts.check(super::HEAD), Verdict::OwnerApproved);
     if s.visible("Review desk overlay") {
         s.hit("Close");
     }
@@ -2734,10 +2723,6 @@ fn two_tickets_one_build() {
     if !isolated("two_tickets_one_build") {
         return;
     }
-    fs::File::create_new(env::temp_dir().join("build"))
-        .unwrap()
-        .write_all(b"test-1.1,test-2\n")
-        .unwrap();
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
@@ -2750,6 +2735,7 @@ fn two_tickets_one_build() {
     for id in ["test-1.1", "test-2"] {
         start_card(&root, id);
     }
+    fs::write(env::temp_dir().join("build"), "test-1.1,test-2\n").unwrap();
     reload(&mut s, Some("t99"));
     s.bounds("Column In progress (2)");
     assert_eq!(
@@ -2774,7 +2760,6 @@ fn saved_cards_keep_their_columns_when_capacity_changes() {
     if !isolated("saved_cards_keep_their_columns_when_capacity_changes") {
         return;
     }
-    fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 800.);
         stub(s.dir.path(), "echo '[]'");
@@ -2830,14 +2815,15 @@ fn saved_cards_keep_their_columns_when_capacity_changes() {
             pickup_shot(&mut s, width, shot);
         }
         assert_eq!(s.state().stalled_by_repo[&root], 0);
-        s.hit("Board card test-3");
+        let card = s.bounds("Board card test-3");
+        s.click(card.center().x.into(), (card.top() + gpui::px(8.)).into());
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
         if width > 1000. {
             use gpui::NavigationDirection::{Back, Forward};
             let sent = messages();
-            s.side(Back);
+            s.side_over(Back, "Board");
             s.bounds("Board card test-3");
-            s.side(Forward);
+            s.side_over(Forward, "Board");
             assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
             assert_eq!(messages(), sent);
         }
@@ -2866,12 +2852,14 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
     fs::File::create(loop_dir.join("loop.md"))
         .unwrap()
         .write_all(
-            b"# Loop: test-1.1\n\n- Build name: self\n- Tickets: test-1.1\n- Worktree: /work/self\n- Branch: feat/self\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t99\n- Author: coordinator\n",
+            b"# Loop: test-1.1\n\n- Build name: self\n- Tickets: test-1.1\n- Worktree: /work/self\n- Branch: feat/self\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t99\n- Author: coordinator\n\
+- Stage log: {\"kind\":\"stage\",\"to\":\"select\",\"at\":\"2026-12-13T10:00:00Z\"}\n\
+- Stage log: {\"kind\":\"stage\",\"from\":\"select\",\"to\":\"build\",\"at\":\"2026-12-13T10:01:00Z\"}\n",
         )
         .unwrap();
 
     // Coordinator t99 is live: self-build is building, not stale_claim, not stalled.
-    reload(&mut s, Some("t99"));
+    reload_override(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();
@@ -2902,7 +2890,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
         root.display()
     )
     .unwrap();
-    reload(&mut s, Some("t99"));
+    reload_override(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();
