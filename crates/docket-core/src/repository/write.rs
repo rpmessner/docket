@@ -318,7 +318,7 @@ impl Repository {
             repo.get(&id)
                 .is_none_or(|old| !old.blocked_by.contains(blocker))
         });
-        repo.tickets.insert(id.clone(), ticket);
+        let previous = repo.tickets.insert(id.clone(), ticket);
         repo.validate()?;
         repo.resolve_blockers();
         let ticket = repo
@@ -335,6 +335,9 @@ impl Repository {
             && let Some((_, reason)) = repo.dependency_errors.iter().find(|(key, _)| key == &id)
         {
             return Err(invalid(&path, reason.clone()));
+        }
+        if previous.as_ref() == Some(&ticket) {
+            return Ok(ticket);
         }
         let text = Self::checked_text(root, &ticket)?;
         let original = sources.get(&path);
