@@ -156,8 +156,7 @@ impl Shell {
     }
 
     fn proposal_action(
-        &self,
-        source: super::Source<'_>,
+        repo: &Repository,
         ticket: &Ticket,
     ) -> (String, Action, Option<String>, Option<usize>) {
         let id = &ticket.id;
@@ -165,17 +164,7 @@ impl Shell {
         let mut note = None;
         let mut included = None;
         let (label, approve) = if epic {
-            let (ids, excluded) = match source {
-                super::Source::Local(repo) => repo.preview_new_epic(id),
-                super::Source::Far(row) => (
-                    self.machines
-                        .far_approvals()
-                        .and_then(|a| a.proposals.get(id))
-                        .cloned()
-                        .unwrap_or_default(),
-                    row.excluded.unwrap_or_default(),
-                ),
-            };
+            let (ids, excluded) = repo.preview_new_epic(id);
             let count = ids.len();
             included = Some(count);
             if excluded > 0 {
@@ -193,25 +182,19 @@ impl Shell {
         (label, approve, note, included)
     }
     pub(crate) fn new_actions(
-        &self,
-        source: super::Source<'_>,
+        repo: &Repository,
         ticket: &Ticket,
         surface: ProposalSurface,
         t: Theme,
         cx: &Context<Self>,
     ) -> (Div, Option<String>, Option<usize>) {
         let id = &ticket.id;
-        let (label, approve, note, included) = self.proposal_action(source, ticket);
+        let (label, approve, note, included) = Self::proposal_action(repo, ticket);
         let eligible = docket_core::work_approval::incomplete(ticket).is_none();
         let backlog = surface == ProposalSurface::Backlog;
-        let root = match source {
-            super::Source::Local(repo) => Some(repo.root.clone()),
-            super::Source::Far(_) => None,
-        };
-        let remote = self.machines.work_control(id);
+        let root = repo.root.clone();
         let button = |label: String, action: Action, filled| {
-            let disabled =
-                !eligible || root.is_none() && remote.as_ref().is_none_or(|w| !w.enabled);
+            let disabled = !eligible;
             let state = if disabled {
                 kit::State::Disabled
             } else {
@@ -230,14 +213,9 @@ impl Shell {
             .map(crate::hit!(name.clone()))
             .aria_label(name);
             let path = root.clone();
-            let target = remote.clone();
             button.when(!disabled, |b| {
                 invoke(b.key_context("NewApprove"), cx, move |s, cx| {
-                    if let Some(path) = &path {
-                        s.new_action_at(path, &action, backlog, cx);
-                    } else if target.is_some() {
-                        s.routed_go(target.as_ref(), &action, cx);
-                    }
+                    s.new_action_at(&path, &action, backlog, cx);
                 })
             })
         };
@@ -251,7 +229,7 @@ impl Shell {
                 .mt(px(2.))
                 .flex_wrap()
                 .when(eligible, |d| d.child(button(label, approve, true)))
-                .when_some(root, |d, path| {
+                .map(|d| {
                     d.child(invoke(
                         kit::secondary(
                             t,
@@ -263,7 +241,7 @@ impl Shell {
                         .aria_label(name)
                         .key_context("NewKeep"),
                         cx,
-                        move |s, cx| s.new_action_at(&path, &keep, false, cx),
+                        move |s, cx| s.new_action_at(&root, &keep, false, cx),
                     ))
                 })
         } else {
@@ -271,29 +249,16 @@ impl Shell {
                 d.child(button(label, approve, false))
             });
             let area = if backlog { "new-backlog" } else { "new-work" };
-            let scope = root.as_ref().map_or_else(
-                || format!("{area}-far"),
-                |path| format!("{area}-{}", path.display()),
-            );
+            let scope = format!("{area}-{}", root.display());
             let mut items = Vec::new();
-            if let Some(path) = root {
-                if backlog && !eligible {
-                    items.push(Self::ask_for_proposal(&path, id));
-                }
-                items.push(row::Item::action(
-                    "Keep in Backlog",
-                    Icon::Archive,
-                    move |s, _, cx| {
-                        s.new_action_at(&path, &keep, backlog, cx);
-                    },
-                ));
-            } else {
-                items.push(row::Item::refused(
-                    "Keep in Backlog",
-                    Icon::Archive,
-                    "Available on the project’s machine",
-                ));
+            if backlog && !eligible {
+                items.push(Self::ask_for_proposal(&root, id));
             }
+            items.push(row::Item::action(
+                "Keep in Backlog",
+                Icon::Archive,
+                move |s, _, cx| s.new_action_at(&root, &keep, backlog, cx),
+            ));
             if backlog {
                 items.push(row::Item::copy(id));
             }
@@ -352,21 +317,13 @@ impl Shell {
                     State::Collapsed
                 };
                 let proposal = proposal_after(from, Event::Toggle, &id);
-                if s.machines.selected.is_some() {
-                    s.machines.set_proposal(proposal);
-                } else {
-                    s.go.proposal = proposal;
-                }
+                s.go.proposal = proposal;
                 cx.notify();
             }))
     }
 
     fn open_proposal(&self) -> Option<&String> {
-        if self.machines.selected.is_some() {
-            self.machines.proposal()
-        } else {
-            self.go.proposal.as_ref()
-        }
+        self.go.proposal.as_ref()
     }
     pub(super) fn desk_go_proposal(
         &self,
@@ -376,13 +333,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let proposal = docket_core::work_approval::check(ticket);
-        let (actions, note, _) = self.new_actions(
-            super::Source::Local(repo),
-            ticket,
-            ProposalSurface::Review,
-            t,
-            cx,
-        );
+        let (actions, note, _) = Self::new_actions(repo, ticket, ProposalSurface::Review, t, cx);
         let content = div()
             .flex()
             .flex_col()
@@ -430,7 +381,7 @@ impl Shell {
     }
     pub(super) fn new_row(
         &self,
-        source: super::Source<'_>,
+        repo: &Repository,
         (ticket, facts): (&Ticket, Option<Div>),
         t: Theme,
         cx: &Context<Self>,
@@ -438,7 +389,6 @@ impl Shell {
         let id = &ticket.id;
         let mut meta = String::from("New");
         if ticket.ticket_type == TicketType::Epic
-            && let super::Source::Local(repo) = source
             && let Some(tree) = repo.tree(id)
         {
             let count = descendants(&tree);
@@ -446,7 +396,7 @@ impl Shell {
             meta = format!("{meta} · {count} open {noun}");
         }
         let proposal = docket_core::work_approval::check(ticket);
-        let (actions, note, _) = self.new_actions(source, ticket, ProposalSurface::Work, t, cx);
+        let (actions, note, _) = Self::new_actions(repo, ticket, ProposalSurface::Work, t, cx);
         let complete = proposal.gaps.is_empty();
         let open = complete && self.open_proposal() == Some(id);
         let has_facts = facts.is_some();
@@ -455,10 +405,7 @@ impl Shell {
             .children(facts)
             .when(open, |d| d.bg(rgb(t.wash(t.accent, 7))))
             .when(open || !complete, |d| {
-                d.when(matches!(source, super::Source::Far(_)), |d| {
-                    d.children(self.defect_pictures(ticket, proposal.visual.as_ref(), None, t, cx))
-                })
-                .child(
+                d.child(
                     card::answers(proposal, open, t, cx).when(open || has_facts, |a| {
                         a.mt(px(if has_facts { 12. } else { 4. }))
                     }),

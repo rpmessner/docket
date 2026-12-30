@@ -22,7 +22,6 @@ mod parked_hold;
 mod pull;
 mod question;
 mod registry;
-mod remote;
 mod rules;
 mod settings;
 mod slots;
@@ -222,16 +221,6 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
         pull::checkout(url).map_err(CliError::Stdout)?;
         return Ok(ExitCode::SUCCESS);
     }
-    if let [_, verb, ..] = input.as_slice()
-        && (input == ["remote", "snapshot", "--json"]
-            || input == [remote::GROUP, remote::ACT, args::OWNER, "--json"]
-            || input == ["remote", "notify", "--json"]
-            || input == ["remote", "retire", "--json"]
-            || input == ["remote", "pair", "--json"])
-    {
-        remote::run(verb)?;
-        return Ok(ExitCode::SUCCESS);
-    }
     match args::parse(&input)? {
         Request::Help(None) => help::root(),
         Request::MigrationHelp => help::migration(&mut io::stdout().lock()),
@@ -368,9 +357,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
             }
         }
-        Job::Write if args.cmd.path == "pull unpair" => {
-            pull::unpair(&args)?;
-        }
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&checkout()?, &args)?;
         }
@@ -396,9 +382,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Read if matches!(args.cmd.path, "pull verify-design" | "pull check-body") => {
             return pull::verify(&args.words, json);
-        }
-        Job::Read if args.cmd.path == "pull pair" => {
-            return pull::pair(&args);
         }
         Job::Read if args.cmd.path == "pull show" => {
             let url = args

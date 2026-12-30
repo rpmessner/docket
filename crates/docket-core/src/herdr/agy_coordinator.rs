@@ -2,8 +2,8 @@
 use super::{Terminal, owner_chat as agy, scan_deadline, snapshot_client, snapshot_query};
 use crate::{
     Repository,
+    herdr::terminal_id,
     model_defaults::{Catalog, Kind, Store},
-    remote::terminal_id,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,7 +60,7 @@ fn workspace(main: &Path) -> io::Result<PathBuf> {
     Ok(docket_platform::data_dir()?
         .join(crate::settings::store::SETTINGS)
         .join("agy-coordinator")
-        .join(crate::remote::digest(&main)?))
+        .join(crate::digest::json(&main)?))
 }
 
 /// Resume pins both the Herdr terminal and the conversation it recorded.
@@ -197,7 +197,7 @@ pub fn start(main: &Path, request: Start<'_>, chat: Option<&str>) -> io::Result<
     if let Some(address) = stopped {
         close_shell(&hc, main, address, end)?;
     }
-    let new: Started = super::run(hc.command()?.args(args), end, None)?;
+    let new: Started = super::run(hc.command()?.args(args), end)?;
     await_ready(&hc, main, space, &new.address)?;
     if let Some(previous) = previous {
         record_resume(&work, previous, &new.address)?;
@@ -234,7 +234,7 @@ fn close_shell(hc: &super::Client, main: &Path, address: &str, end: Instant) -> 
         ));
     }
     let _reply: serde::de::IgnoredAny =
-        super::run(hc.command()?.args(["kill", address, "--json"]), end, None)?;
+        super::run(hc.command()?.args(["kill", address, "--json"]), end)?;
     let after: Terminal = snapshot_query(hc, &["get", address, "--json"], end)?;
     if after.live() || after.address.as_deref() != Some(address) || !owns(&after, main) {
         return Err(io::Error::other(

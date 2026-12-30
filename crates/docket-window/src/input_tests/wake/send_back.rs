@@ -570,33 +570,6 @@ fn seed_delivered() -> Record {
 }
 
 #[test]
-fn send_back_names_conflict_when_two_remote_coordinators_match() {
-    if !isolated("send_back::send_back_names_conflict_when_two_remote_coordinators_match") {
-        return;
-    }
-    let mut s = open_without_address_hint();
-    fix_roster("fix-roster", &["north/t31", "south/t32", "west/t33"]);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.fix_candidate_fixture("north", "t31", URL);
-        shell.machines.fix_candidate_fixture("south", "t32", URL);
-        shell.machines.fix_candidate_fixture(
-            "west",
-            "t33",
-            "https://github.com/demo/alpha/pull/70",
-        );
-    });
-    s.hit(BUTTON);
-    s.draw();
-    assert!(s.visible("Sent back · coordinator conflict: north/t31, south/t32"));
-    assert_eq!(messages(), "");
-    assert_eq!(
-        list(Some(URL)).expect("history")[0].delivery,
-        Delivery::Local
-    );
-    assert!(s.visible("Send again"));
-}
-
-#[test]
 fn send_back_prefers_matching_local_checkout_to_remote_coordinators() {
     if !isolated("send_back::send_back_prefers_matching_local_checkout_to_remote_coordinators") {
         return;
@@ -604,10 +577,6 @@ fn send_back_prefers_matching_local_checkout_to_remote_coordinators() {
     let mut s = open_without_address_hint();
     fix_terminal("t42", "River lead", &s.dir.path().join("alpha"));
     fix_roster("fix-roster", &["north/t31", "south/t32", "t42"]);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.fix_candidate_fixture("north", "t31", URL);
-        shell.machines.fix_candidate_fixture("south", "t32", URL);
-    });
     s.hit(BUTTON);
     s.draw();
     assert!(messages().contains("send --json --if working t42 [docket]"));

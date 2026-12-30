@@ -1,5 +1,7 @@
 # Remote machines in one window
 
+> Retired by `docket-tec` and `docket-v33`. This spec records the former design, not current commands.
+
 Decisions from docket-4bo.9 and docket-4bo.10. Plain decision numbers refer to
 the [main spec](docket.md). The overview and question actions below ship together.
 Owner actions, detail reads and notices below describe later slices.

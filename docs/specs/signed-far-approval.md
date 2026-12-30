@@ -1,5 +1,7 @@
 # Approve a pull on work_mac from this desktop (docket-vbl)
 
+> Retired by `docket-tec` and `docket-v33`. This spec records the former design, not current commands.
+
 Design proposal, not an enabled capability. Until the trust boundary is demonstrated, approve in the window on work_mac.
 
 ## Goal

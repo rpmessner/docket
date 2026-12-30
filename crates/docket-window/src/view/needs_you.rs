@@ -321,7 +321,7 @@ impl Shell {
     }
 
     pub(super) fn local_ledger(&self) -> bool {
-        self.machines.selected.is_none() && !self.watched()
+        !self.watched()
     }
 
     pub(super) fn show_needs_you(&mut self, w: &mut Window, cx: &mut Context<Self>) {

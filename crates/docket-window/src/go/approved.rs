@@ -55,10 +55,7 @@ impl Shell {
         }
     }
     fn toggle_work(&mut self, key: &str, cx: &mut Context<Self>) {
-        let expanded = self
-            .machines
-            .expanded_mut()
-            .unwrap_or(&mut self.go.disclosure.0);
+        let expanded = &mut self.go.disclosure.0;
         let from = if expanded.contains(key) {
             State::Open
         } else {
@@ -82,11 +79,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> (Div, bool) {
-        let open = self
-            .machines
-            .expanded()
-            .unwrap_or(&self.go.disclosure.0)
-            .contains(&key);
+        let open = self.go.disclosure.0.contains(&key);
         let keyboard = key.clone();
         let face = div()
             .flex()

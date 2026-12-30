@@ -4,7 +4,6 @@ use gpui::{
 };
 
 pub(super) enum Action {
-    Link(Div),
     Pictures { control: Div, probe: Div },
 }
 
@@ -19,7 +18,7 @@ pub(super) fn render(
         (Some(Action::Pictures { control, probe }), Some(ticket)) => {
             return adaptive(t, source, kind, ticket.to_owned(), control, probe).into_any_element();
         }
-        (Some(Action::Link(control) | Action::Pictures { control, .. }), _) => Some(control),
+        (Some(Action::Pictures { control, .. }), _) => Some(control),
         (None, _) => None,
     };
     let label = source_label(t, source, kind);

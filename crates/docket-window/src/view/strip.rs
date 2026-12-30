@@ -229,21 +229,11 @@ impl Shell {
         let visible = self.strip.visible(&widths, self.repo, active, width);
         (active, snug, visible)
     }
-    fn pick_decision_tab(
-        &mut self,
-        label: &str,
-        event: Option<Nav>,
-        far: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn pick_decision_tab(&mut self, label: &str, event: Option<Nav>, cx: &mut Context<Self>) {
         if self.strip.state == State::Dragging {
             return;
         }
-        if far {
-            if let Some(event) = event {
-                self.far_decision(event, cx);
-            }
-        } else if label == "Inbox" {
+        if label == "Inbox" {
             self.show_messages(cx);
         } else if label == "Results" {
             self.show_results(cx);
@@ -262,12 +252,7 @@ impl Shell {
         if self.local_ledger() {
             return self.review_desk_header(t, cx);
         }
-        let far = self.machines.selected.is_some();
-        let reading = if far {
-            self.machines.reading()
-        } else {
-            self.desk.layout.reading()
-        };
+        let reading = self.desk.layout.reading();
         let items = self.decision_items();
         let (active, snug, visible) = self.tab_range(&items, t, w, cx);
         let mut tabs = tab_row(t).flex_nowrap().map(crate::hit!("Decision strip"));
@@ -281,26 +266,17 @@ impl Shell {
         {
             let event = item.event;
             let label = item.label;
-            let disabled = far && (matches!(label, "Inbox" | "Results") || event.is_none());
             let button = item
                 .button(t, i == active && !reading)
                 .when(snug && i != 0, |d| {
                     d.px(Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
                 })
-                .when(
-                    !far && label != "Needs you" && (i != active || reading),
-                    |d| d.child(mark(cx, Subject::Tab(item.label, event))),
-                )
+                .when(label != "Needs you" && (i != active || reading), |d| {
+                    d.child(mark(cx, Subject::Tab(item.label, event)))
+                })
                 .map(crate::hit!(format!("tab {} {}", item.label, item.count)));
-            if disabled {
-                let reason = format!("{} is not available from another machine yet.", item.label);
-                tabs = tabs.child(button.cursor_default().opacity(0.5).tooltip(move |_, cx| {
-                    cx.new(|_| crate::connection::Tip(reason.clone(), t)).into()
-                }));
-                continue;
-            }
             let button = button.on_click(cx.listener(move |s, _, _, cx| {
-                s.pick_decision_tab(label, event, far, cx);
+                s.pick_decision_tab(label, event, cx);
             }));
             tabs = tabs.child(button);
         }

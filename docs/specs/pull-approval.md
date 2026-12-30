@@ -64,6 +64,10 @@ the existing route. No new Answered card, no reopen, no conversion or dual write
 Existing questions and watched files remain readable as history. Open pulls ask
 again even if an old acceptance names the current head. Send back is independent.
 
+Retired v2 receipts stay on disk and never authorize or block an approval. If one
+occupies `HEAD.json`, Approve saves the local v1 receipt beside it as
+`HEAD.local.json` under the same lock and with the same exact-head checks.
+
 The executable deployment model is `crates/docket-core/tests/cutover.rs`.
 These are installation phases, not a runtime fallback or a new settings file.
 

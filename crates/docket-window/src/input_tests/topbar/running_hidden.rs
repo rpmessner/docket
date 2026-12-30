@@ -2,7 +2,7 @@
 //! button counts them (`docket-ism`, owner's pick B) and opens the list with them first.
 use super::*;
 
-/// Five projects (ticket prefixes dy, dc, sk, hr, fb) with `dockyard` open. At 1225 px only the
+/// Five projects (ticket prefixes dy, dc, sk, hr, fb) with `dockyard` open. At 1000 px only the
 /// last, `OVERFLOW_PROJECT` (fb), loses its tab.
 fn session(width: f32, builds: &[&str]) -> Session {
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
@@ -36,7 +36,7 @@ fn tabs_shown(s: &mut Session) -> usize {
 #[test]
 fn hidden_running_builds_count_on_the_projects_button() {
     // Two in the hidden project; the open project's build is on its own tab, so it isn't counted.
-    let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
+    let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
     assert!(!s.visible(&format!("repo frame {OVERFLOW_PROJECT}")));
     assert!(s.visible("Projects · 2 running"));
     assert!(!s.visible("Projects"));
@@ -46,7 +46,7 @@ fn hidden_running_builds_count_on_the_projects_button() {
 fn no_running_builds_in_hidden_projects_leaves_the_button_alone() {
     // Builds only where a tab is showing, or none at all.
     for builds in [&["dy-1", "dc-1", "hr-1"][..], &[]] {
-        let mut s = session(1225., builds);
+        let mut s = session(1000., builds);
         assert!(s.visible("Projects"), "{builds:?}");
         assert!(!s.visible("Projects · 0 running"), "{builds:?}");
     }
@@ -54,7 +54,7 @@ fn no_running_builds_in_hidden_projects_leaves_the_button_alone() {
 
 #[test]
 fn the_count_follows_the_builds_as_they_finish() {
-    let mut s = session(1225., &["fb-1"]);
+    let mut s = session(1000., &["fb-1"]);
     assert!(s.visible("Projects · 1 running"));
     set_builds(&mut s, &["fb-1", "fb-2", "fb-3"]);
     assert!(s.visible("Projects · 3 running"));
@@ -95,7 +95,7 @@ fn the_label_reserves_room_so_the_button_never_leaves_the_window() {
 
 #[test]
 fn the_list_keeps_saved_order_with_hidden_running_projects_tagged_in_place() {
-    let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
+    let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
     s.hit("Projects · 2 running");
     s.draw();
     // Saved order: the hidden project is last, not first.
@@ -138,7 +138,7 @@ fn save_order(s: &mut Session) {
 
 #[test]
 fn the_running_list_has_row_tools_for_every_unparked_project() {
-    let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
+    let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
     save_order(&mut s);
     s.hit("Projects · 2 running");
     s.draw();
@@ -184,7 +184,7 @@ fn the_running_list_is_wide_enough_for_the_project_name() {
 
 #[test]
 fn the_plain_button_opens_the_list_untagged() {
-    let mut s = session(1225., &["dy-1"]);
+    let mut s = session(1000., &["dy-1"]);
     s.hit("Projects");
     s.draw();
     assert!(!s.visible("1 running"));
@@ -194,7 +194,7 @@ fn the_plain_button_opens_the_list_untagged() {
 /// A sixth project makes the bar rank its tabs: only the open, pinned or waiting ones keep a
 /// tab, so `zeta-garage` (zg), with its one ticket closed and nothing waiting, gets none.
 fn crowded(builds: &[&str]) -> Session {
-    let mut s = session(1225., &[]);
+    let mut s = session(1000., &[]);
     let dir = s.dir.path().to_owned();
     s.shell.update(&mut s.app, |shell, cx| {
         let model = shell.model.as_mut().unwrap();

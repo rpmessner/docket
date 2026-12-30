@@ -6,8 +6,6 @@ use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
 mod batch;
-mod remote;
-pub(crate) use remote::{WorkUndo, global_limit};
 mod decision;
 mod epic_park;
 pub use epic_park::{EpicParkPreview, EpicRestore, EpicRestoreReceipt, ParkedEpic};

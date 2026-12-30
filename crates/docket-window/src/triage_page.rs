@@ -1,7 +1,6 @@
 //! The local machine's First list, read from the same ticket evidence as the other views.
 mod drag;
 mod view;
-pub(super) use view::age;
 
 use crate::{Event, Shell, State};
 use docket_core::{

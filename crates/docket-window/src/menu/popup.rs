@@ -314,7 +314,6 @@ impl Shell {
         visible
             && !self.picker.open()
             && self.viewer.is_none()
-            && self.machines.viewing_design().is_none()
             && self
                 .binding(&key.subject, cx)
                 .is_some_and(|(live, target)| live == *key && items(target) == *rows)
@@ -420,28 +419,19 @@ impl Shell {
         if self.popup.open() && self.popup.inside(e.position) {
             return true;
         }
-        if self.picker.open()
-            || self.viewer.is_some()
-            || self.machines.viewing_design().is_some()
-            || self.divider.dragging()
-        {
+        if self.picker.open() || self.viewer.is_some() || self.divider.dragging() {
             return false;
         }
-        let remote = self.machines.selected.is_some();
         let subject = if e.button == MouseButton::Right {
             if let Some(editor) = crate::editor::spot_at(w, e.position, cx) {
                 Some(Subject::Editor(editor))
-            } else if !remote && self.selection.menu_anchor(Some((e.position, w))).is_some() {
+            } else if self.selection.menu_anchor(Some((e.position, w))).is_some() {
                 Some(Subject::Selection)
-            } else if !remote {
-                self.popup.at(e.position).cloned()
             } else {
-                None
+                self.popup.at(e.position).cloned()
             }
-        } else if !remote {
-            self.popup.at(e.position).cloned()
         } else {
-            None
+            self.popup.at(e.position).cloned()
         };
         if e.button == MouseButton::Right
             && let Some(subject) = subject
@@ -496,15 +486,11 @@ impl Shell {
             cx.notify();
         } else if (key == "menu" || (key == "f10" && e.keystroke.modifiers.shift))
             && self.viewer.is_none()
-            && self.machines.viewing_design().is_none()
             && !self.divider.dragging()
         {
             if let Some((bounds, editor)) = crate::editor::focused_spot(w, cx) {
                 self.start_menu(&Subject::Editor(editor), bounds.bottom_left(), w, cx);
                 cx.stop_propagation();
-                return;
-            }
-            if self.machines.selected.is_some() {
                 return;
             }
             if let Some(anchor) = self.selection.menu_anchor(None) {

@@ -17,16 +17,11 @@ mod shortcuts;
 mod summaries;
 use order::ProjectOrder;
 pub(crate) use settings::Screen;
-pub(crate) use shortcuts::{
-    Mark, Marks, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
-    width,
-};
 
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
 pub(crate) struct Picker {
     pub(crate) wrapped: bool,
-    pub(crate) machine_focus: Option<gpui::FocusHandle>,
     pub(crate) project_focus: Option<gpui::FocusHandle>,
     model_defaults_focus: Option<gpui::FocusHandle>,
     pins: BTreeSet<PathBuf>,
@@ -99,8 +94,6 @@ impl Picker {
         }
     }
     pub(super) fn prepare_tabs(&mut self, cx: &mut Context<Shell>) {
-        self.machine_focus
-            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.project_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_defaults_focus
@@ -264,7 +257,7 @@ impl Shell {
     pub(super) fn picker_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.history_key(e, w, cx);
         cx.stop_propagation();
-        if self.machine_entry_key(e, w, cx) {
+        if self.model_defaults_entry_key(e, w, cx) {
             return;
         }
 
@@ -337,7 +330,7 @@ impl Shell {
         }
         cx.notify();
     }
-    fn machine_entry_key(
+    fn model_defaults_entry_key(
         &mut self,
         e: &KeyDownEvent,
         w: &mut Window,
@@ -459,10 +452,6 @@ impl Shell {
         };
         let label = Self::project_count(&name, total, warning, t, target);
         Self::marked_name(&name, label, t)
-    }
-    pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
-        let n = counts.into_iter().fold(0, usize::saturating_add);
-        Self::project_count(name, n, warning, t, None)
     }
     fn project_count(
         name: &str,

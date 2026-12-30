@@ -49,7 +49,6 @@ mod first;
 mod journal;
 mod kit;
 mod list;
-mod machines;
 mod markdown;
 mod menu;
 mod mermaid;
@@ -59,7 +58,6 @@ mod number;
 mod open_build;
 mod overview;
 mod paired;
-mod pairing;
 mod pause;
 mod prose;
 mod pulls;
@@ -93,8 +91,6 @@ use std::{
 };
 
 struct Shell {
-    machines: machines::Machines,
-    pairing: pairing::Sheet,
     alerts: alerts::Alerts,
     active: bool,
     model: Option<Model>,
@@ -311,8 +307,6 @@ impl Shell {
         let screenshot_mode = paired::mode::load(journal.as_ref());
         let pending_session = update::RelaunchSession::take(journal.as_ref());
         Self {
-            machines: machines::Machines::default(),
-            pairing: pairing::Sheet::default(),
             model: None,
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
@@ -843,11 +837,7 @@ fn launch(read_slots: Option<SlotReader>) -> io::Result<()> {
                 }
                 let ranked = read_slots.is_some();
                 let mut shell = Shell::new(path, read_slots, window, cx);
-                if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
-                    shell.pairing.peer = peer;
-                }
                 shell.slots = ranked.then_some(SlotReading::Loading);
-                shell.start_machines(cx);
                 shell
             })
         });

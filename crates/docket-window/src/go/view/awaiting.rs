@@ -83,17 +83,6 @@ pub(super) fn column() -> Div {
 }
 
 impl Shell {
-    pub(crate) fn go_heading(name: &'static str) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .h(px(30.))
-            .px(px(8.))
-            .text_size(px(11.5))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .map(crate::hit!(name))
-            .child(name)
-    }
     pub(super) fn waiting_list(&self, sections: Vec<Div>, t: Theme) -> Div {
         crate::scroll_cue::wrap(
             div()
@@ -158,14 +147,10 @@ impl Shell {
     }
 
     fn go_preview(&self) -> &Preview {
-        self.machines.preview().unwrap_or(&self.go.preview)
+        &self.go.preview
     }
     fn set_preview(&mut self, preview: Preview) {
-        if let Some(slot) = self.machines.preview_mut() {
-            *slot = preview;
-        } else if self.machines.selected.is_none() {
-            self.go.preview = preview;
-        }
+        self.go.preview = preview;
     }
     pub(super) fn go_bar(
         &self,
@@ -175,12 +160,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let mut actions = line().gap_2();
-        let target = self.machines.work_control("ready");
-        let state = if target.as_ref().is_some_and(|w| !w.enabled) {
-            kit::State::Disabled
-        } else {
-            kit::State::Rest
-        };
+        let state = kit::State::Rest;
         if let Preview::Confirm(preview) = self.go_preview()
             && preview == &ids
         {
@@ -194,7 +174,7 @@ impl Shell {
                 .child(invoke(
                     kit::primary(t, "confirm-go", "Confirm".into(), state),
                     cx,
-                    move |s, cx| s.routed_go(target.as_ref(), &all, cx),
+                    move |s, cx| s.go_action(&all, cx),
                 ))
                 .child(invoke(
                     kit::secondary(t, "cancel-go", "Cancel".into(), kit::State::Rest),
@@ -217,9 +197,6 @@ impl Shell {
                 ),
                 cx,
                 move |s, cx| {
-                    if target.as_ref().is_some_and(|w| !w.enabled) {
-                        return;
-                    }
                     s.set_preview(Preview::Confirm(selection.clone()));
                     cx.notify();
                 },
@@ -272,10 +249,6 @@ impl Shell {
             .hover(Styled::underline)
             .child(GoText.plain(cx, ticket.title.clone()));
         invoke(title, cx, move |s, cx| {
-            if s.machines.selected.is_some() {
-                s.open_far_work(&target, cx);
-                return;
-            }
             if let Some(root) = s.ledger_work_root().map(std::path::Path::to_owned)
                 && s.all_projects()
                 && !s.target_project(&root)
@@ -291,7 +264,7 @@ impl Shell {
     }
     pub(super) fn go_row(
         &self,
-        source: crate::go::Source<'_>,
+        repo: &Repository,
         (ticket, proposal, facts): (&Ticket, Verdict, Option<Div>),
         age: &str,
         t: Theme,
@@ -299,33 +272,14 @@ impl Shell {
     ) -> Div {
         let go = crate::go::wording(ticket);
 
-        let (repo, state, wait, live) = match source {
-            crate::go::Source::Local(repo) => {
-                let state = graph::state(repo, ticket, self.live.as_ref());
-                (
-                    Some(repo),
-                    state,
-                    wait_line(repo, ticket, state),
-                    self.live.as_ref(),
-                )
-            }
-            crate::go::Source::Far(row) => (
-                None,
-                match row.progress.as_str() {
-                    "Building" => State::Building,
-                    "Ready" => State::Ready,
-                    _ => State::Blocked,
-                },
-                row.hold.clone(),
-                self.machines.far_approvals().and_then(|a| a.live.as_ref()),
-            ),
-        };
+        let state = graph::state(repo, ticket, self.live.as_ref());
+        let wait = wait_line(repo, ticket, state);
         let eligible = go.label.is_none() && proposal.gaps.is_empty();
-        let actions = self.approval_buttons(repo, ticket, eligible, true, t, cx);
+        let actions = Self::approval_buttons(Some(repo), ticket, eligible, true, t, cx);
         self.approval_card(
             (ticket, proposal, facts),
             age,
-            (repo, state, wait, live),
+            (Some(repo), state, wait, self.live.as_ref()),
             actions,
             t,
             cx,
@@ -342,7 +296,7 @@ impl Shell {
         let state = graph::state(repo, ticket, self.live.as_ref());
         let wait = wait_line(repo, ticket, state);
         let eligible = crate::go::wording(ticket).label.is_none() && proposal.gaps.is_empty();
-        let actions = self.approval_buttons(Some(repo), ticket, eligible, false, t, cx);
+        let actions = Self::approval_buttons(Some(repo), ticket, eligible, false, t, cx);
         let header = self.approval_card(
             (ticket, proposal, None),
             "",
@@ -376,7 +330,6 @@ impl Shell {
             .child(Self::review_action_rail(actions.justify_end(), t))
     }
     fn approval_buttons(
-        &self,
         repo: Option<&Repository>,
         ticket: &Ticket,
         eligible: bool,
@@ -384,7 +337,6 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let target = self.machines.work_control(&ticket.id);
         let go = crate::go::wording(ticket);
         let id = &ticket.id;
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
@@ -396,55 +348,30 @@ impl Shell {
             let mark = Action::Mark(id.clone());
             actions = actions.when(eligible, |d| {
                 let control = if row { kit::secondary } else { kit::primary };
-                let disabled = target.as_ref().is_some_and(|w| !w.enabled);
                 let button = control(
                     t,
                     SharedString::from(format!("mark-{id}")),
                     go.action.into(),
-                    if disabled {
-                        kit::State::Disabled
-                    } else {
-                        kit::State::Rest
-                    },
+                    kit::State::Rest,
                 )
                 .map(crate::hit!(format!("mark go {id}")));
-                d.child(button.when(!disabled, |b| {
-                    invoke(b, cx, move |s, cx| {
-                        s.routed_go(target.as_ref(), &mark, cx);
-                    })
-                }))
+                d.child(invoke(button, cx, move |s, cx| s.go_action(&mark, cx)))
             });
-            if row {
-                use crate::menu::row;
-                let remote = self.machines.work_control(id);
-                let mut items = Vec::new();
-                let scope = if let Some(repo) = repo {
+            if let Some(repo) = repo {
+                if row {
+                    use crate::menu::row;
                     let root = repo.root.clone();
                     let target = id.clone();
-                    items.push(row::Item::action(
+                    let items = vec![row::Item::action(
                         "Move to Backlog",
                         Icon::Archive,
-                        move |s, w, cx| {
-                            s.begin_park(&root, Go, &target, t, w, cx);
-                        },
-                    ));
-                    format!("awaiting-{}", repo.root.display())
-                } else {
-                    remote.as_ref().map_or_else(
-                        || "far-awaiting".into(),
-                        |work| work.row_scope("far-awaiting"),
-                    )
-                };
-                items.extend(remote.map(|w| w.park_item(t)));
-                return row::rail(&scope, id, actions, items, t, cx);
+                        move |s, w, cx| s.begin_park(&root, Go, &target, t, w, cx),
+                    )];
+                    let scope = format!("awaiting-{}", repo.root.display());
+                    return row::rail(&scope, id, actions, items, t, cx);
+                }
+                actions = actions.child(Self::park_button(id, (&repo.root, Go), t, cx));
             }
-            actions = actions
-                .when_some(repo, |d, repo| {
-                    d.child(Self::park_button(id, (&repo.root, Go), t, cx))
-                })
-                .when_some(self.machines.work_control(id), |d, w| {
-                    d.child(w.button("Move to Backlog", "park_ticket", t, cx))
-                });
         }
         actions
     }
