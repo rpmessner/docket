@@ -408,9 +408,18 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 }
 
 #[derive(Clone, Default)]
+enum WindowSurface {
+    #[default]
+    Local,
+    #[cfg(test)]
+    Legacy,
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Machines {
     #[cfg(test)]
     pub(crate) image_fixture: BTreeMap<String, Vec<u8>>,
+    surface: WindowSurface,
     signed_approvals: signed_approval::SignedApprovals,
     answers: decisions::Answers,
     chats: BTreeMap<issue_chat::Key, crate::issue_chat::Request>,
@@ -430,6 +439,20 @@ pub(super) struct Machines {
 }
 
 impl Machines {
+    /// Keep the retired chrome available to the far-view fixtures until its code is removed.
+    pub(crate) fn legacy_ui(&self) -> bool {
+        !matches!(self.surface, WindowSurface::Local)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_legacy_ui(&mut self, legacy: bool) {
+        self.surface = if legacy {
+            WindowSurface::Legacy
+        } else {
+            WindowSurface::Local
+        };
+    }
+
     /// Whether the Rule 1 gate is verified; pairing never opens while it is closed.
     pub(crate) fn signed_gate_enabled(&self) -> bool {
         self.signed_gate().is_enabled()
@@ -674,8 +697,7 @@ impl Machines {
 }
 
 impl Shell {
-    pub(super) fn start_machines(&mut self, initial: Option<String>, cx: &Context<Self>) {
-        self.machines.selected = initial;
+    pub(super) fn start_machines(&mut self, cx: &Context<Self>) {
         if let Some(j) = &self.journal {
             self.machines.answers.open(&j.0);
         }

@@ -84,10 +84,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
     })
 }
 
-fn print_swipes(args: &Args<'_>) -> Result<(), CliError> {
-    if args.options.contains_key("--machine") {
-        return Err(usage("--swipe-log cannot be combined with --machine").into());
-    }
+fn print_swipes() -> Result<(), CliError> {
     #[cfg(feature = "window")]
     {
         io::stdout()
@@ -103,13 +100,10 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
-        "ui" if args.options.contains_key("--swipe-log") => return print_swipes(args),
+        "ui" if args.options.contains_key("--swipe-log") => return print_swipes(),
         "ui" => {
-            let machine = args.options.get("--machine");
-            if machine.is_none() {
-                crate::require_config()?;
-            }
-            return launch(machine.map(ToString::to_string));
+            crate::require_config()?;
+            return launch();
         }
         "ui install-launcher" => {
             let message = if let Some(hint) = docket_platform::launcher::install_hint() {
@@ -268,7 +262,7 @@ fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire:
     }
 }
 
-fn launch(initial: Option<String>) -> Result<(), CliError> {
+fn launch() -> Result<(), CliError> {
     #[cfg(feature = "window")]
     {
         use docket_platform::launcher;
@@ -276,12 +270,8 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
         let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
             Launch::Start => {
                 return Ok(docket_window::run_with_slots(
-                    initial,
                     crate::slots::window::reader(),
                 )?);
-            }
-            Launch::Reuse(_) if initial.is_some() => {
-                "Choose the machine in the open docket window."
             }
             Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
             Launch::Reuse(_) => "A docket window is already open.",
@@ -290,10 +280,7 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
         writeln!(io::stdout().lock(), "{message}").map_err(CliError::Stdout)
     }
     #[cfg(not(feature = "window"))]
-    {
-        drop(initial);
-        Err(usage("ui requires the window feature; rebuild with default features").into())
-    }
+    Err(usage("ui requires the window feature; rebuild with default features").into())
 }
 
 #[cfg(test)]

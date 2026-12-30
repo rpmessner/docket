@@ -591,7 +591,7 @@ fn signed_far_approval_destination_shots() {
             cx.notify();
         });
         s.draw();
-        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        assert!(s.visible("PR approval is available on desktop."));
         shot(&mut s, "setup", width);
 
         s.shell.update(&mut s.app, |shell, cx| {

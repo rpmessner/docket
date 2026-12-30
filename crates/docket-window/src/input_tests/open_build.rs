@@ -231,7 +231,7 @@ fn graph_tabs_through_the_toolbar_after_dismissing_batch_preview() {
         return;
     }
 
-    for (width, following) in [(1198., "Switch queue"), (658., "Pairing")] {
+    for (width, following) in [(1198., "Switch queue"), (658., "Local decisions")] {
         let mut s = approved_work(width);
         refresh(&mut s);
         s.graph();
