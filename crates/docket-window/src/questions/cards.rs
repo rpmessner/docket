@@ -1210,7 +1210,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
-    ) -> (Div, Option<gpui::Stateful<Div>>) {
+    ) -> (Div, Option<gpui::AnyElement>) {
         let Some(input) = inputs.editor else {
             return (body, None);
         };
@@ -1252,7 +1252,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
-    ) -> gpui::Stateful<Div> {
+    ) -> gpui::AnyElement {
         let style = if filled {
             kit::Kind::Primary
         } else {
@@ -1261,15 +1261,19 @@ impl Shell {
         let state = if disabled { Rail::Disabled } else { Rail::Rest };
         let button = kit::control(t, "write", label.into(), style, t.accent, state).px_2();
         if disabled {
-            return button.map(crate::hit!(label)).tooltip(move |_, cx| {
-                cx.new(|_| crate::connection::Tip("Write an answer first.".into(), t))
-                    .into()
-            });
+            return kit::TipAboveButton(
+                button.map(crate::hit!(label)),
+                "Write an answer first.",
+                t,
+            )
+            .into_any_element();
         }
-        button.on_click(cx.listener(move |s, _, _, cx| {
-            let text = input.read(cx).text.clone();
-            reply(s, Response::Write(text), cx);
-        }))
+        button
+            .on_click(cx.listener(move |s, _, _, cx| {
+                let text = input.read(cx).text.clone();
+                reply(s, Response::Write(text), cx);
+            }))
+            .into_any_element()
     }
 
     fn response_buttons<'a>(

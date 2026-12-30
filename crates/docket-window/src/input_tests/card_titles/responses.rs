@@ -187,7 +187,12 @@ fn written_answer_button_stays_in_place_until_ready_to_send() {
     }));
     s.wait(1000);
     s.draw();
-    s.bounds("Tooltip Write an answer first.");
+    let tip = s.bounds("Tooltip Write an answer first.");
+    assert!(
+        tip.bottom() < empty.top(),
+        "tooltip overlaps Send answer: {tip:?}"
+    );
+    assert!(frame.contains(&tip.origin) && frame.contains(&tip.bottom_right()));
     s.hit("Send answer");
     assert_eq!(store.show(&id).unwrap().header.status, State::Open);
     assert!(
