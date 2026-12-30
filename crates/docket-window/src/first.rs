@@ -137,7 +137,7 @@ fn feedback(movement: &Move, receipt: &FirstReceipt, needs_approval: bool) -> &'
 
 impl Shell {
     fn first_target(&self) -> Option<Target> {
-        if self.machines.selected.is_some() || self.screen.document() {
+        if self.screen.document() {
             return None;
         }
         let (repo, ticket) = if self.screen == crate::State::Triage {

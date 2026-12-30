@@ -19,7 +19,6 @@ const LAST_TICKET_LINE: &str = "Verify the last service after midnight.";
 const LAST_DOC_LINE: &str = "Final line of the brief that must stay above the bar.";
 const LAST_EVIDENCE_LINE: &str = "Final line of linked evidence document.";
 const LAST_MESSAGE_LINE: &str = "Final line of inbox message above actions.";
-const LAST_REMOTE_LINE: &str = "Final line of remote ticket above approval bar.";
 const MIN_BOTTOM_PAD: f32 = 16.;
 
 fn write_file(path: &Path, text: &str) {
@@ -281,41 +280,4 @@ fn message_reader_scroll_clears_action_bar() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn remote_reader_scroll_clears_approval_bar() {
-    let (mut shell, dir) = Session::fixture_shell();
-    let root = dir.path().join("alpha");
-    let path = root.join("tickets/test-1.1.md");
-    let ticket = fs::read_to_string(&path).unwrap();
-    let (header, _) = ticket.split_once("Hello.").unwrap();
-    let mut body = String::from(header);
-    body.push_str("Intro paragraph.\n\n## Notes\n\n");
-    for i in 1..=35 {
-        writeln!(body, "- 2026-12-16 Jo: Note line {i} for remote reader.").unwrap();
-    }
-    writeln!(body, "- 2026-12-16 Jo: {LAST_REMOTE_LINE}").unwrap();
-    fs::File::create(&path)
-        .unwrap()
-        .write_all(body.as_bytes())
-        .unwrap();
-    let repo = Repository::load(&root).unwrap();
-    shell.machines.selected = Some("work_mac".into());
-    shell.machines.limit_fixture(&repo);
-    let mut s = Session::with_shell(shell, dir, 1198., 700.);
-    s.hit("List");
-    s.hit("Open project-a test-1.1");
-    s.draw();
-    let far_footer = s.bounds("reader footer");
-    for _ in 0..40 {
-        s.scroll_at(far_footer.center().x.into(), -200.);
-    }
-    s.draw();
-    let last_remote = text_bottom(&mut s, LAST_REMOTE_LINE);
-    assert!(
-        last_remote + px(MIN_BOTTOM_PAD) <= far_footer.top(),
-        "remote reader: last={last_remote:?} footer_top={:?}",
-        far_footer.top()
-    );
 }

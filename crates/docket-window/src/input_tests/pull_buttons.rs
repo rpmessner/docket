@@ -191,23 +191,10 @@ fn release_pull_is_managed_on_github_under_other_targets() {
 }
 
 #[test]
-fn first_read_and_remote_have_no_local_actions() {
+fn first_read_has_no_local_actions() {
     let mut s = fixture(658, 800.);
     show(&mut s, &[], false);
     assert!(!s.visible("Refresh") && !s.visible("pull row") && !s.visible("Approve"));
-    let mut s = Session::sized(658., 900.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.restart_answers(s.dir.path());
-        shell.machines.fixture("list", vec![]);
-    });
-    s.draw();
-    s.hit("work_mac");
-    s.shell
-        .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
-    s.draw();
-    s.hit("Pull requests");
-    s.draw();
-    assert!(s.visible("Send back") && !s.visible("Approve") && !s.visible("approval slot"));
 }
 
 fn check_labels(s: &mut Session, state: &str) {

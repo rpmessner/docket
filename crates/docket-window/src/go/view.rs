@@ -100,181 +100,6 @@ impl Shell {
             .map(crate::hit!(format!("ledger row {}", ticket.id)))
             .child(body)
     }
-    pub(crate) fn far_go_rows(
-        &self,
-        work: &docket_core::remote::Approvals,
-        rows: &[docket_core::remote::Work],
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Vec<Div> {
-        let facts = context::Far::new(rows);
-        let mut sections = Vec::new();
-        let count = rows.iter().filter(|row| row.approved_by.is_none()).count();
-        if count > 0 {
-            sections.push(group(
-                "Needs your decision",
-                count,
-                Icon::Pen,
-                t.needs_you,
-                t,
-            ));
-        }
-        if work.live.is_none() {
-            sections.push(div().child("Build state unknown. Retry."));
-        }
-        if !work.proposals.is_empty() {
-            sections.push(
-                div()
-                    .px_2()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child("Keep in Backlog is not available from another machine yet."),
-            );
-            for row in rows.iter().filter(|r| work.proposals.contains_key(&r.id)) {
-                if let Some(ticket) = row.ticket() {
-                    sections.push(self.new_row(
-                        super::Source::Far(row),
-                        (ticket, facts.render(ticket, t, cx)),
-                        t,
-                        cx,
-                    ));
-                }
-            }
-        }
-        if !work.ready.is_empty() {
-            sections.push(self.go_bar(
-                t,
-                work.ready.clone(),
-                count.saturating_sub(work.proposals.len()),
-                cx,
-            ));
-        }
-        let date = today();
-        for row in rows
-            .iter()
-            .filter(|r| r.approved_by.is_none() && !work.proposals.contains_key(&r.id))
-        {
-            if let Some(ticket) = row.ticket() {
-                let age = days_ago(&date, &ticket.created)
-                    .map_or_else(|| ticket.created.clone(), |n| format!("{n}d"));
-                sections.push(self.go_row(
-                    super::Source::Far(row),
-                    (ticket, check(ticket), facts.render(ticket, t, cx)),
-                    &age,
-                    t,
-                    cx,
-                ));
-            }
-        }
-        let approved = rows.len().saturating_sub(count);
-        if approved > 0 {
-            sections.push(group("Approved", approved, Icon::Approved, t.muted, t));
-        }
-        sections.extend(self.far_ledger(rows, &facts, t, cx));
-        if sections.is_empty() {
-            sections.push(div().child("Nothing is waiting for your approval."));
-        }
-        sections
-    }
-    fn far_ledger(
-        &self,
-        rows: &[docket_core::remote::Work],
-        facts: &context::Far<'_>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Vec<Div> {
-        use docket_core::remote::Ledger;
-        let mut sections = Vec::new();
-        let mut waits = std::collections::BTreeMap::<_, Vec<_>>::new();
-        let mut owner = Vec::new();
-        let mut stuck = Vec::new();
-        for row in rows {
-            let (Some(ticket), Some(source), Some(target)) = (
-                row.ticket(),
-                &row.approved_by,
-                self.machines.work_control(&row.id),
-            ) else {
-                continue;
-            };
-            let (state, why) = match &row.ledger {
-                Some(Ledger::InHand(label, why)) => (label.as_str(), why.clone()),
-                Some(Ledger::Waiting(root, why)) => {
-                    ("Blocked", Some(format!("Waiting on {root}: {why}")))
-                }
-                Some(Ledger::Stuck(why)) => ("Stuck", Some(why.clone())),
-                Some(Ledger::Owner(_)) => ("Waiting on you", None),
-                None => (row.progress.as_str(), row.hold.clone()),
-            };
-            let summary = self
-                .work_summary(ticket, (state, why), t, cx, |d| {
-                    let d = if let Some(Ledger::Owner(link)) = &row.ledger {
-                        d.child(Self::far_work_link(link, t, cx))
-                    } else {
-                        d
-                    };
-                    let own = source == &row.id;
-                    let mut items = vec![target.park_item(t)];
-                    items.extend(own.then(|| target.remove_item()));
-                    d.child(crate::menu::row::rail(
-                        &target.row_scope("far-approved"),
-                        &row.id,
-                        div().when(!own, |d| d.child(format!("Approved through epic {source}"))),
-                        items,
-                        t,
-                        cx,
-                    ))
-                })
-                .children(
-                    facts
-                        .render(ticket, t, cx)
-                        .map(|d| div().px_2().pb_2().child(d)),
-                );
-            match &row.ledger {
-                Some(Ledger::Waiting(root, _)) => {
-                    waits.entry(root.as_str()).or_default().push(summary);
-                }
-                Some(Ledger::Stuck(_)) => stuck.push(summary),
-                Some(Ledger::Owner(_)) => owner.push(summary),
-                None | Some(Ledger::InHand(..)) => sections.push(summary),
-            }
-        }
-        let mut out = Vec::new();
-        if !owner.is_empty() {
-            out.push(group(
-                "Waiting on you",
-                owner.len(),
-                Icon::Question,
-                t.needs_you,
-                t,
-            ));
-            out.extend(owner);
-        }
-        let count = waits
-            .values()
-            .fold(sections.len(), |n, v| n.saturating_add(v.len()));
-        if count > 0 && rows.iter().any(|r| r.ledger.is_some()) {
-            out.push(group("In hand", count, Icon::Layers, t.muted, t));
-        }
-        out.extend(sections);
-        for (root, children) in waits {
-            let (summary, open) = self.waiting_group(root, children.len(), t, cx);
-            out.push(summary);
-            if open {
-                out.extend(children);
-            }
-        }
-        if !stuck.is_empty() {
-            out.push(group(
-                "Stuck · nobody on it",
-                stuck.len(),
-                Icon::Terminal,
-                t.colors[2],
-                t,
-            ));
-            out.extend(stuck);
-        }
-        out
-    }
     fn decisions(
         &self,
         facts: &context::Local<'_>,
@@ -287,14 +112,7 @@ impl Shell {
             .new_tickets()
             .into_iter()
             .filter(|ticket| only.is_none_or(|id| ticket.id == id))
-            .map(|ticket| {
-                self.new_row(
-                    super::Source::Local(repo),
-                    (ticket, facts.render(ticket, t, cx)),
-                    t,
-                    cx,
-                )
-            })
+            .map(|ticket| self.new_row(repo, (ticket, facts.render(ticket, t, cx)), t, cx))
             .collect::<Vec<_>>();
         sections.extend(
             repo.list(None, Some("epic"))
@@ -340,7 +158,7 @@ impl Shell {
                 None => ticket.created.clone(),
             };
             sections.push(self.go_row(
-                super::Source::Local(repo),
+                repo,
                 (ticket, proposal, facts.render(ticket, t, cx)),
                 &age,
                 t,

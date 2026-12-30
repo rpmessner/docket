@@ -177,7 +177,7 @@ pub(crate) struct Shown<'a> {
 
 impl Shell {
     fn result_roots(&self) -> Vec<&Path> {
-        if self.machines.decision_data().is_some() || self.watched() {
+        if self.watched() {
             return Vec::new();
         }
         let Some(model) = &self.model else {

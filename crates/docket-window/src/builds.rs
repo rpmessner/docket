@@ -320,11 +320,7 @@ impl BuildStatus {
 
 impl Shell {
     fn allocation(&self) -> Option<&Allocation> {
-        if self.machines.selected.is_some() {
-            self.machines.far_allocation()
-        } else {
-            self.allocation.as_ref()
-        }
+        self.allocation.as_ref()
     }
 
     pub(super) fn build_indicator(
@@ -333,43 +329,31 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let far = self.machines.selected.is_some();
-        let (capacity, state) = if far {
-            (
-                self.machines.far_approvals()?.capacity.clone()?,
-                self.machines.far_limits()?,
-            )
-        } else {
-            let model = self.model.as_ref()?;
-            let repo = self.repo()?;
-            (
-                model
-                    .limits
-                    .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref()),
-                self.limits,
-            )
-        };
-        let status = BuildStatus::read(&capacity, self.allocation(), !far);
+        let model = self.model.as_ref()?;
+        let repo = self.repo()?;
+        let capacity =
+            model
+                .limits
+                .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref());
+        let state = self.limits;
+        let status = BuildStatus::read(&capacity, self.allocation(), true);
         let waiting = status.waiting;
         let tight = self.compact_footer();
-        let compact = tight || (!far && (self.narrow_window() || fit.short_capacity()));
-        let compact_global = compact && !far && self.all_projects();
-        let title = match (far, capacity.limit) {
-            (true, Some(n)) => format!("Builds: {n}"),
-            (true, None) => "Set build limit".into(),
-            (false, Some(n)) => format!("Limit for all projects: {n}"),
-            (false, None) => SET_GLOBAL_LIMIT.into(),
-        };
-        let detail = if far || tight {
+        let compact = tight || self.narrow_window() || fit.short_capacity();
+        let compact_global = compact && self.all_projects();
+        let title = capacity.limit.map_or_else(
+            || SET_GLOBAL_LIMIT.into(),
+            |n| format!("Limit for all projects: {n}"),
+        );
+        let detail = if tight {
             format!("{title} · {}", status.text())
         } else {
             title.clone()
         };
-        let (label, value) = match (tight, compact, far, capacity.limit) {
-            (true, _, _, _) => (None, "Limit".into()),
-            (_, true, _, Some(n)) => (Some("Limit:"), n.to_string()),
-            (_, _, true, Some(n)) => (Some("Builds:"), n.to_string()),
-            (_, _, false, Some(n)) => (Some("Limit for all projects:"), n.to_string()),
+        let (label, value) = match (tight, compact, capacity.limit) {
+            (true, _, _) => (None, "Limit".into()),
+            (_, true, Some(n)) => (Some("Limit:"), n.to_string()),
+            (_, _, Some(n)) => (Some("Limit for all projects:"), n.to_string()),
             _ => (None, title.clone()),
         };
         let menu = kit::dropdown(t, "builds", label, value, (state == State::Open).into())
@@ -406,7 +390,7 @@ impl Shell {
                 .when(!waiting && !compact, |row| {
                     row.child(Icon::Layers.draw(16., t.muted))
                 })
-                .child(status.view(compact, !far, fit, t, cx))
+                .child(status.view(compact, true, fit, t, cx))
                 .child(self.bind_limit_trigger(menu, cx))
                 .when_some(share, |row, share| {
                     row.child(div().flex_none().w(px(1.)).h(px(18.)).bg(rgb(t.border)))
@@ -423,9 +407,6 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        if self.machines.selected.is_some() {
-            return None;
-        }
         let limit = capacity.repo_limit?;
         let name = crate::model::name(&self.repo()?.root);
         let share = format!("{name}: {} of {limit}", count(capacity.repo_running));
@@ -441,7 +422,6 @@ impl Shell {
         menu: gpui::Stateful<Div>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let far = self.machines.selected.is_some();
         let shell = cx.entity();
         let probe = canvas(
             |_, _, _| (),
@@ -454,12 +434,7 @@ impl Shell {
         let menu = menu
             .child(probe)
             .on_click(cx.listener(move |shell, _, _, cx| {
-                if far {
-                    shell.machines.toggle_limits();
-                    cx.notify();
-                } else {
-                    shell.change_limit(Event::Toggle, None, None, cx);
-                }
+                shell.change_limit(Event::Toggle, None, None, cx);
             }));
         match &self.limit_focus {
             Some(handle) => menu.track_focus(handle),
@@ -474,17 +449,11 @@ impl Shell {
     }
 
     fn limits_open(&self) -> bool {
-        if self.machines.selected.is_some() {
-            self.machines.far_limits() == Some(State::Open)
-        } else {
-            self.limits == State::Open
-        }
+        self.limits == State::Open
     }
 
     fn dismiss_limits(&mut self) {
-        if self.machines.selected.is_some() {
-            self.machines.dismiss_limits();
-        } else if let Ok(next) = step(self.limits, Event::Dismiss) {
+        if let Ok(next) = step(self.limits, Event::Dismiss) {
             self.limits = next.to;
         }
     }
@@ -494,9 +463,8 @@ impl Shell {
     pub(crate) fn footer_menu_press(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
         // A press on the other menu's trigger is not outside: that trigger
         // switches menus in this same click.
-        let local = self.machines.selected.is_none();
         let resume = &mut self.connections.resume;
-        if local && resume.open() {
+        if resume.open() {
             if resume.inside(e.position)
                 || self.limit_edges.on_trigger(e.position)
                 || self.checkins.on_trigger(e.position)
@@ -506,14 +474,13 @@ impl Shell {
             resume.close();
         } else if self.limits_open() {
             if self.limit_edges.inside(e.position)
-                || (local
-                    && (self.checkins.on_trigger(e.position)
-                        || self.connections.resume.on_trigger(e.position)))
+                || self.checkins.on_trigger(e.position)
+                || self.connections.resume.on_trigger(e.position)
             {
                 return false;
             }
             self.dismiss_limits();
-        } else if local && self.checkins.open() {
+        } else if self.checkins.open() {
             if self.checkins.inside(e.position)
                 || self.limit_edges.on_trigger(e.position)
                 || self.connections.resume.on_trigger(e.position)
@@ -553,9 +520,6 @@ impl Shell {
         value: Option<u32>,
         cx: &mut Context<Self>,
     ) {
-        if self.machines.selected.is_some() {
-            return;
-        }
         let Ok(next) = step(self.limits, event) else {
             return;
         };
@@ -613,14 +577,6 @@ impl Shell {
     }
 
     fn build_limit(&self, prefix: Option<&str>) -> Option<u32> {
-        if self.machines.selected.is_some() {
-            let work = self.machines.far_approvals()?;
-            return if prefix.is_some() {
-                work.repo.value
-            } else {
-                work.global.as_ref()?.value
-            };
-        }
         match prefix {
             Some(_) => self.repo()?.repo_limit,
             None => self.model.as_ref()?.limits.global,
@@ -628,19 +584,10 @@ impl Shell {
     }
 
     pub(super) fn limit_controls(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let prefix = if self.machines.selected.is_some() {
-            if self.machines.far_limits()? == State::Closed {
-                return None;
-            }
-            let work = self.machines.far_approvals()?;
-            work.capacity.as_ref()?;
-            work.prefix.as_deref()
-        } else {
-            if self.limits == State::Closed {
-                return None;
-            }
-            self.repo()?.prefix()
-        };
+        if self.limits == State::Closed {
+            return None;
+        }
+        let prefix = self.repo()?.prefix();
         // The rows contain independent controls, not a single menu_row action.
         let mut row = kit::menu_panel(t)
             .tab_group()
@@ -710,12 +657,7 @@ impl Shell {
             ("Clear", Adjustment::Clear),
         ] {
             let prefix = key.map(str::to_owned);
-            let far = self.machines.selected.is_some();
-            let target = self
-                .machines
-                .work_control(if key.is_some() { "limit" } else { "global" });
-            let enabled =
-                change.apply(limit).is_ok() && (!far || target.as_ref().is_some_and(|w| w.enabled));
+            let enabled = change.apply(limit).is_ok();
             let id_scope = if key.is_none() { "Global" } else { &scope };
             let name = format!("{} {scope} build limit", change.label());
             let button = kit::secondary(
@@ -737,20 +679,6 @@ impl Shell {
             group = group.child(if enabled {
                 button.on_click(
                     cx.listener(move |shell, click: &gpui::ClickEvent, window, cx| {
-                        if far {
-                            if let Some(target) = &target
-                                && shell.machines.far_limits() == Some(State::Open)
-                                && let Ok(value) = change.apply(limit)
-                            {
-                                target.send(
-                                    shell,
-                                    "set_limit",
-                                    docket_core::remote::Args::Limit { limit: value },
-                                    cx,
-                                );
-                            }
-                            return;
-                        }
                         // Several clicks can use the same frame's listener.
                         let prefix = prefix.as_deref();
                         if let Ok(value) = change.apply(shell.build_limit(prefix)) {
@@ -774,8 +702,7 @@ impl Shell {
             });
         }
         let mut row = div().child(group);
-        if self.machines.selected.is_none()
-            && let Some((failed, message)) = &self.limit_error
+        if let Some((failed, message)) = &self.limit_error
             && failed.as_deref() == key
         {
             row = row.child(

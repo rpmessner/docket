@@ -973,13 +973,7 @@ impl Shell {
         let root = repo.root.clone();
         let id = &row.ticket.id;
         let (actions, note, included) = if pending {
-            self.new_actions(
-                crate::go::Source::Local(repo),
-                row.ticket,
-                crate::go::ProposalSurface::Backlog,
-                t,
-                cx,
-            )
+            Self::new_actions(repo, row.ticket, crate::go::ProposalSurface::Backlog, t, cx)
         } else {
             (self.kept_actions(repo, row.ticket, t, cx), None, None)
         };

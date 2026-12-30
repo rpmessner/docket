@@ -152,8 +152,8 @@ even on a repeat run. JSON: `repo`, `config`, `added`, `check`. A failed check
 exits 2 and leaves the listing intact. Agents use `docket repo request` instead.
 
 Without config, bare `docket`, `docket coordinator` and local `docket ui` exit 2
-and name the missing file and setup command. Explicit help, checkout-local work,
-requests and the remote snapshot protocol still work without config.
+and name the missing file and setup command. Explicit help, checkout-local work
+and requests still work without config.
 
 ### Repo requests (docket-ir2)
 
@@ -172,7 +172,7 @@ Never infer membership from the request file. The config watch reloads the repo.
 | Added or Declined | refuse | refuse | refuse | refuse |
 
 `docket repo request` prints Requested, then tells the caller the owner sees
-Review <name> on the window's Local tab, right of the machine tabs, and to check
+Review <name> in the window's top bar, and to check
 `docket repo status`.
 `docket repo status` reads only: it reports Added if config lists the repo,
 otherwise Requested, Declined, Withdrawn or none (including a stale Added record).

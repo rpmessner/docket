@@ -33,7 +33,6 @@ struct Panel<'a> {
     id: &'a str,
     items: &'static [Choice],
     approval_gap: Option<String>,
-    far: Option<crate::machines::Work>,
     label: String,
     color: u32,
     sign: Option<Icon>,
@@ -188,7 +187,6 @@ impl Shell {
                 id,
                 items: choices(ticket),
                 approval_gap,
-                far: None,
                 label,
                 color,
                 sign,
@@ -210,72 +208,15 @@ impl Shell {
         self.reader_feedback(panel, repo, id, t, cx)
     }
 
-    pub(crate) fn far_reader_approval(
-        &self,
-        row: &docket_core::remote::TicketRow,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        use Choice::{Approve, Move, Remove, Separate};
-        if row.status == "closed" {
-            return None;
-        }
-        let id = &row.id;
-        let target = self.machines.work_control(id)?;
-        let (label, color, sign, items): (String, _, _, &'static [Choice]) =
-            match row.approved_by.as_ref() {
-                Some(source) if source == id => (
-                    "Approved".into(),
-                    t.colors[1],
-                    Some(Icon::Approved),
-                    &[Remove, Move],
-                ),
-                Some(source) => (
-                    format!("Approved through epic {source}"),
-                    t.colors[1],
-                    Some(Icon::Approved),
-                    &[Separate, Move],
-                ),
-                None if row.backlogged? => ("Backlog".into(), t.muted, None, &[Approve]),
-                None => (
-                    "Not decided".into(),
-                    t.needs_you,
-                    Some(Icon::Square),
-                    &[Approve, Move],
-                ),
-            };
-        let lock = (!target.enabled).then_some("Check build state and refresh before acting.");
-        Some(self.approval_panel(
-            Panel {
-                id,
-                items,
-                approval_gap: (!row.complete?).then(|| "The proposal is incomplete.".into()),
-                far: Some(target),
-                label,
-                color,
-                sign,
-                lock,
-                pause: PauseControls::default(),
-                first: FirstControls::default(),
-            },
-            t,
-            cx,
-        ))
-    }
-
     fn approval_panel(&self, mut panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
         let refusal = panel.refusal();
         let approve = Self::approve_button(&panel, refusal.as_deref(), t, cx);
         let more = panel.more_actions(t);
-        let (chat, error) = if panel.far.is_some() {
-            self.machines.reader_chat(panel.id, t, cx)
-        } else {
-            self.reader_chat(panel.id, t, cx)
-        }
-        .map_or((None, None), |(button, error)| (Some(button), error));
+        let (chat, error) = self
+            .reader_chat(panel.id, t, cx)
+            .map_or((None, None), |(button, error)| (Some(button), error));
         let Panel {
             id,
-            far,
             label,
             color,
             sign,
@@ -283,10 +224,7 @@ impl Shell {
             first,
             ..
         } = panel;
-        let scope = far.as_ref().map_or_else(
-            || format!("reader-local-{:?}", self.ticket_index()),
-            |target| target.row_scope("reader"),
-        );
+        let scope = format!("reader-local-{:?}", self.ticket_index());
         let tools = div()
             .flex()
             .flex_wrap()
@@ -430,21 +368,7 @@ impl Panel<'_> {
         t: Theme,
     ) -> impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + Clone + 'static + use<> {
         let id = self.id.to_owned();
-        let far = self.far.clone();
-        move |s, w, cx| match (&far, choice) {
-            (Some(target), Choice::Move) => target.prompt(s, t, w, cx),
-            (Some(target), _) => target.send(
-                s,
-                if choice == Choice::Remove {
-                    "clear_go"
-                } else {
-                    "mark_go"
-                },
-                docket_core::remote::Args::Empty {},
-                cx,
-            ),
-            (None, _) => s.choose_approval(id.clone(), choice, t, w, cx),
-        }
+        move |s, w, cx| s.choose_approval(id.clone(), choice, t, w, cx)
     }
 
     fn more_actions(&mut self, t: Theme) -> Vec<row::Item> {

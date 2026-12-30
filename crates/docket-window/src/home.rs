@@ -8,7 +8,6 @@ mod view;
 mod work;
 
 pub(crate) use board::{COLUMNS as BOARD_COLUMNS, board_control, column_ink};
-pub(crate) use view::{lane_heading, panel};
 
 use crate::{Event, Shell, State};
 use docket_core::{
@@ -186,9 +185,6 @@ impl Shell {
     }
 
     pub(super) fn select_home(&mut self) -> Result<(), String> {
-        if self.machines.selected.is_some() {
-            return Err("Home is available on this machine only.".into());
-        }
         let epic = self.home.epic.take();
         let result = self.transition(Event::Home, None);
         self.home.epic = epic;
@@ -228,9 +224,7 @@ impl Shell {
 
     pub(super) fn home_epic(&self) -> Option<(&Repository, &docket_core::Ticket)> {
         let epic = self.home.epic.as_ref()?;
-        if self.machines.selected.is_some()
-            || (!self.all_projects() && self.checkout_root() != Some(&epic.root))
-        {
+        if !self.all_projects() && self.checkout_root() != Some(&epic.root) {
             return None;
         }
         let repo = self
@@ -327,10 +321,7 @@ impl Shell {
                     .timer(Duration::from_millis(200))
                     .await;
                 let Ok(request) = this.update(cx, |shell, _| {
-                    if !shell.home_finder()
-                        || shell.machines.selected.is_some()
-                        || !shell.finder_visible()
-                    {
+                    if !shell.home_finder() || !shell.finder_visible() {
                         return None;
                     }
                     let retry = std::mem::take(&mut shell.home.retry);

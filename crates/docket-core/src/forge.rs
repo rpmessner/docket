@@ -136,18 +136,6 @@ pub fn collision_outcomes(slug: &str) -> Option<Command> {
     ]))
 }
 
-pub(crate) fn pull_outcome(repo: &Repo, number: u64) -> Command {
-    command(&[
-        "pr",
-        "view",
-        &number.to_string(),
-        "--repo",
-        &format!("github.com/{}", repo.slug()),
-        "--json",
-        OUTCOME_FIELDS,
-    ])
-}
-
 /// Decode optional collision evidence without rejecting a row used for review.
 ///
 /// # Errors

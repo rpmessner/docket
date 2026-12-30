@@ -418,104 +418,59 @@ impl Shell {
         w.prevent_default();
     }
     fn change(&mut self, edit: impl FnOnce(&mut Filters), cx: &mut Context<Self>) {
-        if self.machines.selected.is_some() {
-            self.machines.edit_ticket_filters(edit);
-        } else {
-            self.edit_filters(edit);
-            self.list_scroll = gpui::UniformListScrollHandle::default();
-        }
+        self.edit_filters(edit);
+        self.list_scroll = gpui::UniformListScrollHandle::default();
         self.handled_release = true;
         self.click(Some("List filters"));
         cx.notify();
     }
-    fn status_controls(
-        &self,
-        t: Theme,
-        f: &Filters,
-        remote: Option<&[State]>,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn status_controls(&self, t: Theme, f: &Filters, compact: bool, cx: &Context<Self>) -> Div {
         use crate::kit;
         let mut controls = kit::choice_group(t).when(compact, Styled::flex_wrap);
-        if let Some(lanes) = remote {
-            for (index, &lane) in lanes.iter().enumerate() {
-                controls = controls.child(
-                    kit::status(
-                        t,
-                        lane.label(),
-                        t.color(lane),
-                        f.lane_selected(lane).into(),
-                        index == 0,
-                        index.saturating_add(1) == lanes.len(),
-                    )
+        if self.saved_columns_view() {
+            return saved_column_controls(t, f, compact, controls, cx);
+        }
+        for (index, state) in ORDER.into_iter().enumerate() {
+            let label = StatusLabel(Some(state));
+            let on = f.status.contains(&state);
+            let button = kit::control(
+                t,
+                state.label(),
+                state.label().into(),
+                kit::Kind::Status,
+                label.emphasis(t),
+                on.into(),
+            )
+            .aria_toggled(if on {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .when(on, |button| {
+                let ink = label.emphasis(t);
+                let fill = t.wash(ink, 15);
+                button
+                    .bg(rgb(fill))
+                    .border_color(rgb(fill))
+                    .text_color(rgb(ink))
+            })
+            .child(label.mark(t, 11.).when(!on, |s| s.opacity(0.65)))
+            .child(state.label());
+            controls = controls.child(
+                kit::arrows(button, index == 0, index.saturating_add(1) == ORDER.len())
                     .when(compact, |button| button.px(px(5.)))
-                    .map(crate::hit!(format!("List status {}", lane.label())))
+                    .map(crate::hit!(format!("List status {}", state.label())))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.change(
                             |f| {
-                                let selected = f.lane_selected(lane);
-                                for state in ORDER
-                                    .into_iter()
-                                    .filter(|&s| StatusLabel(Some(s)).lane() == lane)
-                                {
-                                    if selected {
-                                        f.status.remove(&state);
-                                    } else {
-                                        f.status.insert(state);
-                                    }
+                                if !f.status.remove(&state) {
+                                    f.status.insert(state);
                                 }
                             },
                             cx,
                         );
                     })),
-                );
-            }
-        } else if self.saved_columns_view() {
-            return saved_column_controls(t, f, compact, controls, cx);
-        } else {
-            for (index, state) in ORDER.into_iter().enumerate() {
-                let label = StatusLabel(Some(state));
-                let on = f.status.contains(&state);
-                let button = kit::control(
-                    t,
-                    state.label(),
-                    state.label().into(),
-                    kit::Kind::Status,
-                    label.emphasis(t),
-                    on.into(),
-                )
-                .aria_toggled(if on {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
-                .when(on, |button| {
-                    let ink = label.emphasis(t);
-                    let fill = t.wash(ink, 15);
-                    button
-                        .bg(rgb(fill))
-                        .border_color(rgb(fill))
-                        .text_color(rgb(ink))
-                })
-                .child(label.mark(t, 11.).when(!on, |s| s.opacity(0.65)))
-                .child(state.label());
-                controls = controls.child(
-                    kit::arrows(button, index == 0, index.saturating_add(1) == ORDER.len())
-                        .when(compact, |button| button.px(px(5.)))
-                        .map(crate::hit!(format!("List status {}", state.label())))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.change(
-                                |f| {
-                                    if !f.status.remove(&state) {
-                                        f.status.insert(state);
-                                    }
-                                },
-                                cx,
-                            );
-                        })),
-                );
-            }
+            );
         }
         controls
     }
@@ -524,7 +479,6 @@ impl Shell {
         &self,
         t: Theme,
         f: &Filters,
-        remote: Option<&[State]>,
         compact: bool,
         cx: &Context<Self>,
     ) -> Div {
@@ -555,7 +509,7 @@ impl Shell {
                 line()
                     .when(compact, Styled::gap_1)
                     .child("Status")
-                    .child(self.status_controls(t, f, remote, compact, cx)),
+                    .child(self.status_controls(t, f, compact, cx)),
             )
             .child(
                 line()
@@ -646,13 +600,7 @@ impl Shell {
                             }),
                     ),
             )
-            .child(self.list_controls(
-                t,
-                &filters,
-                None,
-                self.ticket_width() < COLUMN_PANE_MIN,
-                cx,
-            ));
+            .child(self.list_controls(t, &filters, self.ticket_width() < COLUMN_PANE_MIN, cx));
         if entries.is_empty() {
             return view.child(div().py_3().child(filters.empty(total)));
         }

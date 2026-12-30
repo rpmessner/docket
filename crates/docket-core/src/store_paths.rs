@@ -33,9 +33,7 @@ stores! {
     DATA_ONLY {
         FIRST = "first.json",
         PULLS = "pulls",
-        REMOTE = "remote",
         REQUESTS = "requests.json",
         SENT_BACK = "sent-back",
-        SIGNED_APPROVAL = "signed-approval",
     }
 }

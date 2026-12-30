@@ -195,7 +195,6 @@ pub(super) fn fixture_shell_with_last_project(last_project: &str) -> (Shell, tem
         .expect("tempdir");
     let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
     shell.pulls.path = Some(dir.path().into());
-    shell.machines.strip_fixture(&["studio", "mini"]);
 
     let mut model = Model::default();
     let specs: &[(&str, &str, usize)] = &[

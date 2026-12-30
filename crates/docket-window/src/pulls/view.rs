@@ -1043,7 +1043,7 @@ impl Shell {
         };
         Self::github_link(t, "host-pull", url, cx)
     }
-    /// The "Open on GitHub ↗" link shared by local pull readers and far pull cards.
+    /// The pull reader’s "Open on GitHub ↗" link.
     pub(crate) fn github_link(
         t: Theme,
         id: impl Into<gpui::ElementId>,
@@ -1113,48 +1113,6 @@ impl Shell {
             card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b))),
             actions,
         )
-    }
-    pub(crate) fn read_only_pull(
-        t: Theme,
-        source: &str,
-        name: &str,
-        p: &docket_core::remote::Pull,
-        cx: &Context<Self>,
-    ) -> Div {
-        use crate::selection::Pane::Pulls;
-        let (status, color) = match p.approval() {
-            Some(true) => ("Approved", t.closed),
-            Some(false) => ("Not approved", t.needs_you),
-            None => ("Approval unknown", t.needs_you),
-        };
-        let title = format!("#{}   {}", p.number, p.title);
-        let title = pull_title_line(
-            t,
-            true,
-            div()
-                .map(crate::hit!(title.clone()))
-                .child(Pulls.plain(cx, title)),
-        );
-        let meta = pull_metadata(t)
-            .child(
-                div()
-                    .text_color(rgb(color))
-                    .child(Pulls.plain(cx, format!("{status} on {name}"))),
-            )
-            .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
-            .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
-        let link = Self::github_link(t, format!("far-host-pull-{}", p.url), p.url.clone(), cx);
-        pull_block(
-            t,
-            color,
-            source.to_owned(),
-            Some(header::Action::Link(link)),
-            None,
-            None,
-        )
-        .flex_none()
-        .child(pull_summary(title, meta))
-        .child(Pulls.plain(cx, p.url.clone()))
     }
     fn pull_content(
         cx: &Context<Self>,

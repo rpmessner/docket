@@ -1,4 +1,4 @@
-use super::{GoText, Shell, Theme, awaiting::ancestor_epic, column, epic};
+use super::{GoText, Shell, Theme, column, epic};
 use docket_core::{
     Provenance, Repository, SourceKind, Status, Ticket, TicketType,
     slots::reading::{Forecast, Reading},
@@ -144,44 +144,6 @@ impl<'a> Local<'a> {
             format!("{} · {progress}", parent.title)
         };
         Some(fact(ticket, label, value, goal(parent), t, cx))
-    }
-}
-
-pub(super) struct Far<'a>(BTreeMap<&'a str, &'a Ticket>);
-
-impl<'a> Far<'a> {
-    pub(super) fn new(rows: &'a [docket_core::remote::Work]) -> Self {
-        Self(
-            rows.iter()
-                .filter_map(docket_core::remote::Work::ticket)
-                .map(|ticket| (ticket.id.as_str(), ticket))
-                .collect(),
-        )
-    }
-
-    pub(super) fn render(&self, ticket: &Ticket, t: Theme, cx: &Context<Shell>) -> Option<Div> {
-        // The remote approvals roster is not the graph or the ranked slot read.
-        let epic = ancestor_epic(ticket, |id| self.0.get(id).copied());
-        let waits: Vec<_> = ticket
-            .blocked_by
-            .iter()
-            .filter_map(|id| self.0.get(id.as_str()))
-            .filter(|blocker| blocker.status() != Status::Closed)
-            .map(|blocker| blocker.title.as_str())
-            .collect();
-        let source = ticket
-            .discovered_from
-            .as_deref()
-            .and_then(|id| self.0.get(id).copied());
-        render(
-            t,
-            [
-                epic.map(|parent| fact(ticket, "Epic", parent.title.clone(), goal(parent), t, cx)),
-                (!waits.is_empty())
-                    .then(|| fact(ticket, "Waits on", waits.join(", "), None, t, cx)),
-                origin(ticket, source, t, cx),
-            ],
-        )
     }
 }
 

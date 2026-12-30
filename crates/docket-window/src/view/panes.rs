@@ -156,9 +156,6 @@ impl Shell {
                 )),
             )
             .children(board_tabs(t, ready, cx))
-            .when(self.machine_grouped(), |header| {
-                header.child(self.machine_bar(t, cx))
-            })
             .child(div().flex_1().min_w_0())
             .children(self.request_control(t, cx))
             .children(self.update_pill(t, cx))
@@ -216,21 +213,12 @@ impl Shell {
             .map(|label| t.dot(label).map(crate::hit!(format!("decision total {n}"))))
     }
     pub(crate) fn decisions_toggle(&self, t: Theme, cx: &Context<Self>) -> crate::kit::Tool {
-        let far = self.machines.selected.is_some();
-        let hidden = if far {
-            !self.split_visible()
-        } else {
-            self.desk.layout == Layout::Focused
-        };
+        let hidden = self.desk.layout == Layout::Focused;
         let (name, icon, badge) = if hidden {
             (
                 "Show decisions",
                 Icon::PanelRightOpen,
-                if far {
-                    self.machines.decision_badge(t)
-                } else {
-                    self.decision_badge(t)
-                },
+                self.decision_badge(t),
             )
         } else {
             ("Hide decisions", Icon::PanelRightClose, None)
@@ -244,11 +232,7 @@ impl Shell {
             152.,
             (!hidden).into(),
             cx.listener(|s, _, _, cx| {
-                if s.machines.selected.is_some() {
-                    s.toggle_far_decisions();
-                } else {
-                    drop(s.pane(Pane::Focus));
-                }
+                drop(s.pane(Pane::Focus));
                 cx.notify();
             }),
         )
@@ -319,15 +303,11 @@ impl Shell {
         tabs.on_key_down(crate::kit::tab_key)
     }
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
-        let far = self.machines.decision_data();
-        let watched = far.is_none() && self.watched();
-        let answered = far.is_none()
-            && !self.desk.results
+        let watched = self.watched();
+        let answered = !self.desk.results
             && self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
-        let [questions, steps, pulls, approvals] = if let Some((_, counts)) = far {
-            counts
-        } else if self.all_projects() {
+        let [questions, steps, pulls, approvals] = if self.all_projects() {
             self.all_counts()
         } else {
             self.project_counts(self.repo)
@@ -336,12 +316,8 @@ impl Shell {
             (
                 "Inbox",
                 Event::ShowQuestions,
-                far.is_none() && self.desk.mail.active,
-                if far.is_some() {
-                    0
-                } else {
-                    self.unread_messages()
-                },
+                self.desk.mail.active,
+                self.unread_messages(),
             ),
             (
                 "Questions",
@@ -376,16 +352,12 @@ impl Shell {
         .map(|(label, event, active, count)| super::strip::Item {
             label,
             event: Some(event),
-            active: far.map_or(active, |(selected, _)| {
-                label != "Inbox" && selected == event
-            }),
+            active,
             count,
             unread: false,
         })
         .collect();
-        if far.is_none()
-            && let Some(count) = self.results_tab()
-        {
+        if let Some(count) = self.results_tab() {
             items.insert(
                 items.len().min(2),
                 super::strip::Item {
@@ -402,11 +374,7 @@ impl Shell {
                 label: "Answered",
                 event: None,
                 active: answered,
-                count: if far.is_some() {
-                    0
-                } else {
-                    self.legacy_answered_count()
-                },
+                count: self.legacy_answered_count(),
                 unread: false,
             });
         }

@@ -37,7 +37,6 @@ docket_fsm::machine! {
 pub(super) enum Pane {
     Reader,
     Title,
-    FarTickets,
     List,
     Answers,
     Go,
@@ -551,7 +550,7 @@ impl Shell {
         else {
             return;
         };
-        if s.pane == Pane::Answers && self.machines.selected.is_none() {
+        if s.pane == Pane::Answers {
             let scroll = &self.inbox.answers.scroll;
             let bounds = scroll.viewport_bounds();
             let depth = scroll.scroll_px_offset_for_scrollbar().y.abs();
@@ -576,12 +575,6 @@ impl Shell {
             return;
         }
         let scroll: &ScrollHandle = match s.pane {
-            pane if self.machines.selected.is_some() => {
-                let Some(handle) = self.machines.selection_scroll(pane) else {
-                    return;
-                };
-                handle
-            }
             Pane::Reader => &self.scroll.drawer,
             Pane::Pulls => &self.scroll.pulls,
             Pane::PullCard => &self.scroll.pull_card,
@@ -595,7 +588,7 @@ impl Shell {
             Pane::Backlog => &self.scroll.backlog,
             Pane::List => &self.list_scroll.0.borrow().base_handle,
             Pane::Notices => &self.scroll.notices,
-            Pane::Answers | Pane::Title | Pane::Status | Pane::FarTickets => return,
+            Pane::Answers | Pane::Title | Pane::Status => return,
         };
         let bounds = scroll.bounds();
         let mut offset = scroll.offset();

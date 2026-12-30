@@ -157,7 +157,7 @@ Where the repo permits questions, ask before acting on an unresolved decision:
     docket question wait app-q-0123456789abcdef --timeout 300
 
 For owner actions, run from the asking terminal:
-`docket step create 'Verify export' --machine work_mac --note 'In the demo folder' --action 'Count files' --run 'ls | wc -l' --expect '12' --report 'Send the count' --then 'I will publish'`.
+`docket step create 'Verify export' --machine desktop --note 'In the demo folder' --action 'Count files' --run 'ls | wc -l' --expect '12' --report 'Send the count' --then 'I will publish'`.
 Keep the title and each --action to one line of at most 120 characters. Repeat
 --action TEXT [--run COMMAND] --expect RESULT in order, one command per group.
 Do not mix --copy with actions. Put repeated --note, --warning and --image
@@ -222,10 +222,11 @@ at the top level to silence desktop alerts, not terminal notices.
 
 ## Watch and drive the window
 
-Run `docket ui state` first, on its own. The current repo does not select a
-window. Check the PID and repo: an open window may be the user's. Get permission
-before capturing or driving someone else's window. `docket ui send answer`
-records a real answer. Agents must not answer, reopen or resend on the user's behalf.
+Run `docket ui state` first, on its own. The window shows its configured
+checkouts, not the repo where you run the command. Check the PID and repo before
+capturing or driving a window; get permission if it belongs to someone else.
+`docket ui send answer` records a real answer. Agents must not answer, reopen or
+resend on the user's behalf.
 
 `docket ui shot board.png` saves a new PNG. For actions from now on, run
 `docket ui events --since $(date +%s)000 --summary --follow` (Unix milliseconds).

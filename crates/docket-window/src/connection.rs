@@ -464,7 +464,7 @@ impl Shell {
     }
 
     pub(super) fn coordinator_guard_error(&self) -> Option<&str> {
-        if self.machines.selected.is_some() || self.all_projects() {
+        if self.all_projects() {
             return None;
         }
         let (_, LaunchNotice::GuardError(reason)) =

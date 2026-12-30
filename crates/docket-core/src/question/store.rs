@@ -368,7 +368,7 @@ impl Questions {
             key.0,
             key.1
         );
-        let encoded = crate::pull::signed::crypto::sha256_hex(material.as_bytes());
+        let encoded = crate::digest::sha256_hex(material.as_bytes());
         let suffix = encoded
             .get(..16)
             .ok_or_else(|| invalid(&self.root, "invalid question key"))?;
@@ -753,33 +753,6 @@ impl Questions {
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             self.publish_locked(id, action, role, expected, None, always)
-        })
-    }
-    pub(crate) fn remote_change(
-        &self,
-        request: &crate::remote::Request,
-        action: Option<Action>,
-        mut prepare: impl FnMut(&Change) -> std::io::Result<()>,
-    ) -> Result<Option<Change>, RepositoryError> {
-        use crate::remote::version;
-        Repository::with_write_lock(&self.root, || {
-            let (question, original) = self.read(&request.target)?;
-            if version(&question).map_err(|e| io(&self.root, e))? != request.version {
-                return Ok(None);
-            }
-            let Some(action) = action else {
-                return Ok(Some(Change {
-                    question,
-                    notification: None,
-                }));
-            };
-            let mut change = self.prepare(question, action, Some(crate::Role::Owner), false)?;
-            if let Some(entry) = change.question.history.last_mut() {
-                entry.remote_id = Some(request.id.clone());
-            }
-            prepare(&change).map_err(|e| io(&self.root, e))?;
-            self.save(&change.question, Some(&original))?;
-            Ok(Some(change))
         })
     }
     fn publish_locked(

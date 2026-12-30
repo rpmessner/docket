@@ -267,7 +267,6 @@ impl<'a> Args<'a> {
             | "ages"
             | "ready"
             | "check"
-            | "pull pair"
             | "ui"
             | "ui install-launcher"
             | "ui state"
@@ -293,8 +292,8 @@ impl<'a> Args<'a> {
             }
             "connect end" => self.words.len() == 1 && !self.options.contains_key("--schema"),
             "project-type" | "settings restore" | "settings rule-copy" | "pull verify-design"
-            | "pull show" | "pull unpair" | "ui shot" | "show" | "update" | "reopen" | "go"
-            | "close" | "score" | "slot self" | "slot release" => self.words.len() == 1,
+            | "pull show" | "ui shot" | "show" | "update" | "reopen" | "go" | "close" | "score"
+            | "slot self" | "slot release" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

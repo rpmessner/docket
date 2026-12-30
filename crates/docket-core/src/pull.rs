@@ -4,14 +4,15 @@ pub mod gate_record;
 pub(crate) mod merge_settings;
 pub(crate) mod merge_types;
 pub mod observations;
+mod outcomes;
 pub mod receipt;
 pub mod recorded;
 pub mod records;
 pub(crate) mod review_skip;
 pub mod rules;
 pub mod sent_back;
-pub mod signed;
 use crate::forge::pull_identity;
+pub use outcomes::recent_merges;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
