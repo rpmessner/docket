@@ -496,7 +496,8 @@ mod tests {
     }
 
     #[test]
-    fn pausing_an_unused_grant_frees_it_but_a_begun_build_can_get_a_fix_round() {
+    fn putting_aside_an_unused_grant_frees_it_but_a_begun_build_can_get_a_fix_round() {
+        use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let root = home.join("apple");
@@ -507,7 +508,7 @@ mod tests {
         let second = scheduled_ticket(home, &root, &[]);
         let granted = read(home, &root).granted;
         assert_eq!(granted[0].ticket, first);
-        ok(home, &root, &["pause", &first, "--owner"]);
+        move_saved_card(&root, &first, Event::PutAside, Actor::Owner, Run::Idle);
         let after = read(home, &root);
         assert_eq!(after.granted[0].ticket, second);
         assert!(after.waiting.iter().all(|job| job.ticket != first));
@@ -522,9 +523,14 @@ mod tests {
 
         herdr(home, &[(&second, "working")]);
         assert_eq!(read(home, &root).running, Some(1));
-        ok(home, &root, &["pause", &second, "--owner"]);
+        ok(
+            home,
+            &root,
+            &["column", "wait", &second, "--reason", "Await logs"],
+        );
         assert_eq!(read(home, &root).running, Some(1));
         herdr(home, &[(&second, "done")]);
+        ok(home, &root, &["column", "clear", &second]);
         ok(
             home,
             &root,
@@ -1888,7 +1894,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_does_not_restore_the_grant_taken_back_by_a_pause() {
+    fn rescheduling_does_not_restore_the_grant_taken_back_by_putting_aside() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let root = home.join("repo");
@@ -1899,8 +1905,7 @@ mod tests {
         let held = read(&home, &root);
         let grant = &held.granted[0];
         assert_eq!(grant.ticket, ticket);
-        ok(&home, &root, &["pause", &ticket, "--owner"]);
-        ok(&home, &root, &["resume", &ticket, "--owner"]);
+        reschedule_card(&root, &ticket);
         let old = grant.id.to_string();
         let err = refused(&home, &root, &["slot", "redeem", &ticket, &grant.job, &old]);
         assert!(err.contains("no matching unused grant"), "{err}");
@@ -1908,7 +1913,8 @@ mod tests {
     }
 
     #[test]
-    fn redeem_reads_an_owner_pause_even_without_a_capacity_poll() {
+    fn redeem_reads_backlog_even_without_a_capacity_poll() {
+        use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let root = home.join("repo");
@@ -1924,7 +1930,7 @@ mod tests {
         let grant = &held.granted[0];
         assert_eq!(grant.ticket, ticket);
         assert!(grant.admission.is_some());
-        ok(&home, &root, &["pause", &ticket, "--owner"]);
+        move_saved_card(&root, &ticket, Event::PutAside, Actor::Owner, Run::Idle);
         let id = grant.id.to_string();
         let err = refused(&home, &root, &["slot", "redeem", &ticket, &grant.job, &id]);
         assert!(err.contains("no matching unused grant"), "{err}");
