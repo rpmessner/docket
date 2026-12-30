@@ -637,7 +637,6 @@ mod reader_empty;
 mod reader_park;
 mod requests;
 mod results;
-mod scope_card;
 mod scroll_padding;
 mod stale_focus;
 mod stalled_asks;
@@ -942,6 +941,10 @@ impl Session {
         self.hit(&format!("{label} {id}"));
     }
     fn hit(&mut self, label: &str) {
+        if label == "All projects" && self.visible("Choose All projects") {
+            self.click_target("Choose All projects");
+            return;
+        }
         if label == "Home" && !self.visible(label) && self.visible("Board") {
             self.click_target("Board");
             return;
