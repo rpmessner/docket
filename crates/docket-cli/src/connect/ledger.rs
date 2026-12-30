@@ -87,6 +87,7 @@ struct DeliveryRefusal {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) enum Filed {
     Question(String),
+    Records,
     Merge {
         pull: String,
         commit: String,
@@ -689,6 +690,7 @@ impl Run {
                         outcome,
                         summary,
                         commit,
+                        after_merge,
                         ..
                     },
                 ) => {
@@ -697,6 +699,7 @@ impl Run {
                         *outcome,
                         summary,
                         commit.as_deref(),
+                        after_merge,
                         self.asks.values(),
                     )?;
                     self.finished = Some(Finished {

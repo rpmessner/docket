@@ -7,7 +7,7 @@ pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, Ty
 use serde::{Deserialize, Serialize};
 pub(crate) use store::skills_checkout;
 pub use store::{
-    Allowed, PullChanges, PullHead, RowExplanation, Store, post_merge_required, review_routing,
+    Allowed, PullChanges, PullHead, RowExplanation, Store, post_merge_commands, review_routing,
     ticket_rule_answer,
 };
 

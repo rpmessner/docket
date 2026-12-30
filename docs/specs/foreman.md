@@ -39,9 +39,13 @@ Foreman runs `docket connect` as a child process and exchanges one JSON message 
 |---|---|---|
 | `progress` | The run is in this stage. The first one claims the ticket. | run, stage (a path, because stages can nest), note |
 | `ask` | The run needs the owner. | run, ask, kind (`question`, `pictures` or `merge`), content |
-| `finish` | The run is over. | run, outcome (`merged`, `done`, `stopped` or `failed`), summary, commit. `done` means the work needed no merge, such as research |
+| `finish` | The run is over. | run, outcome (`merged`, `done`, `stopped` or `failed`), summary, commit, optional `after_merge`. `done` means the work needed no merge, such as research |
 
-A `merge` ask names the pull request and its exact commit. If the owner's approval already covers that commit, docket answers at once. Foreman asks again whenever the commit changes, and merges only on an `approved` answer for the commit it is about to merge. An answer of `merged` says an approved head has already merged; it is not permission to merge again.
+A `merge` ask names the pull request (`pull`) and its exact `commit`. If an existing approval rule covers that commit, docket answers at once. Foreman asks again whenever the commit changes and merges only on an `approved` answer for the exact head it pins at the forge. An answer of `merged` says an approved head has already merged; it is not permission to merge again.
+
+- `checks` lists the gate commands that ran and passed at that commit. Omit it or send an empty list if there is no pass to report. Docket never runs these commands. It verifies the live pin, writes the same `builds/<ticket>/gate-results.json` draft as `pull record-gate`, and uses the pass for this verdict without waiting for a records merge. Ordinary pull verdicts still read committed evidence. Prototyping can approve without the owner when its gate passes. Production still waits for Approve, and a pass does not waive review, protected paths or one-way changes.
+- `records: true` asks only for the existing `records_only` verdict in the run's tracked repository. The branch and records need not name the run's ticket. Docket uses the forge checks, not `checks` from Foreman; the two fields cannot be used together. It checks both sides of renames and refuses records for a ticket named by another open pull's branch or `Tickets:` line, including the run's own ticket. An open pull that does not qualify gets `unanswered`; a moved or closed head gets `out_of_date`. Docket does not move the card, retire holds or alter approval receipts. `records_only` never approves an ordinary work merge ask or authorizes `finish` with `merged`.
+- Foreman's factory owns the post-merge steps. In `finish` with `merged`, a nonempty `after_merge` attests that Foreman ran and verified all required post-merge commands, and lists those commands. Docket checks that the work pull merged at a head approved for this run before closing the ticket. It matches each known required command exactly after trimming surrounding whitespace, in any order. An incomplete nonempty list gets `not_allowed` naming the missing commands. The run stays open; send a corrected `finish` under a new message ID. An omitted or empty list keeps a ticket that needs a step in Review for manual close-out. If a step fails, Foreman sends `failed` with the pin and a reason, leaving the ticket open. `finish` is final; Foreman picks up the closure record in a later records round.
 
 ## Rules both sides rely on
 
@@ -80,7 +84,7 @@ If foreman disconnects before its first `progress`, docket warns the coordinator
 | waiting | foreman refuses `answer` | waiting |
 | stopping | foreman refuses `stop` | stopping |
 
-Any other wire event is refused with `out_of_date` and changes nothing. A finished run frees its slot. `merged` and `done` close the ticket. `failed` and `stopped` leave it open and off the start list until the owner starts it again.
+Any other wire event is refused with `out_of_date` and changes nothing. A finished run frees its slot. `done` closes the ticket. `merged` closes it when no required post-merge step remains. `failed` and `stopped` leave it open and off the start list until the owner starts it again.
 
 ### Taking over a disconnected run
 
@@ -108,7 +112,7 @@ Agents don't speak this protocol or call docket for their run. Foreman gives the
 
 - The messages are Rust types in `docket-wire`. `docket connect --schema` prints them as JSON Schema.
 - One set of recorded conversations lives in docket. Docket's tests play foreman's side, and foreman's tests play docket's side from a copy pinned to a docket version.
-- A new need becomes a field or a new `ask` kind. A seventh message needs the owner's yes. Unknown fields are ignored, and a version neither side shares is refused at `hello`.
+- A new need becomes a field or a new `ask` kind. A seventh message needs the owner's yes. Unknown fields are ignored, and a version neither side shares is refused at `hello`. Deploy Docket with `checks`, `records` and `after_merge` support before enabling those fields in Foreman. Version 2 alone does not advertise them.
 
 ## Left out
 

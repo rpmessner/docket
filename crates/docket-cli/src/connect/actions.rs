@@ -178,12 +178,38 @@ pub(super) fn file(
                     "A merge ask needs a pull request URL and a full commit.",
                 ));
             }
+            if merge.checks.iter().any(|cmd| cmd.trim().is_empty()) {
+                return Err(Refused::new(
+                    RefusalCode::Invalid,
+                    "Check commands cannot be blank.",
+                ));
+            }
+            if merge.records {
+                if !merge.checks.is_empty() {
+                    return Err(Refused::new(
+                        RefusalCode::Invalid,
+                        "A records ask uses the forge's checks, not a check attestation.",
+                    ));
+                }
+                let outcome = crate::pull::records_for_run(&run.root, &merge.pull, &merge.commit)
+                    .map_err(pull_refusal)?;
+                return Ok((
+                    Filed::Records,
+                    Some(Answer {
+                        outcome,
+                        text: None,
+                        option: None,
+                        commit: Some(merge.commit.clone()),
+                    }),
+                ));
+            }
             let live = crate::pull::for_run(
                 &run.root,
                 &run.project,
                 &run.ticket,
                 &merge.pull,
                 Some(&merge.commit),
+                &merge.checks,
             )
             .map_err(pull_refusal)?;
             let answer = sent_back_answer(&merge.pull, &merge.commit)
@@ -334,6 +360,7 @@ impl Answer {
 
 pub(super) fn answer(run: &Run, filed: &Filed, refresh: bool) -> Option<Answer> {
     match filed {
+        Filed::Records => None, // Every records ask is answered when filed.
         Filed::Question(id) => {
             let Ok(q) = Questions::open(&run.root).and_then(|store| store.show(id)) else {
                 return None;
@@ -354,7 +381,8 @@ pub(super) fn answer(run: &Run, filed: &Filed, refresh: bool) -> Option<Answer> 
                 Ok(answer) => return answer,
                 Err(_unreadable) => return None,
             }
-            let Ok(live) = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, None)
+            let Ok(live) =
+                crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, None, &[])
             else {
                 return None;
             };
@@ -448,12 +476,21 @@ pub(super) fn finish<'a>(
     outcome: FinishOutcome,
     summary: &str,
     commit: Option<&str>,
+    after_merge: &[String],
     asks: impl Iterator<Item = &'a Filed>,
 ) -> Result<(), Refused> {
     if summary.trim().is_empty() || commit.is_some_and(|pin| !full_commit(pin)) {
         return Err(Refused::new(
             RefusalCode::Invalid,
             "Finish needs a summary and any supplied commit must be full-length.",
+        ));
+    }
+    if !after_merge.is_empty()
+        && (outcome != FinishOutcome::Merged || after_merge.iter().any(|cmd| cmd.trim().is_empty()))
+    {
+        return Err(Refused::new(
+            RefusalCode::Invalid,
+            "Report completed after-merge commands only on a merged finish.",
         ));
     }
     let mut asks = asks;
@@ -473,7 +510,7 @@ pub(super) fn finish<'a>(
                     commit,
                     approved: true,
                 } if commit == pin => Some(pull),
-                Filed::Question(_) | Filed::Merge { .. } => None,
+                Filed::Question(_) | Filed::Merge { .. } | Filed::Records => None,
             })
             .ok_or_else(|| {
                 Refused::new(
@@ -481,7 +518,7 @@ pub(super) fn finish<'a>(
                     "Docket did not approve this head for this run.",
                 )
             })?;
-        let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, Some(pin))
+        let live = crate::pull::for_run(&run.root, &run.project, &run.ticket, pull, Some(pin), &[])
             .map_err(pull_refusal)?;
         if !matches!(live.state, crate::pull::RunPullState::Merged { .. }) || live.head != pin {
             return Err(Refused::new(
@@ -489,28 +526,7 @@ pub(super) fn finish<'a>(
                 "The approved pull request has not merged at this head.",
             ));
         }
-        let repo = Repository::load(&run.root).map_err(repo_refusal)?;
-        let ticket = repo
-            .get(&run.ticket)
-            .ok_or_else(|| Refused::new(RefusalCode::OutOfDate, "The run's ticket is gone."))?;
-        if ticket.status() != Status::Closed
-            && docket_core::pull::receipt::post_merge_required(&repo, ticket, || {
-                let Ok(facts) = crate::pull::merged_facts(pull, pin) else {
-                    return None;
-                };
-                Some(facts)
-            })
-        {
-            // Finish the run and free its slot, not the ticket. The saved
-            // close-out card stays in Review until the coordinator finishes.
-            crate::board_events::observe_pull(
-                &run.root,
-                &run.ticket,
-                pull,
-                crate::board_events::PullEvent::Merged,
-                Timestamp::now(),
-            )
-            .map_err(board_refusal)?;
+        if !post_merge_ready(run, pull, pin, after_merge)? {
             return Ok(());
         }
     }
@@ -537,6 +553,58 @@ pub(super) fn finish<'a>(
         crate::board_events::complete(&run.root, &run.ticket, true).map_err(board_refusal)?;
     }
     Ok(())
+}
+
+fn post_merge_ready(
+    run: &Run,
+    pull: &str,
+    pin: &str,
+    after_merge: &[String],
+) -> Result<bool, Refused> {
+    let repo = Repository::load(&run.root).map_err(repo_refusal)?;
+    let ticket = repo
+        .get(&run.ticket)
+        .ok_or_else(|| Refused::new(RefusalCode::OutOfDate, "The run's ticket is gone."))?;
+    if ticket.status() == Status::Closed {
+        return Ok(true);
+    }
+    let required = docket_core::pull::receipt::post_merge_commands(&repo, ticket, || {
+        let Ok(facts) = crate::pull::merged_facts(pull, pin) else {
+            return None;
+        };
+        Some(facts)
+    });
+    if after_merge.is_empty() && !required.as_ref().is_ok_and(Vec::is_empty) {
+        // Finish the run and free its slot, not the ticket. Close-out stays in Review.
+        crate::board_events::observe_pull(
+            &run.root,
+            &run.ticket,
+            pull,
+            crate::board_events::PullEvent::Merged,
+            Timestamp::now(),
+        )
+        .map_err(board_refusal)?;
+        return Ok(false);
+    }
+    let required =
+        required.map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
+    let missing: std::collections::BTreeSet<_> = required
+        .iter()
+        .map(|cmd| cmd.trim())
+        .filter(|required| {
+            !after_merge
+                .iter()
+                .any(|reported| reported.trim() == *required)
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(true)
+    } else {
+        Err(Refused::new(
+            RefusalCode::NotAllowed,
+            format!("Required after-merge commands not reported: {missing:?}."),
+        ))
+    }
 }
 
 fn edit(
