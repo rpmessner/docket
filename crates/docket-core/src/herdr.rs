@@ -1496,6 +1496,71 @@ fn reap_failed<T>(child: &mut Child, result: io::Result<T>) -> io::Result<T> {
     result
 }
 
+/// A documented refusal before input, unlike an arbitrary nonzero client exit.
+#[derive(Debug)]
+pub(crate) struct Refused(&'static str);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
+fn read_reply<T: DeserializeOwned>(
+    child: &mut Child,
+    deadline: Instant,
+    limit: u64,
+) -> io::Result<T> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing hc stdout"))?;
+    let bytes = drain(stdout, deadline, limit)?;
+    let status = wait_status(child, deadline)?;
+    if !status.success() {
+        return Err(io::Error::other(Refused(match status.code() {
+            Some(3) => "terminal not found",
+            Some(9) => "terminal blocked",
+            Some(10) => "terminal status changed",
+            Some(11) => "terminal finished",
+            _ => return Err(io::Error::other("hc failed")),
+        })));
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn drain(pipe: impl Read + Send + 'static, deadline: Instant, limit: u64) -> io::Result<Vec<u8>> {
+    // Drain concurrently: waiting for exit first can deadlock on a full pipe.
+    // A descendant holding the pipe open must not defeat the deadline either.
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.take(limit).read_to_end(&mut bytes).map(|_| bytes);
+        drop(sender.send(read));
+    })?;
+    let bytes = receiver
+        .recv_timeout(remaining(deadline)?)
+        .map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
+            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+        })??;
+    if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
+        return Err(io::Error::other("hc output too large"));
+    }
+    Ok(bytes)
+}
+
+fn wait_status(child: &mut Child, deadline: Instant) -> io::Result<std::process::ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Command, Duration, Far, Instant, far_command};
@@ -1996,70 +2061,5 @@ printf true
                 usage_limit: None,
             })
         );
-    }
-}
-
-/// A documented refusal before input, unlike an arbitrary nonzero client exit.
-#[derive(Debug)]
-pub(crate) struct Refused(&'static str);
-
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-impl std::error::Error for Refused {}
-
-fn read_reply<T: DeserializeOwned>(
-    child: &mut Child,
-    deadline: Instant,
-    limit: u64,
-) -> io::Result<T> {
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("missing hc stdout"))?;
-    let bytes = drain(stdout, deadline, limit)?;
-    let status = wait_status(child, deadline)?;
-    if !status.success() {
-        return Err(io::Error::other(Refused(match status.code() {
-            Some(3) => "terminal not found",
-            Some(9) => "terminal blocked",
-            Some(10) => "terminal status changed",
-            Some(11) => "terminal finished",
-            _ => return Err(io::Error::other("hc failed")),
-        })));
-    }
-    serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-fn drain(pipe: impl Read + Send + 'static, deadline: Instant, limit: u64) -> io::Result<Vec<u8>> {
-    // Drain concurrently: waiting for exit first can deadlock on a full pipe.
-    // A descendant holding the pipe open must not defeat the deadline either.
-    let (sender, receiver) = mpsc::channel();
-    thread::Builder::new().spawn(move || {
-        let mut bytes = Vec::new();
-        let read = pipe.take(limit).read_to_end(&mut bytes).map(|_| bytes);
-        drop(sender.send(read));
-    })?;
-    let bytes = receiver
-        .recv_timeout(remaining(deadline)?)
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
-            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
-        })??;
-    if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
-        return Err(io::Error::other("hc output too large"));
-    }
-    Ok(bytes)
-}
-
-fn wait_status(child: &mut Child, deadline: Instant) -> io::Result<std::process::ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
     }
 }
