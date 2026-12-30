@@ -307,6 +307,40 @@ impl Records {
             )
     }
 
+    fn board_rows<'a>(&'a self, slots: &Slots<'_>, now: Timestamp) -> Vec<Row<'a>> {
+        self.repo
+            .list(None, None)
+            .into_iter()
+            .filter(|ticket| ticket.on_board())
+            .map(|ticket| {
+                let moved = ticket.column_move();
+                let column = ticket.column();
+                let deck = (column == Column::Ready).then(|| match slots.line.get(&ticket.id) {
+                    Some(Slot::Granted { .. }) => state::Deck::Starting,
+                    Some(Slot::Queued { place, .. }) => state::Deck::Queued { place: *place },
+                    _ => state::Deck::Unranked,
+                });
+                let answer = Answer {
+                    state: None,
+                    reason: moved.and_then(Move::public_reason),
+                    cause: moved.and_then(Move::pull).map(|url| Cause::Pull { url }),
+                    started_at: moved.map(Move::at),
+                    round: None,
+                    conflict: false,
+                    deck,
+                };
+                Row {
+                    id: &ticket.id,
+                    title: &ticket.title,
+                    backlog: column == Column::Backlog,
+                    column,
+                    age_seconds: answer.age_seconds(now),
+                    answer,
+                }
+            })
+            .collect()
+    }
+
     fn rows<'a>(
         &'a self,
         slots: &'a Slots<'a>,
@@ -316,41 +350,7 @@ impl Records {
         now: Timestamp,
     ) -> Vec<Row<'a>> {
         if self.repo.board_active() {
-            return self
-                .repo
-                .list(None, None)
-                .into_iter()
-                .filter(|ticket| ticket.on_board())
-                .map(|ticket| {
-                    let moved = ticket.column_move();
-                    let column = ticket.column();
-                    let deck =
-                        (column == Column::Ready).then(|| match slots.line.get(&ticket.id) {
-                            Some(Slot::Granted { .. }) => state::Deck::Starting,
-                            Some(Slot::Queued { place, .. }) => {
-                                state::Deck::Queued { place: *place }
-                            }
-                            _ => state::Deck::Unranked,
-                        });
-                    let answer = Answer {
-                        state: None,
-                        reason: moved.and_then(Move::public_reason),
-                        cause: moved.and_then(Move::pull).map(|url| Cause::Pull { url }),
-                        started_at: moved.map(Move::at),
-                        round: None,
-                        conflict: false,
-                        deck,
-                    };
-                    Row {
-                        id: &ticket.id,
-                        title: &ticket.title,
-                        backlog: column == Column::Backlog,
-                        column,
-                        age_seconds: answer.age_seconds(now),
-                        answer,
-                    }
-                })
-                .collect();
+            return self.board_rows(slots, now);
         }
         let mut rows: Vec<_> = self
             .repo

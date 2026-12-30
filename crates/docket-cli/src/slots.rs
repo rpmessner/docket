@@ -547,34 +547,7 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((dir, history, lock)) => {
-                let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
-                for repo in &sources {
-                    if !repo.board_mode_current().map_err(io::Error::other)? {
-                        return Err(io::Error::other(
-                            "project switched while reading slots; retry",
-                        ));
-                    }
-                }
-                // Read First against all sources so settling it cannot remove another project's entries.
-                let first = if sources.iter().all(|repo| repo.board_active()) {
-                    BTreeMap::new()
-                } else {
-                    let list = docket_core::first::List::read_settled(&dir, &sources)?;
-                    let legacy: Vec<_> = sources
-                        .iter()
-                        .copied()
-                        .filter(|repo| !repo.board_active())
-                        .collect();
-                    list.places(&legacy)
-                };
-                for project in &mut projects {
-                    if !project.repo.board_active() {
-                        project.facts.pauses = project
-                            .repo
-                            .pauses_for_slots(&config.repos)
-                            .map_err(io::Error::other)?;
-                    }
-                }
+                let first = steering(&mut projects, &dir, config)?;
                 let request = RankRequest {
                     coordinator,
                     action,
@@ -702,6 +675,41 @@ impl Machine {
             drop(wake.attempt(&route));
         }
     }
+}
+
+/// Recheck the admission source under the slot lock before using an earlier snapshot.
+fn steering(
+    projects: &mut [Project<'_>],
+    data: &Path,
+    config: &Config,
+) -> io::Result<BTreeMap<String, usize>> {
+    let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
+    for repo in &sources {
+        if !repo.board_mode_current().map_err(io::Error::other)? {
+            return Err(io::Error::other(
+                "project switched while reading slots; retry",
+            ));
+        }
+    }
+    let legacy: Vec<_> = sources
+        .iter()
+        .copied()
+        .filter(|repo| !repo.board_active())
+        .collect();
+    if legacy.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let first = docket_core::first::List::read_settled(data, &sources)?.places(&legacy);
+    for project in projects
+        .iter_mut()
+        .filter(|project| !project.repo.board_active())
+    {
+        project.facts.pauses = project
+            .repo
+            .pauses_for_slots(&config.repos)
+            .map_err(io::Error::other)?;
+    }
+    Ok(first)
 }
 
 fn apply_board_lines(
@@ -1055,134 +1063,130 @@ impl RankInput {
         let repos: Vec<&Repository> = projects.iter().map(|p| p.repo).collect();
         let unblocks = inputs::unblock_counts(&repos);
         let zone = TimeZone::system();
-        let mut startable = Vec::new();
-        let mut specified = BTreeSet::new();
-        let mut staying = Vec::new();
-        let mut review = Vec::new();
-        let mut done = BTreeSet::new();
-        let mut built = built.clone();
-        let mut owner_stopped = BTreeSet::new();
-        let mut approvable = Vec::new();
-        let mut blocked = BTreeSet::new();
-        for project in projects {
-            owner_stopped.extend(project.facts.confirmed_owner_stops().cloned());
-            let sizes = sizes(&project.repo.root);
-            if project.repo.board_active() {
-                for ticket in project.repo.list(None, None) {
-                    let id = &ticket.id;
-                    if project.facts.terminal(ticket) {
-                        built.insert(id.clone());
-                    }
-                    if matches!(ticket.column(), Column::Done | Column::Review) {
-                        done.insert(id.clone());
-                    }
-                    let Some((bucket, kind)) = classify_card(project, ticket) else {
-                        continue;
-                    };
-                    let Some(job) =
-                        inputs::job(&repos, id, kind, sizes.get(id).copied(), &unblocks, &zone)
-                    else {
-                        continue;
-                    };
-                    if ticket.labels.iter().any(|label| label == "design")
-                        && matches!(
-                            work_approval::check(ticket).visual,
-                            Some(Visual::Specified(_))
-                        )
-                    {
-                        specified.insert(id.clone());
-                    }
-                    match bucket {
-                        Bucket::Startable => startable.push(job),
-                        Bucket::Staying => staying.push(job),
-                        Bucket::Review => review.push(job),
-                    }
-                }
-                done.extend(retired_builds(project));
-                continue;
-            }
-            for ticket in project.repo.list(None, None) {
-                let pickup = project.facts.base_pickup(ticket);
-                let design = project.facts.design(ticket);
-                // A pending or rejected design pick ends the previous round.
-                if ticket.status() == Status::Closed
-                    || pickup == Pickup::InReview
-                    || matches!(design, Some(PICK_PENDING | "not_approved"))
-                {
-                    done.insert(ticket.id.clone());
-                }
-                if project.facts.terminal(ticket) {
-                    built.insert(ticket.id.clone());
-                }
-            }
-            done.extend(retired_builds(project));
-            if project.parked {
-                continue;
-            }
-            let none = BTreeSet::new();
-            for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
-                let Some((bucket, kind)) = classify(project, ticket, &mut specified) else {
-                    continue;
-                };
-                let into = match bucket {
-                    Bucket::Startable => &mut startable,
-                    Bucket::Staying => &mut staying,
-                    Bucket::Review => &mut review,
-                };
-                if let Some(job) = inputs::job(
-                    &repos,
-                    &ticket.id,
-                    kind,
-                    sizes.get(&ticket.id).copied(),
-                    &unblocks,
-                    &zone,
-                ) {
-                    into.push(job);
-                }
-            }
-            // Only the tickets the Work approvals rows show get a forecast, never a join.
-            for ticket in project.repo.new_tickets() {
-                match project.repo.unapproved_state(ticket, Some(&none)) {
-                    Some(docket_core::graph::State::Blocked) => {
-                        blocked.insert(ticket.id.clone());
-                    }
-                    Some(docket_core::graph::State::Ready) => {
-                        if let Some((Bucket::Startable, kind)) =
-                            classify(project, ticket, &mut specified)
-                            && let Some(job) = inputs::job_at(
-                                &repos,
-                                &ticket.id,
-                                kind,
-                                sizes.get(&ticket.id).copied(),
-                                &unblocks,
-                                Timestamp::UNIX_EPOCH,
-                            )
-                        {
-                            approvable.push(job);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Self {
+        let mut input = Self {
             settings: settings.clone(),
             working: herdr::building_ids(&snapshot.builds),
             live_builds: snapshot.live_build_turns(),
             running: running_slots(snapshot),
-            managed: BTreeMap::new(),
-            foreman_projects: BTreeSet::new(),
-            foreman_resumes: BTreeSet::new(),
-            owner_stopped,
-            startable,
-            specified,
-            staying,
-            review,
-            done,
-            built,
+            built: built.clone(),
             collision,
-            approvable,
-            blocked,
+            ..Self::default()
+        };
+        for project in projects {
+            input
+                .owner_stopped
+                .extend(project.facts.confirmed_owner_stops().cloned());
+            input.done.extend(retired_builds(project));
+            if project.repo.board_active() {
+                input.board_jobs(project, &zone);
+            } else {
+                input.legacy_jobs(project, &repos, &unblocks, &zone);
+            }
+        }
+        input
+    }
+
+    fn board_jobs(&mut self, project: &Project<'_>, zone: &TimeZone) {
+        let repos = [project.repo];
+        let unblocks = BTreeMap::new();
+        for ticket in project.repo.list(None, None) {
+            let id = &ticket.id;
+            if project.facts.terminal(ticket) {
+                self.built.insert(id.clone());
+            }
+            if matches!(ticket.column(), Column::Done | Column::Review) {
+                self.done.insert(id.clone());
+            }
+            let Some((bucket, kind)) = classify_card(project, ticket) else {
+                continue;
+            };
+            let Some(job) = inputs::job(&repos, id, kind, None, &unblocks, zone) else {
+                continue;
+            };
+            if ticket.labels.iter().any(|label| label == "design")
+                && matches!(
+                    work_approval::check(ticket).visual,
+                    Some(Visual::Specified(_))
+                )
+            {
+                self.specified.insert(id.clone());
+            }
+            self.add_job(bucket, job);
+        }
+    }
+
+    fn add_job(&mut self, bucket: Bucket, job: Job) {
+        match bucket {
+            Bucket::Startable => self.startable.push(job),
+            Bucket::Staying => self.staying.push(job),
+            Bucket::Review => self.review.push(job),
+        }
+    }
+
+    fn legacy_jobs(
+        &mut self,
+        project: &Project<'_>,
+        repos: &[&Repository],
+        unblocks: &BTreeMap<String, u32>,
+        zone: &TimeZone,
+    ) {
+        let sizes = sizes(&project.repo.root);
+        for ticket in project.repo.list(None, None) {
+            let pickup = project.facts.base_pickup(ticket);
+            let design = project.facts.design(ticket);
+            // A pending or rejected design pick ends the previous round.
+            if ticket.status() == Status::Closed
+                || pickup == Pickup::InReview
+                || matches!(design, Some(PICK_PENDING | "not_approved"))
+            {
+                self.done.insert(ticket.id.clone());
+            }
+            if project.facts.terminal(ticket) {
+                self.built.insert(ticket.id.clone());
+            }
+        }
+        if project.parked {
+            return;
+        }
+        let none = BTreeSet::new();
+        for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
+            let Some((bucket, kind)) = classify(project, ticket, &mut self.specified) else {
+                continue;
+            };
+            if let Some(job) = inputs::job(
+                repos,
+                &ticket.id,
+                kind,
+                sizes.get(&ticket.id).copied(),
+                unblocks,
+                zone,
+            ) {
+                self.add_job(bucket, job);
+            }
+        }
+        // Only the tickets the Work approvals rows show get a forecast, never a join.
+        for ticket in project.repo.new_tickets() {
+            match project.repo.unapproved_state(ticket, Some(&none)) {
+                Some(docket_core::graph::State::Blocked) => {
+                    self.blocked.insert(ticket.id.clone());
+                }
+                Some(docket_core::graph::State::Ready) => {
+                    if let Some((Bucket::Startable, kind)) =
+                        classify(project, ticket, &mut self.specified)
+                        && let Some(job) = inputs::job_at(
+                            repos,
+                            &ticket.id,
+                            kind,
+                            sizes.get(&ticket.id).copied(),
+                            unblocks,
+                            Timestamp::UNIX_EPOCH,
+                        )
+                    {
+                        self.approvable.push(job);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 

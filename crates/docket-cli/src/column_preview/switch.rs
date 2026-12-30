@@ -71,6 +71,25 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         )
         .into());
     }
+    let rows = resolved(&report, &inputs, &answers)?;
+    let record = repo.switch_to_board(&rows, Timestamp::now(), Role::Owner)?;
+    if args.json {
+        output::json(&record).map_err(CliError::Stdout)
+    } else {
+        writeln!(
+            io::stdout().lock(),
+            "Project switched to the board. Commit {}.",
+            record.display()
+        )?;
+        Ok(())
+    }
+}
+
+fn resolved<'a>(
+    report: &super::Report<'a>,
+    inputs: &super::Inputs<'_>,
+    answers: &BTreeMap<String, Column>,
+) -> Result<Vec<CutoverRow<'a>>, CliError> {
     let uncertain: BTreeSet<_> = report.uncertain.iter().map(|row| row.id).collect();
     if answers.keys().map(String::as_str).collect::<BTreeSet<_>>() != uncertain {
         return Err(
@@ -107,15 +126,5 @@ pub(crate) fn run(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
             dependency: row.reason == "Ticket dependency",
         });
     }
-    let record = repo.switch_to_board(&rows, Timestamp::now(), Role::Owner)?;
-    if args.json {
-        output::json(&record).map_err(CliError::Stdout)
-    } else {
-        writeln!(
-            io::stdout().lock(),
-            "Project switched to the board. Commit {}.",
-            record.display()
-        )?;
-        Ok(())
-    }
+    Ok(rows)
 }

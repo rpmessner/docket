@@ -294,10 +294,10 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
     } else if foreman || repo.board_active() {
         match last.column() {
             Column::InProgress => {
-                card.apply(Event::Complete, Actor::Worker, Run::HandedOff, None, at)?
+                card.apply(Event::Complete, Actor::Worker, Run::HandedOff, None, at)?;
             }
             Column::Review => {
-                card.apply(Event::Complete, Actor::Docket, Run::HandedOff, None, at)?
+                card.apply(Event::Complete, Actor::Docket, Run::HandedOff, None, at)?;
             }
             Column::Backlog | Column::Ready | Column::Blocked
                 if repo.board_active() && !foreman =>
@@ -310,7 +310,7 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
                     at,
                 )?;
             }
-            _ => {}
+            Column::Backlog | Column::Ready | Column::Blocked | Column::Done => {}
         }
     }
     if card.last.column() == Column::Done {

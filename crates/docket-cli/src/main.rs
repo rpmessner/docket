@@ -315,6 +315,16 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         pull::record_gate(&write::checkout(&args, input)?, &args)?;
         return Ok(ExitCode::SUCCESS);
     }
+    if args.cmd.path.starts_with("column ") {
+        let root = write::checkout(&args, input)?;
+        match args.cmd.path {
+            "column preview" => column_preview::run(&root, args.json)?,
+            "column switch" => column_preview::switch(&root, &args)?,
+            "column wait" | "column clear" => board_events::command::run(&root, &args)?,
+            _ => return Err(usage("unknown column command").into()),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
@@ -371,18 +381,8 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Write if args.cmd.path == "pull unpair" => {
             pull::unpair(&args)?;
         }
-        Job::Write if args.cmd.path == "column switch" => {
-            column_preview::switch(&checkout()?, &args)?;
-        }
-        Job::Write if matches!(args.cmd.path, "column wait" | "column clear") => {
-            board_events::command::run(&checkout()?, &args)?;
-        }
         Job::Write if args.cmd.path == "triage" => {
-            let root = checkout()?;
-            if Repository::load(&root)?.board_active() {
-                return Err(usage("this project uses the board; move the card instead").into());
-            }
-            ages::triage(&root, &args)?;
+            ages::triage(&checkout()?, &args)?;
         }
         Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
             capacity::set(&args)?;
@@ -433,7 +433,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "capacity report" => {
             return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
-        Job::Read if args.cmd.path == "column preview" => column_preview::run(&checkout()?, json)?,
         Job::Read if args.cmd.path == "ticket-state" => {
             ticket_state::run(args.options.contains_key("--all-projects"), json)?;
         }

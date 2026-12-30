@@ -110,30 +110,10 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
         return filed(&ticket, args.json);
     }
     if matches!(args.cmd.path, "park" | "unpark") {
-        use docket_core::coordinator::parking::{self, Event};
-        if !args.options.contains_key("--owner") {
-            return Err(
-                usage("Only the owner may park or bring back projects. Use --owner.").into(),
-            );
-        }
-        let park = args.cmd.path == "park";
-        let change = parking::change(
-            &docket_platform::window_config()?,
-            root,
-            if park { Event::Park } else { Event::BringBack },
-        )?;
-        if change.unparked {
-            let route = change.config.resolve(root, &docket_core::herdr::snapshot());
-            drop(docket_core::question::delivery::Wake::Unparked(change.project()).attempt(&route));
-        }
-        return if args.json {
-            output::json(&park)
-        } else if park {
-            writeln!(io::stdout().lock(), "Project parked")
-        } else {
-            writeln!(io::stdout().lock(), "Project active")
-        }
-        .map_err(CliError::Stdout);
+        return project_parking(root, &args);
+    }
+    if let ("close" | "reopen", [id]) = (args.cmd.path, args.words.as_slice()) {
+        crate::board_events::verify_manual_status(root, id, args.cmd.path == "close")?;
     }
     if let ("project-type", [kind]) = (args.cmd.path, args.words.as_slice()) {
         return set_project_type(root, kind, &args);
@@ -368,6 +348,31 @@ fn first(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
+fn project_parking(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    use docket_core::coordinator::parking::{self, Event};
+    if !args.options.contains_key("--owner") {
+        return Err(usage("Only the owner may park or bring back projects. Use --owner.").into());
+    }
+    let park = args.cmd.path == "park";
+    let change = parking::change(
+        &docket_platform::window_config()?,
+        root,
+        if park { Event::Park } else { Event::BringBack },
+    )?;
+    if change.unparked {
+        let route = change.config.resolve(root, &docket_core::herdr::snapshot());
+        drop(docket_core::question::delivery::Wake::Unparked(change.project()).attempt(&route));
+    }
+    if args.json {
+        output::json(&park)
+    } else if park {
+        writeln!(io::stdout().lock(), "Project parked")
+    } else {
+        writeln!(io::stdout().lock(), "Project active")
+    }
+    .map_err(CliError::Stdout)
+}
+
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     if args.cmd.path == "first" {
         return first(root, &args);
@@ -402,11 +407,6 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     }
     let mut removed = None;
     let mut finished = None;
-    if matches!(args.cmd.path, "close" | "reopen")
-        && let [id] = args.words.as_slice()
-    {
-        crate::board_events::verify_manual_status(root, id, args.cmd.path == "close")?;
-    }
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
         ("close", [id]) => {
             finished = repo

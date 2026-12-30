@@ -47,17 +47,20 @@ pub(super) fn run(repo: &Repository, args: &Args<'_>) -> Result<(), CliError> {
 
 pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliError> {
     use docket_core::Triage;
+    let repo = Repository::load(root)?;
+    if repo.board_active() {
+        return Err(usage("this project uses the board; move the card instead").into());
+    }
     if args.options.contains_key("--backlog") {
         if !args.words.is_empty() || args.options.len() != 1 {
             return Err(usage("use triage --backlog alone").into());
         }
-        return output::json(&Repository::load(root)?.backlog()).map_err(CliError::Stdout);
+        return output::json(&repo.backlog()).map_err(CliError::Stdout);
     }
     if args.options.contains_key("--list") {
         if !args.words.is_empty() || args.options.len() != 1 {
             return Err(usage("use triage --list alone").into());
         }
-        let repo = Repository::load(root)?;
         let today = status::today();
         let mut ages = repo
             .ages_with_live(&today, None, None, output::live_labels(&repo)?.as_ref())
