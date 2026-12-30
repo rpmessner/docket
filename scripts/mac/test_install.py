@@ -1,3 +1,4 @@
+import json
 import plistlib
 from pathlib import Path
 import tempfile
@@ -5,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from install import install
+from consumer_contract import CONTRACT, ROOT
 
 
 class Install(unittest.TestCase):
@@ -13,7 +15,8 @@ class Install(unittest.TestCase):
         self.enterContext(patch.dict('os.environ', HOME=home))
         declarations = Path(home) / '.config/docket/consumer-contract'
         declarations.mkdir(parents=True)
-        (declarations / 'guard-hook.json').write_text('{"version":4}')
+        version = json.loads((ROOT / CONTRACT).read_text())['version']
+        (declarations / 'guard-hook.json').write_text(json.dumps({'version': version}))
 
     def test_icon_contains_normal_and_retina_artwork(self):
         folder = Path(__file__).resolve().parents[2] / 'crates/docket-platform/icons'
