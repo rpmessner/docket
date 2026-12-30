@@ -1,4 +1,4 @@
-//! The Local tab's revision mark. It shows when the installed docket revision
+//! The top bar's revision mark. It shows when the installed docket revision
 //! differs from this window's; its card names both revisions and relaunches.
 use crate::{Shell, theme::Theme};
 use docket_wire::{InstalledRevision, Relation};
@@ -284,7 +284,6 @@ impl Shell {
                 .id("revision-marker")
                 .absolute()
                 .top(px(-3.))
-                // Inside the Local tab's top-right corner, as in the approved picture.
                 .right(px(9.))
                 .size(px(8.))
                 .rounded(px(4.))

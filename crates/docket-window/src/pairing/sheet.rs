@@ -276,7 +276,7 @@ impl Shell {
 
     /// The Pairing button is on the local top bar on every local screen.
     pub(crate) fn pairing_button_shown(&self) -> bool {
-        self.machines.selected.is_none()
+        self.machines.legacy_ui() && self.machines.selected.is_none()
     }
 
     /// Pairing button on the local top bar, collapsed to its icon when the words would take
@@ -392,12 +392,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if e.keystroke.key == "escape" && self.pairing.open() {
+        if e.keystroke.key == "escape" && self.pairing_ui_open() {
             cx.stop_propagation();
             window.prevent_default();
             self.pairing_cancel(cx);
             cx.notify();
         }
+    }
+
+    pub(crate) fn pairing_ui_open(&self) -> bool {
+        self.machines.legacy_ui() && self.pairing.open()
     }
 
     /// Render the sheet, or nothing when closed. The scrim occludes the window, so nothing
@@ -407,7 +411,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        if !self.pairing.open() {
+        if !self.pairing_ui_open() {
             return None;
         }
         let copy = self.pairing_copy(Instant::now())?;

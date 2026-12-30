@@ -46,18 +46,25 @@ mod tests {
         let result = cmd.output().expect("read log");
         assert!(result.status.success());
         assert_eq!(result.stdout, b"swipe phase=E Back\n");
-        assert!(
-            !cmd.args(["--machine", "other"])
-                .output()
-                .expect("conflict")
-                .status
-                .success()
-        );
+    }
+
+    #[test]
+    fn machine_is_not_a_window_option() {
+        let dir = runtime();
+        let help = ui(&dir).arg("--help").output().expect("help");
+        assert!(help.status.success());
+        assert!(!String::from_utf8_lossy(&help.stdout).contains("--machine"));
+        let launch = ui(&dir)
+            .args(["--machine", "other"])
+            .output()
+            .expect("launch");
+        assert!(!launch.status.success());
+        assert!(String::from_utf8_lossy(&launch.stderr).contains("--machine"));
     }
 
     #[cfg(feature = "window")]
     #[test]
-    fn reuse_reports_focus_refusal_and_never_switches_machine() {
+    fn reuse_reports_focus_refusal() {
         let dir = runtime();
         let config = dir.path().join("docket/config.toml");
         std::fs::File::create_new(config).expect("config");
@@ -65,39 +72,28 @@ mod tests {
         let listener =
             UnixListener::bind(dir.path().join(format!("docket/{pid}.sock"))).expect("bind");
         let server = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let socket = listener.accept().expect("accept").0.into();
-                let (request, format) = docket_wire::read_request(&socket).expect("request");
-                assert!(matches!(request, Request::State));
-                docket_wire::write_reply(
-                    &socket,
-                    format,
-                    &Reply::State(Box::new(WindowState {
-                        pid,
-                        machine: "Local".into(),
-                        ..WindowState::default()
-                    })),
-                    &[],
-                )
-                .expect("state");
-            }
+            let socket = listener.accept().expect("accept").0.into();
+            let (request, format) = docket_wire::read_request(&socket).expect("request");
+            assert!(matches!(request, Request::State));
+            docket_wire::write_reply(
+                &socket,
+                format,
+                &Reply::State(Box::new(WindowState {
+                    pid,
+                    machine: "Local".into(),
+                    ..WindowState::default()
+                })),
+                &[],
+            )
+            .expect("state");
         });
-        for (args, message) in [
-            (vec![], "A docket window is already open.\n"),
-            (
-                vec!["--machine", "other"],
-                "Choose the machine in the open docket window.\n",
-            ),
-        ] {
-            let result = ui(&dir)
-                .env("XDG_CONFIG_HOME", dir.path())
-                .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
-                .args(args)
-                .output()
-                .expect("launch");
-            assert!(result.status.success(), "{:?}", result.stderr);
-            assert_eq!(result.stdout, message.as_bytes());
-        }
+        let result = ui(&dir)
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+            .output()
+            .expect("launch");
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert_eq!(result.stdout, b"A docket window is already open.\n");
         server.join().expect("server");
     }
 

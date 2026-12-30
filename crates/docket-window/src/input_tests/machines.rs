@@ -1027,25 +1027,21 @@ fn local_pull_reference() {
 }
 
 #[test]
-fn far_card_alignment_keeps_the_pairing_note_above_actions() {
+fn far_card_keeps_the_send_back_action_without_a_pairing_entry_point() {
     let mut s = Session::sized(1198., 1040.);
     s.shell.update(&mut s.app, |shell, _| {
         shell.machines.fixture("list", vec![]);
     });
     s.draw();
     s.hit("work_mac");
-    for (blocked, action) in [(false, "Pair windows"), (true, "Send back")] {
-        s.shell
-            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(blocked));
-        s.draw();
-        s.hit("Pull requests");
-        let note =
-            s.bounds("Pair both windows to approve here. You can still approve on work_mac.");
-        assert!(
-            note.bottom() <= s.bounds(action).top(),
-            "note must be above {action}"
-        );
-    }
+    s.shell
+        .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
+    s.draw();
+    s.hit("Pull requests");
+    let note = s.bounds("PR approval is available on work_mac.");
+    assert!(note.bottom() <= s.bounds("Send back").top());
+    s.hit("More actions for PR #42");
+    assert!(!s.visible("Pair windows"));
 }
 
 #[test]
@@ -1099,15 +1095,10 @@ fn far_pull_card() {
         });
         s.draw();
         s.hit("Pull requests");
-        assert!(s.visible("Pair both windows to approve here. You can still approve on work_mac."));
+        assert!(s.visible("PR approval is available on work_mac."));
         assert!(s.visible("src/selection.rs   +18 −4"));
         assert!(!s.visible("Approve on work_mac") && !s.visible("Send back"));
-        let pair = s.bounds("Pair windows");
-        let more = s.bounds("More actions for PR #42");
-        assert!(pair.right() <= more.left());
-        s.hit("More actions for PR #42");
-        assert!(s.visible("Pair both windows to approve here."));
-        s.list_key("escape");
+        assert!(!s.visible("Pair windows"));
         capture(&mut s, width, "pull-details");
         assert!(!s.visible("Load image"));
         s.hit("Chart preview");
@@ -1228,7 +1219,7 @@ fn machine_switch() {
         assert!(s.visible("Your steps"));
         s.hit("Pull requests");
         s.draw();
-        let setup_note = "Pair both windows to approve here. You can still approve on work_mac.";
+        let setup_note = "PR approval is available on work_mac.";
         assert!(s.visible("#42   Keep the selected project") && s.visible(setup_note));
         assert!(!s.visible("Approve on work_mac"));
         capture(&mut s, width, "pulls");
@@ -1290,7 +1281,7 @@ fn signed_far_approval_destination_card_flows_and_copy() {
         s.draw();
         s.hit("Pull requests");
         // Default production Rule 1 gate is off -> Setup state.
-        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        assert!(s.visible("PR approval is available on desktop."));
         assert!(!s.visible("Approve on desktop"));
 
         // Enable verified pairing + signed review (my_mac -> desktop) -> Ready state.
@@ -1362,7 +1353,7 @@ fn assert_signed_refusals_and_keyboard(s: &mut Session, width: u16) {
             docket_core::remote::Outcome::Refused {
                 reason: "Pairing ended.".into(),
             },
-            "Pairing ended. Pair both windows again or approve on desktop.",
+            "Pairing ended. Approve on desktop.",
         ),
     ];
     for (outcome, expected) in refusals {

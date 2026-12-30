@@ -249,9 +249,8 @@ impl Shell {
         self.discover(cx);
         cx.notify();
     }
-    fn local_machine(&self, t: Theme, grouped: bool, cx: &Context<Self>) -> Div {
-        let selected = &self.machines.selected;
-        let local = self.model.as_ref().map(|m| {
+    fn local_decision_count(&self) -> Option<String> {
+        self.model.as_ref().map(|m| {
             tally(m.active_projects().flat_map(|(i, repo)| {
                 [
                     (!m.unreadable_questions.contains(&repo.root))
@@ -261,8 +260,52 @@ impl Shell {
                     Some(self.go_count(i)),
                 ]
             }))
-        });
+        })
+    }
 
+    fn local_decisions(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let count = self.local_decision_count();
+        let actionable = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
+        let label = count
+            .as_deref()
+            .map_or_else(|| "Needs you".into(), |n| format!("{n} needs you"));
+        #[cfg(test)]
+        let hit = label.clone();
+        kit::group(t)
+            .relative()
+            .child(
+                kit::standalone_rail_button(
+                    t,
+                    "local-decisions",
+                    label,
+                    actionable,
+                    self.compact_bar(),
+                )
+                .child("Needs you")
+                .when_some(count, |b, n| {
+                    let ink = if actionable { t.needs_you } else { t.muted };
+                    b.child(t.pill(ink).px(px(5.)).child(n))
+                })
+                .map(crate::hit!(hit))
+                .map(crate::hit!("Local decisions"))
+                .when(actionable, |b| {
+                    b.border_color(rgb(t.control_border()))
+                        .on_click(cx.listener(|s, _, w, cx| s.open_all_local_decisions(w, cx)))
+                        .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                            if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                s.open_all_local_decisions(w, cx);
+                            }
+                        }))
+                }),
+            )
+            .children(self.revision_marker(t, cx))
+            .children(self.revision_card(t, cx))
+    }
+
+    fn local_machine(&self, t: Theme, grouped: bool, cx: &Context<Self>) -> Div {
+        let selected = &self.machines.selected;
+        let local = self.local_decision_count();
         let open_decisions =
             selected.is_none() && local.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
         #[cfg(test)]
@@ -335,9 +378,17 @@ impl Shell {
             .children(self.revision_card(t, cx))
     }
     pub(crate) fn machine_grouped(&self) -> bool {
-        self.machines.selected.is_some() || !self.machines.routes.is_empty()
+        self.machines.legacy_ui()
+            && (self.machines.selected.is_some() || !self.machines.routes.is_empty())
     }
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.machines.legacy_ui() {
+            self.legacy_machine_bar(t, cx)
+        } else {
+            self.local_decisions(t, cx)
+        }
+    }
+    fn legacy_machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let grouped = self.machine_grouped();
         let local = self.local_machine(t, grouped, cx);
@@ -1019,18 +1070,18 @@ impl Shell {
                 .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
-            .child({
+            .when(self.machines.legacy_ui(), |strip| {
                 let label = self.pairing_label(name);
-                kit::secondary(t, "pair-machine", label.into(), kit::State::Rest)
-                    .on_key_down(kit::tab_key)
-                    .map(crate::hit!(label))
-                    .on_click(cx.listener({
-                        let recording = name.to_owned();
-                        move |shell, _, _, cx| {
+                let recording = name.to_owned();
+                strip.child(
+                    kit::secondary(t, "pair-machine", label.into(), kit::State::Rest)
+                        .on_key_down(kit::tab_key)
+                        .map(crate::hit!(label))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.pairing_open(&recording);
                             cx.notify();
-                        }
-                    }))
+                        })),
+                )
             })
             .when(state != State::Refreshing, |d| {
                 d.child(
