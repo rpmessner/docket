@@ -354,11 +354,22 @@ impl Shell {
                         .into_iter()
                         .map(|(repo, ticket)| self.board_card(repo, ticket, t, cx)),
                 );
-            panel.flex_1().child(head).child(if count == 0 {
-                body.into_any_element()
-            } else {
-                crate::scroll_cue::wrap(body, scroll, t.surface, t).into_any_element()
-            })
+            // Opening an edge adds a fifth full lane. Give the longest heading
+            // room at compact widths where the other lanes can still share the rest.
+            panel
+                .flex_1()
+                .when(
+                    column == Column::InProgress
+                        && self.home.board.open_edge.is_some()
+                        && self.single_width() >= 600,
+                    |panel| panel.min_w(px(126.)),
+                )
+                .child(head)
+                .child(if count == 0 {
+                    body.into_any_element()
+                } else {
+                    crate::scroll_cue::wrap(body, scroll, t.surface, t).into_any_element()
+                })
         };
         self.board_drop_zone(panel, column, t, cx)
     }
