@@ -362,7 +362,6 @@ impl Shell {
             Screen::Backlog => Nav::ShowBacklog,
             Screen::Graph => Nav::ShowGraph,
             Screen::List => Nav::ShowList,
-            Screen::Triage => Nav::ShowTriage,
             Screen::Dashboard => Nav::Home,
             Screen::BacklogReading
             | Screen::BacklogDocument
@@ -373,8 +372,6 @@ impl Shell {
             | Screen::Questions
             | Screen::Steps
             | Screen::Evidence
-            | Screen::TriageReading
-            | Screen::TriageDocument
             | Screen::Pulls
             | Screen::PullReading
             | Screen::Go

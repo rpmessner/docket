@@ -161,7 +161,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let repos = if key.1 == Place::Triage {
-            self.triage_sources().collect()
+            self.home_status_repos().collect()
         } else {
             self.ticket_repos()
         };
@@ -264,13 +264,13 @@ impl Shell {
                                 }
                                 (saved, ticket.is_backlogged())
                             })
-                            .map_err(|e| crate::go::approval_error(&e))
+                            .map_err(|e| crate::model::approval_error(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
                             .undo(&target)
                             .map(|()| (None, false))
-                            .map_err(|e| crate::go::approval_error(&e)),
+                            .map_err(|e| crate::model::approval_error(&e)),
                     }
                 })
                 .await;
@@ -675,170 +675,6 @@ impl Shell {
             | State::Uncertain => None,
         }
     }
-    pub(super) fn triage_backlog_actions(
-        &self,
-        repo: &Repository,
-        ticket: &docket_core::Ticket,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        use crate::{menu::row, theme::Icon};
-        let key = (repo.root.as_path(), Place::Triage);
-        let id = &ticket.id;
-        let row = self.parked_row(key).filter(|row| &row.id == id);
-        if row.is_some_and(|row| {
-            matches!(
-                row.state,
-                State::Reason | State::Confirming | State::Writing | State::Failed
-            )
-        }) {
-            return None;
-        }
-        if ticket.is_backlogged() {
-            if repo.can_use_epic_approval(ticket) {
-                return Some(div().child(Self::row_button(
-                    key,
-                    id,
-                    "Bring back",
-                    Event::BringBack,
-                    true,
-                    t,
-                    cx,
-                )));
-            }
-            let (root, target) = (repo.root.clone(), id.clone());
-            return Some(
-                div().child(
-                    crate::kit::primary(
-                        t,
-                        "triage-bring-back",
-                        "Bring back".into(),
-                        crate::kit::State::Rest,
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.triage_backlog_reader(&root, &target, cx);
-                    })),
-                ),
-            );
-        }
-        if ticket.status() == docket_core::Status::Closed {
-            return None;
-        }
-        let (root, target) = (repo.root.clone(), id.clone());
-        let park = row::Item::action("Move to Backlog", Icon::Archive, move |s, w, cx| {
-            s.begin_park(&root, Place::Triage, &target, t, w, cx);
-        });
-        let (root, target) = (repo.root.clone(), id.clone());
-        let close = row::Item::action("Close as stale", Icon::Error, move |s, _, cx| {
-            s.park_event((root.clone(), Place::Triage), &target, Event::Close, cx);
-        })
-        .danger();
-        Some(div().children(row::footer_menu(
-            "triage-page",
-            id,
-            vec![park, close],
-            t,
-            cx,
-        )))
-    }
-
-    pub(super) fn triage_backlog_notice(
-        &self,
-        repo: &Repository,
-        ticket: &docket_core::Ticket,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let key = (repo.root.as_path(), Place::Triage);
-        let id = &ticket.id;
-        let row = self.parked_row(key).filter(|row| &row.id == id)?;
-        let cancel = || Self::row_button(key, id, "Cancel", Event::Cancel, true, t, cx);
-        match row.state {
-            State::Reason => Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(self.park_field(id, key, t, cx))
-                    .child(cancel()),
-            ),
-            State::Confirming => Some(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(format!("Close {} as stale?", ticket.title)),
-                    )
-                    .child(cancel())
-                    .child(Self::row_button(
-                        key,
-                        id,
-                        "Confirm close",
-                        Event::Confirm,
-                        true,
-                        t,
-                        cx,
-                    )),
-            ),
-            State::Failed => {
-                let (root, target, edit) = (repo.root.clone(), id.clone(), row.attempted);
-                let retry = crate::kit::secondary(
-                    t,
-                    "triage-retry-backlog",
-                    "Try again".into(),
-                    crate::kit::State::Rest,
-                )
-                .tooltip(move |_, cx| {
-                    cx.new(|_| crate::connection::Tip("Review the change and try again".into(), t))
-                        .into()
-                })
-                .on_click(cx.listener(move |s, _, w, cx| match edit {
-                    Some(Triage::Park) => s.begin_park(&root, Place::Triage, &target, t, w, cx),
-                    Some(Triage::CloseStale) => {
-                        s.park_event((root.clone(), Place::Triage), &target, Event::Close, cx);
-                    }
-                    Some(Triage::BringBack) => {
-                        s.park_event((root.clone(), Place::Triage), &target, Event::BringBack, cx);
-                    }
-                    None => s.park_event((root.clone(), Place::Triage), &target, Event::Undo, cx),
-                    Some(Triage::CloseFinished | Triage::MarkGo | Triage::StillWanted) => (),
-                }));
-                Some(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex_1()
-                                .child("Couldn't save that. Nothing changed.")
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(t.muted))
-                                        .child(row.message.clone()),
-                                ),
-                        )
-                        .child(cancel())
-                        .child(retry),
-                )
-            }
-            State::Idle
-            | State::Writing
-            | State::Done
-            | State::Locked
-            | State::Asking
-            | State::Asked
-            | State::Unreachable
-            | State::Uncertain => self.park_message(key, t, cx),
-        }
-    }
-
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let focus = self.backlog.focus.get_or_init(|| cx.focus_handle()).clone();
         let desk = self.desk_focus.clone();

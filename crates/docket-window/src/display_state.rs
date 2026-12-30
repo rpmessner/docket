@@ -6,21 +6,42 @@ use crate::{
     theme::{Icon, Theme},
 };
 use docket_core::{
-    Decision, Repository, Status, Ticket,
+    Repository, Ticket,
+    board_evidence::{Build, Cause, Herdr, Pull, Stage, Turn, Wait},
     column::Column,
     doc::LoopRecord,
     graph::{State as Lane, dashboard::Unreadable as BadRecord},
-    pickup::HoldKind,
     question::{Kind, State as Q},
-    slots::{collision::CollisionVerdict, history::LapseSummary},
-    ticket_state::{
-        self, Answer, Build, Cause, Deck, Facts, Herdr, Pull, Slot, Stage, State, TicketRecord,
-        Turn, Unreadable, Wait,
-    },
+    slots::{collision::CollisionVerdict, history::LapseSummary, line::Slot},
 };
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 use jiff::Timestamp;
 use std::{collections::BTreeMap, path::Path};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum State {
+    Done,
+    Building,
+    Blocked,
+    Stuck,
+    FinishingUp,
+    NeedsApproval,
+    OnDeck,
+}
+
+impl State {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Done => "Done",
+            Self::Building => "Building",
+            Self::Blocked => "Blocked",
+            Self::Stuck => "Stuck",
+            Self::FinishingUp => "Finishing up",
+            Self::NeedsApproval => "Needs your approval",
+            Self::OnDeck => "On deck",
+        }
+    }
+}
 
 pub(crate) const ORDER: [State; 7] = [
     State::Building,
@@ -115,53 +136,6 @@ pub(crate) struct Display {
 pub(crate) type ParityStatus = (Option<State>, Option<String>);
 
 impl Display {
-    fn new(answer: Answer<'_>, now: Timestamp) -> Self {
-        let status = StatusLabel(answer.state);
-        let reason = if let Some(Deck::Queued { place }) = answer.deck {
-            Some(line_caption(
-                place,
-                answer.reason == Some("Continues a build"),
-            ))
-        } else {
-            answer
-                .reason
-                .filter(|r| *r != status.label())
-                .map(|reason| {
-                    let reason = match answer.cause {
-                        Some(Cause::Ticket { id }) if reason == "Waiting for another ticket" => {
-                            format!("Waiting for {id}")
-                        }
-                        Some(Cause::Ticket { id }) => format!("{reason} · {id}"),
-                        _ => reason.to_owned(),
-                    };
-                    let age = answer.age_seconds(now).map(caption_age);
-                    match (reason.as_str(), answer.round, age) {
-                        ("Fixing", Some(round), Some(age)) => format!("Fix round {round} · {age}"),
-                        ("Fixing", Some(round), None) => format!("Fix round {round}"),
-                        ("Approved", _, Some(age)) if age == "just now" => {
-                            format!("Approved {age}")
-                        }
-                        ("Approved", _, Some(age)) => format!("Approved {age} ago"),
-                        _ => reason,
-                    }
-                })
-                .map(|reason| {
-                    if answer.conflict {
-                        format!("{reason} (conflict)")
-                    } else {
-                        reason
-                    }
-                })
-        };
-        Self {
-            status,
-            column: None,
-            reason,
-            #[cfg(test)]
-            raw_reason: answer.reason.map(str::to_owned),
-        }
-    }
-
     pub(crate) fn label(&self) -> &'static str {
         self.column
             .map_or_else(|| self.status.label(), Column::label)
@@ -257,14 +231,6 @@ impl Shell {
         self.home.clock.unwrap_or_else(Timestamp::now)
     }
 
-    pub(crate) fn ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
-        let now = self.ticket_clock();
-        Display::new(
-            ticket_state::decide(&self.ticket_facts(repo, ticket), now),
-            now,
-        )
-    }
-
     pub(crate) fn saved_ticket_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
         self.column_display(repo, ticket)
     }
@@ -275,57 +241,6 @@ impl Shell {
             .status_records
             .get(&repo.root)?
             .get(&ticket.id)
-    }
-
-    pub(super) fn ticket_facts<'a>(
-        &'a self,
-        repo: &'a Repository,
-        ticket: &'a Ticket,
-    ) -> Facts<'a> {
-        let model = self.model.as_ref();
-        let record = self.build_record(repo, ticket);
-        let unreadable = self.unreadable_record(repo, ticket).map(|bad| match bad {
-            BadRecord::Hold => Unreadable::Hold,
-            BadRecord::Question => Unreadable::Question,
-        });
-        let hold = model.and_then(|m| m.status_holds.get(&repo.root)?.get(&ticket.id));
-        let pull_hold = hold
-            .filter(|hold| hold.kind() == Some(HoldKind::Pull))
-            .map(|hold| hold.waits_on.as_str());
-        let (pull, pull_as_of) = self.observed_pull(repo, ticket, pull_hold);
-        let mut facts = Facts {
-            ticket: match ticket.status() {
-                Status::Closed => TicketRecord::Closed {
-                    day: ticket.closed.as_deref(),
-                },
-                Status::Deferred => TicketRecord::Backlog,
-                Status::InProgress => TicketRecord::Claimed {
-                    at: record.and_then(|r| r.claimed_at),
-                },
-                Status::Open => TicketRecord::Open,
-            },
-            unreadable,
-            herdr: self.status_herdr(&ticket.id),
-            wait: hold
-                .and_then(hold_wait)
-                .or_else(|| self.status_asks(repo, ticket).next()),
-            pull,
-            pull_as_of,
-            approved: matches!(ticket.decision(), Decision::Go(_)),
-            blocker: self.status_blockers(repo, ticket).next(),
-            slot: self.status_slot(repo, &ticket.id),
-            ..Facts::default()
-        };
-        if let Some(record) = record {
-            facts.stage = record.stage;
-            facts.stage_at = record.started_at();
-            facts.round = record.round;
-            facts.last_activity_at = record.last_activity_at;
-            facts.report_at = record.report_at;
-            facts.pending_gate_at = record.pending_gate_at;
-        }
-        facts.released_at = self.latest_release(repo, ticket, record, facts.stage_at);
-        facts
     }
 
     fn latest_release(
@@ -572,28 +487,6 @@ fn caption_age(secs: i64) -> String {
         format!("{} h", secs.div_euclid(3600))
     }
 }
-
-fn hold_wait(hold: &docket_core::pickup::Hold) -> Option<Wait<'_>> {
-    let target = hold.waits_on.as_str();
-    let cause = match hold.kind()? {
-        HoldKind::Ticket => Cause::Ticket { id: target },
-        HoldKind::Until(at) => Cause::Date { at },
-        HoldKind::Machine(name) => Cause::Machine { name },
-        HoldKind::Ask if target.contains("-q-") => Cause::Question { id: target },
-        HoldKind::Ask => Cause::Step { id: target },
-        HoldKind::Owner | HoldKind::Instruction => Cause::Owner,
-        HoldKind::Pull => return None,
-        HoldKind::Condition(_) | HoldKind::Rescope | HoldKind::ParkedRepo(_) => Cause::Other,
-    };
-    Some(Wait {
-        explanation: hold.instruction(),
-        cause,
-        since: hold.at.parse().into_iter().next(),
-    })
-}
-
-#[cfg(test)]
-mod tests;
 
 pub(super) type LastBuilds = (Timestamp, BTreeMap<String, Build>);
 

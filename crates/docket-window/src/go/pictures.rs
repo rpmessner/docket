@@ -3,16 +3,11 @@ use super::{Shell, approved::invoke};
 use crate::{
     kit,
     theme::{Icon, Theme},
-    viewer::Viewer,
+    viewer::{DefectTarget as Target, Viewer},
 };
 use docket_core::{Ticket, ticket_pictures, work_approval::Visual};
 use gpui::{Div, RenderImage, Stateful, Task, div, img, prelude::*, px, rgb};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
-
-#[derive(Clone)]
-pub(crate) enum Target {
-    Local(Arc<()>),
-}
 
 pub(crate) type Picture = Result<Arc<RenderImage>, &'static str>;
 

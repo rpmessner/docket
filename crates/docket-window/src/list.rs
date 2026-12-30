@@ -5,10 +5,9 @@ mod tests;
 
 use crate::{
     Shell,
-    display_state::{Display, ORDER},
+    display_state::{Display, ORDER, State as TicketState},
     epic_progress::EpicProgress,
 };
-use docket_core::ticket_state::State as TicketState;
 use docket_core::{TicketType, column::Column};
 use std::{
     cmp::Reverse,

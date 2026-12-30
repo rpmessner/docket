@@ -120,7 +120,7 @@ fn non_review_captions_keep_the_live_stage_and_saved_wait_text() {
 
 #[test]
 fn review_diagnostics_are_identical_in_list_and_detail() {
-    use docket_core::ticket_state::Stage;
+    use docket_core::board_evidence::Stage;
     for reason in [
         "Approved 5 min ago",
         "Finished, waiting for review",

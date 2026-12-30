@@ -45,7 +45,6 @@ pub(crate) fn local_evidence_pill(t: theme::Theme) -> gpui::Div {
         .child(theme::Icon::Monitor.draw(11., t.accent))
         .child("On this machine")
 }
-mod first;
 mod journal;
 mod kit;
 mod list;
@@ -58,7 +57,6 @@ mod number;
 mod open_build;
 mod overview;
 mod paired;
-mod pause;
 mod prose;
 mod pulls;
 mod questions;
@@ -71,7 +69,6 @@ mod server;
 mod shot;
 mod steps;
 mod theme;
-mod triage_page;
 mod update;
 mod view;
 mod viewer;
@@ -136,9 +133,6 @@ struct Shell {
     steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
-    first: first::Panel,
-    triage_page: triage_page::Panel,
-    pause: pause::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screenshot_mode: paired::mode::State,
@@ -155,7 +149,7 @@ struct Shell {
     open_build: open_build::Builds,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     last_status_builds: Option<display_state::LastBuilds>,
-    recorded_status_stops: std::collections::BTreeMap<String, docket_core::ticket_state::Build>,
+    recorded_status_stops: std::collections::BTreeMap<String, docket_core::board_evidence::Build>,
     status_slots: display_state::Slots,
     builds: Option<Vec<String>>,
     slots: Option<SlotReading>,
@@ -353,9 +347,6 @@ impl Shell {
             steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
-            first: first::Panel::default(),
-            triage_page: triage_page::Panel::default(),
-            pause: pause::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,
@@ -439,7 +430,6 @@ impl Shell {
         self.connections.observe(&model.routes);
         self.chats.configure(&model, cx);
         self.model = Some(model);
-        self.triage_page.in_turn.remeasure();
         self.refresh_scope();
         self.start_pulls(cx);
         self.refresh_ready(startup, cx);
@@ -799,7 +789,7 @@ impl Shell {
     }
 }
 
-pub use go::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
+pub use builds::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
 
 /// Launch the native user interface without requiring a repository in the current directory.
 /// # Errors

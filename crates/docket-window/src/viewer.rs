@@ -27,10 +27,15 @@ docket_fsm::machine! {
 }
 mod compare;
 mod dock;
-use crate::{Shell, go::pictures::Target as DefectTarget, paired, theme::Theme};
+use crate::{Shell, paired, theme::Theme};
 pub(crate) use dock::segment;
 use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*, px, rgb};
 use std::{path::PathBuf, sync::Arc};
+
+#[derive(Clone)]
+pub(crate) enum DefectTarget {
+    Local(Arc<()>),
+}
 
 #[derive(Clone)]
 enum Gallery {

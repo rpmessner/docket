@@ -1,8 +1,6 @@
 use super::{Button, State, ring};
 use crate::theme::{Icon, Theme};
-use gpui::{
-    Div, ElementId, FontWeight, Pixels, Role, ScrollHandle, div, point, prelude::*, px, rgb,
-};
+use gpui::{Div, ElementId, FontWeight, Role, div, prelude::*, px, rgb};
 
 pub(crate) fn flat_button(t: Theme, id: impl Into<ElementId>, label: &str, face: Div) -> Button {
     button_face(t, label, face.id(id))
@@ -16,43 +14,6 @@ pub(crate) fn button_face(t: Theme, label: &str, face: Button) -> Button {
         .tab_stop(true)
         .cursor_pointer()
         .focus_visible(move |d| ring(d, t))
-}
-
-pub(crate) fn scroll_pane(
-    t: Theme,
-    id: &'static str,
-    label: &'static str,
-    scroll: ScrollHandle,
-) -> Button {
-    div()
-        .id(id)
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(&scroll)
-        .focusable()
-        .tab_stop(true)
-        .aria_label(label)
-        .focus_visible(move |d| ring(d, t))
-        .on_key_down(move |e, w, cx| {
-            if e.keystroke.modifiers.modified() {
-                return;
-            }
-            let bottom = u32::from(scroll.max_offset().y);
-            let here = u32::from(scroll.offset().y.abs());
-            let page = u32::from(scroll.bounds().size.height);
-            let y = match e.keystroke.key.as_str() {
-                "pageup" => here.saturating_sub(page),
-                "pagedown" => here.saturating_add(page).min(bottom),
-                "home" => 0,
-                "end" => bottom,
-                _ => return,
-            };
-            scroll.set_offset(point(px(0.), Pixels::from(f64::from(y).copysign(-1.))));
-            cx.stop_propagation();
-            w.prevent_default();
-            w.refresh();
-        })
 }
 
 #[derive(Clone, Copy)]
@@ -117,24 +78,6 @@ pub(crate) fn navigation_link(
                 .active(|s| s.bg(rgb(t.wash(t.accent, 10))))
                 .focus_visible(|s| ring(s, t))
         })
-}
-
-/// A link inside a line of copy: inherit its typography and keep its height.
-pub(crate) fn inline_link(
-    id: &'static str,
-    label: &'static str,
-    accessible_label: &'static str,
-) -> Button {
-    div()
-        .id(id)
-        .role(Role::Link)
-        .aria_label(accessible_label)
-        .focusable()
-        .tab_stop(true)
-        .cursor_pointer()
-        .hover(Styled::underline)
-        .focus_visible(Styled::underline)
-        .child(label)
 }
 
 fn fold_control(t: Theme, id: impl Into<ElementId>, face: Div, open: bool) -> Button {

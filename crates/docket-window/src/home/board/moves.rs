@@ -360,7 +360,7 @@ impl Shell {
                         false,
                         format!("{} moved to {}.", key.1, saved.column().label()),
                     ),
-                    Err(error) => (true, crate::go::approval_error(&error)),
+                    Err(error) => (true, crate::model::approval_error(&error)),
                 });
                 cx.notify();
             }));

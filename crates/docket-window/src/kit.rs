@@ -8,8 +8,7 @@ mod navigation;
 #[cfg(test)]
 pub(crate) use navigation::list_disclosure;
 pub(crate) use navigation::{
-    LinkArrow, button_face, flat_button, heading_disclosure, inline_link, navigation_link,
-    scroll_pane,
+    LinkArrow, button_face, flat_button, heading_disclosure, navigation_link,
 };
 
 type Button = Stateful<Div>;
@@ -360,17 +359,6 @@ pub(crate) fn preview(t: Theme, id: impl Into<ElementId>, name: String, content:
         .cursor_pointer()
         .hover(|s| s.bg(rgb(t.surface)))
         .focus_visible(|s| ring(s, t))
-}
-
-pub(crate) fn select_card(t: Theme, id: impl Into<ElementId>, name: String, face: Div) -> Button {
-    face.id(id)
-        .role(Role::Button)
-        .aria_label(name)
-        .focusable()
-        .tab_stop(true)
-        .cursor_pointer()
-        .focus_visible(move |d| ring(d, t))
-        .hover(move |d| d.border_color(rgb(t.accent)))
 }
 
 pub(crate) fn group(t: Theme) -> Div {

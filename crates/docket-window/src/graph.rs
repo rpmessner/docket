@@ -2,6 +2,7 @@
 pub(super) mod batch;
 mod breadcrumb;
 mod diagram;
+pub(crate) use diagram::approval_label;
 mod factory;
 mod map;
 pub(super) use map::MapPosition;
@@ -14,11 +15,10 @@ mod tests;
 
 use crate::{
     Event as Nav, Shell,
-    display_state::{Display, ORDER, StatusLabel},
+    display_state::{Display, ORDER, State as TicketState, StatusLabel},
     theme::Theme,
 };
 use diagram::{Diagram, HEIGHT, WIDTH};
-use docket_core::ticket_state::State as TicketState;
 use docket_core::{
     Repository,
     graph::{
@@ -386,7 +386,6 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
@@ -440,7 +439,6 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
@@ -880,11 +878,11 @@ impl Shell {
         if let Some(repo) = repo
             && let Some(ticket) = repo.get(&card.id)
         {
-            return if self.saved_columns_view() {
-                self.saved_ticket_display(repo, ticket)
-            } else {
-                self.ticket_display(repo, ticket)
-            };
+            let mut display = self.saved_ticket_display(repo, ticket);
+            if !self.saved_columns_view() {
+                display.column = None;
+            }
+            return display;
         }
         let state = match card.state {
             Work(Status::Building) => Some(TicketState::Building),

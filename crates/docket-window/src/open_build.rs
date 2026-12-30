@@ -40,7 +40,7 @@ pub(super) struct Observation {
     pub local: std::io::Result<Snapshot>,
     pub shortcuts: Shortcuts,
     pub home: BTreeMap<String, LocalBuild>,
-    pub stops: BTreeMap<String, docket_core::ticket_state::Build>,
+    pub stops: BTreeMap<String, docket_core::board_evidence::Build>,
 }
 
 impl Observation {

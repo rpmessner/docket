@@ -12,7 +12,7 @@ mod view;
 use crate::{
     Shell,
     graph::batch,
-    model::{Health, cause},
+    model::{Health, approval_error, cause},
 };
 use docket_core::{GoReceipt, Repository, Role};
 use gpui::Context;
@@ -29,32 +29,6 @@ pub(crate) fn named_map<'a>(
     }
 }
 
-// Repository errors also feed the CLI and journal. Translate only for the window.
-pub(super) fn approval_error(error: &docket_core::RepositoryError) -> String {
-    if let Some(problem) = error.incomplete() {
-        return problem.to_string().trim_end_matches('.').to_owned();
-    }
-    let docket_core::RepositoryError::Invalid { path, reason } = error else {
-        return cause(error);
-    };
-    let message = match reason.trim_end_matches('.') {
-        "Ready work changed. Review the Go list" => "Ready work changed. Review Work approvals",
-        "Go mark changed. Review the ticket" => "Approval changed. Review the ticket",
-        "Ticket changed. Review it before changing go" => {
-            "Ticket changed. Review it before changing approval"
-        }
-        "Still in Backlog: no approved epic. Mark go to bring it back" => {
-            "Still in Backlog: no approved epic. Choose Approve to bring it back"
-        }
-        "Undo would leave this ticket without Go. Mark go instead" => {
-            "Undo would leave this ticket without approval. Choose Approve instead"
-        }
-        "Missing Go mark" => "Missing approval",
-        _ => return cause(error),
-    };
-    format!("{}: {message}", crate::model::name(path))
-}
-
 pub(super) struct Wording {
     pub label: Option<String>,
     pub action: &'static str,
@@ -62,26 +36,15 @@ pub(super) struct Wording {
 
 // Core has already resolved direct marks, nearest epic and Backlog precedence.
 pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
-    decision_wording(ticket.decision())
-}
-
-pub(super) fn decision_wording(decision: &docket_core::Decision) -> Wording {
     use docket_core::{Approval, Decision};
-    match decision {
-        Decision::Go(Approval::Own { .. }) => Wording {
-            label: Some("Approved".into()),
-            action: "Remove Go",
-        },
-        Decision::Go(Approval::Inherited { go_from }) => Wording {
-            label: Some(format!("Approved via {go_from}")),
-            action: "Approve separately",
-        },
-        // A settings start is not a Go: no label, so nothing reads it as approved.
-        Decision::Go(Approval::Settings { .. })
-        | Decision::Undecided
-        | Decision::Backlog { .. } => Wording {
-            label: None,
-            action: "Approve",
+    Wording {
+        label: crate::graph::approval_label(ticket),
+        action: match ticket.decision() {
+            Decision::Go(Approval::Own { .. }) => "Remove Go",
+            Decision::Go(Approval::Inherited { .. }) => "Approve separately",
+            Decision::Go(Approval::Settings { .. })
+            | Decision::Undecided
+            | Decision::Backlog { .. } => "Approve",
         },
     }
 }

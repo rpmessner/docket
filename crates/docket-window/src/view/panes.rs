@@ -682,7 +682,6 @@ impl Shell {
             self.prepare_step_images(cx);
         }
         self.prepare_pull_order(w, cx);
-        self.prepare_triage_page(cx);
         self.prepare_defect_pictures(cx);
         if self.board_page() {
             return self.board_panes(t, w, cx);
@@ -730,8 +729,6 @@ impl Shell {
                         self.ticket_reading(t, repo, cx)
                     },
                 );
-            } else if self.screen.triage() {
-                left = left.child(self.triage_view(t, cx));
             } else {
                 left = left.children(self.outage(t));
             }

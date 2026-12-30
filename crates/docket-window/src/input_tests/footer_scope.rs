@@ -14,10 +14,6 @@ const RUNNING: &str = "7 running in all projects";
 const LIMIT: &str = "Limit for all projects: 10";
 const LONG_TITLE: &str = "Keep keyboard focus on the last active project when switching workspaces";
 
-fn repo(root: &Path, prefix: &str) -> Repository {
-    repo_with_title(root, prefix, "Atlas release")
-}
-
 fn repo_with_title(root: &Path, prefix: &str, title: &str) -> Repository {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
@@ -164,32 +160,6 @@ fn one_row(s: &mut Session, labels: &[&str]) {
             "{label}: off the footer row"
         );
         left = bounds.right();
-    }
-}
-
-#[test]
-fn stuck_button_opens_home_without_changing_project_scope() {
-    for all in [false, true] {
-        let mut s = fixture(1198.);
-        let other = repo(&s.dir.path().join("atlas"), "atlas");
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.model.as_mut().unwrap().add_repo(other);
-            shell.view_all(docket_core::graph::State::Ready, cx);
-            if all {
-                shell.show_all().unwrap();
-            }
-            shell.navigate(crate::Event::ShowTriage, cx);
-        });
-        s.draw();
-        assert_ne!(s.state().screen, "List");
-        assert_eq!(s.state().all_projects, all);
-        hover(&mut s, "2 stuck", "Open Home at the top");
-        s.hit("2 stuck");
-        assert_eq!(s.state().tickets, "Home");
-        assert_eq!(s.state().all_projects, all);
-        s.bounds("Home Stuck 2");
-        s.bounds("Home number docket-map.1");
-        s.bounds("Home number docket-map.2");
     }
 }
 

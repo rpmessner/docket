@@ -66,13 +66,11 @@ impl Panel {
     }
 
     pub(crate) fn leave_for(&mut self, event: crate::Event) {
-        use crate::Event::{Home, ShowBacklog, ShowGraph, ShowList, ShowTriage, Switch};
-        if matches!(
-            event,
-            Home | ShowBacklog | ShowGraph | ShowList | ShowTriage | Switch
-        ) && self
-            .advance(Event::Leave)
-            .is_some_and(|fx| fx.contains(&Effect::Clear))
+        use crate::Event::{Home, ShowBacklog, ShowGraph, ShowList, Switch};
+        if matches!(event, Home | ShowBacklog | ShowGraph | ShowList | Switch)
+            && self
+                .advance(Event::Leave)
+                .is_some_and(|fx| fx.contains(&Effect::Clear))
         {
             *self = Self::default();
         }

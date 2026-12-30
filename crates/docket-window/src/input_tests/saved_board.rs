@@ -229,10 +229,7 @@ fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
             .remove("test-1.1")
             .expect("graph card")
     });
-    assert_eq!(
-        graph_state.0,
-        Some(docket_core::ticket_state::State::OnDeck)
-    );
+    assert_eq!(graph_state.0, Some(crate::display_state::State::OnDeck));
     assert_eq!(observed, Some(graph_state));
 }
 

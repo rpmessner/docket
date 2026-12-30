@@ -194,7 +194,7 @@ impl Viewport {
             row = row.child(button);
         }
         if let Some((receipt, _)) = &self.batch.receipt {
-            row = row.child(crate::go::receipts::row(
+            row = row.child(crate::view::messages::undo::row(
                 Action::Undo.id().into(),
                 format!("Approved {}", receipt.ids().len()),
                 t,
@@ -262,7 +262,7 @@ impl From<RepositoryError> for BatchError {
             },
         };
         Self {
-            message: crate::go::approval_error(&error),
+            message: crate::model::approval_error(&error),
             reason,
         }
     }

@@ -46,7 +46,6 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
-        Event::ShowTriage => "Triage",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
@@ -375,7 +374,6 @@ impl Shell {
                 | Event::ShowBacklog
                 | Event::ShowGraph
                 | Event::ShowList
-                | Event::ShowTriage
                 | Event::Pick
                 | Event::Toggle
                 | Event::Next
@@ -391,11 +389,7 @@ impl Shell {
         if result.is_ok()
             && matches!(
                 event,
-                Event::Home
-                    | Event::Switch
-                    | Event::ShowList
-                    | Event::ShowBacklog
-                    | Event::ShowTriage
+                Event::Home | Event::Switch | Event::ShowList | Event::ShowBacklog
             )
         {
             self.home.epic = None;
@@ -599,13 +593,6 @@ impl Shell {
                     return Ok(());
                 }
                 return Err("not a Backlog target".into());
-            }
-            if self.screen.triage() && event == Event::Pick {
-                return if self.repo().is_some_and(|repo| repo.get(id).is_some()) {
-                    Ok(())
-                } else {
-                    Err("not a Triage target".into())
-                };
             }
             if !self.finder_visible()
                 || !self

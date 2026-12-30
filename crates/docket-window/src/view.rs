@@ -252,8 +252,6 @@ impl Shell {
             body = body.child(self.list_view(t, cx));
         } else if self.screen.backlog() {
             body = body.child(self.backlog_view(t, cx));
-        } else if self.screen.triage() {
-            body = body.child(self.triage_view(t, cx));
         } else if self.screen.graph() {
             body = body.child(
                 div()
@@ -1013,7 +1011,7 @@ impl Shell {
                     .into_iter()
                     .map(|n| div().map(crate::hit!(n)).px_4().text_sm().child(n)),
             );
-        } else if !self.screen.triage() {
+        } else {
             body = div()
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));

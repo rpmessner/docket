@@ -155,12 +155,7 @@ pub(super) fn bounds(cx: &gpui::App, label: &str) -> gpui::Bounds<gpui::Pixels> 
 #[test]
 fn split_preserves_ticket_while_answering() {
     use docket_wire::{Action, Reply, Response};
-    for view in [
-        Action::Board,
-        Action::List,
-        Action::Graph(None),
-        Action::Triage,
-    ] {
+    for view in [Action::Board, Action::List, Action::Graph(None)] {
         let mut s = Session::open();
         let (_, id) = s.ask(None);
         s.shell.update(&mut s.app, |shell, _| {
@@ -269,13 +264,13 @@ fn repo_switch_restores_question_draft_and_finder() {
             });
         })
         .expect("type answer");
-    s.hit("Triage");
+    s.hit("List");
     s.hit("beta");
     assert_eq!(s.state().question, None);
     s.hit("List");
     s.hit("Pull requests");
     s.hit("alpha");
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "List");
     assert_eq!(s.state().decisions, "Questions");
     assert_eq!(s.state().question, Some(id.clone()));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -364,7 +359,7 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
-    s.hit("Triage");
+    s.hit("List");
     assert_eq!(s.state().decisions, "PullReading");
     s.reveal("Questions", "‹");
     s.hit("Questions");
@@ -372,7 +367,7 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     assert_eq!(s.state().screen, "PullReading");
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "List");
     s.hit("Approve");
 }
 #[test]
@@ -460,11 +455,11 @@ fn narrow_remembers_ticket() {
     use docket_wire::Action;
     let mut s = Session::sized(859., 600.);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.request(Request::Send(Action::Triage));
+        shell.request(Request::Send(Action::List));
         shell.request(Request::Send(Action::Questions));
         let state = serde_json::to_value(shell.state()).expect("state");
         assert_eq!(state["layout"], "NarrowDecisions");
-        assert_eq!(state["tickets"], "Triage");
+        assert_eq!(state["tickets"], "List");
     });
 }
 mod step_results;
@@ -475,7 +470,7 @@ pub(crate) use wake::isolated_case as isolated_herdr_case;
 fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
     let mut s = Session::sized(1198., 689.);
     drop(s.ask(None));
-    for finder in ["Graph", "Triage", "List", "Home"] {
+    for finder in ["Graph", "List", "Home"] {
         s.hit(finder);
         let before = s.state().tickets;
         s.reveal("Work approvals", "›");
@@ -649,7 +644,6 @@ mod scroll_padding;
 mod stale_focus;
 mod stalled_asks;
 mod stalled_display;
-mod triage_page;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
@@ -922,6 +916,15 @@ impl Session {
     fn hit(&mut self, label: &str) {
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.
+        if (matches!(label, "Needs you" | "Decisions") || decision_route(label).is_some())
+            && !self.visible("Review desk")
+            && self.visible("Open Review desk")
+        {
+            self.click_target("Open Review desk");
+            if matches!(label, "Needs you" | "Decisions") {
+                return;
+            }
+        }
         if self.visible("Review desk") {
             match label {
                 "Needs you" => {

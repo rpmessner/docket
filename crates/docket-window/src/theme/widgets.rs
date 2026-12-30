@@ -88,7 +88,7 @@ icons! {
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
-    Plus => "plus", Minus => "minus", Pause => "pause",
+    Plus => "plus", Minus => "minus",
     Clipboard => "clipboard", Scissors => "scissors", Info => "info",
 }
 

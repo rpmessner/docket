@@ -113,8 +113,6 @@ impl Shell {
         }
     }
     pub(super) fn refresh_drawer(&mut self) {
-        self.reconcile_pause_reader();
-        self.reconcile_first_reader();
         let next = self.read_drawer();
         if self.drawer.document_path != next.document_path
             || (next.document_path.is_some() && self.drawer.blocks != next.blocks)
@@ -183,7 +181,6 @@ struct RelationRow<'a> {
     blocker_label: &'a str,
     other: &'a Ticket,
     status: crate::display_state::StatusLabel,
-    paused: bool,
     column: Option<gpui::Pixels>,
     divider: bool,
 }
@@ -228,12 +225,6 @@ fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::S
                 .flex_none()
                 .items_center()
                 .gap_1()
-                .when(row.paused, |column| {
-                    column.child(
-                        crate::pause::badge(t)
-                            .map(crate::hit!(format!("{} {} Paused", row.label, row.id))),
-                    )
-                })
                 .when_some(row.column, Styled::w)
                 .child(status),
         )
@@ -702,12 +693,10 @@ impl Shell {
                         let (_, repo, ticket) = self.foreign_ticket(foreign?, id)?;
                         Some((repo, ticket))
                     });
-                    if let Some(other) = other {
-                        let (other_repo, other) = other;
+                    if let Some((_, other)) = other {
                         Some((
                             id,
                             Ok((
-                                other_repo,
                                 other,
                                 crate::display_state::StatusLabel::from_column(other.column()),
                             )),
@@ -718,11 +707,11 @@ impl Shell {
                 })
                 .collect();
             let column = (label == "Children").then(|| {
-                use docket_core::ticket_state::State as Work;
+                use crate::display_state::State as Work;
                 let width = entries
                     .iter()
                     .filter_map(|(_, row)| {
-                        let Ok((_, _, status)) = row else { return None };
+                        let Ok((_, status)) = row else { return None };
                         Some(match status.0 {
                             Some(Work::NeedsApproval) => 130,
                             Some(Work::FinishingUp) => 96,
@@ -745,7 +734,7 @@ impl Shell {
             for (index, (id, entry)) in entries.into_iter().enumerate() {
                 let divider = index < last;
                 rows = match entry {
-                    Ok((other_repo, other, status)) => rows.child(relation_row(
+                    Ok((other, status)) => rows.child(relation_row(
                         &RelationRow {
                             label,
                             index,
@@ -754,8 +743,6 @@ impl Shell {
                             other,
                             status,
                             column,
-                            paused: other_repo.pause_for(id).is_some()
-                                && self.build_reading(id) != Some(true),
                             divider,
                         },
                         t,
