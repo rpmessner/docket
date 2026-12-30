@@ -5301,7 +5301,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let home = root_path(&dir);
         project(&home, &home, "apple");
         herdr(&home, &[("other-1", "working")]);
-        let id = go(&home, &home, &[]);
+        let id = schedule(&home, &home);
         configure(&home, &[&home], "");
         let unranked = read(&home, &home);
         assert!(unranked.waiting.is_empty(), "{unranked:?}");

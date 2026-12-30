@@ -492,7 +492,7 @@ impl Repository {
         live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
         if self.board_active() {
-            return self.ready_columns(status, ticket_type);
+            return self.ready_cards(status, ticket_type);
         }
         let mut tickets = self.list(status, ticket_type);
         tickets.retain(|ticket| {
@@ -716,7 +716,9 @@ impl Repository {
         tickets
     }
 
-    fn ready_columns(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+    /// Work cards in the saved Ready column, in their scheduling order.
+    #[must_use]
+    pub fn ready_cards(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
         let mut tickets = self.list(status, ticket_type);
         tickets
             .retain(|ticket| ticket.on_board() && ticket.column() == crate::column::Column::Ready);
