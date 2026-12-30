@@ -298,7 +298,6 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         questions: &questions,
         steps: &steps,
         pulls: pulls.mentions,
-        ..Evidence::default()
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
     let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;

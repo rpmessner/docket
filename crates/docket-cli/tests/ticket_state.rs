@@ -365,7 +365,7 @@ exit 1
         assert!(!checkout.join(".git/docket/hold/demo-4").exists());
         let created = hold("demo-4", "Run the checks", Some("machine:demo_mac"));
         assert!(created.status.success(), "{created:?}");
-        let stored: docket_core::pickup::Hold =
+        let stored: docket_core::legacy_hold::Hold =
             serde_json::from_slice(&fs::read(checkout.join(".git/docket/hold/demo-4")).unwrap())
                 .unwrap();
         assert_eq!(stored.waits_on, "rescope");
@@ -1060,8 +1060,12 @@ esac
     }
 
     #[test]
-    fn board_switch_requires_fresh_owner_resolutions_and_keeps_live_work_and_receipts() {
-        use docket_core::pull::receipt::Store;
+    fn automatic_board_move_keeps_live_work_and_exact_head_approval() {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+            pull::receipt::{Store, Verdict},
+        };
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let root = home.join("alpha");
@@ -1106,58 +1110,29 @@ esac
         };
         let listing = home.join("listing.json");
         write(&listing, roster(&head));
-        let preview = docket(home, &root)
-            .args(["column", "preview", "--json"])
-            .output()
-            .unwrap();
-        assert!(preview.status.success(), "{preview:?}");
-        let preview_path = home.join("preview.json");
-        write(&preview_path, String::from_utf8(preview.stdout).unwrap());
-        let answers_path = home.join("answers.json");
-        write(
-            &answers_path,
-            r#"{"alpha-1":"review","alpha-5":"backlog","alpha-6":"backlog"}"#,
-        );
-        let preview_path = preview_path.to_str().unwrap();
-        let answers_path = answers_path.to_str().unwrap();
-        let switch = |flags: &[&str]| {
-            docket(home, &root)
-                .args(["column", "switch", preview_path])
-                .args(flags)
-                .output()
-                .unwrap()
-        };
-        let owner = ["--owner", "--legacy-stopped", "--resolve", answers_path];
         let seed = root.join("tickets/.board-cutover.json");
-        for flags in [
-            &[][..],
-            &["--owner"][..],
-            &["--owner", "--legacy-stopped"][..],
-        ] {
-            assert!(!switch(flags).status.success());
-            assert!(!seed.exists());
-        }
-        write(&listing, roster(&"b".repeat(40)));
-        let stale = switch(&owner);
-        assert!(!stale.status.success());
-        assert!(
-            std::str::from_utf8(&stale.stderr)
-                .unwrap()
-                .contains("preview is stale"),
-            "{stale:?}"
-        );
         assert!(!seed.exists());
-        write(&listing, roster(&head));
-        let out = switch(&owner);
-        assert!(out.status.success(), "{out:?}");
-        assert!(
-            !switch(&owner).status.success(),
-            "cutover is not repeatable"
-        );
-        assert_eq!(
-            receipt.check(&head),
-            docket_core::pull::receipt::Verdict::OwnerApproved
-        );
+        let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(ready.is_empty(), "no legacy work may start automatically");
+        let saved = fs::read(&seed).unwrap();
+        let again: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert_eq!(again, []);
+        assert_eq!(fs::read(seed).unwrap(), saved);
+        assert_eq!(receipt.check(&head), Verdict::OwnerApproved);
+        assert_ne!(receipt.check(&"b".repeat(40)), Verdict::OwnerApproved);
+        Repository::move_column(
+            &root,
+            "alpha-7",
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::Schedule,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
         assert_saved_board(home, &root, url);
     }
 
@@ -1168,7 +1143,6 @@ esac
             next: Vec<String>,
         }
         let repo = Repository::load(root).unwrap();
-        assert!(repo.board_active());
         for (id, column) in [
             ("alpha-1", Column::Review),
             ("alpha-2", Column::Backlog),
@@ -1226,11 +1200,9 @@ esac
         let other = home.join("beta");
         project(&other, "beta");
         extra_ticket(&other, "beta-1", "task", "null", "", "");
-        assert!(!Repository::load(&other).unwrap().board_active());
-        assert_eq!(
-            Repository::load(&other).unwrap().ready_go(None, None).len(),
-            1
-        );
+        let beta: Vec<TicketRef> = read_json(home, &other, &["ready", "--json"]);
+        assert_eq!(beta, []);
+        assert!(other.join("tickets/.board-cutover.json").is_file());
     }
 
     fn reopen_on_board(root: &Path) {

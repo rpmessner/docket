@@ -1,7 +1,7 @@
 //! Holds whose reason is a slot wait are refused at creation (build-slots spec, decision 26).
 #[cfg(test)]
 mod tests {
-    use docket_core::{Repository, Role, pickup::Recheck};
+    use docket_core::{Repository, Role, legacy_hold::Recheck};
     use std::{fs, io::Write, path::Path};
 
     const BASE: &str = include_str!("fixtures/complete.ticket");

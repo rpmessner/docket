@@ -3,7 +3,7 @@ use super::{
 };
 use crate::{
     TicketType, graph,
-    pickup::{
+    legacy_hold::{
         Hold, HoldKind, Recheck, ask_id,
         retention::{Effect, Event, State, observe},
         slot_wait::{REFUSAL, is_slot_wait},
@@ -21,8 +21,6 @@ fn line(text: &str) -> bool {
 
 mod asks;
 use asks::Asks;
-
-const FOREMAN_CLOSE_OUT: &str = "foreman-close-out";
 
 impl Hold {
     fn valid(&self, id: &str) -> bool {
@@ -164,11 +162,6 @@ impl Repository {
         self.holds.unreadable.contains(id)
     }
 
-    /// Tickets whose hold records could not be read in this snapshot.
-    pub fn unreadable_hold_ids(&self) -> impl Iterator<Item = &String> {
-        self.holds.unreadable.iter()
-    }
-
     /// The same approval and hold snapshot used to project an owner step.
     /// A live build temporarily hides the request on ticket surfaces.
     #[must_use]
@@ -179,18 +172,6 @@ impl Repository {
             && self.go_source(id).is_some()
             && self.evidence(id, hold, None) == Event::Keep)
             .then_some(hold)
-    }
-
-    /// Reflect a published outcome in this snapshot only, never a replacement hold.
-    pub fn observe_step_outcome(&mut self, step: &crate::steps::OwnerStep) {
-        if step.state != crate::steps::State::Open
-            && let Some(id) = &step.ticket
-            && self
-                .owner_hold(id, None)
-                .is_some_and(|hold| hold.at == step.created)
-        {
-            self.holds.records.remove(id);
-        }
     }
 
     fn ready_approval(&self, id: &str) -> Option<&str> {
@@ -237,35 +218,6 @@ impl Repository {
         let (status, text) = store.lookup(&repo, id)?;
         hold.ask_text = Some(text);
         Some((root, status))
-    }
-
-    /// # Errors
-    /// Returns unreadable ask stores rather than reporting a false negative.
-    pub fn other_open_asks(
-        &self,
-        holds: &BTreeMap<String, Hold>,
-    ) -> Result<BTreeMap<String, String>, RepositoryError> {
-        if holds.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let ids = Asks::open(&self.root)?.open_ids(self)?;
-        Ok(Self::duplicate_asks(
-            holds,
-            ids.iter().map(|(ticket, ask)| (ticket, ask)),
-        ))
-    }
-
-    pub(crate) fn duplicate_asks<'a>(
-        holds: &BTreeMap<String, Hold>,
-        ids: impl Iterator<Item = (&'a String, &'a String)>,
-    ) -> BTreeMap<String, String> {
-        let mut others = BTreeMap::new();
-        for (ticket, ask) in ids {
-            if holds.get(ticket).is_some_and(|h| &h.waits_on != ask) && !ask.contains("-s-hold-") {
-                others.entry(ticket.clone()).or_insert_with(|| ask.clone());
-            }
-        }
-        others
     }
 
     /// # Errors
@@ -469,22 +421,6 @@ impl Repository {
         })
     }
 
-    /// Keep the already merged pull linked while the coordinator finishes close-out.
-    /// # Errors
-    /// Refuses an invalid pull URL, a ticket without ready approval, or a store failure.
-    pub fn hold_after_foreman_merge(&self, id: &str, url: &str) -> Result<Hold, RepositoryError> {
-        if crate::forge::pull_identity(url).is_none() {
-            return Err(invalid(&self.root, "expected the merged pull request URL"));
-        }
-        self.hold(
-            id,
-            "Merged. Finish any required install or release, then close the ticket.",
-            url,
-            FOREMAN_CLOSE_OUT,
-            &[],
-        )
-    }
-
     /// Whether the ticket holds on exactly this wait target.
     #[must_use]
     pub fn waits_on(&self, id: &str, target: &str) -> bool {
@@ -545,31 +481,6 @@ impl Repository {
         }
     }
 
-    /// Retain a recorded wait unless its approval or target is known to be gone.
-    /// Ask outcomes are supplied by the migration preview's passive record read.
-    #[must_use]
-    pub fn column_preview_hold<'a>(
-        &'a self,
-        id: &str,
-        roots: &[PathBuf],
-        ask_status: impl FnOnce(&str) -> Option<Status>,
-    ) -> Option<&'a Hold> {
-        let hold = self.holds.records.get(id)?;
-        let status = match hold.kind()? {
-            HoldKind::Ticket => self.target(&hold.waits_on, roots).map(|(_, status)| status),
-            HoldKind::Ask => ask_status(&hold.waits_on),
-            HoldKind::Owner
-            | HoldKind::Instruction
-            | HoldKind::Rescope
-            | HoldKind::Pull
-            | HoldKind::Condition(_)
-            | HoldKind::Until(_)
-            | HoldKind::Machine(_)
-            | HoldKind::ParkedRepo(_) => None,
-        };
-        (self.evidence(id, hold, status) == Event::Keep).then_some(hold)
-    }
-
     /// Observe current holds without retiring expired records in the store.
     #[must_use]
     pub fn observed_holds(&self, roots: &[PathBuf]) -> BTreeMap<String, Hold> {
@@ -596,48 +507,12 @@ impl Repository {
         &self,
         roots: &[PathBuf],
     ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
-        self.refresh_holds(roots, None)
-    }
-
-    /// Use only a verified terminal response from the existing pull lookup.
-    /// Never apply a response to a hold written while the lookup was in flight.
-    /// # Errors
-    /// Returns checkout or store failures. Pull verdicts do not depend on cleanup.
-    pub fn retire_pull_holds(
-        root: &Path,
-        url: &str,
-        started: std::time::SystemTime,
-    ) -> Result<(), RepositoryError> {
-        if crate::forge::pull_identity(url).is_some() && Self::is_main_checkout(root)? {
-            Self::load(root)?.refresh_holds(&[], Some((url, started)))?;
-        }
-        Ok(())
-    }
-
-    fn refresh_holds(
-        &self,
-        roots: &[PathBuf],
-        closed: Option<(&str, std::time::SystemTime)>,
-    ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
         let now = jiff::Timestamp::now();
         let mut active = BTreeMap::new();
         let mut pending = Vec::new();
         for (id, hold) in &self.holds.records {
             let mut row = hold.clone();
-            let target = if let Some((url, started)) = closed {
-                if hold.by == FOREMAN_CLOSE_OUT
-                    || !hold.waits_on.eq_ignore_ascii_case(url)
-                    || !hold
-                        .at
-                        .parse::<jiff::Timestamp>()
-                        .is_ok_and(|at| std::time::SystemTime::from(at) < started)
-                {
-                    continue;
-                }
-                Some((self.root.clone(), Status::Closed))
-            } else {
-                self.resolve(&mut row, roots)
-            };
+            let target = self.resolve(&mut row, roots);
             row.populate_derived(now);
             if self.go_source(id).is_some() {
                 active.insert(id.clone(), row);
@@ -684,9 +559,7 @@ impl Repository {
                     if current.holds.records.get(id) != Some(hold) {
                         continue;
                     }
-                    let local = if closed.is_some() {
-                        Some(Status::Closed)
-                    } else if let Some(store) = asks {
+                    let local = if let Some(store) = asks {
                         store
                             .lookup_locked(&current, &hold.waits_on)
                             .map(|(status, _)| status)

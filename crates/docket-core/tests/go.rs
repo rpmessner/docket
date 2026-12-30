@@ -146,38 +146,6 @@ mod tests {
         }
         dir
     }
-    #[test]
-    fn instruction_hold_keeps_work_and_dependants_out_of_stalled() {
-        use docket_core::stalled::{Accounted, Evidence, account_at};
-        let dir = batch_fixture();
-        let mut repo = Repository::load(dir.path()).unwrap();
-        for id in ["test-1", "test-4"] {
-            repo.edit_go(id, true, Some(docket_core::Role::Owner))
-                .unwrap();
-        }
-        let hold = repo
-            .hold("test-1", "Pause", "instruction:f960114c3a07", "t1", &[])
-            .unwrap();
-        let repo = Repository::load(dir.path()).unwrap();
-        let holds = repo.observed_holds(&[]);
-        let evidence = Evidence {
-            holds: Some(&holds),
-            ..Evidence::default()
-        };
-        let later = hold
-            .at
-            .parse::<jiff::Timestamp>()
-            .unwrap()
-            .checked_add(jiff::SignedDuration::from_hours(2))
-            .unwrap();
-        let rows = account_at(&repo, &evidence, later);
-        assert!(matches!(&rows["test-1"], Accounted::Held { reason, .. } if reason == "Pause"));
-        assert!(
-            matches!(&rows["test-4"], Accounted::BlockedBy { ticket, .. } if ticket == "test-1")
-        );
-        assert!(rows["test-4"].problem("test-4").is_none());
-    }
-
     fn rewrite(path: &Path, text: &str) {
         fs::File::create(path)
             .expect("replace")
@@ -1248,228 +1216,43 @@ mod tests {
     }
 
     #[test]
-    fn condition_holds_validate_recheck_do_not_persist_derived_fields_and_do_not_expire_like_rescope()
-     {
-        use docket_core::{
-            Role::Owner,
-            pickup::{ConditionKind, HoldOwner, Recheck},
-            stalled::{Accounted, Evidence, board_account_at},
-        };
+    fn read_only_migration_retains_valid_condition_and_date_waits() {
+        use docket_core::column::Column;
         let dir = batch_fixture();
-        let root = dir.path();
-        let load = || Repository::load(root).expect("load");
-        load().edit_go("test-1", true, Some(Owner)).expect("go");
-
-        // Invalid recheck inputs are refused.
-        for bad in [
-            None,
-            Some(Recheck {
-                command: None,
-                reset_at: None,
-            }),
-            Some(Recheck {
-                command: Some("   ".into()),
-                reset_at: None,
-            }),
-            Some(Recheck {
-                command: Some("echo hi\nrm -rf /".into()),
-                reset_at: None,
-            }),
-            Some(Recheck {
-                command: None,
-                reset_at: Some("2026-12-18T12:00:00+00:00".into()),
-            }),
-        ] {
-            assert!(
-                load()
-                    .hold_with_recheck(
-                        "test-1",
-                        "Harness choice",
-                        "condition:harness",
-                        "t1",
-                        bad,
-                        &[]
-                    )
-                    .is_err()
-            );
+        let holds = dir.path().join(".git/docket/hold");
+        fs::create_dir_all(&holds).unwrap();
+        let at = "2026-12-18T01:00:00Z";
+        let records = [
+            ("test-1", "condition:harness", "2099-01-01T00:00:00Z", true),
+            (
+                "test-2",
+                "until:2099-01-01T00:00:00Z",
+                "2099-01-01T00:00:00Z",
+                true,
+            ),
+            (
+                "test-3",
+                "until:2099-01-01T00:00:00Z",
+                "2000-01-01T00:00:00Z",
+                false,
+            ),
+            ("test-4", "condition:harness", "2099-01-01T00:00:00Z", false),
+        ];
+        let stored: Vec<_> = records.into_iter().map(|(id, target, reset_at, valid)| {
+            let extra = if id == "test-4" { r#", "clearable": true"# } else { "" };
+            let text = format!(r#"{{"at":"{at}","approved_at":"{at}","reason":"Wait","waits_on":"{target}","by":"t1","recheck":{{"reset_at":"{reset_at}"}}{extra}}}"#);
+            rewrite(&holds.join(id), &text);
+            (id, target, valid, text)
+        }).collect();
+        let repo = Repository::load(dir.path()).unwrap();
+        for (id, target, valid, text) in stored {
+            let ticket = repo.get(id).unwrap();
+            assert_eq!(ticket.column(), Column::Backlog);
+            let saved = ticket
+                .previous_wait()
+                .map(|w| (w.reason.as_str(), w.waits_on.as_str()));
+            assert_eq!(saved, valid.then_some(("Wait", target)), "{id}");
+            assert_eq!(fs::read_to_string(holds.join(id)).unwrap(), text);
         }
-
-        // Valid harness condition hold persists recheck, omits derived fields on disk.
-        let recheck = Recheck {
-            command: Some("which agy".into()),
-            reset_at: Some("2026-12-18T20:00:00Z".into()),
-        };
-        let created = load()
-            .hold_with_recheck(
-                "test-1",
-                "Harness choice pending",
-                "condition:harness",
-                "t1",
-                Some(recheck.clone()),
-                &[],
-            )
-            .expect("condition hold");
-        assert_eq!(created.owner, Some(HoldOwner::Coordinator));
-        assert_eq!(created.condition(), Some(ConditionKind::Harness));
-        assert_eq!(created.recheck, Some(recheck));
-
-        let stored_path = root.join(".git/docket/hold/test-1");
-        let stored = fs::read_to_string(&stored_path).expect("stored");
-        assert!(!stored.contains("\"owner\""), "{stored}");
-        assert!(!stored.contains("\"clearable\""), "{stored}");
-        assert!(stored.contains("\"recheck\""), "{stored}");
-
-        // Does not expire after 1 hour unlike rescope; becomes clearable once reset_at passes.
-        let repo = load();
-        let holds = repo.observed_holds(&[]);
-        assert!(repo.owner_hold("test-1", None).is_none());
-        let evidence = Evidence {
-            holds: Some(&holds),
-            ..Evidence::default()
-        };
-        let before: jiff::Timestamp = "2026-12-18T19:59:59Z".parse().unwrap();
-        let (states_before, stale_before) = board_account_at(&repo, &evidence, before);
-        assert!(matches!(
-            states_before.get("test-1"),
-            Some(Accounted::Held {
-                clearable: None,
-                ..
-            })
-        ));
-        assert!(stale_before.is_empty());
-
-        let after: jiff::Timestamp = "2026-12-18T20:00:00Z".parse().unwrap();
-        let (states_after, stale_after) = board_account_at(&repo, &evidence, after);
-        assert!(matches!(
-            states_after.get("test-1"),
-            Some(Accounted::Held {
-                clearable: Some(true),
-                ..
-            })
-        ));
-        assert_eq!(stale_after.len(), 1);
-        assert_eq!(stale_after[0].clearable, Some(true));
-    }
-
-    #[test]
-    fn date_hold_is_clearable_at_its_deadline_without_releasing() {
-        use docket_core::{
-            Role::Owner,
-            stalled::{Accounted, Evidence, board_account_at},
-        };
-        #[derive(serde::Deserialize)]
-        struct DateDiagnostic {
-            id: String,
-            clearable: bool,
-            waits_on: String,
-            reset_at: String,
-            condition: Option<String>,
-        }
-        let dir = batch_fixture();
-        let root = dir.path();
-        let load = || Repository::load(root).expect("load");
-        load().edit_go("test-1", true, Some(Owner)).expect("go");
-        let deadline = "2099-01-01T00:00:00Z";
-        let target = "until:2099-01-01T00:00:00Z";
-        load()
-            .hold("test-1", "Wait for measurement", target, "t1", &[])
-            .expect("date hold");
-
-        let repo = load();
-        let holds = repo.observed_holds(&[]);
-        let evidence = Evidence {
-            holds: Some(&holds),
-            ..Evidence::default()
-        };
-        let before = "2098-12-31T23:59:59.999999999Z".parse().unwrap();
-        let (states, stale) = board_account_at(&repo, &evidence, before);
-        assert!(stale.is_empty());
-        assert!(states["test-1"].problem("test-1").is_none());
-
-        let (states, stale) = board_account_at(&repo, &evidence, deadline.parse().unwrap());
-        assert_eq!(stale.len(), 1);
-        let row: DateDiagnostic =
-            serde_json::from_str(&serde_json::to_string(&stale[0]).unwrap()).unwrap();
-        assert_eq!(row.id, "test-1");
-        assert!(row.clearable);
-        assert_eq!(row.waits_on, target);
-        assert_eq!(row.reset_at, deadline);
-        assert_eq!(row.condition, None);
-        assert!(matches!(
-            states["test-1"],
-            Accounted::Held {
-                clearable: Some(true),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn a_date_hold_with_conflicting_deadlines_is_unreadable() {
-        use docket_core::{Role::Owner, pickup::Hold};
-        let dir = batch_fixture();
-        let root = dir.path();
-        let load = || Repository::load(root).expect("load");
-        load().edit_go("test-1", true, Some(Owner)).expect("go");
-        load()
-            .hold("test-1", "Wait", "until:2099-01-01T00:00:00Z", "t1", &[])
-            .expect("date hold");
-        let path = root.join(".git/docket/hold/test-1");
-        let mut record: Hold = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        record.recheck.as_mut().unwrap().reset_at = Some("2000-01-01T00:00:00Z".into());
-        serde_json::to_writer(fs::File::create(&path).unwrap(), &record).unwrap();
-        let repo = load();
-        assert!(repo.unreadable_hold("test-1"));
-        assert!(repo.observed_holds(&[]).is_empty());
-    }
-
-    #[test]
-    fn a_condition_hold_cannot_assert_its_own_clearability_on_disk() {
-        use docket_core::{
-            Role::Owner,
-            pickup::Recheck,
-            stalled::{Accounted, Evidence, board_account_at},
-        };
-        let dir = batch_fixture();
-        let root = dir.path();
-        let load = || Repository::load(root).expect("load");
-        load().edit_go("test-1", true, Some(Owner)).expect("go");
-        let reset_at = "2026-12-18T20:00:00Z";
-        load()
-            .hold_with_recheck(
-                "test-1",
-                "Harness choice pending",
-                "condition:harness",
-                "t1",
-                Some(Recheck {
-                    command: None,
-                    reset_at: Some(reset_at.into()),
-                }),
-                &[],
-            )
-            .expect("condition hold");
-        let stored_path = root.join(".git/docket/hold/test-1");
-        let stored = fs::read_to_string(&stored_path).expect("stored");
-        let tampered = format!(
-            r#"{},"clearable":true}}"#,
-            stored.strip_suffix('}').unwrap()
-        );
-        fs::File::create(&stored_path)
-            .expect("tamper")
-            .write_all(tampered.as_bytes())
-            .expect("write");
-        let repo = load();
-        assert!(repo.unreadable_hold("test-1"));
-        assert!(repo.observed_holds(&[]).is_empty());
-        let (states, stale) =
-            board_account_at(&repo, &Evidence::default(), reset_at.parse().unwrap());
-        assert!(matches!(
-            states.get("test-1"),
-            Some(Accounted::Held {
-                clearable: None,
-                ..
-            })
-        ));
-        assert!(stale.is_empty());
     }
 }

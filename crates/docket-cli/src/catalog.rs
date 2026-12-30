@@ -1539,7 +1539,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "step create",
         "Request an owner action.",
         "INSTRUCTION --then TEXT [--ticket ID [--one-ask]] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
-        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
+        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, hand off the card to Review. The pull request itself is the ask.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),

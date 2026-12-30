@@ -61,7 +61,7 @@ fn hold_accepts_an_open_design_question_in_a_configured_repo() {
     let holds = || {
         let out = docket(&repo, &["hold", "--list"]);
         assert!(out.status.success(), "{out:?}");
-        serde_json::from_slice::<BTreeMap<String, docket_core::pickup::Hold>>(&out.stdout)
+        serde_json::from_slice::<BTreeMap<String, docket_core::legacy_hold::Hold>>(&out.stdout)
             .expect("holds")
     };
     assert_eq!(holds()["test-1"].waits_on, id);

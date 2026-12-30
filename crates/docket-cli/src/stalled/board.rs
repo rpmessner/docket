@@ -271,9 +271,6 @@ fn observe_at<'a>(
                 | Accounted::Held { .. }
                 | Accounted::InReview { .. }
                 | Accounted::WaitingForSlot { .. }
-                | Accounted::Map { .. }
-                | Accounted::WaitingForUndo
-                | Accounted::Paused
                 | Accounted::BlockedBy { .. } => None,
             };
             if let Some(reason) = reason {

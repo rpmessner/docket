@@ -163,7 +163,7 @@ impl Unreadable {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Hold => crate::pickup::HOLD_UNREADABLE,
+            Self::Hold => "Hold unreadable",
             Self::Question => "Question unreadable",
         }
     }

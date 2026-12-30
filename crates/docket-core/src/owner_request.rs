@@ -75,11 +75,8 @@ impl Ticket {
 mod tests {
     use super::*;
     #[test]
-    fn pickup_waits_a_full_thirty_seconds() {
-        use crate::{
-            pickup::Pickup,
-            ticket::{GoMark, Source},
-        };
+    fn old_request_timestamp_preserves_subsecond_precision() {
+        use crate::ticket::{GoMark, Source};
         let mut ticket = crate::parse(include_str!("../tests/fixtures/complete.ticket")).unwrap();
         let at = "2026-12-16T15:42:00.1Z".to_owned();
         let request = Request {
@@ -100,22 +97,6 @@ mod tests {
         ] {
             let now = time.parse().unwrap();
             assert_eq!(ticket.owner_request().unwrap().seconds_left(now), expected);
-            assert_eq!(
-                Pickup::Unclaimed.at(&ticket, now),
-                if expected == 0 {
-                    Pickup::Unclaimed
-                } else {
-                    Pickup::WaitingForUndo
-                }
-            );
-            for state in [
-                Pickup::Building,
-                Pickup::Held,
-                Pickup::NeedsDesign,
-                Pickup::WaitingForSlot,
-            ] {
-                assert_eq!(state.at(&ticket, now), state);
-            }
         }
     }
 

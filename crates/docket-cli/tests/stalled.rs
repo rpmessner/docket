@@ -1471,7 +1471,7 @@ esac"#,
         let root = dir.path().canonicalize().unwrap();
         hold_on_parked_project(&root);
         let path = root.join(".git/docket/hold").join(ROOT);
-        let mut record: docket_core::pickup::Hold =
+        let mut record: docket_core::legacy_hold::Hold =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         record.at = "2000-01-01T00:00:00Z".into();
         serde_json::to_writer(fs::File::create(&path).unwrap(), &record).unwrap();
@@ -1616,7 +1616,7 @@ esac"#,
         report(root, "held");
         assert!(stale().is_empty());
         let path = root.join(".git/docket/hold").join(ROOT);
-        let mut hold: docket_core::pickup::Hold =
+        let mut hold: docket_core::legacy_hold::Hold =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         hold.at = "2000-01-01T00:00:00Z".into();
         serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
@@ -1677,7 +1677,7 @@ esac"#,
         struct Ready {
             id: String,
             pickup: String,
-            hold: Option<docket_core::pickup::Hold>,
+            hold: Option<docket_core::legacy_hold::Hold>,
             stale_claim: Option<bool>,
         }
         let dir = tempfile::tempdir().unwrap();

@@ -15,12 +15,7 @@ pub struct ForeignBlocker {
     #[serde(skip)]
     pub title: Option<String>,
     #[serde(skip)]
-    pub(crate) decision: Option<crate::Decision>,
-    #[serde(skip)]
     pub epic: Option<(String, String)>,
-    /// The root's ancestors in its own repo, nearest first.
-    #[serde(skip)]
-    pub lineage: Vec<String>,
 }
 
 impl Ticket {
@@ -50,26 +45,6 @@ fn read(root: &Path) -> Result<Repository, RepositoryError> {
     crate::capacity::lock_shared_within(&lock, crate::capacity::READ_LOCK_WAIT)
         .map_err(|e| io(&common, e))?;
     Repository::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))
-}
-
-impl Repository {
-    /// Ancestor epics of a ticket here, nearest first. Unknown ids have none.
-    pub(crate) fn lineage(&self, id: &str) -> Vec<String> {
-        self.get(id).map_or_else(Vec::new, |t| lineage(self, t))
-    }
-}
-
-fn lineage(repo: &Repository, ticket: &Ticket) -> Vec<String> {
-    let mut seen = BTreeSet::new();
-    let mut ids = Vec::new();
-    let mut parent = ticket.parent.as_deref();
-    while let Some(id) = parent
-        && seen.insert(id)
-    {
-        ids.push(id.to_owned());
-        parent = repo.get(id).and_then(|t| t.parent.as_deref());
-    }
-    ids
 }
 
 #[derive(Default)]
@@ -142,16 +117,14 @@ impl Catalog {
                 .map(|t| (r, t))
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
-        let (status, decision, title, epic, lineage, error) = match blocker {
+        let (status, title, epic, error) = match blocker {
             Ok((r, t)) => (
                 Some(t.status()),
-                Some(t.decision().clone()),
                 Some(t.title.clone()),
                 t.blocking_epic(r).map(|e| (e.id.clone(), e.title.clone())),
-                lineage(r, t),
                 None,
             ),
-            Err(reason) => (None, None, None, None, Vec::new(), Some(reason)),
+            Err(reason) => (None, None, None, Some(reason)),
         };
         ForeignBlocker {
             id: id.to_owned(),
@@ -159,10 +132,8 @@ impl Catalog {
             status,
             error,
             label,
-            decision,
             title,
             epic,
-            lineage,
         }
     }
     fn cycle(&self, local: &Repository, start: &Ticket) -> bool {
