@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_first_choice_carries_its_blockers_ahead_of_p0_without_taking_a_guarantee() {
+    fn blocked_cards_cannot_take_a_grant_or_promote_their_blockers() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let (a, b, c) = (home.join("a"), home.join("b"), home.join("c"));
@@ -355,18 +355,16 @@ mod tests {
         let leaf = scheduled_ticket(&home, &b, &[]);
         let middle = scheduled_ticket(&home, &a, &["--blocked-by", &leaf]);
         let top = scheduled_ticket(&home, &b, &["--blocked-by", &middle]);
-        ok(&home, &b, &["first", &top, "add", "--owner"]);
         herdr(&home, &[(&busy_a, "working"), (&busy_b, "working")]);
         let shown = read(&home, &a);
-        assert_eq!(shown.granted.len(), 0);
-        let shared = read(&home, &b).granted;
+        let shared = &shown.granted;
         let guaranteed = read(&home, &c).granted;
         let [grant] = shared.as_slice() else {
             panic!("expected one shared grant: {shared:?}")
         };
         assert_eq!(
             (grant.ticket.as_str(), grant.slot.as_str()),
-            (leaf.as_str(), "shared")
+            (urgent.as_str(), "shared")
         );
         let [grant] = guaranteed.as_slice() else {
             panic!("expected one guaranteed grant: {guaranteed:?}")
@@ -375,14 +373,13 @@ mod tests {
             (grant.ticket.as_str(), grant.slot.as_str()),
             (ordinary.as_str(), "guaranteed")
         );
-        assert!(shown.waiting.iter().any(|wait| wait.ticket == urgent));
-        ok(&home, &b, &["close", &top, "--reason", "Closed"]);
-        drop(read(&home, &a));
-        let next: Vec<String> = serde_json::from_str(
-            &std::fs::read_to_string(home.join(".local/share/docket/first.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(next, Vec::<String>::new());
+        let pear = read(&home, &b);
+        assert!(
+            pear.waiting.iter().any(|wait| wait.ticket == leaf),
+            "{pear:?}"
+        );
+        assert!(pear.waiting.iter().all(|wait| wait.ticket != top));
+        assert!(shown.waiting.iter().all(|wait| wait.ticket != middle));
     }
 
     /// A project checkout at `root` with ticket prefix `prefix`.
@@ -837,7 +834,7 @@ mod tests {
         ok(
             &home,
             &root,
-            &["hold", &ticket, "--reason", "Review the design."],
+            &["column", "wait", &ticket, "--reason", "Review the design."],
         );
         build_loop(
             &root,
@@ -1343,7 +1340,7 @@ mod tests {
         ok(
             &home,
             &root,
-            &["hold", &ticket, "--reason", "Review the design."],
+            &["column", "wait", &ticket, "--reason", "Review the design."],
         );
         let stage = |reason| {
             format!(
@@ -2205,23 +2202,14 @@ mod tests {
         reason
     }
 
-    #[derive(Debug, Deserialize)]
-    struct ReadyRow {
-        id: String,
-        pickup: String,
-        why: Option<String>,
-        held_by: Option<WaitReason>,
-    }
-
-    fn ready_rows(home: &Path, root: &Path, args: &[&str]) -> Vec<ReadyRow> {
-        serde_json::from_slice(&ok(home, root, args)).unwrap()
-    }
-
-    fn ready_row(home: &Path, root: &Path, ticket: &str) -> ReadyRow {
-        ready_rows(home, root, &["ready", "--go", "--json"])
-            .into_iter()
-            .find(|row| row.id == ticket)
-            .expect("the ticket is in ready --go")
+    fn ready_ids(home: &Path, root: &Path) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Card {
+            id: String,
+        }
+        let cards: Vec<Card> =
+            serde_json::from_slice(&ok(home, root, &["ready", "--json"])).unwrap();
+        cards.into_iter().map(|card| card.id).collect()
     }
 
     #[test]
@@ -2246,23 +2234,14 @@ mod tests {
         assert_eq!(
             reason.blockers.as_deref().unwrap(),
             [WaitBlocker {
-                source: ticket.clone(),
+                source: ticket,
                 head: Some(head),
                 paths: Some(vec!["shared.rs".to_owned()]),
             }]
         );
         assert_eq!(reason.unknown.as_deref(), Some([].as_slice()));
         assert_eq!(shown.excluded.as_ref().unwrap().held_by_collision, Some(1));
-        let row = ready_row(&home, &root, &waiting);
-        assert_eq!(row.pickup, "waiting_for_slot", "{row:?}");
-        assert_eq!(row.held_by.as_ref(), Some(reason));
-        let why = row.why.unwrap();
-        assert!(why.contains(&ticket) && why.contains("shared.rs"), "{why}");
-        let unclaimed = ready_rows(&home, &root, &["ready", "--go", "--unclaimed", "--json"]);
-        assert!(
-            unclaimed.iter().all(|row| row.id != waiting),
-            "{unclaimed:?}"
-        );
+        assert!(ready_ids(&home, &root).contains(&waiting));
 
         // An existing journal has the verdict but not the enforcement marker.
         let history = CollisionHistory::new(&home.join(".local/share/docket"));
@@ -2272,11 +2251,10 @@ mod tests {
         }
         std::fs::remove_file(history.path()).unwrap();
         history.append(&old_lines).unwrap();
-        assert!(ready_row(&home, &root, &waiting).held_by.is_none());
         assert_eq!(read(&home, &root).waiting, shown.waiting);
         assert_eq!(
-            ready_row(&home, &root, &waiting).held_by.as_ref(),
-            Some(reason)
+            collision_wait(&read(&home, &root), &waiting, "exact_overlap"),
+            reason
         );
         assert!(
             history
@@ -2316,13 +2294,7 @@ mod tests {
                 paths: None,
             }]
         );
-        let row = ready_row(&home, &root, &ticket);
-        assert_eq!(row.pickup, "waiting_for_slot", "{row:?}");
-        assert_eq!(row.held_by.as_ref(), Some(reason));
-        assert_eq!(
-            row.why.unwrap(),
-            format!("Unknown footprint: ticket paths unknown; cannot compare with {PULL_URL}")
-        );
+        assert!(ready_ids(&home, &root).contains(&ticket));
     }
 
     #[test]
@@ -2338,13 +2310,7 @@ mod tests {
         let reason = collision_wait(&shown, &ticket, "unavailable_roster");
         assert_eq!(reason.missing.as_deref().unwrap(), ["pull_roster"]);
         assert!(reason.blockers.is_none());
-        let row = ready_row(&home, &root, &ticket);
-        assert_eq!(row.pickup, "waiting_for_slot", "{row:?}");
-        assert_eq!(row.held_by.as_ref(), Some(reason));
-        assert_eq!(
-            row.why.as_deref(),
-            Some("Could not read the forge PR roster")
-        );
+        assert!(ready_ids(&home, &root).contains(&ticket));
 
         // The very same verdict is diagnostic only once enforcement is off.
         configure(&home, &[&root], "[builds]\nglobal = 2\n");
@@ -2352,9 +2318,7 @@ mod tests {
         let advisory = read(&home, &root);
         assert_eq!(advisory.waiting[0].place, Some(1), "{advisory:?}");
         assert!(advisory.waiting[0].held_by.is_none(), "{advisory:?}");
-        let row = ready_row(&home, &root, &ticket);
-        assert!(row.held_by.is_none());
-        assert_eq!(row.pickup, "waiting_for_slot");
+        assert!(ready_ids(&home, &root).contains(&ticket));
     }
 
     #[test]
@@ -2381,9 +2345,7 @@ mod tests {
         );
         assert!(shown.collision_waits.is_empty(), "{shown:?}");
         assert_eq!(shown.excluded.unwrap().held_by_collision, None);
-        let row = ready_row(&home, &root, &ticket);
-        assert!(row.held_by.is_none());
-        assert_eq!(row.pickup, "waiting_for_slot");
+        assert!(ready_ids(&home, &root).contains(&ticket));
     }
 
     #[test]
@@ -3130,7 +3092,8 @@ mod tests {
     }
 
     #[test]
-    fn parking_releases_a_grant_and_running_builds_still_count() {
+    fn putting_aside_an_unused_grant_does_not_release_a_running_build() {
+        use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
@@ -3138,9 +3101,8 @@ mod tests {
         let id = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[("apple-zzz", "working")]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
-        ok(&home, &home, &["park", "--owner"]);
+        move_saved_card(&home, &id, Event::PutAside, Actor::Owner, Run::Idle);
         let shown = read(&home, &home);
-        assert_eq!(shown.status, "parked");
         assert!(
             shown.next.is_empty() && shown.granted.is_empty(),
             "{shown:?}"
@@ -3188,25 +3150,16 @@ mod tests {
 
     /// Decision 14: a ticket filed under an epic's earlier Go ranks with its filing day.
     #[test]
-    fn a_child_filed_after_its_epics_go_ranks_from_its_filing_day() {
+    fn a_scheduled_child_ranks_from_its_own_filing_day() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
         let epic = create(&home, &home, &["--type", "epic"]);
-        ok(&home, &home, &["go", &epic.id, "--owner"]);
-        // Move the epic's Go back to an earlier day.
-        let path = home.join(".git/docket/go").join(&epic.id);
-        let mark = std::fs::read_to_string(&path).unwrap();
-        let (before, rest) = mark.split_once(&format!("{}T", epic.created)).unwrap();
-        let (_, after) = rest.split_once('Z').unwrap();
-        let early = format!("{before}2020-01-01T00:00:00Z{after}");
-        File::create(&path)
-            .unwrap()
-            .write_all(early.as_bytes())
-            .unwrap();
         let child = create(&home, &home, &["--parent", &epic.id]);
+        assert_eq!(read(&home, &home).next, Vec::<String>::new());
+        schedule_card(&home, &child.id);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&child.id));
         let granted = lines(&home)
             .into_iter()
@@ -4399,11 +4352,6 @@ esac
         String::from_utf8(out.stderr).unwrap()
     }
 
-    /// `ready --go --json` pickup for `id`.
-    fn pickup(home: &Path, root: &Path, id: &str) -> String {
-        ready_row(home, root, id).pickup
-    }
-
     #[test]
     fn a_ticket_carried_by_a_records_pull_is_grantable() {
         let dir = tempfile::tempdir().unwrap();
@@ -4423,43 +4371,63 @@ esac
             }],
         );
 
-        assert_eq!(pickup(&home, &home, &id), "unclaimed");
+        assert!(ready_ids(&home, &home).contains(&id));
         assert_eq!(tickets(&read(&home, &home).granted), [id.as_str()]);
     }
 
     #[test]
     fn a_build_pull_reviews_only_its_named_ticket() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = root_path(&dir);
-        let base = collision_project(&home, &home);
-        let own = scheduled_ticket(&home, &home, &[]);
-        let carried = scheduled_ticket(&home, &home, &[]);
+        use docket_core::{Repository, column::Column};
+        let own = "docket-1";
+        let carried = "docket-2";
         let record = format!("tickets/{carried}.md");
         for (branch, body) in [
             (format!("feat/{own}-index"), String::new()),
             ("feat/index".to_owned(), format!("Tickets: {own}")),
         ] {
-            pull_roster(
-                &home,
-                &[ForgePull {
-                    body,
-                    changed_files: Some(2),
-                    files: Some(vec![
-                        ForgeFile {
-                            path: "src/index.rs",
-                            change_type: "MODIFIED",
-                        },
-                        ForgeFile {
-                            path: &record,
-                            change_type: "MODIFIED",
-                        },
-                    ]),
-                    ..forge_pull(&branch, &base, "main", &base)
-                }],
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            let base = collision_project(&home, &home);
+            let template = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+            for id in [own, carried] {
+                write_fixture(
+                    &home.join(format!("tickets/{id}.md")),
+                    template.replace("test-1", id),
+                );
+            }
+            pull_roster(&home, &[]);
+            let mut pull = serde_json::to_value(ForgePull {
+                body,
+                changed_files: Some(2),
+                files: Some(vec![
+                    ForgeFile {
+                        path: "src/index.rs",
+                        change_type: "MODIFIED",
+                    },
+                    ForgeFile {
+                        path: &record,
+                        change_type: "MODIFIED",
+                    },
+                ]),
+                ..forge_pull(&branch, &base, "main", &base)
+            })
+            .unwrap();
+            pull["createdAt"] = "2026-12-26T15:00:00Z".into();
+            pull["mergeable"] = "MERGEABLE".into();
+            pull["statusCheckRollup"] = serde_json::json!([]);
+            write_fixture(
+                &home.join("pulls.json"),
+                serde_json::to_vec(&[pull]).unwrap(),
             );
 
-            assert_eq!(pickup(&home, &home, &own), "in_review", "{branch}");
-            assert_eq!(pickup(&home, &home, &carried), "unclaimed", "{branch}");
+            assert_eq!(ready_ids(&home, &home), Vec::<String>::new());
+            let repo = Repository::load(&home).unwrap();
+            assert_eq!(repo.get(own).unwrap().column(), Column::Review, "{branch}");
+            assert_eq!(
+                repo.get(carried).unwrap().column(),
+                Column::Backlog,
+                "{branch}"
+            );
         }
     }
 
@@ -4686,8 +4654,7 @@ esac
         assert_eq!(shown.granted[0].job, "fix_round");
         assert_eq!(shown.waiting[0].ticket, new);
         assert_eq!(shown.free, Some(0));
-        assert_eq!(pickup(&home, &home, &fix), "granted");
-        assert_eq!(pickup(&home, &home, &new), "waiting_for_slot");
+        assert!(ready_ids(&home, &home).contains(&new));
         let again = refused(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         assert!(again.contains("already has a slot granted"), "{again}");
 
@@ -5036,7 +5003,10 @@ esac
         assert_eq!(held.running, Some(1), "{held:?}");
         assert_eq!(held.ids.as_deref(), Some(std::slice::from_ref(&me)));
         assert!(held.granted.is_empty(), "{held:?}");
-        assert_eq!(pickup(&home, &home, &me), "building");
+        assert_eq!(
+            saved_card(&home, &me).column(),
+            docket_core::column::Column::InProgress
+        );
         let started = lines(&home)
             .into_iter()
             .find(|line| line.event == "started" && line.ticket == me)
@@ -5132,6 +5102,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
         coordinator_herdr(&home, &a);
         let fix = scheduled_ticket(&home, &a, &[]);
+        review_card(&a, &fix);
         let folder = a.join("builds").join(&fix);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
@@ -5149,7 +5120,10 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 .success()
         );
         install_ordered_self_fix_readers(&home, &fix);
-        assert_eq!(pickup(&home, &a, &fix), "in_review");
+        assert_eq!(
+            saved_card(&a, &fix).column(),
+            docket_core::column::Column::Review
+        );
         let waiting = scheduled_ticket(&home, &b, &[]);
         let asked: Asked = serde_json::from_slice(&ok(
             &home,
@@ -5407,14 +5381,12 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
         let id = go_design(&home);
-        let ready = ready_row(&home, &home, &id);
-        assert_eq!(ready.pickup, "needs_design", "not ranked yet");
-        assert_eq!(ready.why.as_deref(), Some("missing"));
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
+        assert!(lines(&home).is_empty(), "ready must not rank slots");
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "design_round");
         assert_eq!(shown.next, std::slice::from_ref(&id));
-        assert_eq!(pickup(&home, &home, &id), "granted");
         herdr(&home, &[(&id, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
         let started = lines(&home)
@@ -5484,9 +5456,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
         let id = go_design(&home);
-        let ready = ready_row(&home, &home, &id);
-        assert_eq!(ready.pickup, "needs_design");
-        assert_eq!(ready.why.as_deref(), Some("missing"));
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
 
         // docket-nwi.66 case 3, through the pause-clearing read: the ticket
         // now needs a design round but its journal still has the old job.
@@ -5588,7 +5558,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             ],
         ))
         .unwrap();
-        assert_eq!(pickup(home, home, id), "needs_design");
+        assert!(ready_ids(home, home).iter().any(|ticket| ticket == id));
         ok(
             home,
             home,
@@ -5612,7 +5582,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         herdr(&home, &[("other-1", "working")]);
         let id = go_design(&home);
         assert_eq!(read(&home, &home).waiting[0].job, "design_round");
-        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
 
         // The design reports and the owner picks between slot reads. The
         // machine still has the old waiting record, not a finished turn.
@@ -5629,7 +5599,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let latest = history.iter().rfind(|line| line.ticket == id).unwrap();
         assert_eq!(latest.event, "waiting");
         assert_eq!(latest.job, "after_pick");
-        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
         assert_eq!(read(&home, &home).waiting[0].job, "after_pick");
         assert_eq!(lines(&home).len(), history.len());
 
@@ -5637,7 +5607,6 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let after = read(&home, &home);
         assert_eq!(tickets(&after.granted), [id.as_str()]);
         assert_eq!(after.granted[0].job, "after_pick");
-        assert_eq!(pickup(&home, &home, &id), "granted");
     }
 
     #[test]
@@ -5649,7 +5618,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         herdr(&home, &[]);
         let id = go_design(&home);
         approve_design_pick(&home, &id);
-        assert_eq!(pickup(&home, &home, &id), "unclaimed");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "new");
@@ -5727,7 +5696,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let before = queue();
         assert_eq!(before.len(), 2);
         let id = &before[0].0;
-        assert_eq!(pickup(&home, &home, id), "waiting_for_slot");
+        assert!(ready_ids(&home, &home).contains(id));
         let image = format!(
             "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/demo/a.png?raw=true"
         );
@@ -5758,7 +5727,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         }
         ok(&home, &home, &args);
         assert_eq!(queue(), before, "an open {kind} changed the queue");
-        assert_eq!(pickup(&home, &home, id), "waiting_for_slot", "{kind}");
+        assert!(ready_ids(&home, &home).contains(id));
     }
 
     #[test]
@@ -5766,12 +5735,6 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         #[derive(Deserialize)]
         struct Proposal {
             id: String,
-        }
-        #[derive(Deserialize)]
-        struct Ready {
-            id: String,
-            pickup: String,
-            why: String,
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -5814,16 +5777,13 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         ))
         .unwrap();
         assert_eq!(read(&home, &home).waiting, Vec::<Waiting>::new());
-        let rows: Vec<Ready> =
-            serde_json::from_slice(&ok(&home, &home, &["ready", "--go", "--json"])).unwrap();
-        let row = rows.iter().find(|row| row.id == id).unwrap();
-        assert_eq!(row.pickup, "needs_design");
-        assert_eq!(row.why, "pending");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
+        assert_eq!(read(&home, &home).free, Some(0));
 
         ok(&home, &home, &["question", "withdraw", &proposal.id]);
         let shown = read(&home, &home);
         assert_eq!(shown.waiting[0].ticket, id, "{shown:?}");
-        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(shown.waiting[0].job, "design_round");
     }
 
     fn specify_with_legacy_label(home: &Path, id: &str) {
