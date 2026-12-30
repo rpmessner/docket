@@ -1057,6 +1057,18 @@ impl RankInput {
         self.startable.retain(available);
         self.staying.retain(available);
         self.review.retain(available);
+        // A manual handoff is evidence of a prior build even if no slot
+        // reader saw it running. Its existing Go only covers finishing asks.
+        let handoffs = ledger.manual_handoffs();
+        self.built
+            .extend(handoffs.keys().map(|ticket| (*ticket).to_owned()));
+        let manual = |job: &mut Job| {
+            handoffs
+                .get(job.ticket.as_str())
+                .is_some_and(|since| job.go_at <= *since)
+        };
+        self.review.extend(self.startable.extract_if(.., manual));
+        self.review.extend(self.staying.extract_if(.., manual));
     }
 
     fn seen<'a>(

@@ -111,8 +111,9 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     if asking {
         return Err(help::error(current, &"unexpected help argument"));
     }
-    // `ui` and `capacity` run bare; their subcommands are optional.
-    if !matches!(cmd.path, "ui" | "capacity") && help::children(cmd.path).next().is_some() {
+    if !matches!(cmd.path, "ui" | "capacity" | "connect")
+        && help::children(cmd.path).next().is_some()
+    {
         return Err(help::error(current, &"missing subcommand"));
     }
     if prefix.first().is_some_and(|word| filter(word)) && !matches!(cmd.path, "ls" | "ready") {
@@ -297,6 +298,7 @@ impl<'a> Args<'a> {
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
+            "connect end" => self.words.len() == 1 && !self.options.contains_key("--schema"),
             "project-type" | "settings restore" | "settings rule-copy" | "pull verify-design"
             | "pull show" | "pull unpair" | "ui shot" | "show" | "update" | "reopen" | "go"
             | "close" | "score" | "slot self" | "slot release" => self.words.len() == 1,

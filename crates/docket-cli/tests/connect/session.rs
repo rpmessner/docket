@@ -269,6 +269,23 @@ struct DeliveryRefusal {
     reason: String,
 }
 
+#[derive(Deserialize)]
+struct RunLedger {
+    runs: BTreeMap<String, LedgerRun>,
+}
+
+#[derive(Deserialize)]
+struct LedgerRun {
+    finished: EndReceipt,
+}
+
+#[derive(Deserialize)]
+struct EndReceipt {
+    ended_by: String,
+    summary: String,
+    outcome: FinishOutcome,
+}
+
 struct Peer {
     child: Child,
     input: Option<ChildStdin>,
@@ -778,6 +795,103 @@ fn a_missing_checkout_pin_is_reported_to_foreman() {
     peer.send(&progress("no-offer"));
     peer.refused(RefusalCode::UnknownRun);
     peer.disconnect();
+}
+
+#[test]
+fn a_disconnected_run_can_be_ended_for_a_manual_fix_round() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Take over by hand");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (_, run, _, _) = start(&offer);
+    // Leave the start unacknowledged so reconnect would otherwise replay it.
+    peer.apply(&progress(run), "p1");
+    peer.disconnect();
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+
+    let args = ["slot", "ask", &ticket, "fix_round", "--json"];
+    let refused = machine.command(&args).output().expect("ask while open");
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        std::str::from_utf8(&refused.stdout)
+            .expect("slot refusal text")
+            .contains("already running"),
+        "{refused:?}"
+    );
+
+    let end = ["connect", "end", &ticket, "--reason", "Foreman retired"];
+    let denied = machine
+        .command(&end)
+        .output()
+        .expect("end from an unlabelled terminal");
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(
+        std::str::from_utf8(&denied.stderr)
+            .expect("role refusal text")
+            .contains("live owner or coordinator")
+    );
+    let ended = machine
+        .command(&end)
+        .env("HC_TERMINAL_ID", "t42")
+        .output()
+        .expect("end the run");
+    assert!(ended.status.success(), "{ended:?}");
+    let ledger: RunLedger = serde_json::from_slice(
+        &fs::read(machine.home.join(".local/share/docket/connect-runs.json"))
+            .expect("saved ledger"),
+    )
+    .expect("ledger JSON");
+    let receipt = &ledger.runs.get(run).expect("ended run on disk").finished;
+    assert_eq!(receipt.ended_by, "coordinator t42");
+    assert_eq!(receipt.summary, "Foreman retired");
+    assert_eq!(receipt.outcome, FinishOutcome::Stopped);
+    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
+    assert_eq!(shown.status, "in_progress");
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), []);
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.disconnect();
+    machine.exec(&args);
+}
+
+#[test]
+fn a_connected_run_cannot_be_ended_by_hand() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Leave a connected offer alone");
+    machine.exec(&["go", &ticket, "--owner"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (_, run, _, _) = start(&offer);
+
+    let refused = machine
+        .command(&["connect", "end", &ticket, "--reason", "Take over"])
+        .env("HC_TERMINAL_ID", "t42")
+        .output()
+        .expect("attempt to end while connected");
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        std::str::from_utf8(&refused.stderr)
+            .expect("connection refusal text")
+            .contains("unless disconnected")
+    );
+    peer.apply(&progress(run), "p1");
+    peer.disconnect();
+    let ended = machine
+        .command(&["connect", "end", &ticket, "--reason", "Take over"])
+        .env("HC_TERMINAL_ID", "t42")
+        .output()
+        .expect("end after disconnect");
+    assert!(ended.status.success(), "{ended:?}");
+    machine.exec(&["slot", "ask", &ticket, "fix_round", "--json"]);
 }
 
 #[test]

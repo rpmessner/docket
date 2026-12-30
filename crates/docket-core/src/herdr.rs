@@ -637,6 +637,23 @@ impl Snapshot {
         })
     }
 
+    /// Role to record when a live owner or coordinator ends a disconnected run.
+    #[must_use]
+    pub fn foreman_end_role(&self, address: &str) -> Option<&str> {
+        let terminal = self
+            .terminals
+            .get(address)
+            .filter(|terminal| terminal.live())?;
+        let labels = terminal.labels.as_ref()?;
+        if labels.ticket.is_some() || labels.scratch.is_some() {
+            return None;
+        }
+        match labels.role.as_deref()? {
+            role @ ("owner-chat" | "coordinator" | "global-coordinator") => Some(role),
+            _ => None,
+        }
+    }
+
     /// Display name of a live terminal, never a routing address.
     #[must_use]
     pub fn terminal_name(&self, address: &str) -> Option<&str> {
