@@ -1152,14 +1152,14 @@ impl Shell {
             }
             let (fields, written) =
                 Self::written_answer(body, h.kind, desk, &inputs, t, cx, reply.clone());
-            let typed = written.is_some();
+            let has_written_button = written.is_some();
             body = fields.children(always);
             primary = primary.children(written);
             if !inputs.online {
                 return (body, None);
             }
             if h.kind == Kind::Confirm {
-                if typed {
+                if has_written_button {
                     menu.push(item(
                         "Accept the recommendation",
                         Icon::Approved,
@@ -1210,7 +1210,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
-    ) -> (Div, Option<gpui::Stateful<Div>>) {
+    ) -> (Div, Option<gpui::AnyElement>) {
         let Some(input) = inputs.editor else {
             return (body, None);
         };
@@ -1224,7 +1224,8 @@ impl Shell {
                 t,
             ))
             .child(input.clone());
-        if !inputs.online || (kind != Kind::Design && input.read(cx).text.trim().is_empty()) {
+        let empty = input.read(cx).text.trim().is_empty();
+        if !inputs.online || (empty && !matches!(kind, Kind::Design | Kind::Text)) {
             return (body, None);
         }
         let (caption, inline) = match kind {
@@ -1233,7 +1234,9 @@ impl Shell {
             Kind::Design | Kind::Confirm | Kind::Text | Kind::Review => ("Send answer", false),
         };
         let filled = !inline && kind != Kind::Design && inputs.remote_repeated != Some(true);
-        let button = Self::write_answer_button(filled, caption, input.clone(), t, cx, reply);
+        let disabled = kind == Kind::Text && empty;
+        let button =
+            Self::write_answer_button(filled, disabled, caption, input.clone(), t, cx, reply);
         if inline {
             (body.child(row().child(button)), None)
         } else {
@@ -1243,23 +1246,34 @@ impl Shell {
 
     fn write_answer_button(
         filled: bool,
+        disabled: bool,
         label: &'static str,
         input: gpui::Entity<crate::editor::Editor>,
         t: Theme,
         cx: &Context<Self>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
-    ) -> gpui::Stateful<Div> {
+    ) -> gpui::AnyElement {
         let style = if filled {
             kit::Kind::Primary
         } else {
             kit::Kind::Secondary
         };
-        kit::control(t, "write", label.into(), style, t.accent, Rail::Rest)
-            .px_2()
+        let state = if disabled { Rail::Disabled } else { Rail::Rest };
+        let button = kit::control(t, "write", label.into(), style, t.accent, state).px_2();
+        if disabled {
+            return kit::TipAboveButton(
+                button.map(crate::hit!(label)),
+                "Write an answer first.",
+                t,
+            )
+            .into_any_element();
+        }
+        button
             .on_click(cx.listener(move |s, _, _, cx| {
                 let text = input.read(cx).text.clone();
                 reply(s, Response::Write(text), cx);
             }))
+            .into_any_element()
     }
 
     fn response_buttons<'a>(

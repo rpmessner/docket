@@ -174,6 +174,65 @@ fn answer_always_form() {
 }
 
 #[test]
+fn written_answer_button_stays_in_place_until_ready_to_send() {
+    use gpui::{EntityInputHandler, MouseMoveEvent, PlatformInput};
+
+    let (mut s, store, id) = card(1198, 65, Kind::Text, None);
+    let empty = s.bounds("Send answer");
+    let frame = s.bounds("measured question");
+    let position = empty.center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.wait(1000);
+    s.draw();
+    let tip = s.bounds("Tooltip Write an answer first.");
+    assert!(
+        tip.bottom() < empty.top(),
+        "tooltip overlaps Send answer: {tip:?}"
+    );
+    assert!(frame.contains(&tip.origin) && frame.contains(&tip.bottom_right()));
+    s.hit("Send answer");
+    assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+    assert!(
+        s.shell
+            .read_with(&s.app, |shell, _| shell.inbox.card_error(&id).is_none())
+    );
+
+    let editor = s
+        .shell
+        .read_with(&s.app, |shell, _| shell.inbox.editors[&id].clone());
+    let replace = |s: &mut Session, range, text| {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    input.focus.focus(w, cx);
+                    input.replace_text_in_range(Some(range), text, w, cx);
+                });
+            })
+            .unwrap();
+        s.draw();
+    };
+    replace(&mut s, 0..0, "Later");
+    let ready = s.bounds("Send answer");
+    assert_eq!(ready.origin, empty.origin);
+    assert_eq!(ready.size.width, empty.size.width);
+    assert_eq!(s.bounds("measured question"), frame);
+    replace(&mut s, 0..5, "");
+    assert_eq!(s.bounds("Send answer"), empty);
+    s.hit("Send answer");
+    assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+
+    replace(&mut s, 0..0, "Now");
+    s.hit("Send answer");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(Action::Write("Now".into()))
+    );
+}
+
+#[test]
 fn regrouped_options() {
     for (width, share) in [(1000, 99), (658, 50), (1198, 65)] {
         for kind in [Kind::Multi, Kind::Choice] {
