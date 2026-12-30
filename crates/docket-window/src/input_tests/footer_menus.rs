@@ -1,11 +1,12 @@
 use super::*;
 
 fn open_build_limit(s: &mut Session) {
+    s.hit("List");
     let path = s.dir.path().join("config.toml");
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().expect("loaded").config_path = path;
     });
-    s.hit("Set limit for all projects");
+    s.hit("build indicator");
     s.draw();
     assert!(s.visible("Global-+"));
 }
@@ -27,7 +28,7 @@ fn build_limit_escape_closes_the_menu() {
     open_build_limit(&mut s);
     kit::key(&mut s, "escape");
     assert!(!s.visible("Global-+"));
-    assert!(s.visible("Set limit for all projects"));
+    assert!(s.visible("build indicator"));
 }
 
 #[test]
@@ -48,7 +49,7 @@ fn build_limit_inside_plus_stays_open_and_changes_value() {
 fn builds_menu_shows_the_machine_allocation_not_the_pickup_count() {
     use docket_core::slots::reading::{Allocation, Usage};
 
-    let mut s = Session::sized(1198., 760.);
+    let mut s = Session::sized(1198., 760.).on_list();
     let path = s.dir.path().join("config.toml");
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().unwrap();
@@ -82,7 +83,7 @@ fn builds_menu_shows_the_machine_allocation_not_the_pickup_count() {
 fn builds_menu_explains_a_full_machine_with_more_projects_than_slots() {
     use docket_core::slots::reading::{Allocation, Usage};
 
-    let mut s = Session::sized(1198., 760.);
+    let mut s = Session::sized(1198., 760.).on_list();
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().limits.global = Some(3);
         shell.allocation = Some(Allocation {
@@ -117,7 +118,7 @@ fn builds_menu_explains_a_full_machine_with_more_projects_than_slots() {
 fn builds_menu_brings_lent_slots_forward() {
     use docket_core::slots::reading::{Allocation, Usage};
 
-    let mut s = Session::sized(1198., 760.);
+    let mut s = Session::sized(1198., 760.).on_list();
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().limits.global = Some(8);
         shell.allocation = Some(Allocation {
@@ -142,9 +143,9 @@ fn builds_menu_brings_lent_slots_forward() {
 fn build_limit_trigger_press_closes_its_own_menu_once() {
     let mut s = Session::open();
     open_build_limit(&mut s);
-    s.hit("Set limit for all projects");
+    s.hit("build indicator");
     assert!(!s.visible("Global-+"));
-    s.hit("Set limit for all projects");
+    s.hit("build indicator");
     assert!(s.visible("Global-+"));
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use docket_core::{
-    Repository, Role,
+    Repository,
     slots::{
         JobKind, Slot,
         history::{Event, History, WaitLine},
@@ -8,8 +8,8 @@ use docket_core::{
 };
 
 #[test]
-fn another_projects_grant_blocks_the_ready_wake() {
-    let name = "another_projects_grant_blocks_the_ready_wake";
+fn another_projects_grant_queues_the_ready_card() {
+    let name = "another_projects_grant_queues_the_ready_card";
     if !isolated_case(name, &format!("input_tests::wake::slots::{name}")) {
         return;
     }
@@ -33,10 +33,7 @@ fn another_projects_grant_blocks_the_ready_wake() {
     )
     .unwrap();
     install_with_limits(&mut s, Model::read(&config));
-    Repository::load(&beta)
-        .unwrap()
-        .edit_go("beta-1.1", true, Some(Role::Owner))
-        .unwrap();
+    schedule(&beta, "beta-1.1");
     let mut grant = WaitLine::new(
         jiff::Timestamp::now(),
         Event::Granted,
@@ -48,10 +45,7 @@ fn another_projects_grant_blocks_the_ready_wake() {
     History::new(&docket_platform::data_dir().unwrap())
         .append(&[grant])
         .unwrap();
-    Repository::load(&alpha)
-        .unwrap()
-        .edit_go("test-1.1", true, Some(Role::Owner))
-        .unwrap();
+    schedule(&alpha, "test-1.1");
     let repo = Repository::load(&alpha).unwrap();
     let other = Repository::load(&beta).unwrap();
     let reading = observe(
@@ -67,7 +61,8 @@ fn another_projects_grant_blocks_the_ready_wake() {
     for _ in 0..3 {
         install_with_limits(&mut s, Model::read(&config));
     }
-    assert!(!messages().contains("[docket] ready:"), "{}", messages());
+    s.bounds("Column Ready (1)");
+    s.bounds("Board card test-1.1");
     assert_eq!(
         s.state().pickup_by_repo[&alpha]["test-1.1"].pickup,
         "waiting_for_slot"
@@ -79,8 +74,8 @@ fn another_projects_grant_blocks_the_ready_wake() {
 }
 
 #[test]
-fn slot_details_are_visible_while_rows_are_collapsed() {
-    let name = "slot_details_are_visible_while_rows_are_collapsed";
+fn slot_details_follow_the_saved_ready_card() {
+    let name = "slot_details_follow_the_saved_ready_card";
     if !isolated_case(name, &format!("input_tests::wake::slots::{name}")) {
         return;
     }
@@ -93,34 +88,16 @@ fn slot_details_are_visible_while_rows_are_collapsed() {
         "repos = [{root:?}]\n[builds]\nglobal = 1"
     )
     .unwrap();
-    Repository::load(&root)
-        .unwrap()
-        .edit_go("test-1.1", true, Some(Role::Owner))
-        .unwrap();
+    schedule(&root, "test-1.1");
     let repo = Repository::load(&root).unwrap();
     install_with_limits(&mut s, Model::read(&config));
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.request(docket_wire::Request::Send(docket_wire::Action::Split(
-            Some(53),
-        )));
-    });
-    s.draw();
-    s.reveal("Work approvals", "›");
-    s.hit("Work approvals");
+    s.bounds("Board card test-1.1");
     let history = History::new(&docket_platform::data_dir().unwrap());
     let now = jiff::Timestamp::now();
-    for (job, state, detail) in [
-        (JobKind::New, "Waiting for a slot", "next in line"),
-        (
-            JobKind::DesignRound,
-            "Waiting for a slot",
-            "Design round · next in line",
-        ),
-        (
-            JobKind::FixRound,
-            "Waiting for a slot",
-            "Fix round · next in line",
-        ),
+    for (job, detail) in [
+        (JobKind::New, "next in line"),
+        (JobKind::DesignRound, "Design round · next in line"),
+        (JobKind::FixRound, "Fix round · next in line"),
     ] {
         if job.finishing() {
             history
@@ -143,11 +120,23 @@ fn slot_details_are_visible_while_rows_are_collapsed() {
                 now,
             ))),
         );
-        s.bounds(&format!("{state} test-1.1"));
-        let reason = s.bounds(detail);
-        assert_eq!(reason.origin.x, s.bounds("summary test-1.1").origin.x);
+        assert_slot_detail(&mut s, &repo, "waiting_for_slot", Some(detail), None);
     }
     check_slot_outcomes(&mut s, &repo, &history, now);
+}
+
+fn assert_slot_detail(
+    s: &mut Session,
+    repo: &Repository,
+    pickup: &str,
+    reason: Option<&str>,
+    warning: Option<&str>,
+) {
+    let state = s.state();
+    let row = &state.pickup_by_repo[&repo.root]["test-1.1"];
+    assert_eq!(row.pickup, pickup);
+    assert_eq!(row.reason.as_deref(), reason);
+    assert_eq!(row.warning.as_deref(), warning);
 }
 
 fn set_reading(s: &mut Session, slots: crate::SlotReading) {
@@ -178,11 +167,16 @@ fn check_slot_outcomes(
             now,
         ))),
     );
-    s.bounds("Slot granted test-1.1");
-    s.bounds(&format!(
-        "Start by {}",
-        minute(now.checked_add(duration).unwrap())
-    ));
+    assert_slot_detail(
+        s,
+        repo,
+        "granted",
+        Some(&format!(
+            "Start by {}",
+            minute(now.checked_add(duration).unwrap())
+        )),
+        None,
+    );
     let old = now
         .checked_sub(jiff::SignedDuration::from_mins(20))
         .unwrap();
@@ -202,14 +196,24 @@ fn check_slot_outcomes(
             now,
         ))),
     );
-    s.bounds("Waiting for a slot test-1.1");
-    s.bounds(&format!(
-        "Slot passed on: the coordinator didn't start it by {}",
-        minute(old.checked_add(duration).unwrap())
-    ));
+    assert_slot_detail(
+        s,
+        repo,
+        "waiting_for_slot",
+        Some(&format!(
+            "Slot passed on: the coordinator didn't start it by {}",
+            minute(old.checked_add(duration).unwrap())
+        )),
+        None,
+    );
     set_reading(s, crate::SlotReading::Paused("permission denied".into()));
-    s.bounds("Waiting for a slot test-1.1");
-    s.bounds("Slots paused: history not saved (permission denied). Try again.");
+    assert_slot_detail(
+        s,
+        repo,
+        "waiting_for_slot",
+        None,
+        Some("Slots paused: history not saved (permission denied). Try again."),
+    );
     history
         .append(&[WaitLine::new(
             now,
@@ -223,53 +227,13 @@ fn check_slot_outcomes(
         s,
         crate::SlotReading::Ranked(Box::new(observe(&[repo], &[], &["test-1.1"], 1, now))),
     );
-    s.bounds("Building test-1.1");
-    s.bounds("Started without a slot grant");
-}
-
-#[test]
-fn go_distinguishes_herdr_loading_empty_and_parked() {
-    let name = "go_distinguishes_herdr_loading_empty_and_parked";
-    if !isolated_case(name, &format!("input_tests::wake::slots::{name}")) {
-        return;
-    }
-    let mut s = Session::sized(1600., 900.);
-    let root = s.dir.path().join("alpha");
-    for file in ["test-1.md", "test-1.1.md"] {
-        fs::remove_file(root.join("tickets").join(file)).unwrap();
-    }
-    let config = s.dir.path().join("config.toml");
-    let install = |s: &mut Session, parked: bool, connected: bool| {
-        let parking = if parked {
-            format!("parked = [{root:?}]\n")
-        } else {
-            String::new()
-        };
-        writeln!(
-            fs::File::create(&config).unwrap(),
-            "repos = [{root:?}]\n{parking}[builds]\nglobal = 1"
-        )
-        .unwrap();
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.slots = Some(crate::SlotReading::Loading);
-            shell.set_builds(if connected {
-                Ok(docket_core::herdr::Snapshot::default())
-            } else {
-                Err(std::io::Error::other("Herdr unavailable"))
-            });
-            assert!(shell.install(Model::read(&config), Instant::now(), cx));
-        });
-        s.draw();
-    };
-    install(&mut s, false, false);
-    s.reveal("Work approvals", "›");
-    s.hit("Work approvals");
-    s.bounds("Approved work waits for Herdr");
-    assert!(!s.visible("Nothing is waiting for your approval."));
-    install(&mut s, false, true);
-    s.bounds("Nothing is waiting for your approval.");
-    install(&mut s, true, true);
-    s.bounds("Project parked");
+    assert_slot_detail(
+        s,
+        repo,
+        "building",
+        None,
+        Some("Started without a slot grant"),
+    );
 }
 
 fn observe(

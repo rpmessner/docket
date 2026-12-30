@@ -858,6 +858,8 @@ mod tests {
         std::fs::File::create(root.join("tickets/test-1.md")).expect("ticket").write_all(b"---\nid: test-1\ntitle: Test\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-19\nclosed: null\nclose_reason: null\n---\n").expect("ticket");
         let build = root.join("builds/test-1");
         std::fs::create_dir_all(&build).expect("build folder");
+        // Finish first-load board migration before arming the ticket watcher.
+        docket_core::Repository::load(root).expect("migrate fixture");
         let model = Model::read(&model_config);
         assert!(model.repos[0].readable().is_some());
         let watch = model.watch.as_ref().expect("watch");

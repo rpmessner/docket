@@ -257,7 +257,7 @@ fn request_button_evidence_capture() {
 
     for &(theme_name, appearance, width) in cases {
         let (shell, dir) = fixture_shell();
-        let mut s = Session::with_shell(shell, dir, f32::from(width), 720.);
+        let mut s = Session::with_shell(shell, dir, f32::from(width), 720.).on_list();
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().theme =
                 Theme::default().resolve(Some(appearance)).pinned();

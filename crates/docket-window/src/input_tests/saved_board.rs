@@ -8,7 +8,7 @@ fn board() -> Session {
     Session::with_shell(shell, dir, 972., 595.)
 }
 
-fn saved(root: &Path, id: &str) -> Column {
+pub(super) fn saved(root: &Path, id: &str) -> Column {
     Repository::load(root)
         .expect("read the saved repository")
         .get(id)
@@ -37,7 +37,7 @@ fn key(s: &mut Session, name: &'static str) {
     s.draw();
 }
 
-fn moved(s: &mut Session, root: &Path, id: &str, col: Column) {
+pub(super) fn moved(s: &mut Session, root: &Path, id: &str, col: Column) {
     for _ in 0..100 {
         if saved(root, id) == col {
             return;
@@ -192,13 +192,9 @@ fn scrolling_one_long_column_does_not_move_the_board() {
     assert_eq!(s.bounds("Column Ready"), other);
 }
 
-#[test]
-fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
-    let mut s = board();
-    let root = s.dir.path().join("alpha");
-    s.hit("Column Backlog");
-    let at = s.bounds("Board card test-1.1").center();
-    let target = s.bounds("Column Ready").center();
+pub(super) fn drag_card(s: &mut Session, id: &str, destination: &str) {
+    let at = s.bounds(&format!("Board card {id}")).center();
+    let target = s.bounds(&format!("Column {destination}")).center();
     s.press(at.x.into(), at.y.into());
     for pos in [point(at.x, at.y + px(13.)), target] {
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
@@ -209,6 +205,14 @@ fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
         s.draw();
     }
     s.release(target.x.into(), target.y.into());
+}
+
+#[test]
+fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
+    let mut s = board();
+    let root = s.dir.path().join("alpha");
+    s.hit("Column Backlog");
+    drag_card(&mut s, "test-1.1", "Ready");
     moved(&mut s, &root, "test-1.1", Column::Ready);
     reload(&mut s, &root);
     s.hit("List");

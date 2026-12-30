@@ -1,7 +1,7 @@
 //! The same synthetic readers are rendered before and after the desk change.
 use super::{Appearance, Session, desk, question, shot};
 use crate::input_tests::design::{charts, propose};
-use docket_core::{Repository, Role};
+use docket_core::Repository;
 use std::fs;
 
 pub(super) fn seed_questions(s: &mut Session) {
@@ -101,7 +101,6 @@ fn native_review_desk_pictures() {
             ),
             ("Check the invite on a phone", "step", "Your steps"),
             ("Keep exports in date order", "pull", "Pull requests"),
-            ("Add a print layout for reports", "go", "Go approvals"),
             ("Offline sync notes are ready", "message", "To read"),
         ] {
             if is_desk {
@@ -132,8 +131,7 @@ fn native_review_desk_pictures() {
         assert!(fs::metadata(root.join(size).join("history").join(format!("{side}.png"))).is_ok());
         let mut empty = Session::sized(width, 854.);
         let repo_root = empty.dir.path().join("alpha");
-        let mut repo = Repository::load(&repo_root).unwrap();
-        repo.edit_go("test-1.1", true, Some(Role::Owner)).unwrap();
+        let repo = Repository::load(&repo_root).unwrap();
         crate::pulls::tests::stub(empty.dir.path(), "printf '[]\\n'");
         empty.shell.update(&mut empty.app, |shell, cx| {
             crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &repo_root);
@@ -148,9 +146,7 @@ fn native_review_desk_pictures() {
             cx.notify();
         });
         empty.draw();
-        if width < 1000. {
-            empty.hit("Decisions");
-        }
+        empty.click_target("Open Review desk");
         shot(&mut empty, &format!("{size}/empty"), &side);
     }
 }

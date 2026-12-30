@@ -83,6 +83,7 @@ fn shot_carries_the_revision_mark() {
         let mut shell = Shell::empty(None);
         shell.size = size(px(1194.), px(672.));
         shell.model = Some(crate::Model::default());
+        shell.screen = crate::navigation::State::List;
         shell.revision.relation = relation;
         shell.shot().expect("offscreen shot")
     };

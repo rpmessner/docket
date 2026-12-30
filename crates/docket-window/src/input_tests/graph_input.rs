@@ -203,10 +203,7 @@ fn seed_zoomed_epic_repo(repo_root: &std::path::Path) -> docket_core::Repository
         put(tickets.join(format!("{id}.md")), &text);
     }
 
-    let mut repo = docket_core::Repository::load(repo_root).unwrap();
-    let owner = Some(docket_core::Role::Owner);
-    repo.edit_go("harbour-ep1", true, owner).unwrap();
-    repo.edit_go("harbour-ep1.5", true, owner).unwrap();
+    super::schedule_card(repo_root, "harbour-ep1.5");
     docket_core::Repository::load(repo_root).unwrap()
 }
 

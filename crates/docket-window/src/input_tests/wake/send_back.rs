@@ -56,7 +56,6 @@ fn approval_does_not_create_an_answered_card() {
         assert!(!s.visible("Approve"));
         s.assert_ink("pull row", |t| t.closed);
         watch_shot(&mut s, &format!("approved-{width}"));
-        s.reveal("Answered", "›");
         s.hit("Answered");
         s.draw();
         watch_shot(&mut s, &format!("answered-{width}"));
@@ -86,9 +85,7 @@ fn combined_send_back() {
     .expect("config");
     super::install(&mut s, super::Model::read(config.path()));
     s.draw();
-    s.hit("Project picker");
-    s.draw();
-    s.hit("All projects");
+    s.hit("All projects tab");
     s.draw();
     s.hit("Pull requests");
     s.draw();
@@ -545,9 +542,7 @@ fn blank_reason_still_sends_in_one_click() {
     fix_roster("fix-roster", &["t42"]);
     s.hit("pull row");
     s.bounds("Reason (optional)");
-    s.hit("More actions for PR #7");
-    s.bounds("Resolve conflicts with the base branch first.");
-    s.list_key("escape");
+    s.bounds("Resolve conflicts with main before approving");
     s.hit(BUTTON);
     s.draw();
     let records = list(Some(URL)).unwrap();

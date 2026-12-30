@@ -1,9 +1,8 @@
 use super::{COMPLETE, Model, Session};
-use docket_core::{Repository, Role::Owner};
+use docket_core::Repository;
 use std::{fs, io::Write, path::Path};
 
 const ID: &str = "docket-dnc.37.17";
-const EPIC: &str = "docket-dnc.37";
 const TITLE: &str = "Restore the last platform change when a dispatcher switches depots and comes back to the original service area";
 
 fn write(path: &Path, text: &str) {
@@ -90,10 +89,7 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
             write(&tickets.join(format!("{id}.md")), &text);
         }
     }
-    let mut repo = Repository::load(&root).unwrap();
-    for id in [EPIC, ID] {
-        repo.edit_go(id, true, Some(Owner)).unwrap();
-    }
+    super::schedule_card(&root, ID);
     let mut model = Model::default();
     model.limits.global = Some(8);
     model.add_repo(Repository::load(&root).unwrap());
@@ -102,139 +98,53 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
         shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
     });
     s.draw();
-    s.hit("Home");
-    s.focus_fixture_epic("docket-dnc.37");
+    s.hit("List");
     s
 }
 
 const CHILD: &str = "test-1.1";
 
-fn check_route(route: &str) {
-    for (mark, status) in [
-        (Some(CHILD), "reader Approved"),
-        (Some("test-1"), "reader Approved through epic test-1"),
-        (None, "reader Not decided"),
-    ] {
-        let mut s = Session::sized(658., 1400.);
-        let root = s.dir.path().join("alpha");
-        write(&root.join("docket.toml"), "prefix='test'\n");
-        let load = || Repository::load(&root).unwrap();
-        if let Some(id) = mark {
-            load().edit_go(id, true, Some(Owner)).unwrap();
-        }
-        let target = match route {
-            "Your steps" => {
-                let step = docket_core::steps::Steps::open(&root)
-                    .unwrap()
-                    .create(Some(CHILD), "Check this.", "I will check it.", None, "t99")
-                    .unwrap();
-                format!("{} link {CHILD}", step.id)
-            }
-            "Work approvals" => format!("read go {CHILD}"),
-            _ => CHILD.to_owned(),
-        };
-        let mut model = Model::default();
-        model.add_repo(load());
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.model = Some(model);
-            shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
-        });
-        s.draw();
-        if matches!(route, "Your steps" | "Work approvals") {
-            s.hit("Decisions");
-            s.reveal(route, "›");
-        }
-        s.hit(route);
-        if route == "Work approvals" && mark.is_some() {
-            s.hit(&format!("expand {CHILD}"));
-        }
-        s.hit(&target);
-        s.bounds(status);
-        assert!(!s.visible(&format!("row menu {CHILD}")));
-        s.row_action(CHILD, "Move to Backlog");
-        if mark.is_none() {
-            s.list_key("enter");
-        }
-        assert!(load().get(CHILD).unwrap().is_backlogged());
-        if mark.is_none() {
-            // Triage writes off-thread; supply the snapshot normally delivered by the watcher.
-            let mut refreshed = Model::default();
-            refreshed.add_repo(load());
-            s.shell
-                .update(&mut s.app, |shell, _| shell.model = Some(refreshed));
-            s.draw();
-        }
-        s.bounds("reader Backlog");
-        assert!(!s.visible(&format!("More actions for {CHILD}")));
-        if mark.is_some() {
-            s.hit("Undo");
-            assert!(!load().get(CHILD).unwrap().is_backlogged());
-            s.bounds(status);
-        } else {
-            // Core can refuse restoring legacy undecided work without Go.
-            s.bounds("backlog Undo test-1.1");
-        }
-    }
-}
-
 #[test]
-fn from_list() {
-    check_route("List");
-}
-#[test]
-fn from_graph() {
-    check_route("Graph");
-}
-#[test]
-fn from_step() {
-    check_route("Your steps");
-}
-#[test]
-fn from_work_approvals() {
-    check_route("Work approvals");
+fn from_step_opens_the_exact_saved_blocked_ticket() {
+    let mut s = Session::sized(658., 1400.);
+    let root = s.dir.path().join("alpha");
+    write(&root.join("docket.toml"), "prefix='test'\n");
+    let step = docket_core::steps::Steps::open(&root)
+        .unwrap()
+        .create(Some(CHILD), "Check this.", "I will check it.", None, "t99")
+        .unwrap();
+    super::wait_for_step(&root, CHILD, "Check this.", &step.id);
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().unwrap();
+        model.repos[0] = Repository::load(&root).unwrap().into();
+        model.steps.insert(root, vec![step.clone()]);
+    });
+    s.draw();
+    s.click_target("Open Review desk");
+    s.hit("Your steps");
+    s.hit(&format!("{} link {CHILD}", step.id));
+    assert_eq!(s.state().ticket_selection.as_deref(), Some(CHILD));
+    s.bounds("Reader status Blocked");
 }
 
 fn open_from(s: &mut Session, route: &str) -> &'static str {
     match route {
-        "Backlog" => {
-            let root = s.dir.path().join("alpha");
-            let path = root.join("tickets/test-1.1.md");
-            let deferred = fs::read_to_string(&path)
-                .unwrap()
-                .replace("status: open", "status: deferred");
-            fs::File::create(path)
-                .unwrap()
-                .write_all(deferred.as_bytes())
-                .unwrap();
-            let mut repo = Repository::load(&root).unwrap();
-            repo.keep_backlog(CHILD, Some(Owner)).unwrap();
-            let mut model = Model::default();
-            model.add_repo(repo);
-            s.shell
-                .update(&mut s.app, |shell, _| shell.model = Some(model));
-            s.draw();
-            s.hit("Backlog tab");
-            "read backlog test-1.1"
+        "Board" => {
+            s.click_target("Column Backlog");
+            "Board card test-1.1"
         }
         "Questions" => {
             let (_, id) = s.ask(None);
             s.hit("beta");
             s.hit("Project picker");
-            s.hit("All projects");
+            s.click_target("Choose All projects");
+            s.click_target("Open Review desk");
             s.hit(&format!("decision alpha {id}"));
             if s.visible("question ticket test-1.1") {
                 "question ticket test-1.1"
             } else {
                 "evidence"
             }
-        }
-        "Work approvals" => {
-            if s.visible("Decisions") {
-                s.hit("Decisions");
-            }
-            s.reveal(route, "›");
-            s.hit(route);
-            "read go test-1.1"
         }
         _ => {
             s.hit(route);
