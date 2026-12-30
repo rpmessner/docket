@@ -27,7 +27,16 @@ fn reload_graph(s: &mut Session) {
 #[test]
 fn jump_to_epic() {
     let mut s = graph(1198.);
-    super::super::start_card(&s.dir.path().join("docket"), "docket-q4a.18");
+    let root = s.dir.path().join("docket");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    start_card(&root, "docket-q4a.18");
     reload_graph(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
         shell.desk.layout = crate::desk::State::SplitTickets;
