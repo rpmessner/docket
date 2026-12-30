@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/710",
+      "head": "ae270c584443a94dcc48e166c3742635d5599c7d",
+      "result": "pass",
+      "commands": [
+        "nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 XDG_DATA_HOME=<empty private dir> TMPDIR=<private dir> scripts/gate.sh"
+      ],
+      "at": "2026-12-30T15:44:26.985748784Z"
+    }
+  ]
+}
