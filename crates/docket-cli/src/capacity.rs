@@ -984,7 +984,6 @@ mod tests {
             &mut out,
             &capacity,
             &settings,
-            false,
             &[],
             &Notes {
                 paused: None,
@@ -1023,7 +1022,6 @@ mod tests {
             &mut out,
             &capacity,
             &settings,
-            false,
             &[],
             &Notes {
                 paused: Some("Slots paused: history not saved (Permission denied)"),

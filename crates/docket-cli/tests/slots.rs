@@ -3533,7 +3533,7 @@ esac
 
         resume_card(&home, &home, &first, &stop);
         let resumed = read(&home, &home);
-        assert!(resumed.paused.is_empty());
+        assert_eq!(resumed.paused, Vec::<String>::new());
         assert_eq!(tickets(&resumed.granted), [next.as_str()]);
         assert_eq!(resumed.granted[0].id, next_id);
         assert_eq!(resumed.waiting[0].ticket, first);
