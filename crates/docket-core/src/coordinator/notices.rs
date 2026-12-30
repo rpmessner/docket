@@ -53,12 +53,6 @@ impl Config {
         if routes.scoped()
             && let Ok(repo) = Repository::load(root)
         {
-            routes.holders = repo
-                .observed_holds(&[])
-                .into_iter()
-                .filter(|(_, h)| routes.owner(&h.by).is_some())
-                .map(|(id, h)| (id, h.by))
-                .collect();
             for (id, build) in live.ticket_terminals() {
                 if repo.get(&id).is_none() || routes.holders.contains_key(&id) {
                     continue;

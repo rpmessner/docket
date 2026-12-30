@@ -63,18 +63,6 @@ impl Model {
             .iter()
             .find(|repo| repo.root == root)
             .and_then(crate::model::Checkout::readable);
-        if build.is_none()
-            && !building
-            && let Some(pause) = repo.and_then(|repo| repo.pause_for(id))
-        {
-            return Approved {
-                ticket,
-                state: Pickup::Paused,
-                reason: Some(format!("Paused on {} by you", pause.ticket)),
-                warning: None,
-                pulls_checked: pulls.checked(root),
-            };
-        }
         let unreadable_hold = repo.is_some_and(|repo| repo.unreadable_hold(id));
         let unreadable_question = self
             .partial_questions(root)
@@ -244,9 +232,6 @@ impl Shell {
         let mut rows: Vec<_> = docket_core::stalled::account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
-                if repo.pause_for(&id).is_some() {
-                    return None;
-                }
                 let (root, why) = value.problem_with_live(&id, self.live.as_ref())?;
                 let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();

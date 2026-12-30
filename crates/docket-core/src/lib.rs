@@ -16,7 +16,6 @@ mod digest;
 pub mod doc;
 pub mod evidence;
 pub mod factory;
-pub mod first;
 pub mod foreman;
 pub mod forge;
 pub mod graph;
@@ -28,7 +27,6 @@ mod layout;
 pub mod onboarding;
 pub mod owner_ops;
 pub mod owner_request;
-pub mod pause;
 pub mod pickup;
 pub mod project_type;
 pub mod provenance;
@@ -53,9 +51,8 @@ pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, FirstReceipt, GoReceipt, ParkedEpic,
-    PauseBuilds, PauseImpact, PauseReceipt, Repository, RepositoryError, Tree, Triage,
-    TriageReceipt, WindowTriageUndo, Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Repository,
+    RepositoryError, Tree, Triage, TriageReceipt, WindowTriageUndo, Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{

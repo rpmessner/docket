@@ -128,19 +128,8 @@ Copy old records
 Load the board
   The first load of a legacy project saves its initial columns in the main checkout.
   Inspect tickets/.board-cutover.json and commit it with the ticket records.
-  No owner action is needed.
-
-Clean up obsolete local records (does not schedule work)
-  docket check --clean-closed ID
-    Coordinators only: once the ticket is closed in the main checkout,
-    run there to remove only its stale Go mark.
-  docket check --clean-go --owner
-    Remove all marks for closed or missing tickets."
+  No owner action is needed. Legacy scheduling records are left untouched."
     )
-}
-
-fn migration_flag(path: &str, flag: &str) -> bool {
-    matches!((path, flag), ("check", "--clean-go" | "--owner"))
 }
 
 pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
@@ -155,11 +144,7 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
         entry(out, child)?;
     }
     writeln!(out, "\nOptions")?;
-    let mut flags = c
-        .flags
-        .iter()
-        .filter(|(flag, _, _)| !migration_flag(c.path, flag));
-    for (flag, value, description) in flags.clone() {
+    for (flag, value, description) in c.flags {
         let label = format!("{flag} {value}");
         writeln!(out, "  {:23} {description}", label.trim_end())?;
     }
@@ -169,7 +154,9 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
             "  --                      Treat remaining words as literal arguments."
         )?;
     }
-    if matches!(c.job, Job::Write | Job::Read) && flags.any(|(_, value, _)| !value.is_empty()) {
+    if matches!(c.job, Job::Write | Job::Read)
+        && c.flags.iter().any(|(_, value, _)| !value.is_empty())
+    {
         writeln!(out, "  Value options also accept --name=value.")?;
     }
     if !matches!(c.job, Job::Window | Job::Inbox) {
@@ -193,12 +180,9 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, Job, lookup, migration, migration_flag, page};
+    use super::{COMMANDS, Job, lookup, page};
     #[test]
     fn every_parser_entry_has_help_examples_and_all_its_flags() {
-        let mut topic = Vec::new();
-        migration(&mut topic).expect("render migration help");
-        let repairs = String::from_utf8(topic).expect("text");
         for c in COMMANDS {
             let mut parent = None;
             for word in c.path.split_whitespace() {
@@ -217,16 +201,7 @@ mod tests {
             }
             for (flag, _, description) in c.flags {
                 assert_ne!(*description, "");
-                if migration_flag(c.path, flag) {
-                    assert!(
-                        repairs
-                            .lines()
-                            .any(|line| line.starts_with(&format!("  docket {} ", c.path))
-                                && line.split_whitespace().any(|word| word == *flag))
-                    );
-                } else {
-                    assert!(text.contains(&format!("  {flag} ")));
-                }
+                assert!(text.contains(&format!("  {flag} ")));
             }
             assert!(text.contains("  --help "));
             if !matches!(c.job, Job::Window | Job::Inbox) {

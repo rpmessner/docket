@@ -17,21 +17,6 @@ pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<Exit
     } else {
         None
     };
-    if let Some(id) = args.options.get("--clean-closed") {
-        if args.options.contains_key("--clean-go") {
-            return Err(
-                crate::usage("choose either --clean-closed ID or --clean-go --owner").into(),
-            );
-        }
-        Repository::clean_closed(root, id)?;
-    } else if args.options.contains_key("--clean-go") {
-        Repository::clean_go(
-            root,
-            args.options
-                .contains_key("--owner")
-                .then_some(docket_core::Role::Owner),
-        )?;
-    }
     let mut report = check::check_claims(root, args.options.contains_key("--all"));
     // Only the open window has delivery receipts. Never infer them from saved answers.
     if let Some(warning) = answer_warning(root) {

@@ -44,14 +44,19 @@ mod tests {
         }
         for verb in ["check", "ready", "column"] {
             let page = help(&[verb, "--help"]);
-            for hidden in ["--migrate", "--clean-go", "--unmarked", "park-unmarked"] {
+            for hidden in [
+                "--migrate",
+                "--clean-go",
+                "--clean-closed",
+                "--unmarked",
+                "park-unmarked",
+            ] {
                 assert!(!page.contains(hidden), "{page}");
             }
         }
-        let repair = help(&["check", "--help"]);
-        assert!(repair.contains("--clean-closed ID"), "{repair}");
-        assert!(repair.contains("closed in the main checkout"), "{repair}");
-        assert!(!help(&["--skill"]).contains("--clean-closed"));
+        for flag in ["--clean-closed", "--clean-go"] {
+            assert_eq!(run(&["check", flag]).status.code(), Some(2));
+        }
         for verb in [
             "go",
             "triage",

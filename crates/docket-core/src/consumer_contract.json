@@ -134,7 +134,7 @@
     "branch": ["--json"],
     "capacity": ["--json"],
     "capacity report": ["--by-project", "--json", "--since", "--until"],
-    "check": ["--all", "--clean-closed", "--json"],
+    "check": ["--all", "--json"],
     "close": ["--reason"],
     "contract": ["--json"],
     "coordinator": ["--json"],

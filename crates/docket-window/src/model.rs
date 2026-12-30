@@ -599,7 +599,6 @@ impl Model {
         self.observe(&store.join("go"));
         self.observe(&store.join("kept"));
         self.observe(&store.join("hold"));
-        self.observe(&store.join(docket_core::store_paths::PAUSE));
         for dir in docket_core::steps::Steps::watch_paths(&main) {
             self.observe(&dir);
         }
@@ -733,12 +732,6 @@ impl Model {
     }
     fn read_data_dir(&mut self) {
         self.data_dir = docket_platform::data_dir().into_iter().next();
-        if let (Some(watch), Some(data)) = (&self.watch, &self.data_dir)
-            && let Err(error) = watch.file(&docket_core::first::path(data))
-        {
-            self.notices
-                .push(format!("Could not watch First: {error}."));
-        }
     }
 
     pub(super) fn read(config: &Path) -> Self {

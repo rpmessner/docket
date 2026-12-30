@@ -116,13 +116,6 @@ fn publish(
         }
         _ => PublishError::Failed(error),
     })?;
-    if !watched {
-        let _cleanup = docket_core::Repository::retire_pull_holds(
-            root,
-            &record.pull,
-            std::time::SystemTime::now(),
-        );
-    }
     Ok(Notice::Fix {
         record: Box::new(record),
         attempt,

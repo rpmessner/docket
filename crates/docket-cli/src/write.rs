@@ -18,12 +18,10 @@ type Options<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::PathBuf, CliError> {
     let root = Repository::discover(&std::env::current_dir()?)?;
-    let owner = args.options.contains_key("--owner");
-    let needs_main = match args.cmd.path {
-        "check" => owner && args.options.contains_key("--clean-go"),
-        "instruction abandon" | "instruction list" | "instruction outcome" => true,
-        _ => false,
-    };
+    let needs_main = matches!(
+        args.cmd.path,
+        "instruction abandon" | "instruction list" | "instruction outcome"
+    );
     if needs_main {
         let main = Repository::main_checkout(&root)?;
         if main != root {

@@ -139,10 +139,10 @@ impl Repository {
             let mut text =
                 serde_json::to_string(&moved).map_err(|e| invalid(&path, e.to_string()))?;
             text.push('\n');
-            if repo.board_active() && Self::main_checkout(root)? != root {
+            if root.join(".git").is_file() && Self::main_checkout(root)? != root {
                 return Err(invalid(&path, "move cards in the main checkout"));
             }
-            if !ticket.on_board() && repo.board_active() {
+            if !ticket.on_board() {
                 return Err(invalid(&path, "epics and planning maps do not have cards"));
             }
             let sidecar = read(&path)?;

@@ -8,11 +8,4 @@ Copy old records
 Load the board
   The first load of a legacy project saves its initial columns in the main checkout.
   Inspect tickets/.board-cutover.json and commit it with the ticket records.
-  No owner action is needed.
-
-Clean up obsolete local records (does not schedule work)
-  docket check --clean-closed ID
-    Coordinators only: once the ticket is closed in the main checkout,
-    run there to remove only its stale Go mark.
-  docket check --clean-go --owner
-    Remove all marks for closed or missing tickets.
+  No owner action is needed. Legacy scheduling records are left untouched.

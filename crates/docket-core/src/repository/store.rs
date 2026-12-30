@@ -6,8 +6,6 @@ use std::{fs, io::ErrorKind, path::Path};
 
 mod holds;
 pub mod message;
-mod pauses;
-pub use pauses::{FirstReceipt, PauseBuilds, PauseImpact, PauseReceipt};
 pub(crate) mod records;
 pub mod steps;
 pub(crate) mod work_branch;

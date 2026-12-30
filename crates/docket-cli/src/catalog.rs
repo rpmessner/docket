@@ -494,26 +494,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all] [--clean-closed ID]",
+        "[--all]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
-        &[
-            (
-                "--all",
-                "",
-                "Check tracked and non-ignored untracked paths on disk."
-            ),
-            (
-                "--clean-closed",
-                "ID",
-                "Coordinators only: once the ticket is\n                          closed in the main checkout, run there to remove\n                          only its stale Go mark."
-            ),
-            (
-                "--clean-go",
-                "",
-                "Delete Go marks for closed or missing tickets in the main checkout."
-            ),
-            ("--owner", "", "Required for --clean-go.")
-        ],
+        &[(
+            "--all",
+            "",
+            "Check tracked and non-ignored untracked paths on disk."
+        )],
         ["check", "check --all"],
         "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
     ),

@@ -817,6 +817,29 @@ esac
     }
 
     #[test]
+    fn closing_a_board_card_leaves_the_legacy_approval_as_migration_input() {
+        use docket_core::{Repository, column::Column};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("alpha");
+        project(&root, "alpha");
+        let path = root.join(".git/docket/go/alpha-1");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mark = r#"{"by":"owner","at":"2026-12-25T12:00:00Z"}"#;
+        write(&path, mark);
+        let ready: Vec<TicketRef> = read_json(dir.path(), &root, &["ready", "--json"]);
+        assert_eq!(ready.len(), 0);
+        let closed: TicketRef = read_json(
+            dir.path(),
+            &root,
+            &["close", "alpha-1", "--reason", "No longer needed", "--json"],
+        );
+        assert_eq!(closed.id, "alpha-1");
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(repo.get("alpha-1").unwrap().column(), Column::Done);
+        assert_eq!(fs::read_to_string(path).unwrap(), mark);
+    }
+
+    #[test]
     fn migration_keeps_a_binding_instruction_on_the_blocked_card() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("alpha");

@@ -125,16 +125,10 @@ impl Repository {
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
-                let mut ticket = edit(repo)?;
+            Self::write_record(root, dir, |repo| {
+                let ticket = edit(repo)?;
                 let previous = repo.get(&ticket.id);
                 crate::question::review::check_write(root, repo, previous, &ticket)?;
-                if ticket.is_backlogged() && previous.and_then(Ticket::own_go).is_some() {
-                    return Err(std::io::Error::other(format!(
-                        "Only the owner can park marked work. Run docket triage {} park --owner",
-                        ticket.id
-                    )));
-                }
                 let proposal = repo.proposal_policy(previous, &ticket);
                 if !matches!(proposal, Proposal::Required)
                     && let Some(old) = previous
@@ -149,107 +143,8 @@ impl Repository {
                         crate::work_approval::require_specified(&ticket)?;
                     }
                 }
-                if ticket.is_backlogged() && !previous.is_some_and(Ticket::is_backlogged) {
-                    ticket.park("Deferred by request");
-                }
                 Ok((ticket, proposal))
             })
-            .map(|(ticket, _)| ticket)
-        })
-    }
-
-    /// File one fresh ticket and publish a message grant last under the same lock.
-    /// # Errors
-    /// Rejects missing provenance, existing or non-open work and incomplete proposals.
-    pub fn file_request(
-        root: &Path,
-        quote: &str,
-        create: impl FnOnce(&Self) -> std::io::Result<Ticket>,
-    ) -> Result<Ticket, RepositoryError> {
-        use crate::owner_request::{Event, Request, State, step};
-        use crate::ticket::{GoMark, Source};
-        let terminal = match std::env::var("HC_TERMINAL_ID") {
-            Ok(id) if !id.trim().is_empty() => id,
-            _ => {
-                return Err(invalid(
-                    root,
-                    "--owner-request requires HC_TERMINAL_ID; file normally instead",
-                ));
-            }
-        };
-        if quote.trim().is_empty() {
-            return Err(invalid(root, "--owner-request requires a nonblank quote"));
-        }
-        Self::with_store(root, |dir| {
-            let go = dir.join(crate::store_paths::GO);
-            let history = go.join("history");
-            let (ticket, _) = Self::write_locked(root, dir, |repo| {
-                let mut t = create(repo)?;
-                crate::question::review::check_write(root, repo, None, &t)?;
-                let state = if repo.get(&t.id).is_some()
-                    || go.join(&t.id).try_exists()?
-                    || history.join(&t.id).try_exists()?
-                {
-                    State::OwnerApproved
-                } else {
-                    State::NotFiled
-                };
-                step(state, Event::File)
-                    .map_err(|_existing| std::io::Error::other("request requires a new ticket"))?;
-                if t.ticket_type == crate::TicketType::Epic || t.status() != crate::Status::Open {
-                    return Err(std::io::Error::other(
-                        "request requires one open non-epic ticket",
-                    ));
-                }
-                let record = Request {
-                    id: t.id.clone(),
-                    terminal,
-                    quote: quote.to_owned(),
-                    at: jiff::Timestamp::now().to_string(),
-                };
-                t.load_mark(GoMark {
-                    by: Source::OwnerRequest,
-                    at: record.at.clone(),
-                    request: Some(record),
-                });
-                Ok((t, Proposal::Required))
-            })?;
-            let publish = || {
-                for folder in [&go, &history] {
-                    if folder.is_symlink() {
-                        return Err(invalid(folder, "expected a directory"));
-                    }
-                    if !folder.is_dir() {
-                        fs::create_dir(folder).map_err(|e| io(folder, e))?;
-                    }
-                }
-                let record = ticket
-                    .owner_request()
-                    .ok_or_else(|| invalid(root, "missing request"))?;
-                let text =
-                    serde_json::to_string(record).map_err(|e| invalid(root, e.to_string()))?;
-                let mark = ticket
-                    .own_go()
-                    .ok_or_else(|| invalid(root, "missing approval"))?;
-                let path = go.join(&ticket.id);
-                let data = super::store::encode(&path, mark)?;
-                Self::publish(
-                    &history.join(&ticket.id),
-                    &text,
-                    false,
-                    "request history",
-                    || Ok(()),
-                )?;
-                Self::publish(&path, &data, false, "request approval", || Ok(()))?;
-                Ok(())
-            };
-            publish().map_err(|error| {
-                super::store::forget_filer(dir, &ticket.id);
-                super::store::remove(&root.join("tickets").join(format!("{}.md", ticket.id)))
-                    .err()
-                    .unwrap_or(error)
-            })?;
-            Ok(ticket)
         })
     }
 
@@ -285,7 +180,7 @@ impl Repository {
     /// Refuses a missing ticket or failed write.
     pub fn note(root: &Path, id: &str, actor: &str, text: &str) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
+            Self::write_record(root, dir, |repo| {
                 let mut ticket = repo
                     .get(id)
                     .cloned()
@@ -293,7 +188,6 @@ impl Repository {
                 ticket.add_note(actor, text);
                 Ok((ticket, Proposal::Exempt))
             })
-            .map(|(ticket, _)| ticket)
         })
     }
 
@@ -307,7 +201,7 @@ impl Repository {
         build: impl FnOnce(&Ticket) -> Result<Option<String>, String>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
+            Self::write_record(root, dir, |repo| {
                 let mut ticket = repo
                     .get(id)
                     .cloned()
@@ -317,7 +211,6 @@ impl Repository {
                 }
                 Ok((ticket, Proposal::Exempt))
             })
-            .map(|(ticket, _)| ticket)
         })
     }
 
@@ -409,6 +302,53 @@ impl Repository {
             ));
         }
         Ok(())
+    }
+
+    // A ticket edit does not alter a saved card or any migration input.
+    fn write_record(
+        root: &Path,
+        store: &Path,
+        edit: impl FnOnce(&Self) -> std::io::Result<(Ticket, Proposal)>,
+    ) -> Result<Ticket, RepositoryError> {
+        let mut sources = BTreeMap::new();
+        let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
+        let (ticket, proposal) = edit(&repo).map_err(|error| io(root, error))?;
+        let id = ticket.id.clone();
+        let added_dep = ticket.blocked_by.iter().any(|blocker| {
+            repo.get(&id)
+                .is_none_or(|old| !old.blocked_by.contains(blocker))
+        });
+        repo.tickets.insert(id.clone(), ticket);
+        repo.validate()?;
+        repo.resolve_blockers();
+        let ticket = repo
+            .tickets
+            .remove(&id)
+            .ok_or_else(|| invalid(root, "missing edited ticket"))?;
+        if matches!(proposal, Proposal::Required)
+            || (matches!(proposal, Proposal::IfWaiting) && repo.waiting_for_approval(&ticket))
+        {
+            crate::work_approval::require(&ticket).map_err(|error| io(root, error))?;
+        }
+        let path = root.join("tickets").join(format!("{id}.md"));
+        if added_dep
+            && let Some((_, reason)) = repo.dependency_errors.iter().find(|(key, _)| key == &id)
+        {
+            return Err(invalid(&path, reason.clone()));
+        }
+        let text = Self::checked_text(root, &ticket)?;
+        let original = sources.get(&path);
+        if original != Some(&text) {
+            Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
+                let mut current = BTreeMap::new();
+                Self::load_snapshot(root, Some(&mut current), Some(store))?;
+                if current != sources {
+                    return Err(invalid(root, "tickets changed since read"));
+                }
+                Ok(())
+            })?;
+        }
+        Ok(ticket)
     }
 
     fn write_locked(
