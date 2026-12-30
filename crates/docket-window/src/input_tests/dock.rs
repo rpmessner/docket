@@ -575,7 +575,7 @@ fn evidence_fixture(width: f32, appearance: docket_platform::Appearance) -> Sess
                 .unwrap();
         }
     }
-    super::schedule_card(&root, ID);
+    schedule_card(&root, ID);
     let mut model = Model::default();
     model.limits.global = Some(8);
     model.theme = Theme::default().resolve(Some(appearance)).pinned();

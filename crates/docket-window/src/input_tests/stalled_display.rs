@@ -19,6 +19,10 @@ fn id(n: u8) -> String {
 }
 
 fn fixture(width: f32, question: bool) -> Session {
+    fixture_with_slot(width, question, false)
+}
+
+fn fixture_with_slot(width: f32, question: bool, waiting_for_slot: bool) -> Session {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     write(&root.join("docket.toml"), "prefix = 'harbor'\n");
@@ -32,12 +36,13 @@ fn fixture(width: f32, question: bool) -> Session {
             &root.join(format!("tickets/{id}.md")),
             &COMPLETE
                 .replace("test-1", &id)
-                .replace("Read me", &format!("Harbor work {n}"))
-                .replace(
-                    "status: open",
-                    "status: in_progress\ngo: { by: owner, at: '2026-12-01T00:00:00Z' }",
-                ),
+                .replace("Read me", &format!("Harbor work {n}")),
         );
+        if n == 2 && waiting_for_slot {
+            super::schedule_card(&root, &id);
+        } else if n < 13 {
+            super::start_card(&root, &id);
+        }
         if n == 2 || (5..=10).contains(&n) {
             let folder = root.join("builds").join(&id);
             fs::create_dir_all(&folder).unwrap();
@@ -96,105 +101,72 @@ fn fixture(width: f32, question: bool) -> Session {
     }
     shell.live = Some([id(4), id(11), id(12)].into());
     shell.remember_status_builds();
-    break_record(&root, question);
+    if question {
+        break_question(&root);
+    }
     let config = dir.path().join("config.toml");
     write(
         &config,
         &format!("repos = [{root:?}]\nnotifications = false\n"),
     );
     shell.model = Some(Model::read(&config));
-    let mut s = Session::with_shell(shell, dir, width, 850.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.request(docket_wire::Request::Send(docket_wire::Action::FocusEpic(
-            "@none".into(),
-        )));
-    });
-    s.draw();
-    s
+    Session::with_shell(shell, dir, width, 850.)
 }
 
-fn break_record(root: &Path, question: bool) {
-    if question {
-        let store = Questions::open(root).unwrap();
-        let q = store
-            .create(Draft {
-                ticket: Some(id(13)),
-                pull: None,
-                title: "Fixture question".into(),
-                kind: Kind::Confirm,
-                options: Vec::new(),
-                recommendation: Some("yes".into()),
-                asked_by: None,
-                ask: "Check the fixture.".into(),
-                evidence: Vec::new(),
-            })
-            .unwrap();
-        let path = root.join(format!(".git/docket/questions/{}.md", q.header.id));
-        let text = fs::read_to_string(&path).unwrap();
-        write(
-            &path,
-            &text.replacen("\"id\":", "\"future_field\": true, \"id\":", 1),
-        );
-    } else {
-        let path = root.join(".git/docket/hold/harbor-13");
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        write(&path, "unreadable hold");
-    }
-}
-
-#[test]
-fn home_stuck_and_footer_use_the_same_four_tickets() {
-    let mut s = fixture(1600., false);
-    assert!(s.visible("4 stuck"));
-    s.shell.update(&mut s.app, |shell, _| {
-        let (reply, _) = shell.request(docket_wire::Request::Send(docket_wire::Action::Home));
-        assert!(matches!(reply, docket_wire::Reply::State(_)));
-    });
-    s.draw();
-    assert!(s.visible("4 stuck"));
-    assert!(
-        s.visible("Home Stuck 4"),
-        "Home must show the footer's four stuck tickets"
+fn break_question(root: &Path) {
+    let store = Questions::open(root).unwrap();
+    let q = store
+        .create(Draft {
+            ticket: Some(id(13)),
+            pull: None,
+            title: "Fixture question".into(),
+            kind: Kind::Confirm,
+            options: Vec::new(),
+            recommendation: Some("yes".into()),
+            asked_by: None,
+            ask: "Check the fixture.".into(),
+            evidence: Vec::new(),
+        })
+        .unwrap();
+    super::block_card(root, &id(13), "Check the fixture.", &q.header.id);
+    let path = root.join(format!(".git/docket/questions/{}.md", q.header.id));
+    let text = fs::read_to_string(&path).unwrap();
+    write(
+        &path,
+        &text.replacen("\"id\":", "\"future_field\": true, \"id\":", 1),
     );
-    for n in 1..=4 {
-        assert!(s.visible(&format!("Home number {}", id(n))));
-    }
-    assert!(s.visible("Home Building 2"));
-    assert!(s.visible("Home Finishing up 6"));
-    assert!(s.visible("Home Blocked 1"));
 }
 
 #[test]
-fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
-    let mut s = fixture(1198., false);
-    for (n, reason) in [
-        (1, "Build stopped at a prompt"),
-        (2, "Claimed, nothing running"),
-        (3, "Usage limit reached"),
-        (4, "Check running for over 45 minutes"),
-    ] {
-        assert!(s.visible(&format!("Home fact {} {reason}", id(n))));
+fn board_keeps_stuck_work_in_progress_and_list_shows_the_diagnostic_count() {
+    let mut s = fixture(1600., false);
+    s.bounds("Column In progress (12)");
+    for n in 1..=4 {
+        s.bounds(&format!("Board card {}", id(n)));
     }
-    s.bounds("Home Stuck 4");
-    s.shell
-        .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
-    s.draw();
-    assert_eq!(s.state().screen, "List");
-    for n in 1..=13 {
-        let found = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.list_contains(&id(n)));
-        assert_eq!(found, n <= 4, "{} in the Stuck List", id(n));
-        if n <= 4 {
-            s.bounds(&format!("List {} Stuck", id(n)));
-        }
-    }
+    s.click_target("List");
+    s.bounds("4 stuck");
+    let root = s.dir.path().join("alpha");
+    let ids: std::collections::BTreeSet<_> = s.state().stalled[&root]
+        .iter()
+        .map(|row| row.id.clone())
+        .collect();
+    assert_eq!(ids, (1..=4).map(id).collect());
+}
+
+#[test]
+fn stuck_chip_returns_to_the_board_without_reclassifying_cards() {
+    let mut s = fixture(1198., false).on_list();
+    s.click_target("4 stuck");
+    assert_eq!(s.state().tickets, "Home");
+    s.bounds("Column In progress (12)");
+    s.bounds("Column Blocked (0)");
 }
 
 #[test]
 fn a_herdr_outage_keeps_the_last_successful_stuck_count() {
     for width in [1198., 658.] {
-        let mut s = fixture(width, false);
+        let mut s = fixture(width, false).on_list();
         s.bounds("4 stuck");
         s.shell.update(&mut s.app, |shell, cx| {
             shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
@@ -207,29 +179,20 @@ fn a_herdr_outage_keeps_the_last_successful_stuck_count() {
 }
 
 #[test]
-fn unreadable_hold_and_question_are_blocked_on_home_and_list() {
-    for (question, warning) in [
-        (false, "Its hold can't be read"),
-        (true, "Its question can't be read"),
-    ] {
-        let mut s = fixture(658., question);
-        s.bounds("Home Blocked 1");
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.view_all(State::Blocked, cx);
-        });
-        s.draw();
-        s.bounds("List harbor-13 Blocked");
-        s.bounds(&format!("List harbor-13 · {warning}"));
-        s.hit("harbor-13");
-        s.bounds("Reader status Blocked");
-        s.bounds("reader status reason");
-    }
+fn unreadable_question_leaves_its_saved_wait_blocked_on_board_and_list() {
+    let mut s = fixture(658., true);
+    s.bounds("Column Blocked (1)");
+    s.click_target("List");
+    s.type_search("harbor-13");
+    s.bounds("List harbor-13 Blocked");
+    s.open_fixture_ticket("harbor-13");
+    s.bounds("Reader status Blocked");
+    s.bounds("reader status reason");
 }
 
 #[test]
 fn unreadable_question_does_not_increase_stalled_count() {
-    let mut s = fixture(658., true);
-    s.bounds("Home Blocked 1");
+    let mut s = fixture(658., true).on_list();
     s.bounds("4 stuck");
 }
 
@@ -308,11 +271,10 @@ fn rank_claim(s: &mut Session, stopped: bool) {
 
 #[test]
 fn prepared_claim_in_the_slot_line_is_not_stalled() {
-    let mut s = fixture(1198., false);
+    let mut s = fixture_with_slot(1198., false, true).on_list();
     rank_claim(&mut s, false);
-    s.bounds("Home Stuck 3");
     s.bounds("3 stuck");
-    assert!(!s.visible("Home fact harbor-02 Claimed, nothing running"));
+    s.bounds("List harbor-02 Ready");
 }
 
 #[test]
@@ -321,7 +283,7 @@ fn grant_lapses_share_the_home_list_and_footer_stall() {
         JobKind,
         history::{Event, GrantLapses, WaitLine},
     };
-    let mut s = fixture(1198., false);
+    let mut s = fixture_with_slot(1198., false, true).on_list();
     rank_claim(&mut s, false);
     let line = |event| {
         WaitLine::new(
@@ -351,7 +313,6 @@ fn grant_lapses_share_the_home_list_and_footer_stall() {
         cx.notify();
     });
     s.draw();
-    s.bounds("Home fact harbor-02 Got a slot but didn't start");
     s.bounds("alpha · 3 grants ran out unused");
     s.bounds("Launcher refused: expected an unclaimed ticket.");
     s.bounds("project stalled alpha");
@@ -359,7 +320,7 @@ fn grant_lapses_share_the_home_list_and_footer_stall() {
     s.shell
         .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
     s.draw();
-    s.bounds("List harbor-02 · Got a slot but didn't start");
+    s.bounds("List harbor-02 Ready");
 }
 
 #[test]
@@ -368,7 +329,7 @@ fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
         JobKind,
         history::{Event, GrantLapses, WaitLine},
     };
-    let mut s = fixture(658., false);
+    let mut s = fixture_with_slot(658., false, true).on_list();
     rank_claim(&mut s, false);
     let history = [Event::Granted, Event::Started].map(|event| {
         WaitLine::new(
@@ -390,13 +351,19 @@ fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
     s.draw();
     assert!(!s.visible("project stalled alpha"));
     assert!(!s.visible("alpha · 1 grant ran out unused"));
-    s.bounds("Home Building 2");
+    s.type_search("harbor-11");
+    s.bounds("List harbor-11 In progress");
 }
 
 #[test]
 fn vanished_claim_after_started_then_freed_is_stalled() {
-    let mut s = fixture(1198., false);
+    let mut s = fixture(1198., false).on_list();
     rank_claim(&mut s, true);
-    s.bounds("Home fact harbor-02 Claimed, nothing running");
     s.bounds("4 stuck");
+    let root = s.dir.path().join("alpha");
+    assert!(
+        s.state().stalled[&root]
+            .iter()
+            .any(|row| row.id == "harbor-02")
+    );
 }

@@ -89,7 +89,6 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
             write(&tickets.join(format!("{id}.md")), &text);
         }
     }
-    super::schedule_card(&root, ID);
     let mut model = Model::default();
     model.limits.global = Some(8);
     model.add_repo(Repository::load(&root).unwrap());
@@ -113,7 +112,7 @@ fn from_step_opens_the_exact_saved_blocked_ticket() {
         .unwrap()
         .create(Some(CHILD), "Check this.", "I will check it.", None, "t99")
         .unwrap();
-    super::wait_for_step(&root, CHILD, "Check this.", &step.id);
+    super::block_card(&root, CHILD, "Check this.", &step.id);
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().unwrap();
         model.repos[0] = Repository::load(&root).unwrap().into();
@@ -128,28 +127,17 @@ fn from_step_opens_the_exact_saved_blocked_ticket() {
 }
 
 fn open_from(s: &mut Session, route: &str) -> &'static str {
-    match route {
-        "Board" => {
-            s.click_target("Column Backlog");
-            "Board card test-1.1"
-        }
-        "Questions" => {
-            let (_, id) = s.ask(None);
-            s.hit("beta");
-            s.hit("Project picker");
-            s.click_target("Choose All projects");
-            s.click_target("Open Review desk");
-            s.hit(&format!("decision alpha {id}"));
-            if s.visible("question ticket test-1.1") {
-                "question ticket test-1.1"
-            } else {
-                "evidence"
-            }
-        }
-        _ => {
-            s.hit(route);
-            CHILD
-        }
+    if route == "Questions" {
+        let (_, id) = s.ask(None);
+        s.hit("beta");
+        s.hit("Project picker");
+        s.click_target("Choose All projects");
+        s.click_target("Open Review desk");
+        s.hit(&format!("decision alpha {id}"));
+        "question ticket test-1.1"
+    } else {
+        s.hit(route);
+        CHILD
     }
 }
 
@@ -172,7 +160,7 @@ fn reader_returns_to_origin() {
                 let offsets = other_offsets(&mut s);
                 let row = s.bounds(target);
                 s.hit(target);
-                assert!(s.visible("reader panel"));
+                assert!(s.visible("reader panel"), "{route} at {width}: {target}");
                 if escape {
                     s.list_key("escape");
                 } else {
@@ -226,12 +214,12 @@ fn reader_list_search_keeps_keyboard_navigation() {
 #[test]
 fn reader_keyboard_at_scroll_extremes() {
     use super::kit::key;
-    for route in ["Home", "List"] {
+    for route in ["Board", "List"] {
         for width in [658., 1198.] {
             for at_end in [false, true] {
                 let mut s = timetable(width, 550., TITLE);
+                s.click_target(route);
                 if route == "List" {
-                    s.hit("List");
                     s.type_search(ID);
                 }
                 s.open_fixture_ticket(ID);
@@ -251,16 +239,7 @@ fn reader_keyboard_at_scroll_extremes() {
                     }
                 }
                 assert!(s.visible("Tooltip Close"), "{route} {width}");
-                for k in ["tab", "tab", "tab", "down"] {
-                    key(&mut s, k);
-                }
-                let menu = format!("row menu {ID}");
-                assert!(s.visible(&menu), "{route} {width}");
-                key(&mut s, "escape");
-                assert!(!s.visible(&menu));
-                for k in ["shift-tab", "shift-tab", "shift-tab", "space"] {
-                    key(&mut s, k);
-                }
+                key(&mut s, "space");
                 assert!(!s.visible("reader panel"), "{route} {width}");
                 if route == "List" {
                     s.list_key("enter");
@@ -269,33 +248,6 @@ fn reader_keyboard_at_scroll_extremes() {
             }
         }
     }
-}
-
-#[test]
-fn keyboard_parks_from_ticket_menu() {
-    let mut s = timetable(658., 900., TITLE);
-    s.open_fixture_ticket(ID);
-    s.scroll_at(300., -300.);
-    s.draw();
-    assert!(s.state().scroll.drawer[1] < 0.);
-    s.hit(&format!("More actions for {ID}"));
-    for k in ["down", "enter"] {
-        super::kit::key(&mut s, k);
-    }
-    s.bounds("reader Backlog");
-    s.hit("Undo");
-    s.bounds("reader Approved");
-}
-
-#[test]
-fn unknown_build_state_locks_the_direct_button() {
-    let mut s = Session::sized(658., 900.);
-    s.open_fixture_ticket(CHILD);
-    s.bounds("Build state unknown");
-    s.hit("Approve");
-    s.row_action(CHILD, "Move to Backlog");
-    assert!(!s.visible("backlog Park test-1.1"));
-    s.bounds("reader Not decided");
 }
 
 #[test]
@@ -326,27 +278,10 @@ fn closed_reader_has_no_actions() {
     assert!(!s.visible(&format!("More actions for {CHILD}")));
 }
 
-#[test]
-fn approval_remains_reachable_in_a_short_split() {
-    let title = format!("{TITLE} before the morning rush begins on the eastern run");
-    let mut s = timetable(1198., 480., &title);
-    s.shell
-        .update(&mut s.app, |shell, _| shell.divider.share = 9900);
-    s.draw();
-    s.open_fixture_ticket(ID);
-    s.hit(&format!("More actions for {ID}"));
-    let menu = s.bounds(&format!("row menu {ID}"));
-    assert!(
-        menu.bottom() <= s.bounds("build indicator").top(),
-        "{menu:?}"
-    );
-}
-
 // Inspect actual painted rows: the body must never bleed into the gutters or rules.
 fn check_edges(s: &mut Session, name: &str, scrolled: bool) {
     let panel = s.bounds("reader panel");
     let top = u32::from(s.bounds("reader header").bottom());
-    let bottom = u32::from(s.bounds("reader footer").top().round()).saturating_sub(1);
     let theme = s.window_theme();
     let png = s.shell.update(&mut s.app, |shell, _| {
         shell.scale = 1.;
@@ -360,10 +295,8 @@ fn check_edges(s: &mut Session, name: &str, scrolled: bool) {
         }
     };
     row(top, if scrolled { theme.accent } else { theme.muted });
-    row(bottom, theme.border);
     for i in 1..=7 {
         row(top.saturating_add(1).saturating_add(i), theme.chrome);
-        row(bottom.saturating_sub(i), theme.chrome);
     }
     if let Some(dir) = std::env::var_os("DOCKET_BOOKENDS") {
         let suffix = if scrolled { "-scrolled" } else { "" };
@@ -405,10 +338,10 @@ fn reader_bookends() {
         // Six pixels between panels, plus the two one-pixel borders.
         assert_eq!(panel.bottom() + px(8.), s.bounds("footer panel").top());
         let header = s.bounds("reader header");
-        let footer = s.bounds("reader footer");
+        let chat = s.bounds("Chat about this");
         assert_eq!(panel.top(), header.top());
-        assert_eq!(panel.bottom(), footer.bottom());
-        assert!(header.bottom() < body.top() && body.bottom() < footer.top());
+        assert!(panel.contains(&chat.center()));
+        assert!(header.bottom() < body.top() && body.bottom() < chat.top());
         check_edges(&mut s, name, false);
         let anchor = if name == "658" {
             "brief.md"
@@ -422,7 +355,7 @@ fn reader_bookends() {
         check_edges(&mut s, name, true);
         assert_eq!(s.bounds("reader viewport"), body);
         assert_eq!(s.bounds("reader header"), header);
-        assert_eq!(s.bounds("reader footer"), footer);
+        assert_eq!(s.bounds("Chat about this"), chat);
         assert_eq!(s.bounds("Close"), close);
         assert!(s.state().scroll.drawer[1] < 0.);
     }
@@ -448,9 +381,8 @@ fn reader_header_wraps() {
             s.draw();
             let body = s.bounds("reader body");
             let close = s.bounds("Close");
-            let status = s.bounds("reader Approved");
-            let first = s.bounds("Do first");
-            let menu = s.bounds(&format!("More actions for {ID}"));
+            let status = s.bounds("Reader status Backlog");
+            let chat = s.bounds("Chat about this");
             let (number, heading) = s.app.update(|cx| {
                 let layouts = &cx.global::<super::TextTargets>().0;
                 (layouts[ID].clone(), layouts[title].clone())
@@ -464,14 +396,12 @@ fn reader_header_wraps() {
             assert!(number.bounds().right() <= close.left());
             assert!(close.bottom() <= heading.top());
             let header = s.bounds("reader header");
-            let footer = s.bounds("reader footer");
             for (row, cell) in [
                 (header, number.bounds()),
                 (header, close),
                 (body, heading),
-                (footer, status),
-                (footer, first),
-                (footer, menu),
+                (body, status),
+                (s.bounds("reader panel"), chat),
             ] {
                 assert!(
                     row.left() <= cell.left()
@@ -481,13 +411,10 @@ fn reader_header_wraps() {
                     "{cell:?} vs {row:?}"
                 );
             }
-            assert!(first.right() <= menu.left());
-            // The key's 3px bottom edge puts the center of its measured interior 1px higher.
-            assert_eq!(first.center().y + px(1.), menu.center().y);
             if minimum {
                 assert!(body.size.width <= px(268.));
             }
-            assert!(status.right() <= first.left() || status.bottom() <= first.top());
+            assert!(status.bottom() <= chat.top());
         }
     }
 }
@@ -506,7 +433,7 @@ fn reader_park_captures() {
         let mut s = timetable(width, height, title);
         if name.starts_with("reader") {
             s.open_fixture_ticket(ID);
-            assert!(s.visible(&format!("More actions for {ID}")));
+            s.bounds("Chat about this");
         }
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: gpui::point(gpui::px(2.), gpui::px(2.)),

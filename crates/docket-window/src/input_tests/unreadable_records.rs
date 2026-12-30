@@ -1,4 +1,4 @@
-use super::{Model, Session, TextTargets};
+use super::{Model, Session};
 use docket_core::question::{Draft, Kind, Questions};
 use std::{fs, io::Write as _, path::Path};
 
@@ -27,7 +27,7 @@ fn question(store: &Questions, ticket: &str, title: &str) -> String {
         .id
 }
 
-fn session(width: f32, broken_question: bool) -> Session {
+fn session(width: f32) -> Session {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     write(&root.join("docket.toml"), "prefix = 'test'\n");
@@ -39,22 +39,13 @@ fn session(width: f32, broken_question: bool) -> Session {
     );
     let store = Questions::open(&root).unwrap();
     question(&store, "test-1.2", "The readable question");
-    if broken_question {
-        let id = question(&store, "test-1.1", "The unreadable question");
-        let path = root.join(format!(".git/docket/questions/{id}.md"));
-        let raw = fs::read_to_string(&path).unwrap();
-        write(
-            &path,
-            &raw.replacen("\"id\":", "\"future_field\": true,\n  \"id\":", 1),
-        );
-    } else {
-        let hold = root.join(".git/docket/hold/test-1.1");
-        fs::create_dir_all(hold.parent().unwrap()).unwrap();
-        write(
-            &hold,
-            r#"{"reason":"Wait","waits_on":"owner","by":"t1","at":"2026-12-14T00:00:00Z","approved_at":"2026-12-14T00:00:00Z","future_field":true}"#,
-        );
-    }
+    let id = question(&store, "test-1.1", "The unreadable question");
+    let path = root.join(format!(".git/docket/questions/{id}.md"));
+    let raw = fs::read_to_string(&path).unwrap();
+    write(
+        &path,
+        &raw.replacen("\"id\":", "\"future_field\": true,\n  \"id\":", 1),
+    );
     let config = dir.path().join("config.toml");
     write(
         &config,
@@ -62,24 +53,6 @@ fn session(width: f32, broken_question: bool) -> Session {
     );
     shell.model = Some(Model::read(&config));
     Session::with_shell(shell, dir, width, 800.)
-}
-
-#[test]
-fn unreadable_hold_has_one_blocked_card_and_the_same_reader_reason() {
-    for width in [1198., 658.] {
-        let mut s = session(width, false);
-        s.graph();
-        assert!(s.visible("Graph node test-1.1 Blocked"));
-        s.open_fixture_ticket("test-1.1");
-        s.draw();
-        assert!(s.visible("Reader status Blocked"));
-        assert!(s.visible("reader status reason"));
-        assert!(!s.visible("reader footer"));
-        assert!(
-            !s.app
-                .update(|cx| cx.global::<TextTargets>().0.contains_key("No blockers"))
-        );
-    }
 }
 
 #[test]
@@ -125,7 +98,7 @@ fn unreadable_step_is_marked_without_actions_beside_a_usable_step() {
 #[test]
 fn unreadable_question_keeps_the_readable_question_in_the_queue() {
     for width in [1198., 658.] {
-        let mut s = session(width, true);
+        let mut s = session(width);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.activate(crate::Event::ShowQuestions, None, cx);
         });

@@ -196,9 +196,9 @@ pub(super) fn drag_card(s: &mut Session, id: &str, destination: &str) {
     let at = s.bounds(&format!("Board card {id}")).center();
     let target = s.bounds(&format!("Column {destination}")).center();
     s.press(at.x.into(), at.y.into());
-    for pos in [point(at.x, at.y + px(13.)), target] {
+    for _ in 0..2 {
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position: pos,
+            position: target,
             pressed_button: Some(MouseButton::Left),
             ..Default::default()
         }));

@@ -38,8 +38,9 @@ fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
 
 #[test]
 fn review_desk_heading_leaves_two_finger_swipe_to_history() {
-    let mut s = Session::open();
-    s.click_target("Open Review desk");
+    let mut s = Session::open().on_list();
+    s.hit("Graph");
+    s.hit("Needs you");
     let before = s.state().history_position;
     assert!(before > 0);
     s.app.update(|cx| cx.set_global(Page(Back)));

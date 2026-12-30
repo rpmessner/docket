@@ -27,6 +27,17 @@ fn reload_graph(s: &mut Session) {
 #[test]
 fn jump_to_epic() {
     let mut s = graph(1198.);
+    let root = s.dir.path().join("docket");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    start_card(&root, "docket-q4a.18");
+    reload_graph(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
         shell.desk.layout = crate::desk::State::SplitTickets;
         shell.live = Some([String::from("docket-q4a.18")].into());
@@ -291,13 +302,12 @@ fn graph_counts_follow_the_shared_status_order() {
         let mut s = graph(width);
         s.draw();
         let order = [
-            "Building",
-            "Finishing up",
-            "On deck",
+            "Backlog",
+            "Ready",
+            "In progress",
+            "Review",
             "Blocked",
-            "Stuck",
             "Done",
-            "Needs your approval",
         ]
         .map(|label| {
             let b = s.bounds(&format!("Graph count {label}"));

@@ -127,30 +127,18 @@ fn topbar_capture() {
 }
 
 #[test]
-fn arrows_change_project_and_tab_reaches_picker() {
+fn board_project_picker_can_select_a_hidden_project_by_keyboard() {
     let mut s = sample(658.);
-    s.hit("docket");
-    s.draw();
-    s.list_key("left");
-    s.draw();
-    assert_eq!(s.state().repo.as_deref(), Some("herdr"));
-    s.list_key("right");
-    s.draw();
-    assert_eq!(s.state().repo.as_deref(), Some("docket"));
-    // Step past "+2 more need you" to the Projects menu trigger.
-    for key in ["tab", "tab"] {
+    s.click_target("Board");
+    s.click_target("Project picker");
+    assert!(s.visible("Choose jazz"));
+    for key in ["j", "a", "z", "z"] {
         s.list_key(key);
-        s.draw();
     }
     s.list_key("enter");
-    s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    }));
-    s.draw();
-    assert!(s.visible("Choose jazz"));
-    s.hit("All projects");
-    s.draw();
-    assert!(s.visible("All projects tab"));
+    assert_eq!(s.state().repo.as_deref(), Some("jazz"));
+    assert!(!s.state().all_projects);
+    s.bounds("Project picker");
 }
 
 #[test]
@@ -230,7 +218,7 @@ fn selected_in_place() {
         let mut edge = s.bounds("All projects tab").right();
         let picker = s.bounds("Project picker");
         assert_eq!(picker.top() > local.bottom(), width == 658);
-        let board = s.bounds(if width == 658 { "Tickets" } else { "Home" });
+        let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
         let visible_repos: &[&str] = &["skills", "herdr", "docket"];
         for &name in visible_repos {
@@ -247,7 +235,12 @@ fn selected_in_place() {
             edge = tab.right();
         }
         if width == 658 {
-            assert!(s.visible("+2 more need you"));
+            let hidden = ["form-engine-next", "jazz"]
+                .into_iter()
+                .filter(|name| !s.visible(&format!("repo frame {name}")))
+                .count();
+            assert!(hidden > 0);
+            s.bounds(&format!("+{hidden} more need you"));
         }
         assert!(picker.right() <= px(f32::from(width)));
     }
@@ -544,7 +537,7 @@ fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
                 assert!(s.visible("repo frame dockyard"));
                 assert!(s.visible("repo frame dotcraft"));
                 assert!(s.visible("repo frame skyline"));
-                assert!(s.visible("+2 more need you"));
+                s.bounds("+1 more need you");
             }
 
             let dockyard_mark = s.bounds("project mark dockyard DC");
@@ -595,35 +588,15 @@ fn one_overflow_fixture() -> Session {
 }
 
 #[test]
-fn arrows_traverse_pinned_all_projects_tab() {
+fn board_picker_keyboard_traverses_all_projects_and_the_first_repo() {
     let mut s = one_overflow_fixture();
-
-    s.hit("dockyard");
-    s.draw();
-    assert!(!s.state().all_projects);
-    assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
-
-    // Click the selected tab so it has the project strip's focus handle.
-    s.hit("dockyard");
-    s.draw();
-    s.list_key("left");
-    s.draw();
-    assert!(
-        s.state().all_projects,
-        "Left from first repo should activate pinned All projects"
-    );
-
-    s.list_key("right");
-    s.draw();
-    assert!(!s.state().all_projects);
-    assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
-
-    s.list_key("left");
-    s.draw();
+    s.click_target("Board");
+    s.click_target("Project picker");
+    s.list_key("enter");
     assert!(s.state().all_projects);
-    s.list_key("left");
-    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
+    s.click_target("Project picker");
+    s.list_key("down");
+    s.list_key("enter");
     assert!(!s.state().all_projects);
-    // Left from All wraps to the last visible tab. One project is in "+1 more", so herald is last.
-    assert_eq!(s.state().repo.as_deref(), Some("herald"));
 }

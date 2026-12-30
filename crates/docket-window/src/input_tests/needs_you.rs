@@ -70,6 +70,12 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
             )
             .unwrap(),
         );
+        questions
+            .iter_mut()
+            .find(|q| q.header.title == "Keep offline drafts for 30 days?")
+            .unwrap()
+            .header
+            .created = "2026-12-14T20:05:00Z".into();
         questions.push(answered);
         model.messages.insert(root.clone(), mail.list().unwrap());
         model.steps.insert(
@@ -82,7 +88,9 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
         cx.notify();
     });
     s.draw();
-    s.hit("Decisions");
+    if width < 860. {
+        s.click_target("Decisions");
+    }
     s
 }
 
@@ -164,7 +172,7 @@ fn compact_light_keeps_metadata_below_the_title() {
 #[test]
 fn done_lists_outcomes_without_counting_them_as_waiting() {
     let mut s = desk(1198., 786., Appearance::Dark);
-    s.hit("Done");
+    s.hit("Needs you filter Done");
     s.draw();
     shot(&mut s, "done-dark", "after");
     assert!(!s.visible("decision title Use a shorter invite link?"));
@@ -307,6 +315,11 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     let mut s = Session::sized(658., 760.);
     let title = "Choose the platform label";
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
+    });
+    s.draw();
     s.hit("Decisions");
     s.hit(&format!("decision {title}"));
     s.row_action(&id, "Not now");

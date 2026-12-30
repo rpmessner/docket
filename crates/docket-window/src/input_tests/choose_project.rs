@@ -58,7 +58,9 @@ fn fixture(width: f32, populated: bool) -> Session {
     s.draw();
     s.hit("Project picker");
     s.hit("All projects");
-    s.hit("Decisions");
+    if width < 860. {
+        s.click_target("Decisions");
+    }
     s
 }
 

@@ -461,9 +461,9 @@ fn capacity_condenses_only_when_the_row_runs_out_of_room() {
     if !isolated("capacity_condenses_only_when_the_row_runs_out_of_room") {
         return;
     }
-    let mut s = coordinator_fixture(859., false, false, "docket-map.5");
+    let mut s = coordinator_fixture(1198., false, false, "docket-map.5");
     assert!(checkins_text(&mut s));
-    let boundary = (658..859)
+    let boundary = (658..1198)
         .rev()
         .find(|&width| {
             resize(&mut s, width);
@@ -639,7 +639,7 @@ fn capacity_has_scope_at_both_footer_widths() {
         one_row(
             &mut s,
             &[
-                "Start repo coordinator + chat",
+                "coordinator status",
                 "2 stuck",
                 running,
                 limit,

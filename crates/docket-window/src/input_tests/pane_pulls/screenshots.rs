@@ -4,7 +4,7 @@ const FIRST: &str = "https://github.com/user-attachments/assets/123";
 const SECOND: &str = "https://raw.githubusercontent.com/demo/app/main/after.png";
 
 pub(in crate::input_tests) fn list(width: u16, body: &str) -> Session {
-    let mut s = Session::sized(f32::from(width), 540.);
+    let mut s = Session::sized(f32::from(width), 540.).on_list();
     let rows = (5..=7)
         .map(|n| {
             let item = SAMPLE
