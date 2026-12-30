@@ -217,51 +217,6 @@ pub fn discover(pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
     discover_in(runtime()?, pid, ".sock")
 }
 
-/// Find the unique local pairing courier endpoint, not the automation socket.
-/// # Errors
-/// Fails if no unique pairing window is listening or discovery fails.
-pub fn connect_pairing() -> io::Result<Connection> {
-    discover_in(runtime()?, None, ".pair.sock")?
-        .map(|(_, connection)| connection)
-        .ok_or_else(|| io::ErrorKind::Unsupported.into())
-}
-
-/// Read one pairing courier frame, bounded before decoding.
-/// # Errors
-/// Refuses incomplete or oversized frames and read failures.
-pub fn read_pairing(stream: &Connection, limit: usize) -> io::Result<Vec<u8>> {
-    use io::{BufRead as _, Read as _};
-    let mut reader = reader(stream)?.take(
-        u64::try_from(limit)
-            .map_err(io::Error::other)?
-            .saturating_add(8),
-    );
-    let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line)? != 7 || line != b"pair/1\n" {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    line.clear();
-    reader.read_until(b'\n', &mut line)?;
-    if line.pop() != Some(b'\n') || line.len() > limit {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    Ok(line)
-}
-
-/// # Errors
-/// Refuses invalid pairing frames or write failures.
-pub fn write_pairing(stream: &Connection, bytes: &[u8], limit: usize) -> io::Result<()> {
-    use io::Write as _;
-    if bytes.len() > limit || bytes.contains(&b'\n') {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let mut writer = writer(stream)?;
-    writer.write_all(b"pair/1\n")?;
-    writer.write_all(bytes)?;
-    writer.write_all(b"\n")?;
-    writer.flush()
-}
-
 fn discover_in(
     dir: PathBuf,
     pid: Option<u32>,
@@ -351,13 +306,6 @@ mod server {
         /// Fails if the window cannot bind its private socket.
         pub fn bind() -> io::Result<Self> {
             Self::bind_in(&runtime()?, ".sock")
-        }
-
-        /// Bind the separate pairing courier endpoint from the protected window.
-        /// # Errors
-        /// Fails if the socket cannot be bound.
-        pub fn bind_pairing() -> io::Result<Self> {
-            Self::bind_in(&runtime()?, ".pair.sock")
         }
 
         fn bind_in(root: &std::path::Path, suffix: &str) -> io::Result<Self> {

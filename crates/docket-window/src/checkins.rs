@@ -511,7 +511,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if self.machines.selected.is_some() || self.single_width() < 360 {
+        if self.single_width() < 360 {
             return None;
         }
         let model = self.model.as_ref()?;
@@ -580,7 +580,7 @@ impl Shell {
     }
 
     pub(crate) fn checkins_footer_popover(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        if self.machines.selected.is_some() || !self.checkins.open() {
+        if !self.checkins.open() {
             return None;
         }
         let model = self.model.as_ref()?;

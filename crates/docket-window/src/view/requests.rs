@@ -93,7 +93,6 @@ impl Shell {
     pub(super) fn local_requests(&self) -> &[Request] {
         self.model
             .as_ref()
-            .filter(|_| self.machines.selected.is_none())
             .map_or(&[], |model| model.requests.as_slice())
     }
 

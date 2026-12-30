@@ -368,30 +368,6 @@ impl DeliveryError {
     }
 }
 
-pub(crate) fn pull_outcome(
-    route: &crate::coordinator::Route,
-    op: &str,
-    url: &str,
-) -> Result<(), DeliveryError> {
-    if !matches!(op, "merged" | "closed") || crate::forge::pull_identity(url).is_none() {
-        return Err(DeliveryError::Invalid("Invalid pull outcome".into()));
-    }
-    let address = route
-        .address()
-        .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
-    let line = format!("[docket] {op}: {url}{}", route.notice_suffix());
-    let name = get(address).map_err(DeliveryError::Refused)?.name;
-    guarded(
-        &Asker {
-            name,
-            address: address.to_owned(),
-        },
-        &line,
-        &line,
-        Caller::Inherit,
-    )
-}
-
 /// Why an offered run needs the coordinator's attention.
 #[derive(Clone, Copy, Debug)]
 pub enum ForemanOfferProblem {

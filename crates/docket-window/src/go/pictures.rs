@@ -1,7 +1,7 @@
 //! The approval picture preview shares the image queue and viewer with review evidence.
 use super::{Shell, approved::invoke};
 use crate::{
-    kit, machines,
+    kit,
     theme::{Icon, Theme},
     viewer::Viewer,
 };
@@ -12,7 +12,6 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 #[derive(Clone)]
 pub(crate) enum Target {
     Local(Arc<()>),
-    Paired(machines::Source),
 }
 
 pub(crate) type Picture = Result<Arc<RenderImage>, &'static str>;
@@ -199,7 +198,6 @@ impl Shell {
                 .filter(|local| Arc::ptr_eq(&local.id, id))?
                 .loaded
                 .get(url),
-            Target::Paired(source) => self.machines.defect_gallery(source)?.loaded.get(url),
         }
     }
 
@@ -241,7 +239,6 @@ impl Shell {
                             local.loaded.remove(&url);
                         }
                     }
-                    Target::Paired(source) => shell.machines.retry_images(source, Some(&url)),
                 }
                 cx.notify();
             },
@@ -260,24 +257,20 @@ impl Shell {
         let Some(lead) = paths.first() else {
             return missing(ticket, visual, t);
         };
-        let mut card = div()
+        let card = div()
             .relative()
             .flex()
             .flex_col()
             .gap_1()
             .items_start()
             .text_xs();
-        let target = if let Some(repo) = repo {
-            let local =
-                self.go.pictures.as_ref().filter(|local| {
-                    local.card.ticket == ticket.id && local.card.root == repo.root
-                })?;
-            Target::Local(Arc::clone(&local.id))
-        } else {
-            let gallery = self.machines.work_gallery(&ticket.id)?;
-            card = card.child(gallery.visibility(cx));
-            Target::Paired(Arc::clone(&gallery.source))
-        };
+        let repo = repo?;
+        let local = self
+            .go
+            .pictures
+            .as_ref()
+            .filter(|local| local.card.ticket == ticket.id && local.card.root == repo.root)?;
+        let target = Target::Local(Arc::clone(&local.id));
         let frame = div().w(px(252.)).h(px(140.)).max_w_full();
         let face = div()
             .size_full()

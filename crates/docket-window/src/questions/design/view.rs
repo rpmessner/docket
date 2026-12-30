@@ -53,13 +53,8 @@ impl Picture {
         cx: &Context<Shell>,
     ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
         let url = self.url.clone();
-        let source = self.source.clone();
         cx.listener(move |s, _, _, cx| {
-            if let Some(source) = &source {
-                s.open_far_image(source, Some(&url));
-            } else {
-                s.show_design(Some(&url));
-            }
+            s.show_design(Some(&url));
             cx.notify();
         })
     }
@@ -268,7 +263,6 @@ impl Shell {
         let q = &review.card;
         let mut body = stack().gap_2().child(Self::review_trigger(
             q.header.id.clone(),
-            None,
             review.pictures.len(),
             failed,
             review.local_root.is_some(),
@@ -318,7 +312,6 @@ impl Shell {
 
     fn review_trigger(
         key: String,
-        source: Option<crate::machines::Source>,
         count: usize,
         failed: usize,
         local: bool,
@@ -347,15 +340,7 @@ impl Shell {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |s, _, _, cx| {
             cx.stop_propagation();
-            if let Some(source) = &source {
-                if failed == count {
-                    s.machines.retry_images(source, None);
-                } else {
-                    s.open_far_image(source, None);
-                }
-            } else {
-                s.load_design(&key, true, None, cx);
-            }
+            s.load_design(&key, true, None, cx);
             cx.notify();
         }));
         if local {
@@ -379,9 +364,7 @@ impl Shell {
         let id = &q.header.id;
         let count = review.pictures.len();
         let mut body = stack().gap_1();
-        if review.source().is_none()
-            && let Some(next) = self.superseded_by(id)
-        {
+        if let Some(next) = self.superseded_by(id) {
             body = body.child(
                 div()
                     .text_color(rgb(t.needs_you))
@@ -390,7 +373,6 @@ impl Shell {
             );
         }
         let key = id.clone();
-        let source = review.source();
         let loading = review.pictures.iter().any(|p| p.state == State::Loading);
         let failed = review
             .pictures
@@ -404,13 +386,10 @@ impl Shell {
                 .child(format!("Loading proposal · {count} images"));
         } else {
             let local = review.local_root.is_some()
-                || (source.is_none()
-                    && self
-                        .inbox_root()
-                        .is_some_and(|r| self.design_source(r).is_local()));
-            header = header.child(Self::review_trigger(
-                key, source, count, failed, local, t, cx,
-            ));
+                || self
+                    .inbox_root()
+                    .is_some_and(|r| self.design_source(r).is_local());
+            header = header.child(Self::review_trigger(key, count, failed, local, t, cx));
         }
         if expanded {
             header = header.child(
@@ -497,8 +476,7 @@ impl Shell {
                     .child(option.to_owned()),
             );
         }
-        let source = review.source();
-        if review.can_pick(q, option) && (source.is_some() || self.superseded_by(id).is_none()) {
+        if review.can_pick(q, option) && self.superseded_by(id).is_none() {
             let send = self.reply_to(id);
             let painted = q.clone();
             let key = option.to_owned();
@@ -535,9 +513,7 @@ impl Shell {
                         .aria_label(format!("Pick {letter}: {option}"))
                 })
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if let Some(source) = &source {
-                        s.far_pick(source, &key, cx);
-                    } else if s.question(&painted.header.id) == Some(&painted) {
+                    if s.question(&painted.header.id) == Some(&painted) {
                         send(s, Response::Pick(vec![key.clone()]), cx);
                     }
                 })),
@@ -588,7 +564,6 @@ impl Shell {
                     if let Some(Err(reason)) = p.result {
                         let key = id.to_owned();
                         let url = p.url.clone();
-                        let source = p.source.clone();
                         body = body.child(
                             row()
                                 .text_xs()
@@ -609,11 +584,7 @@ impl Shell {
                                     .flex_none()
                                     .on_click(cx.listener(
                                         move |s, _, _, cx| {
-                                            if let Some(source) = &source {
-                                                s.machines.retry_images(source, Some(&url));
-                                            } else {
-                                                s.load_design(&key, false, Some(&url), cx);
-                                            }
+                                            s.load_design(&key, false, Some(&url), cx);
                                             cx.notify();
                                         },
                                     )),
@@ -632,13 +603,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<(Div, String)> {
-        let far;
-        let r = if self.machines.selected.is_some() {
-            far = self.machines.viewing_design()?;
-            &far
-        } else {
-            self.inbox.design.as_ref()?
-        };
+        let r = self.inbox.design.as_ref()?;
         if self.desk.image_question.as_ref() != Some(&r.card.header.id) {
             return None;
         }

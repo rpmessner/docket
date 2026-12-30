@@ -973,13 +973,13 @@ fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant)
     // Direct recorders test window behavior, not process startup speed. Keep
     // the scan deadline, but leave per-call retries to real clients.
     if matches!(FIXTURE.get(), Some(Some(_))) {
-        return run(hc.command()?.args(args), end, None);
+        return run(hc.command()?.args(args), end);
     }
     let read = |millis| {
         let deadline = Instant::now()
             .checked_add(Duration::from_millis(millis))
             .ok_or(io::ErrorKind::TimedOut)?;
-        run(hc.command()?.args(args), end.min(deadline), None)
+        run(hc.command()?.args(args), end.min(deadline))
     };
     match read(500) {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => read(750),
@@ -1279,97 +1279,14 @@ pub(crate) fn query_with_caller<T: DeserializeOwned>(
         // hc uses this variable to wrap a send in <hc from="…">.
         command.env_remove("HC_TERMINAL_ID");
     }
-    run(command.args(args), deadline, None)
+    run(command.args(args), deadline)
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum Far<'a> {
-    Snapshot(&'a [String]),
-    Tickets(&'a [String]),
-    Home(&'a crate::remote::HomeRequest),
-    Triage,
-    Allocation,
-    Document(&'a crate::remote::DocumentRequest),
-    Image(&'a crate::remote::ImageRequest),
-    Act(&'a crate::remote::Request),
-    Notify(&'a crate::remote::Request),
-    Retire(&'a crate::remote::Key),
-    Pair(&'a [u8]),
-}
-
-/// Only these commands can cross the machine boundary.
-/// # Errors
-/// Refuses invalid names, failed commands, oversize replies and timeouts.
-pub fn far<T: DeserializeOwned>(name: &str, deadline: Instant, op: Far<'_>) -> io::Result<T> {
-    far_command(&mut client(deadline)?, name, deadline, op)
-}
-
-fn far_command<T: DeserializeOwned>(
-    command: &mut Command,
-    name: &str,
-    deadline: Instant,
-    op: Far<'_>,
-) -> io::Result<T> {
-    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_whitespace) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let (args, bytes): (&[&str], _) = match op {
-        Far::Snapshot(ids) => (
-            &["snapshot"],
-            serde_json::to_vec(&crate::remote::Lookup {
-                v: 1,
-                read: "overview",
-                lookup: ids,
-            })?,
-        ),
-        Far::Tickets(ids) => (
-            &["snapshot"],
-            serde_json::to_vec(&crate::remote::Lookup {
-                v: 1,
-                read: "tickets",
-                lookup: ids,
-            })?,
-        ),
-        Far::Home(request) => (&["snapshot"], serde_json::to_vec(request)?),
-        Far::Triage => (&["snapshot"], br#"{"v":1,"read":"triage"}"#.to_vec()),
-        Far::Allocation => (
-            &["snapshot"],
-            serde_json::to_vec(&crate::remote::Lookup {
-                v: 1,
-                read: "allocation",
-                lookup: &[],
-            })?,
-        ),
-        Far::Document(request) => (&["snapshot"], serde_json::to_vec(request)?),
-        Far::Image(request) => (&["snapshot"], serde_json::to_vec(request)?),
-        Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
-        Far::Notify(request) => (&["notify"], serde_json::to_vec(request)?),
-        Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
-        Far::Pair(bytes) => {
-            let _request: crate::pull::signed::exchange_wire::Request =
-                crate::pull::signed::exchange_wire::decode(bytes)?;
-            (&["pair"], bytes.to_vec())
-        }
-    };
-    run(
-        command
-            .args([
-                "exec",
-                "--on",
-                name,
-                "--json",
-                "--timeout",
-                "15",
-                "-i",
-                "--",
-                "docket",
-                "remote",
-            ])
-            .args(args)
-            .arg("--json"),
-        deadline,
-        Some(&bytes),
-    )
+#[must_use]
+pub fn terminal_id(address: &str) -> bool {
+    address
+        .strip_prefix('t')
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// The only write docket makes to Herdr: register an SSH route, without login or install.
@@ -1442,46 +1359,14 @@ fn add_reply(child: &mut Child, deadline: Instant) -> io::Result<()> {
     }
 }
 
-fn run<T: DeserializeOwned>(
-    command: &mut Command,
-    deadline: Instant,
-    input: Option<&[u8]>,
-) -> io::Result<T> {
-    use std::io::Write;
+fn run<T: DeserializeOwned>(command: &mut Command, deadline: Instant) -> io::Result<T> {
     remaining(deadline)?;
     let mut child = command
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
-    let result = match (input, child.stdin.take()) {
-        (Some(data), Some(mut pipe)) => {
-            // An answer can exceed the pipe buffer. A stalled client must not
-            // keep the card in Sent past the same deadline as the reply.
-            let bytes = data.to_owned();
-            let (tx, rx) = mpsc::channel();
-            thread::Builder::new()
-                .spawn(move || {
-                    drop(tx.send(pipe.write_all(&bytes)));
-                })
-                .and_then(|_writer| {
-                    rx.recv_timeout(remaining(deadline)?)
-                        .map_err(|error| match error {
-                            mpsc::RecvTimeoutError::Timeout => {
-                                io::Error::from(io::ErrorKind::TimedOut)
-                            }
-                            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
-                        })??;
-                    read_reply(&mut child, deadline, 12_000_000)
-                })
-        }
-        (None, _) => read_reply(&mut child, deadline, 1_048_576),
-        (Some(_), None) => Err(io::Error::other("missing hc stdin")),
-    };
+    let result = read_reply(&mut child, deadline, 1_048_576);
     reap_failed(&mut child, result)
 }
 
@@ -1563,7 +1448,7 @@ fn wait_status(child: &mut Child, deadline: Instant) -> io::Result<std::process:
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Duration, Far, Instant, far_command};
+    use super::{Command, Duration, Instant};
     #[test]
     fn machine_add_is_noninteractive_and_reports_refusals() {
         let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
@@ -1612,89 +1497,6 @@ exit 1"#,
         let mut success = Command::new("sh");
         success.args(["-c", "printf 'not a directory'", "fake"]);
         super::add_with(success, "studio", "studio.invalid", end).unwrap();
-    }
-
-    #[test]
-    fn far_client_enumerates_only_allowed_verbs() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let hc = dir.path().join("hc");
-        std::fs::File::create_new(&hc)
-            .unwrap()
-            .write_all(
-                br#"set -eu
-[ "$*" = "exec --on work_mac --json --timeout 15 -i -- docket remote $VERB --json" ]
-request=$(head -c 4096)
-[ -n "$request" ]
-printf true
-"#,
-            )
-            .unwrap();
-        let request = crate::remote::Request {
-            v: 1,
-            store: "s".into(),
-            id: "a".into(),
-            project: "p".into(),
-            target: "q".into(),
-            version: "v".into(),
-            op: "answer".into(),
-            args: crate::remote::Args::Write {
-                write: "not argv".into(),
-            },
-        };
-        let key = request.key();
-        let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
-        let image = crate::remote::ImageRequest {
-            v: 1,
-            read: "detail".into(),
-            store: "s".into(),
-            project: "p".into(),
-            target: "pull".into(),
-            version: "v".into(),
-            image: "not argv".into(),
-        };
-        let document = crate::remote::DocumentRequest {
-            v: 1,
-            read: "detail".into(),
-            store: "s".into(),
-            project: "p".into(),
-            target: "app-1".into(),
-            version: "v".into(),
-            document: "not argv".into(),
-        };
-        for op in [
-            Far::Snapshot(&[]),
-            Far::Tickets(&[]),
-            Far::Triage,
-            Far::Allocation,
-            Far::Document(&document),
-            Far::Image(&image),
-            Far::Act(&request),
-            Far::Notify(&request),
-            Far::Retire(&key),
-            Far::Pair(br#"{"v":1,"store":"s","op":"hello","body":{}}"#),
-        ] {
-            let verb = match op {
-                Far::Snapshot(_)
-                | Far::Image(_)
-                | Far::Tickets(_)
-                | Far::Home(_)
-                | Far::Triage
-                | Far::Allocation
-                | Far::Document(_) => "snapshot",
-                Far::Act(_) => "act --owner",
-                Far::Notify(_) => "notify",
-                Far::Retire(_) => "retire",
-                Far::Pair(_) => "pair",
-            };
-            let mut fake = Command::new("sh");
-            fake.arg(&hc).env("VERB", verb);
-            assert!(far_command::<bool>(&mut fake, "work_mac", end, op).unwrap());
-        }
-        assert!(
-            far_command::<bool>(&mut Command::new("sh"), "--owner", end, Far::Snapshot(&[]))
-                .is_err()
-        );
     }
 
     #[test]

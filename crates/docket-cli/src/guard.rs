@@ -1,5 +1,5 @@
 //! Machine contract only. No repository discovery, record reads or policy decisions.
-use crate::{args, catalog, output, remote, ui};
+use crate::{args, catalog, output, ui};
 use docket_core::store_paths as stores;
 use serde::Serialize;
 use std::{io, path::PathBuf};
@@ -34,8 +34,6 @@ pub(super) fn paths() -> io::Result<()> {
         .filter(|cmd| cmd.flags.iter().any(|flag| flag.0 == args::OWNER))
         .map(|cmd| cmd.path.to_owned())
         .collect();
-    // The wire protocol is dispatched before the public command catalog.
-    owner_commands.push([remote::GROUP, remote::ACT].join(" "));
     owner_commands.sort_unstable();
     let registry = docket_platform::registry_dir()
         .ok_or_else(|| io::Error::other("no project registry directory"))?;

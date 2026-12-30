@@ -173,7 +173,7 @@ fn format_target(ticket: &Ticket) -> String {
 
 impl Shell {
     fn pause_ticket(&self) -> Option<(&Repository, &Ticket)> {
-        if self.machines.selected.is_some() || self.screen.document() {
+        if self.screen.document() {
             return None;
         }
         if self.screen == crate::State::Triage {

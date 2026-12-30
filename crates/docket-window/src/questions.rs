@@ -8,7 +8,6 @@ use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
-pub(crate) use cards::Inputs;
 pub(crate) mod design;
 mod feedback;
 mod notice;

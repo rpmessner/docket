@@ -87,7 +87,6 @@ pub(crate) struct Editor {
     marked: Option<Range<usize>>,
     layout: Option<TextLayout>,
     theme: Theme,
-    background: Background,
     snapshot_focused: bool,
     hint: Option<SearchHint>,
 }
@@ -103,10 +102,6 @@ enum Mode {
 struct SearchHint {
     placeholder: &'static str,
     shortcut: &'static str,
-}
-enum Background {
-    Plain,
-    Well,
 }
 fn byte(text: &str, utf16: usize) -> usize {
     let mut units = 0usize;
@@ -128,7 +123,6 @@ impl Editor {
             marked: None,
             layout: None,
             theme,
-            background: Background::Plain,
             snapshot_focused: false,
             hint: None,
         }
@@ -216,18 +210,8 @@ impl Editor {
             ..Self::search(theme, text, cx)
         }
     }
-    pub(super) fn machine(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
-        Self {
-            background: Background::Well,
-            ..Self::search(theme, text, cx)
-        }
-    }
     fn palette(&self, appearance: Option<docket_platform::Appearance>) -> Theme {
-        let mut theme = self.theme.for_appearance(appearance);
-        if matches!(self.background, Background::Well) {
-            theme.background = theme.well;
-        }
-        theme
+        self.theme.for_appearance(appearance)
     }
     pub(super) fn reason(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self::reason_draft(theme, String::new(), cx)
@@ -618,24 +602,6 @@ impl Render for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn appearance_preserves_machine_wells_and_plain_search_backgrounds() {
-        use docket_platform::Appearance::{Dark, Light};
-        let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());
-        let file = Theme::parse("background='#152030'\ndarker_background='#101420'");
-        let machine = app.new(|cx| Editor::machine(file, String::new(), cx));
-        let search = app.new(|cx| Editor::search(file, String::new(), cx));
-        app.update(|cx| {
-            for appearance in [None, Some(Light), Some(Dark)] {
-                let t = file.resolve(appearance);
-                assert_ne!(t.well, t.background);
-                assert_eq!(machine.read(cx).palette(appearance).background, t.well);
-                assert_eq!(search.read(cx).palette(appearance).background, t.background);
-            }
-            assert_eq!(search.read(cx).hint, None);
-        });
-    }
-
     #[test]
     fn native_input_replaces_unicode_and_wraps_lines() {
         let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());

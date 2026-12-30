@@ -29,7 +29,7 @@ pub fn desktop_path() -> io::Result<Option<OsString>> {
     client_path()
 }
 
-/// Search path for hc and the far coordinator launcher only.
+/// Search path for hc and coordinator launchers.
 /// # Errors
 /// Returns an error if a search directory cannot be encoded in PATH.
 pub fn client_path() -> io::Result<Option<OsString>> {

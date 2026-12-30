@@ -84,7 +84,7 @@ fn open_ticket_projection_matches_the_passive_report() {
         }
     }
     assert!(compared > 0, "empty parity fixture");
-    docket_core::remote::save_private(&path.with_extension("views.json"), &counts).unwrap();
+    crate::update::session::save_private(&path.with_extension("views.json"), &counts).unwrap();
     assert!(
         cards.is_empty(),
         "Home has tickets missing in the CLI: {:?}",

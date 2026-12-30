@@ -51,49 +51,6 @@ fn open_card(mut s: Session, width: u16, share: u8, draft: Draft) -> (Session, Q
     s.draw();
     (s, store, id)
 }
-fn harbour_question(width: u16) -> (Session, Questions, String) {
-    let title = "Which legend should the harbour map use?";
-    let (shell, dir) = kit::sample_shell(title);
-    let app = gpui::HeadlessAppContext::with_platform(
-        docket_platform::headless_text_system(),
-        std::sync::Arc::new(()),
-        docket_platform::current_headless_renderer,
-    );
-    open_card(
-        Session::with_app(app, shell, dir, f32::from(width), 820.),
-        width,
-        65,
-        Draft {
-            ticket: Some(CHILD.into()),
-            pull: None,
-            kind: Kind::Choice,
-            title: title.into(),
-            ask: "The printed guide has room for one legend. Which version should we use?".into(),
-            options: vec!["Symbols with text labels".into(), "Symbols only".into()],
-            recommendation: Some("Symbols with text labels".into()),
-            evidence: vec![CHILD.into()],
-            asked_by: None,
-        },
-    )
-}
-
-#[test]
-fn remote_secondary_actions_open_from_the_footer() {
-    let (mut s, store, id) = harbour_question(1198);
-    let question = store.show(&id).unwrap();
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.selected = Some("work_mac".into());
-        shell.machines.fixture("connected", vec![question]);
-    });
-    s.draw();
-    assert!(!s.visible("Ask for more evidence") && !s.visible("Not now"));
-    let menu = format!("More actions for {id}");
-    s.hit(&menu);
-    let ask = s.bounds("menu Ask for more evidence");
-    let later = s.bounds("menu Not now");
-    assert!(ask.bottom() <= later.top() && later.bottom() <= s.bounds(&menu).top());
-}
-
 #[test]
 fn answer_always_form() {
     for (width, appearance, name) in [

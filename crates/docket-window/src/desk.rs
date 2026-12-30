@@ -523,7 +523,6 @@ impl Shell {
     }
     pub(super) fn saved_columns_view(&self) -> bool {
         self.saved_board
-            && self.machines.selected.is_none()
             && !self.watched()
             && (self.home_finder() || self.screen.list() || self.screen.graph())
     }
@@ -548,9 +547,6 @@ impl Shell {
         self.size.width < px(860.)
     }
     pub(super) fn split_visible(&self) -> bool {
-        if self.machines.selected.is_some() {
-            return !self.narrow_window() && self.machines.split();
-        }
         !self.watched() && !self.board_page() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {

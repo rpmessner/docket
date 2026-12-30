@@ -86,7 +86,6 @@ icons! {
     ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",
     Archive => "archive", Settings => "settings", Grip => "grip-vertical", Restore => "archive-restore",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
-    ServerOff => "server-off",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
     Plus => "plus", Minus => "minus", Pause => "pause",
@@ -229,10 +228,6 @@ impl Theme {
                 .flex_none()
                 .text_color(rgb(color)),
         )
-    }
-
-    pub(crate) fn state_mark(self, state: State) -> Div {
-        self.state_mark_sized(state, 13.).size(px(14.))
     }
 
     pub(crate) fn ticket_id_style(self, d: Div, clickable: bool, cx: &App) -> Div {

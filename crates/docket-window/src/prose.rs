@@ -100,7 +100,6 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
-    far: Option<(crate::machines::Source, crate::pulls::images::Description)>,
     step_document: bool,
     pane: crate::selection::Pane,
     question: Option<String>,
@@ -117,7 +116,6 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
-            far: None,
             step_document: false,
             pane: crate::selection::Pane::Reader,
             question: None,
@@ -127,12 +125,6 @@ impl<'a> Prose<'a> {
     pub(super) fn pull(mut self) -> Self {
         self.remote = true;
         self.pane = crate::selection::Pane::PullCard;
-        self
-    }
-    pub(super) fn far_pull(mut self, gallery: &crate::machines::Gallery) -> Self {
-        self.far = Some((Arc::clone(&gallery.source), gallery.description()));
-        self.remote = true;
-        self.pane = crate::selection::Pane::Pulls;
         self
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
@@ -178,10 +170,6 @@ impl<'a> Prose<'a> {
         )
     }
     fn targets(&self, span: &Span) -> Vec<(std::ops::Range<usize>, String)> {
-        // Far markdown must never dispatch a link into the local checkout.
-        if self.far.is_some() {
-            return Vec::new();
-        }
         if self.remote {
             return span
                 .style
@@ -202,20 +190,8 @@ impl<'a> Prose<'a> {
     }
     fn image(&self, key: String, span: &Span) -> Div {
         let url = span.style.link.as_deref().unwrap_or_default();
-        if let Some((source, description)) = &self.far {
-            Shell::picture_tile(
-                description,
-                format!("{}-{}-{key}", source.project, source.target),
-                url,
-                &span.text,
-                self.theme,
-                self.cx,
-                Some(Arc::clone(source)),
-            )
-        } else {
-            self.shell
-                .screenshot(key, url, &span.text, self.theme, self.cx)
-        }
+        self.shell
+            .screenshot(key, url, &span.text, self.theme, self.cx)
     }
     fn prose(&self, id: String, spans: &[Span], bold: bool) -> AnyElement {
         if self.remote && spans.iter().any(|s| s.image) {
@@ -226,16 +202,8 @@ impl<'a> Prose<'a> {
                     && span.image
                 {
                     items = items.child(self.image(key, span));
-                } else {
-                    // An image gets its own row. Don't copy the Markdown soft break
-                    // separating it from the preceding far pull text.
-                    let group = match group {
-                        [text @ .., last] if self.far.is_some() && last.text == " " => text,
-                        _ => group,
-                    };
-                    if !group.is_empty() {
-                        items = items.child(self.prose(key, group, bold));
-                    }
+                } else if !group.is_empty() {
+                    items = items.child(self.prose(key, group, bold));
                 }
             }
             return items.into_any_element();

@@ -9,7 +9,7 @@ mod support;
 
 #[cfg(test)]
 mod tests {
-    use docket_core::{remote::AllocationSnapshot, slots::history::History};
+    use docket_core::slots::history::History;
     use serde::Deserialize;
     use std::{
         fs::File,
@@ -167,24 +167,6 @@ mod tests {
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
-    /// The window's slot read, which never waits for the lock.
-    fn window(home: &Path) -> AllocationSnapshot {
-        let mut child = on(home, home, &["remote", "snapshot", "--json"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(br#"{"v":1,"read":"allocation"}"#)
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success());
-        serde_json::from_slice(&output.stdout).unwrap()
-    }
-
     fn machine(dir: &tempfile::TempDir) -> (PathBuf, PathBuf, PathBuf) {
         let home = dir.path().canonicalize().unwrap();
         let (a, b) = (home.join("a"), home.join("b"));
@@ -244,10 +226,7 @@ mod tests {
         assert_eq!(granted(&home).len(), 1);
     }
 
-    /// With one slot free, a second `docket capacity` and the window's read
-    /// both arrive while the first read holds the lock. The window does not
-    /// wait: it ranks nothing and writes nothing. The second reader waits,
-    /// then sees the first one's grant and no free slot.
+    /// A second `docket capacity` waits for the first reader and sees its grant.
     #[test]
     fn readers_arriving_mid_read_cannot_give_the_slot_out_again() {
         let dir = tempfile::tempdir().unwrap();
@@ -255,13 +234,7 @@ mod tests {
         let first = capacity(&home, &a);
         scanning(&home);
         let second = capacity(&home, &b);
-        let seen = window(&home);
         File::create(home.join("scanned")).unwrap();
-        assert_eq!(
-            seen.allocation.and_then(|allocation| allocation.usage),
-            None,
-            "the window ranked slots while another read held the lock"
-        );
         let (first, second) = (finish(first), finish(second));
         assert_eq!(first.next.len(), 1, "{first:?}");
         assert!(second.next.is_empty(), "{second:?}");

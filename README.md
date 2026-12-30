@@ -633,23 +633,6 @@ The runner records an outcome once with `docket instruction outcome ID --accepta
 --detail TEXT`, using the question ID and `acceptance` from the list. Docket does not retire
 the build. Stop and ordinary instructions still use dispatch.
 
-### Add a machine
-
-With Herdr available, select **+** after the machine names. Enter a new name
-and an SSH address you already use, then select **Add**. Docket checks the
-connection without switching machines. It won’t install anything or ask for
-credentials. If Herdr keeps a disconnected machine, it stays in the list.
-For a login prompt, run `hc machine login NAME` in a terminal.
-
-### Another machine's tab
-
-A machine's tab includes read-only **Home**, List and Graph, selectable text,
-pictures with the picker and viewer in visual approvals, and **Chat about this**, which
-starts a missing chat session on that machine. A green bar names the machine; actions
-there apply to it only. When a pull request on another machine needs pairing, the card
-shows **Pair windows** and its **⋯** menu explains why **Approve** is unavailable.
-You can still approve in that machine's own window.
-
 ### Machines follow desktop installs
 
 An enrolled machine builds the desktop's last good install on its own. Every five minutes it
@@ -675,23 +658,7 @@ To drop a machine that no longer checks in from the enrolled list, run on the de
 `docket updater check-in-forget NAME --json`. It refuses a machine that checked in within the last
 15 minutes. A machine that is still enrolled returns at its next check-in, so revoke it there first.
 
-The revision line under the machine strip shows only while the two revisions differ. **Here** is
-this window; the other name is the far machine. Its status says what that machine's updater is doing:
-
-| Line says | Meaning |
-| --- | --- |
-| Updating | Building or activating a newer revision. |
-| Ready to relaunch | Staged and verified. Click **Relaunch to update** on that machine. |
-| Waiting for hook update | Needs a live guard update before it can activate. Rechecks on its own. |
-| Waiting for fork | An older update target is waiting on a retired consumer. Contract version 4 and later do not need it. |
-| Waiting for reconnect | Cannot reach the desktop. Shows its last known revision until a fresh check agrees. |
-| Retrying | The last build, check or relaunch failed. The updater retries on its own. |
-| Version unknown | Its report could not be verified, or it is unreachable and has not reported a revision. Retry after reconnecting. |
-| Automatic updates not enabled | The machine is not enrolled. |
-
-**Details** shows both full revisions and a note.
-
-When a machine is stuck, start with **Details** on its tab. Then check the machine itself:
+If an enrolled install is stuck, check the updater on that host:
 
 - `scripts/bootstrap --check` shows whether it is enrolled.
 - `~/.local/share/docket/updater/schedule-status.json` holds the last result in `status`, such as
@@ -699,35 +666,6 @@ When a machine is stuck, start with **Details** on its tab. Then check the machi
 - On macOS, `schedule.out.log` and `schedule.err.log` in the same folder hold the scheduled runs.
   On Linux, run `journalctl --user -u docket-updater.service` and
   `systemctl --user list-timers docket-updater.timer`.
-
-### Coordinators on another machine
-
-Select the machine, then a project. **Start** runs its coordinator there, without
-opening a desktop. **Focus** shows the verified terminal in this Herdr. If Focus
-fails, check Herdr and refresh. It never starts a replacement. To label a running
-agent, use **Work approvals → Use this one**. After a hang-up, choose **Resume coordinator**
-or **Start a new one**. Select all projects for that machine’s global coordinator.
-A covered project names the global coordinator; a parked project stays silent.
-
-Install matching docket versions and a headless launcher on the other machine.
-The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
-`coordinator_start` and per-project overrides still apply. It must accept
-`--headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global`
-instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
-the live label and checkout before confirming. It needs no remote desktop.
-
-On another machine's tab, Triage is read-only. Work approvals and **Set build limit** are
-the Local controls, acting on that machine's docket. A line under the machine strip
-says **Actions apply to NAME only.**, and receipts name the machine. **Approve all ready**
-offers **Undo** as on Local. Keep in Backlog is not available from another machine.
-That machine's coordinator is woken once when its work becomes ready and when one of
-its pull requests is merged or closed; the alert here names the machine. Docket never
-merges on another machine.
-
-**Focus** on a project whose chat session is gone starts the chat there, beside the
-coordinator it reported. The launcher on that machine must accept
-`--pair --headless --json --expect ADDRESS REPO`; an older one refuses, and Focus
-shows the coordinator with a warning instead.
 
 ### Start a coordinator
 
@@ -1003,7 +941,7 @@ Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 To confirm the window has a pending request, look for its path in the `requests`
 list from `docket ui state`.
 
-On the Local tab, click **Review <name>** right of the machine tabs. Check the full path:
+In the top bar, click **Review <name>**. Check the full path:
 the requester, prefix and ticket count come from the request, not a verified identity.
 **Add** saves the path in `repos` and loads it without restarting. **Decline**
 suppresses future requests for that path. **Not now** leaves it pending.

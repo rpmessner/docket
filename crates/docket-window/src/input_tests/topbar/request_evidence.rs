@@ -188,7 +188,6 @@ fn fixture_shell() -> (Shell, tempfile::TempDir) {
         .expect("tempdir");
     let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
     shell.pulls.path = Some(dir.path().into());
-    shell.machines.strip_fixture(&["studio", "mini"]);
 
     let mut model = Model::default();
     for (name, prefix) in [("acme", "acme"), ("beacon", "bcn"), ("cobalt", "cbt")] {

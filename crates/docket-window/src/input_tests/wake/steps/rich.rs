@@ -418,34 +418,6 @@ fn local_step_intro_wraps_inside_card() {
     }
 }
 
-#[test]
-fn remote_step_intro_wraps_inside_card() {
-    if !isolated("steps::rich::remote_step_intro_wraps_inside_card") {
-        return;
-    }
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 800.);
-        let mut step = crate::input_tests::machines::example_step();
-        step.details = Some(intro_details(LONG_INTRO));
-        // Remote steps use the rich card when evidence supplies a gallery.
-        step.evidence.push(CHART.into());
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.restart_answers(s.dir.path());
-            shell.machines.fixture("list", vec![]);
-        });
-        s.draw();
-        s.hit("work_mac");
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.step_fixture(Some(&step), None);
-        });
-        s.draw();
-        s.hit("Your steps");
-        s.hit("Project picker");
-        s.hit("Choose alpha");
-        assert_intro(&mut s, &step.id, LONG_INTRO);
-    }
-}
-
 fn chart_image(dir: &Path) {
     let mut pixels = image::RgbImage::from_pixel(144, 68, image::Rgb([30, 30, 46]));
     for (x, h) in (8_u32..)
@@ -486,55 +458,6 @@ fn picture_retry() {
     s.hit("View image");
     assert_eq!(s.state().viewer.as_deref(), Some(url.as_str()));
 }
-#[test]
-fn far_step_pictures() {
-    if !isolated("steps::rich::far_step_pictures") {
-        return;
-    }
-    for width in [658_u16, 1198] {
-        let (mut s, store) = fixture(f32::from(width), 1000., vec![CHART.into()]);
-        let rows = store.list().unwrap();
-        let step = rows
-            .iter()
-            .find(|step| {
-                step.details
-                    .as_ref()
-                    .is_some_and(|d| d.images().any(|url| url == CHART))
-            })
-            .unwrap();
-        s.draw();
-        if let Some(dir) = std::env::var_os("DOCKET_STEP_SHOTS") {
-            s.save_offscreen_fixture(dir, &format!("{width}-local-step"));
-        }
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.fixture("list", vec![]);
-        });
-        s.draw();
-        s.hit("work_mac");
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.image_fixture.insert(
-                CHART.into(),
-                fs::read(s.dir.path().join("chart.png")).unwrap(),
-            );
-            shell.machines.step_fixture(Some(step), None);
-        });
-        s.draw();
-        s.hit("Your steps");
-        s.hit("Project picker");
-        s.hit("Choose alpha");
-        s.draw();
-        if let Some(dir) = std::env::var_os("DOCKET_STEP_SHOTS") {
-            s.save_offscreen_fixture(dir, &format!("{width}-far-step"));
-        }
-        assert!(s.visible("View image 1"));
-        s.check_selectable(&step.instruction, "Compare the import");
-        s.hit("View image 1");
-        s.list_key("escape");
-        assert!(s.visible("Done"));
-        assert_eq!(store.list().unwrap(), rows);
-    }
-}
-
 #[test]
 fn picture_order() {
     if !isolated("steps::rich::picture_order") {

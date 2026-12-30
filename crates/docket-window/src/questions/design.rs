@@ -30,7 +30,6 @@ type ResultImage = Result<Image, &'static str>;
 
 #[derive(Clone)]
 struct Picture {
-    source: Option<crate::machines::Source>,
     option: String,
     change: String,
     // Position in the proposal, before filtering failed loads (Before, After for a pair).
@@ -86,7 +85,6 @@ impl Review {
                         return Err("Proposal images do not match evidence");
                     }
                     pictures.push(Picture {
-                        source: None,
                         option: option.clone(),
                         change: change.into(),
                         position,
@@ -116,27 +114,6 @@ impl Review {
         })
     }
 
-    pub(crate) fn remote(
-        card: &Question,
-        gallery: &crate::machines::Gallery,
-        enabled: bool,
-    ) -> Option<Self> {
-        let Ok(mut review) = Self::new(card) else {
-            return None;
-        };
-        review.enabled = enabled;
-        review.first_column = gallery.first;
-        for p in &mut review.pictures {
-            p.source = Some(Arc::clone(&gallery.source));
-        }
-        for job in review.request() {
-            if let Some(result) = gallery.loaded.get(job.0.as_ref()) {
-                review.finish((job, result.clone()));
-            }
-        }
-        Some(review)
-    }
-
     fn desk_option(&self) -> Option<&str> {
         self.desk_pick
             .as_deref()
@@ -148,10 +125,6 @@ impl Review {
                     .filter(|option| self.card.header.options.iter().any(|item| item == option))
             })
             .or_else(|| self.card.header.options.first().map(String::as_str))
-    }
-
-    fn source(&self) -> Option<crate::machines::Source> {
-        self.pictures.first()?.source.clone()
     }
 
     fn request(&mut self) -> Vec<Fetch> {
@@ -428,12 +401,6 @@ impl Shell {
     }
 
     fn show_design(&mut self, url: Option<&str>) {
-        if self.machines.selected.is_some() {
-            if let Some(review) = self.machines.viewing_design() {
-                self.show_review(&review, url);
-            }
-            return;
-        }
         let Some(r) = self.inbox.design.clone() else {
             return;
         };

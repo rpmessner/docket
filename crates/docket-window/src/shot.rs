@@ -27,8 +27,6 @@ impl Shell {
         let snapshot = Self {
             // This is the same viewport, not a resize that should dismiss a menu.
             size: self.size,
-            machines: self.machines.snapshot(),
-            pairing: self.pairing.clone(),
             list_scroll,
             model: self.model.take(),
             started: self.started,

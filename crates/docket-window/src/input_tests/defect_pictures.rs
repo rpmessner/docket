@@ -109,34 +109,6 @@ fn defect_pictures_go_reader_opens_the_lead_and_the_ordered_viewer() {
 }
 
 #[test]
-fn defect_pictures_paired_reader_uses_host_bytes_for_local_paths() {
-    let mut s = Session::sized(658., 950.);
-    let repo = seed(&s, &format!("{BODY}\n## Pictures\n- {FIRST}\n- {NEXT}\n"));
-    assert!(!repo.root.join(FIRST).exists() && !repo.root.join(NEXT).exists());
-    let png = include_bytes!("../../../docket-platform/icons/docket-16.png");
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.selected = Some("work_mac".into());
-        shell.machines.restart_answers(s.dir.path());
-        shell.machines.limit_fixture(&repo);
-        for path in [FIRST, NEXT] {
-            shell
-                .machines
-                .image_fixture
-                .insert(path.into(), png.to_vec());
-        }
-    });
-    s.draw();
-    s.hit("Work approvals");
-    s.hit("Show proposal test-7");
-    s.hit("View all 2 pictures");
-    s.draw();
-    assert!(s.visible("1 of 2") && s.visible("viewer zoom 1"));
-    s.list_key("right");
-    s.draw();
-    assert!(s.visible("2 of 2") && s.visible("viewer zoom 1"));
-}
-
-#[test]
 fn defect_pictures_go_reader_distinguishes_prose_paths_from_missing_pictures() {
     for (body, hint) in [
         (

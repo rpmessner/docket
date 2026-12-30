@@ -279,7 +279,7 @@ fn confirmation<'a>(lines: &mut std::str::Lines<'a>) -> Option<(&'a str, &'a str
     } else {
         start_reply(line)?
     };
-    (!name.is_empty() && docket_core::remote::terminal_id(address)).then_some((name, address))
+    (!name.is_empty() && docket_core::herdr::terminal_id(address)).then_some((name, address))
 }
 
 fn initiative_reply<'a>(reply: &'a str, expected: Option<&'a str>) -> Result<&'a str, String> {

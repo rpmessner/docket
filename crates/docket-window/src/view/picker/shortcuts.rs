@@ -118,12 +118,9 @@ pub(crate) struct Marks<'a> {
     pub(crate) untabbed_running: usize,
 }
 
-/// How many ranked tabs fit, the width they take with their overflow action, and how many
-/// waiting projects that action holds.
+/// How many ranked tabs fit and whether the Projects button can show its running count.
 pub(crate) struct Fit {
     pub(crate) shown: usize,
-    pub(crate) width: u32,
-    pub(crate) hidden: usize,
     /// The Projects button carries its running count. False when even the open tab alone
     /// leaves no room for the longer label: the tab stays, the count waits for room.
     pub(crate) labelled: bool,
@@ -179,17 +176,7 @@ pub(crate) fn fit_tabs(
         .map(|(_, m)| m.running)
         .fold(marks.untabbed_running, usize::saturating_add);
     let labelled = used.saturating_add(chip(remaining, running_left, window, cx)) <= room;
-    let mut fit = Fit {
-        shown: 0,
-        width: used.saturating_add(chip(
-            remaining,
-            if labelled { running_left } else { 0 },
-            window,
-            cx,
-        )),
-        hidden: remaining,
-        labelled,
-    };
+    let mut fit = Fit { shown: 0, labelled };
     for (i, mark) in marks.ranked.iter().enumerate() {
         if Some(i) == current {
             continue;
@@ -204,8 +191,6 @@ pub(crate) fn fit_tabs(
         if with_chip <= room {
             fit = Fit {
                 shown: i.saturating_add(1),
-                width: with_chip,
-                hidden: remaining,
                 labelled: true,
             };
         }
@@ -213,17 +198,70 @@ pub(crate) fn fit_tabs(
     fit
 }
 
-/// The local project tabs that fit the top bar, ranked, with the room they were fitted in.
+/// The project tabs that fit the top bar, ranked.
 struct LocalTabs {
     projects: Vec<Shortcut>,
     /// Projects the ranking gave no tab, with their running builds (only those with any).
     untabbed: Vec<(PathBuf, usize)>,
     current: Option<usize>,
     fit: Fit,
-    room: u32,
 }
 
 impl Shell {
+    fn local_decision_count(&self) -> Option<String> {
+        self.model.as_ref().map(|m| {
+            decision_tally(m.active_projects().flat_map(|(i, repo)| {
+                [
+                    (!m.unreadable_questions.contains(&repo.root))
+                        .then(|| self.open_decision_count(i)),
+                    (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
+                    self.pull_count(i),
+                    Some(self.go_count(i)),
+                ]
+            }))
+        })
+    }
+
+    fn local_decisions(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let count = self.local_decision_count();
+        let actionable = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
+        let label = count
+            .as_deref()
+            .map_or_else(|| "Needs you".into(), |n| format!("{n} needs you"));
+        #[cfg(test)]
+        let hit = label.clone();
+        kit::group(t)
+            .relative()
+            .child(
+                kit::standalone_rail_button(
+                    t,
+                    "local-decisions",
+                    label,
+                    actionable,
+                    self.compact_bar(),
+                )
+                .child("Needs you")
+                .when_some(count, |b, n| {
+                    let ink = if actionable { t.needs_you } else { t.muted };
+                    b.child(t.pill(ink).px(px(5.)).child(n))
+                })
+                .map(crate::hit!(hit))
+                .map(crate::hit!("Local decisions"))
+                .when(actionable, |b| {
+                    b.border_color(rgb(t.control_border()))
+                        .on_click(cx.listener(|s, _, w, cx| s.open_all_local_decisions(w, cx)))
+                        .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                            if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                s.open_all_local_decisions(w, cx);
+                            }
+                        }))
+                }),
+            )
+            .children(self.revision_marker(t, cx))
+            .children(self.revision_card(t, cx))
+    }
+
     /// Running builds in the project at `index`, by its ticket prefix.
     pub(crate) fn running_in(&self, index: usize) -> usize {
         let Some(model) = &self.model else { return 0 };
@@ -240,16 +278,16 @@ impl Shell {
         let count = self.local_requests().len();
         (count > 0).then(|| request_trigger(t, count, false))
     }
-    /// Machines, the Pairing button and the update pill: the top bar's leading cluster.
-    fn machine_left(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let machines = self.machine_bar(t, cx);
+    /// Needs you and the update pill: the top bar's leading cluster.
+    fn top_bar_leading(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let decisions = self.local_decisions(t, cx);
         match self.update_pill(t, cx) {
-            Some(pill) => row().min_w_0().max_w_full().child(machines).child(pill),
-            None => machines,
+            Some(pill) => row().min_w_0().max_w_full().child(decisions).child(pill),
+            None => decisions,
         }
     }
-    fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let left = self.machine_left(t, cx);
+    fn top_bar_row(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let left = self.top_bar_leading(t, cx);
         let empty_repos = self.model.as_ref().is_none_or(|m| m.repos.is_empty());
         if (self.picker.wrapped || empty_repos)
             && let Some(requests) = self.request_control(t, cx)
@@ -264,7 +302,7 @@ impl Shell {
             left
         }
     }
-    /// Room for the project tabs. The machine row already holds the Pairing button.
+    /// Room for the project tabs after the leading controls.
     pub(crate) fn project_room(
         &self,
         t: Theme,
@@ -274,7 +312,7 @@ impl Shell {
         let mut room = self.single_width().saturating_sub(2 * Theme::HEADER_GUTTER);
         if !self.picker.wrapped {
             room = room
-                .saturating_sub(width(self.machine_left(t, cx), window, cx))
+                .saturating_sub(width(self.top_bar_leading(t, cx), window, cx))
                 .saturating_sub(8);
             if let Some(requests) = self.measure_requests(t) {
                 let request_cluster = row().child(requests).child(top_bar_divider(t));
@@ -287,53 +325,13 @@ impl Shell {
         room.saturating_sub(width(row().child(projects_button(t, false)), window, cx))
             .saturating_sub(10)
     }
-    /// Settle the top bar's shape for this frame. Wrap as if Pairing were its icon, its
-    /// narrowest form, then show its words only when the bar has room to spare: no project
-    /// waits behind "+N more" and the words fit in width no other control on their row uses
-    /// (`docket-q-238ab94e4228bfdc`, option A).
     pub(in crate::view) fn fit_top_bar(
         &mut self,
         t: Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pairing.collapsed = true;
         self.picker.wrapped = self.wrap_bar(t, window, cx);
-        if self.pairing_button_shown() {
-            let words = self.pairing_words_extra(t, window, cx);
-            self.pairing.collapsed = !self.pairing_words_fit(words, t, window, cx);
-        }
-    }
-    fn pairing_words_fit(
-        &self,
-        words: u32,
-        t: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let tabs = self
-            .model
-            .as_ref()
-            .filter(|m| !m.repos.is_empty())
-            .map(|m| self.local_tabs(m, t, window, cx));
-        if tabs.as_ref().is_some_and(|tabs| tabs.fit.hidden > 0) {
-            return false;
-        }
-        // Unwrapped, Pairing shares its row with the project tabs: spare tab room is spare.
-        if let Some(tabs) = tabs.filter(|_| !self.picker.wrapped) {
-            return tabs.room.saturating_sub(tabs.fit.width) >= words;
-        }
-        // Otherwise the requests sit at the end of Pairing's row.
-        let mut used = width(self.machine_left(t, cx), window, cx);
-        if let Some(requests) = self.measure_requests(t) {
-            used = used
-                .saturating_add(width(row().child(requests), window, cx))
-                .saturating_add(8);
-        }
-        self.single_width()
-            .saturating_sub(2 * Theme::HEADER_GUTTER)
-            .saturating_sub(used)
-            >= words
     }
     pub(crate) fn compact_bar(&self) -> bool {
         self.size.width < px(900.)
@@ -356,14 +354,9 @@ impl Shell {
         if !self.compact_bar() {
             // Keep the onboarding queue reachable without squeezing out the current tab.
             return self.size.width < px(1120.)
-                && self.machines.selected.is_none()
                 && self.model.as_ref().is_some_and(|m| !m.requests.is_empty());
         }
-        // With just Local there is no machine group. Preserve ticket space
-        // when every direct project can share its row with the status.
-        if self.machine_grouped() {
-            return true;
-        }
+        // Preserve ticket space when the projects can share a row with Needs you.
         let Some(model) = &self.model else {
             return false;
         };
@@ -371,7 +364,7 @@ impl Shell {
             return true;
         }
         let mut line = row()
-            .child(self.machine_bar(t, cx))
+            .child(self.local_decisions(t, cx))
             .children(self.update_pill(t, cx));
         let mut tabs = kit::group(t).children(self.project_tab(model, None, t, cx));
         let mut active = model.active_projects().peekable();
@@ -399,7 +392,7 @@ impl Shell {
                 d.flex_col().items_start().gap(px(2.)).h(px(90.)).py(px(7.))
             })
             .when(!self.picker.wrapped, |d| d.h(px(46.)))
-            .child(self.machine_row(t, cx))
+            .child(self.top_bar_row(t, cx))
             .on_key_down(kit::tab_key)
     }
     fn ranked(&self, model: &model::Model) -> Vec<Shortcut> {
@@ -542,7 +535,6 @@ impl Shell {
             untabbed,
             current,
             fit,
-            room,
         }
     }
     pub(in crate::view) fn project_header(
@@ -637,5 +629,22 @@ impl Shell {
                     })),
             ),
         )
+    }
+}
+
+fn decision_tally(counts: impl Iterator<Item = Option<usize>>) -> String {
+    let mut partial = false;
+    let mut total = 0_usize;
+    for count in counts {
+        if let Some(n) = count {
+            total = total.saturating_add(n);
+        } else {
+            partial = true;
+        }
+    }
+    match (total, partial) {
+        (0, true) => "?".into(),
+        (n, true) => format!("{n}+"),
+        (n, false) => n.to_string(),
     }
 }
