@@ -3,12 +3,9 @@ pub(crate) mod model_defaults;
 pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
+pub(super) use picker::Picker;
 pub(super) use picker::Screen as SettingsScreen;
 pub(super) use picker::ticket_rule_words;
-pub(super) use picker::{
-    Mark, Marks, Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more,
-    projects_button, width,
-};
 pub(crate) mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
@@ -22,8 +19,6 @@ pub(crate) fn custom_step_limit(seconds: u32) -> String {
         format!("{seconds} s")
     }
 }
-
-const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 fn footer_width(row: Div, window: &mut Window, cx: &mut Context<Shell>) -> gpui::Pixels {
     use gpui::{AvailableSpace, size};
@@ -64,7 +59,6 @@ fn footer_groups(
 #[derive(Clone, Copy)]
 pub(super) enum FooterLedger {
     Local(usize),
-    Far(usize),
 }
 
 /// Content width below which the all-projects footer drops to short wording.
@@ -459,10 +453,7 @@ impl Shell {
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if s.pairing_ui_open() {
-                    s.pairing_cancel(cx);
-                    cx.notify();
-                } else if !s.first_escape(window, cx) {
+                if !s.first_escape(window, cx) {
                     s.navigate(Event::Close, cx);
                 }
             } else if e.keystroke.key == "tab" {
@@ -541,10 +532,7 @@ impl Shell {
         // fits, use the short capacity wording. The row-measuring probe of the
         // repo footer cannot lay out this footer's selectable status text, so
         // this steps down at a fixed width.
-        let fit = if self.all_projects()
-            && self.machines.selected.is_none()
-            && self.single_width() < ALL_PROJECTS_FULL_FOOTER_WIDTH
-        {
+        let fit = if self.all_projects() && self.single_width() < ALL_PROJECTS_FULL_FOOTER_WIDTH {
             FooterFit {
                 density: FooterDensity::ShortCapacity,
                 ..FooterFit::LEGACY
@@ -709,17 +697,6 @@ impl Shell {
         }
     }
 
-    pub(crate) fn finish_footer(
-        &self,
-        footer: Div,
-        ledger: impl FnOnce() -> FooterLedger,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let row = self.footer_row(footer, ledger, FooterFit::LEGACY, t, cx);
-        self.frame_footer(row, t, cx)
-    }
-
     fn checkins_fit(&self, fit: FooterFit) -> FooterFit {
         if self.narrow_window() && self.repo().is_some_and(|r| r.repo_limit.is_some()) {
             FooterFit {
@@ -742,7 +719,6 @@ impl Shell {
         if let Some(indicator) = self.build_indicator(fit, t, cx) {
             footer = match ledger() {
                 FooterLedger::Local(count) => footer.children(self.stalled_button(count, t, cx)),
-                FooterLedger::Far(count) => footer.children(self.stuck_chip(count, t)),
             }
             .child(div().min_w_0().flex_grow(1.))
             .children(self.checkins_footer_trigger(self.checkins_fit(fit), t, cx))
@@ -752,9 +728,7 @@ impl Shell {
     }
 
     fn frame_footer(&self, mut footer: Div, t: Theme, cx: &Context<Self>) -> Div {
-        if self.machines.selected.is_none()
-            && let Some(notice) = self.launch_notice(t, cx)
-        {
+        if let Some(notice) = self.launch_notice(t, cx) {
             let compact = self.compact_footer();
             footer = div()
                 .flex()
@@ -927,32 +901,6 @@ impl Shell {
                 .on_click(cx.listener(|shell, _, _, cx| shell.home_from_footer(cx))),
         )
     }
-
-    fn stuck_chip(&self, count: usize, t: Theme) -> Option<gpui::Stateful<Div>> {
-        if count == 0 {
-            return None;
-        }
-        let label = format!("{count} stuck");
-        let ink = t.color(docket_core::graph::State::Blocked);
-        let chip = t
-            .pill(ink)
-            .id("stuck")
-            .flex_none()
-            .h(px(26.))
-            .text_size(px(11.5))
-            .px(px(if self.compact_footer() { 4. } else { 8. }))
-            .map(crate::hit!(label.clone()));
-        #[cfg(test)]
-        let (chip, label) = {
-            let text = gpui::StyledText::new(label);
-            let probe = crate::input_tests::text_target("stuck label", text.layout().clone());
-            (chip.child(probe), text)
-        };
-        Some(chip.child(label).tooltip(move |_, cx| {
-            cx.new(|_| crate::connection::Tip(STUCK_TIP.into(), t))
-                .into()
-        }))
-    }
 }
 fn code_header(link: &docket_core::CodeLink, t: Theme) -> Div {
     let path = &link.configured;
@@ -1018,19 +966,6 @@ impl Render for Shell {
         }
         self.selection.frame(t.border);
         self.dismiss_stale_picture_browser(cx);
-        if let Some(name) = self.machines.selected.clone() {
-            self.mermaid.cancel();
-            self.checkins.close();
-            self.prepare_limits(cx);
-            window.set_window_title(&format!("docket · {name}"));
-            return self
-                .machine_screen(&name, t, window, cx)
-                .child(Self::monitor(cx.entity(), start))
-                .children(self.pairing_sheet(t, cx))
-                .children(self.context_menu(t, cx))
-                .on_scroll(cx.listener(Self::history_swipe))
-                .font_family(ui_font);
-        }
         window.set_window_title("docket");
         self.local_desk_page(t, start, window, cx)
             .font_family(ui_font)
@@ -1097,20 +1032,18 @@ impl Shell {
         }
         t.well(self.root_keys(window, cx))
             // Bubble last: Graph and the tab strip stop their own pans first.
-            .on_scroll(cx.listener(Self::history_swipe))
+            .on_scroll(cx.listener(|_, event, _, cx| Self::history_swipe(event, cx)))
             .size_full()
             .gap_0()
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.issue_chat_notice(t))
-            .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
             .children((!board).then(|| self.footer(t, window, cx)).flatten())
             .children(self.bottom_panels(t, cx))
-            .children(self.pairing_sheet(t, cx))
             .child(Self::monitor(cx.entity(), start))
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
@@ -1164,7 +1097,6 @@ impl Shell {
             |_, _, _| (),
             move |_, (), window, cx| {
                 docket_platform::trace_gestures(window);
-                let remote = this.read(cx).machines.selected.is_some();
                 // A drag can finish over an occluding divider or outside the
                 // root hitbox. Observe both ends at window scope.
                 let pressing = this.clone();
@@ -1183,14 +1115,7 @@ impl Shell {
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
-                                if remote {
-                                    s.history_move(
-                                        direction == gpui::NavigationDirection::Back,
-                                        cx,
-                                    );
-                                } else {
-                                    s.travel(direction, cx);
-                                }
+                                s.travel(direction, cx);
                             } else {
                                 s.text_down(e, w, cx);
                             }
@@ -1198,9 +1123,7 @@ impl Shell {
                     }
                 });
                 this.read(cx).scroll_selection(window, this.downgrade());
-                if !remote {
-                    this.read(cx).slow("frame", start);
-                }
+                this.read(cx).slow("frame", start);
                 this.update(cx, |s, cx| s.validate_menu(window, cx));
                 let reclaiming = this.downgrade();
                 window.defer(cx, move |window, cx| {
@@ -1226,9 +1149,6 @@ impl Shell {
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         if this.update(cx, |s, cx| s.menu_scroll(e, cx)) {
-                            return;
-                        }
-                        if remote {
                             return;
                         }
                         if this.read(cx).divider.dragging() {
@@ -1300,7 +1220,6 @@ impl Shell {
         let root = stack()
             .track_focus(&focus)
             .capture_key_down(Self::window_key)
-            .capture_key_down(cx.listener(Self::pairing_key))
             .capture_key_down(cx.listener(Self::pull_picture_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
@@ -1309,7 +1228,7 @@ impl Shell {
             return root.capture_key_down(cx.listener(Self::settings_key));
         }
         let root = root.capture_key_down(cx.listener(Self::menu_key));
-        if self.popup.open() || self.machine_form_focused(window, cx) {
+        if self.popup.open() {
             return root;
         }
         let root = root
@@ -1387,6 +1306,28 @@ impl Shell {
                     }
                 });
             }))
+    }
+}
+
+impl Shell {
+    fn history_swipe(event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+        if event.touch_phase != gpui::TouchPhase::Started {
+            return;
+        }
+        let shell = cx.weak_entity();
+        let app = cx.to_async();
+        let travel = move |direction| {
+            let shell = shell.clone();
+            app.spawn(async move |cx| {
+                drop(shell.update(cx, |s, cx| s.travel(direction, cx)));
+            })
+            .detach();
+        };
+        #[cfg(test)]
+        if let Some(page) = cx.try_global::<crate::input_tests::Page>() {
+            return travel(page.0);
+        }
+        docket_platform::track_history_swipe(event, travel);
     }
 }
 

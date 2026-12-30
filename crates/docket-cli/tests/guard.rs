@@ -60,10 +60,8 @@ mod tests {
                 "approvals",
                 "first.json",
                 "pulls",
-                "remote",
                 "requests.json",
                 "sent-back",
-                "signed-approval"
             ]
         );
         assert_eq!(facts.config, root.join("docket/config.toml"));
@@ -105,10 +103,8 @@ mod tests {
                 "park",
                 "pause",
                 "project-type",
-                "pull unpair",
                 "question answer",
                 "question reopen",
-                "remote act",
                 "repo add",
                 "resume",
                 "settings change",

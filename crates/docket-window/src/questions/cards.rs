@@ -14,7 +14,6 @@ pub(crate) struct Inputs<'a> {
     pub resend: bool,
     pub dismiss: bool,
     pub online: bool,
-    pub remote_repeated: Option<bool>,
 }
 
 struct PullTitle(SharedString, Theme);
@@ -612,82 +611,6 @@ impl Shell {
         self.layout(crate::desk::Event::Decisions);
         cx.notify();
     }
-    // Plain references only: the interactive ask renderer resolves links in the active checkout.
-    pub(crate) fn far_question(
-        q: &Question,
-        source: &str,
-        t: Theme,
-        interactive: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let h = &q.header;
-        let meta = meta_items()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .child(
-                div()
-                    .map(crate::hit!(source.to_owned()))
-                    .child(Questions.plain(cx, source.to_owned())),
-            )
-            .child(Questions.plain(cx, "For the owner"))
-            .children(h.ticket.clone().map(|id| Questions.plain(cx, id)))
-            .children(h.pull.clone().map(|url| Questions.plain(cx, url)))
-            .child(Questions.plain(cx, asker(q).to_owned()))
-            .child(Questions.plain(cx, h.status.as_str()))
-            .child(Questions.plain(cx, h.id.clone()));
-        let mut card = question_frame(t)
-            // Review can nest a second, previously viewed question in the same card.
-            .gap_1()
-            .p_3()
-            .flex_none()
-            .child(meta)
-            .child(
-                title_line(t, h.kind, Questions.plain(cx, h.title.clone()), false)
-                    .map(crate::hit!(h.title.clone())),
-            )
-            .child(Questions.plain(cx, q.ask.clone()));
-        if !(interactive && waiting(q) && matches!(h.kind, Kind::Choice | Kind::Multi)) {
-            for option in &h.options {
-                card = card.child(Questions.plain(cx, format!("• {option}")));
-            }
-        }
-        if let Some(rec) = &h.recommendation
-            && !(interactive && inline_recommendation(q))
-        {
-            #[cfg(test)]
-            let text = format!("Recommendation: {rec}");
-            card = card.child(recommendation(
-                t,
-                div()
-                    .map(crate::hit!(text.clone()))
-                    .child(Questions.plain(cx, rec.clone())),
-            ));
-        }
-        if !q.evidence.is_empty() {
-            let mut evidence = evidence_group(t).map(crate::hit!("Evidence"));
-            for (i, name) in q.evidence.iter().enumerate() {
-                // A previous review cannot fetch against a newer record version.
-                let name = if docket_core::forge::image_repo(name).is_some() {
-                    name.split_once("/blob/")
-                        .map_or(name.as_str(), |(_, path)| {
-                            path.trim_end_matches("?raw=true")
-                        })
-                } else {
-                    name.as_str()
-                };
-                evidence = evidence.child(
-                    div()
-                        .text_color(rgb(t.accent))
-                        .child(Questions.plain(cx, format!("{}. {name}", i.saturating_add(1)))),
-                );
-            }
-            card = card.child(evidence);
-        }
-        if let Some(a) = &h.answer {
-            card = card.child(Questions.plain(cx, format!("Your answer: {}", answer(a))));
-        }
-        card
-    }
     fn compact_question(&self, q: &Question) -> bool {
         let h = &q.header;
         h.kind != Kind::Design
@@ -1064,7 +987,6 @@ impl Shell {
                 marked: self.inbox.marked.get(id),
                 always: self.always_checkbox(q, t, cx),
                 online: true,
-                remote_repeated: None,
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 }),
@@ -1100,17 +1022,12 @@ impl Shell {
         confirm: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> (Div, Div) {
-        use crate::menu::row::{desk_footer, trailing_desk_footer};
-        let remote = inputs.remote_repeated.is_some();
+        use crate::menu::row::desk_footer;
         let (body, footer) = Self::answer_parts(q, true, t, cx, inputs, confirm, reply);
         let footer = footer.map_or_else(div, |(primary, menu)| {
             let id = &q.header.id;
             let shell = cx.weak_entity();
-            if remote {
-                trailing_desk_footer("far-question", id, primary, menu, chat, t, shell)
-            } else {
-                desk_footer("question", id, primary, menu, chat, t, shell)
-            }
+            desk_footer("question", id, primary, menu, chat, t, shell)
         });
         (body, footer)
     }
@@ -1169,7 +1086,7 @@ impl Shell {
                     primary = primary.child(Self::response_buttons(t, cx, reply.clone())(
                         "accept",
                         "Accept",
-                        inputs.remote_repeated != Some(true),
+                        true,
                         Response::Accept,
                     ));
                 }
@@ -1233,7 +1150,7 @@ impl Shell {
             Kind::Choice | Kind::Multi => ("Send answer", true),
             Kind::Design | Kind::Confirm | Kind::Text | Kind::Review => ("Send answer", false),
         };
-        let filled = !inline && kind != Kind::Design && inputs.remote_repeated != Some(true);
+        let filled = !inline && kind != Kind::Design;
         let disabled = kind == Kind::Text && empty;
         let button =
             Self::write_answer_button(filled, disabled, caption, input.clone(), t, cx, reply);

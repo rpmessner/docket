@@ -157,7 +157,6 @@ impl Receipts {
     }
 }
 mod deferred;
-pub(crate) mod far;
 mod pending;
 pub(super) mod receipt;
 mod round;

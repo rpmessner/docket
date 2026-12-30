@@ -136,29 +136,9 @@ fn pull_cards_keep_bounds_on_hover() {
 fn topbar_chips_keep_bounds_on_hover() {
     for width in [1198., 658.] {
         let mut s = topbar::sample(width);
-        assert_still_under_hover(&mut s, "Local machine", &format!("topbar {width}"));
+        assert_still_under_hover(&mut s, "Local decisions", &format!("topbar {width}"));
         pointer_away(&mut s);
     }
-}
-
-// A rail tab's selection underline is an overlay: selecting Local must not move its label.
-#[test]
-fn rail_tab_label_keeps_place_on_select() {
-    let mut s = Session::sized(658., 720.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.fixture("list", vec![]);
-    });
-    s.draw();
-    s.hit("Local machine");
-    s.draw();
-    let selected = (s.bounds("Local label"), s.bounds("Local machine"));
-    s.list_key("right");
-    s.draw();
-    assert_eq!(s.state().machine, "work_mac");
-    let unselected = (s.bounds("Local label"), s.bounds("Local machine"));
-    // The label is exact. The tab box keeps its size; its one-pixel rise is the existing design.
-    assert_eq!(selected.0, unselected.0);
-    assert_eq!(selected.1.size, unselected.1.size);
 }
 
 // Whole-window shots of the five evidence views, named by side: DOCKET_EVIDENCE_OUT=dir,

@@ -2,7 +2,7 @@ use super::{
     Client, Listing, Snapshot, State, Terminal, Turn, scan_deadline, snapshot_client,
     snapshot_query, ticket_ids,
 };
-use crate::remote::terminal_id;
+use crate::herdr::terminal_id;
 use std::{
     collections::BTreeMap,
     io,

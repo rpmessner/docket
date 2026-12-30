@@ -514,7 +514,7 @@ impl Shell {
     }
 
     pub(crate) fn status_slot(&self, repo: &Repository, id: &str) -> Slot {
-        if self.parked(&repo.root) || self.machines.selected.is_some() {
+        if self.parked(&repo.root) {
             return Slot::None;
         }
         if let Some(line) = &self.status_slots.line {
@@ -533,7 +533,7 @@ impl Shell {
         let crate::SlotReading::Ranked(reading) = self.ranked_slots()? else {
             return None;
         };
-        if self.parked(&repo.root) || self.machines.selected.is_some() {
+        if self.parked(&repo.root) {
             return None;
         }
         reading.grant_lapses.as_deref()?.project(repo.prefix()?)

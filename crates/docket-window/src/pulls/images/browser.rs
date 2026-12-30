@@ -184,8 +184,7 @@ impl Shell {
 
     fn browser_current(&self, id: &Arc<()>) -> bool {
         self.pulls.picture_browser.as_ref().is_some_and(|browser| {
-            self.machines.selected.is_none()
-                && Arc::ptr_eq(id, &browser.id)
+            Arc::ptr_eq(id, &browser.id)
                 && self
                     .resting_pull(&browser.card.root, &browser.card.url)
                     .is_some_and(|p| p.head_ref_oid == browser.card.head && p.body == browser.body)

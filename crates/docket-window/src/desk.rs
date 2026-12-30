@@ -524,7 +524,6 @@ impl Shell {
     pub(super) fn saved_columns_view(&self) -> bool {
         let repos = self.ticket_repos();
         (self.saved_board || (!repos.is_empty() && repos.iter().all(|repo| repo.board_active())))
-            && self.machines.selected.is_none()
             && !self.watched()
             && (self.home_finder() || self.screen.list() || self.screen.graph())
     }
@@ -549,9 +548,6 @@ impl Shell {
         self.size.width < px(860.)
     }
     pub(super) fn split_visible(&self) -> bool {
-        if self.machines.selected.is_some() {
-            return !self.narrow_window() && self.machines.split();
-        }
         !self.watched() && !self.board_page() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {

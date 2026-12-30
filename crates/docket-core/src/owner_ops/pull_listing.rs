@@ -1,5 +1,5 @@
 //! The open-pull inputs used both for the listing and for the locked approval recheck.
-use crate::{ages, forge, remote::PullCheck, status};
+use crate::{ages, forge, status};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -18,6 +18,46 @@ pub struct PullMetadata {
     pub is_draft: bool,
     mergeable: String,
     status_check_rollup: Option<Vec<Check>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullCheck {
+    pub name: Option<String>,
+    pub context: Option<String>,
+    pub status: Option<String>,
+    pub conclusion: Option<String>,
+    #[serde(rename = "detailsUrl")]
+    pub details_url: Option<String>,
+    #[serde(rename = "targetUrl")]
+    pub target_url: Option<String>,
+    pub state: Option<String>,
+}
+
+impl PullCheck {
+    #[must_use]
+    fn result(&self) -> Option<&str> {
+        // GitHub can publish a conclusion before the check status catches up.
+        self.conclusion
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .or(self.state.as_deref())
+    }
+    #[must_use]
+    fn failure(&self) -> Option<&str> {
+        self.result().filter(|v| {
+            matches!(
+                *v,
+                "ERROR"
+                    | "FAILURE"
+                    | "TIMED_OUT"
+                    | "CANCELLED"
+                    | "ACTION_REQUIRED"
+                    | "STARTUP_FAILURE"
+                    | "STALE"
+            )
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

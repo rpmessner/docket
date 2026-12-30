@@ -419,7 +419,7 @@ fn state(ticket: &crate::Ticket) -> String {
 }
 
 fn hash(text: &str) -> String {
-    crate::pull::signed::crypto::sha256_hex(text.as_bytes())
+    crate::digest::sha256_hex(text.as_bytes())
 }
 
 /// Every stored record in the repository's common store, kept after close.

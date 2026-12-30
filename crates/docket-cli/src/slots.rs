@@ -3,6 +3,8 @@
 //! reader reads Herdr and the wait history, ranks, and appends the new lines.
 use crate::output::Facts;
 use docket_core::question::delivery::Wake;
+#[cfg(feature = "window")]
+use docket_core::slots::reading::{Allocation, Usage};
 use docket_core::{
     Repository, Status,
     capacity::{BuildSettings, Limits},
@@ -15,9 +17,7 @@ use docket_core::{
         collision::{self, PullRoster, RosterMark, Target},
         history::{Event as SlotEvent, History, MachineLock, NoticeResult, WaitLine},
         inputs, notice,
-        reading::{
-            self, Action, Allocation, CollisionProject, Reading, Refusal, ReportNeed, Seen, Usage,
-        },
+        reading::{self, Action, CollisionProject, Reading, Refusal, ReportNeed, Seen},
     },
     work_approval::{self, Visual},
 };
@@ -54,38 +54,11 @@ type Offer<'a> = dyn FnMut(&Repository, &reading::Live) -> io::Result<bool> + 'a
 enum Reader<'a> {
     Coordinator(Option<Action<'a>>),
     Foreman(&'a mut Offer<'a>),
+    #[cfg(feature = "window")]
     Window,
 }
 
-/// A Builds menu has no coordinator or project of its own. Anchor the shared
-/// capacity reader in a configured checkout without changing grant pauses.
-pub(super) fn allocation(config: &Config, limits: &Limits) -> Option<Allocation> {
-    let total = limits.global?;
-    let repo = config.repos.iter().find_map(|root| {
-        let Ok(repo) = Repository::load(&docket_platform::expand_home(root.clone())) else {
-            return None;
-        };
-        repo.prefix()?;
-        Some(repo)
-    })?;
-    let Ok(machine) = Machine::load(&repo, config) else {
-        return None;
-    };
-    let Ok(settings) = machine.rank_settings(
-        &repo,
-        &BuildSettings::new(limits, config, machine.caps(&repo)),
-    ) else {
-        return None;
-    };
-    let observed = machine.read_slots(&repo, config, &settings, Reader::Window);
-    let usage = if let Ok((Some(snapshot), _, Slots::Ranked(reading))) = observed {
-        allocation_usage(limits, &snapshot, &reading)
-    } else {
-        None
-    };
-    Some(allocation_of(total, settings, usage))
-}
-
+#[cfg(feature = "window")]
 fn allocation_usage(limits: &Limits, snapshot: &Snapshot, reading: &Reading) -> Option<Usage> {
     let counted = crate::capacity::counted(&snapshot.builds, Some(reading));
     Some(Usage {
@@ -96,6 +69,7 @@ fn allocation_usage(limits: &Limits, snapshot: &Snapshot, reading: &Reading) -> 
     })
 }
 
+#[cfg(feature = "window")]
 fn allocation_of(total: u32, settings: SlotSettings, usage: Option<Usage>) -> Allocation {
     Allocation {
         total,
@@ -519,6 +493,7 @@ impl Machine {
         let (coordinator, action, lock_wait, offer) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT, None),
             Reader::Foreman(offer) => (None, None, LOCK_WAIT, Some(offer)),
+            #[cfg(feature = "window")]
             Reader::Window => (None, None, Duration::ZERO, None),
         };
         // A finishing ask may name a build that left only its report.

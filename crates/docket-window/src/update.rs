@@ -1,5 +1,5 @@
 //! Machine-bar update pill state machine, status reader, and relaunch handoff.
-mod session;
+pub(crate) mod session;
 mod view;
 
 pub(crate) use session::RelaunchSession;
@@ -344,9 +344,7 @@ impl Shell {
         if self.update.saving_override {
             return true;
         }
-        self.inbox.has_pending_write()
-            || self.steps.has_pending_write()
-            || self.machines.has_pending_write()
+        self.inbox.has_pending_write() || self.steps.has_pending_write()
     }
 
     pub(crate) fn refresh_update_status(&mut self, cx: &mut Context<Self>) {

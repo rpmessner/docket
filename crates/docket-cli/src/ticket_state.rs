@@ -1,8 +1,5 @@
 mod blocked;
 mod pulls;
-pub(super) mod remote_home;
-mod triage;
-pub(super) use triage::remote_triage;
 
 use crate::{CliError, output, slots::preview};
 use docket_core::{
@@ -48,8 +45,6 @@ struct Row<'a> {
 #[derive(Serialize)]
 struct Project<'a> {
     root: &'a Path,
-    #[serde(skip)]
-    repo: Option<&'a Repository>,
     tickets: Vec<Row<'a>>,
     github: Observation,
     warnings: &'a [String],
@@ -71,8 +66,6 @@ struct Report<'a> {
     slot_order: &'static str,
     projects: Vec<Project<'a>>,
     blocked: blocked::Lane<'a>,
-    #[serde(skip)]
-    triage: Option<docket_core::remote::TriagePage>,
 }
 
 struct Records {
@@ -647,7 +640,6 @@ fn read_records(
 
 #[derive(Default)]
 struct Readers {
-    triage: bool,
     github: BTreeMap<PathBuf, pulls::Reader>,
     herdr: Option<(Timestamp, BTreeMap<String, Build>)>,
 }
@@ -763,7 +755,6 @@ impl Readers {
                 let records = records.iter().next();
                 Project {
                     root,
-                    repo: records.map(|r| &r.repo),
                     tickets: records
                         .map_or_else(Vec::new, |r| r.rows(&slots, live, &herdr, github, now)),
                     github: github.observation(now),
@@ -791,15 +782,6 @@ impl Readers {
             herdr,
             slot_history_error,
             slot_order,
-            triage: self.triage.then(|| {
-                triage::page(
-                    &projects,
-                    &records,
-                    &slots,
-                    if snapshot.is_some() { live } else { &no_builds },
-                    now,
-                )
-            }),
             projects,
             blocked,
         };

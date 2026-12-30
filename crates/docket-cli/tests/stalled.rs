@@ -1911,12 +1911,6 @@ cat listing.json"#,
     }
 
     #[derive(Deserialize)]
-    struct ReadyPickup {
-        id: String,
-        pickup: String,
-    }
-
-    #[derive(Deserialize)]
     struct UsageLimitBoard {
         board: String,
         needs_attention: Vec<AttentionEntry>,
@@ -1944,21 +1938,6 @@ cat listing.json"#,
         reset_at: Option<String>,
     }
 
-    fn remote_call(root: &Path, data: &Path, args: &[&str], payload: &[u8]) -> Vec<u8> {
-        let mut command = cmd(root);
-        command
-            .env("XDG_DATA_HOME", data)
-            .args(args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        child.stdin.take().unwrap().write_all(payload).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        out.stdout
-    }
-
     fn install_usage_hc(
         root: &Path,
         live_list: &str,
@@ -1982,133 +1961,6 @@ cat listing.json"#,
             "#!/bin/sh\ncase \"$1\" in\nls)\n  for a in \"$@\"; do\n    if [ \"$a\" = \"--all\" ]; then\n      printf '%s\\n' '{all_list}'\n      exit 0\n    fi\n  done\n  printf '%s\\n' '{live_list}'\n  ;;\nget)\n  printf '%s\\n' '{get_json}'\n  ;;\nread)\n  printf '%s\\n' '{read_json}'\n  ;;\n*) exit 1 ;;\nesac\n"
         );
         crate::executable::install(&root.join("hc"), &script, 0o700);
-    }
-
-    fn install_send_back_fakes(root: &Path, url: &str, head: &str) {
-        fs::create_dir_all(root.join("docket")).unwrap();
-        writeln!(
-            fs::File::create(root.join("docket/config.toml")).unwrap(),
-            "repos = [{root:?}]\n[coordinators]\n{root:?} = 't99'"
-        )
-        .unwrap();
-        run(root, &["build-limit", "2", "--owner"]);
-        let root_json = serde_json::to_string(&root.to_string_lossy()).unwrap();
-        let hc = format!(
-            "#!/bin/sh\necho \"$*\" >> calls\ncase \"$1\" in\nls) echo '{{\"terminals\":[{{\"address\":\"t99\",\"state\":\"live\"}}]}}' ;;\nget) echo '{{\"address\":\"t99\",\"name\":\"lead\",\"state\":\"live\",\"cwd\":{root_json},\"labels\":{{\"role\":\"coordinator\"}},\"status\":{{\"state\":\"idle\",\"app\":\"claude-code\"}},\"foreground\":{{\"name\":\"claude\"}}}}' ;;\nsend) echo '{{\"ok\":true}}' ;;\n*) exit 1 ;;\nesac\n"
-        );
-        crate::executable::install(&root.join("hc"), &hc, 0o700);
-        let gh = format!(
-            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nhead=$(cat head)\necho '[{{\"number\":7,\"body\":\"Fixes {ROOT}.\",\"files\":[],\"title\":\"Rebuild index\",\"headRefName\":\"feat/{ROOT}-index\",\"headRefOid\":\"'\"$head\"'\",\"baseRefName\":\"main\",\"url\":\"{url}\",\"createdAt\":\"2026-12-13T11:24:38Z\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[{{\"name\":\"Tests\",\"conclusion\":\"FAILURE\",\"detailsUrl\":\"https://example.org/tests\"}}]}}]'\n"
-        );
-        crate::executable::install(&root.join("gh"), &gh, 0o700);
-        fs::File::create(root.join("head"))
-            .unwrap()
-            .write_all(head.as_bytes())
-            .unwrap();
-    }
-
-    #[test]
-    fn sent_back_pull_wakes_coordinator_retires_pull_hold_and_leaves_in_review() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        let run_with_data = |args: &[&str]| {
-            let out = cmd(root)
-                .env("XDG_DATA_HOME", data.path())
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}: {out:?}");
-            String::from_utf8(out.stdout).unwrap()
-        };
-        let url = "https://github.com/demo/alpha/pull/7";
-        let head_a = "abcdef1234567890abcdef1234567890abcdef12";
-        let head_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        install_send_back_fakes(root, url, head_a);
-
-        let before_ready: Vec<ReadyPickup> =
-            serde_json::from_str(&run_with_data(&["ready", "--go", "--json"])).unwrap();
-        assert_eq!(
-            before_ready.iter().find(|r| r.id == ROOT).unwrap().pickup,
-            "in_review"
-        );
-
-        run(
-            root,
-            &["hold", ROOT, "--reason", "Await merge", "--waits-on", url],
-        );
-        assert!(root.join(".git/docket/hold").join(ROOT).exists());
-
-        let snap_bytes = remote_call(
-            root,
-            data.path(),
-            &["remote", "snapshot", "--json"],
-            br#"{"v":1,"read":"overview","lookup":[]}"#,
-        );
-        let snap: docket_core::remote::Overview = serde_json::from_slice(&snap_bytes).unwrap();
-        let project = &snap.projects[0];
-        let pull = &project.sections.pulls.rows.as_ref().unwrap()[0];
-        let act_req = docket_core::remote::Request {
-            v: 1,
-            store: snap.store,
-            id: "0123456789abcdef0123456789abcdef".into(),
-            project: project.key.clone(),
-            target: url.into(),
-            version: pull.details.fix_version.clone().unwrap(),
-            op: "send_back".into(),
-            args: docket_core::remote::Args::Pull {
-                url: url.into(),
-                head: head_a.into(),
-            },
-        };
-        let act_out = remote_call(
-            root,
-            data.path(),
-            &["remote", "act", "--owner", "--json"],
-            &serde_json::to_vec(&act_req).unwrap(),
-        );
-        let act_text = String::from_utf8(act_out).unwrap();
-        assert!(act_text.contains("\"confirmed\""), "{act_text}");
-
-        let calls = fs::read_to_string(root.join("calls")).unwrap();
-        assert!(
-            calls.contains(&format!(
-                "send --json --if idle t99 [docket] alpha #7 sent back: checks failed: Tests at abcdef1. Run: docket pull sent-back {url}"
-            )),
-            "{calls}"
-        );
-        assert!(!root.join(".git/docket/hold").join(ROOT).exists());
-
-        let after_ready: Vec<ReadyPickup> =
-            serde_json::from_str(&run_with_data(&["ready", "--go", "--json"])).unwrap();
-        assert_eq!(
-            after_ready.iter().find(|r| r.id == ROOT).unwrap().pickup,
-            "unclaimed"
-        );
-        let after_stalled: Report =
-            serde_json::from_str(&run_with_data(&["stalled", "--json"])).unwrap();
-        assert_eq!(
-            after_stalled
-                .tickets
-                .iter()
-                .find(|r| r.id == ROOT)
-                .unwrap()
-                .accounted
-                .kind,
-            "stalled"
-        );
-
-        fs::File::create(root.join("head"))
-            .unwrap()
-            .write_all(head_b.as_bytes())
-            .unwrap();
-        let repushed: Vec<ReadyPickup> =
-            serde_json::from_str(&run_with_data(&["ready", "--go", "--json"])).unwrap();
-        assert_eq!(
-            repushed.iter().find(|r| r.id == ROOT).unwrap().pickup,
-            "in_review"
-        );
     }
 
     #[test]

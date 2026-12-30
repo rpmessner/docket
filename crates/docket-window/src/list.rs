@@ -29,8 +29,6 @@ pub(super) struct Filters {
     columns: Vec<Column>,
     sort: Sort,
 }
-pub(super) const COLUMNS: [State; 4] =
-    [State::Blocked, State::Ready, State::Building, State::Closed];
 impl Default for Filters {
     fn default() -> Self {
         Self {
@@ -67,23 +65,6 @@ pub(super) fn matches_query(lowercase_query: &str, id: &str, title: &str) -> boo
 }
 
 impl Filters {
-    pub(crate) fn select_remote(
-        &self,
-        items: &mut Vec<&docket_core::remote::TicketRow>,
-        state: impl Fn(&docket_core::remote::TicketRow) -> State,
-    ) {
-        items.retain(|item| self.lane_selected(state(item)));
-        match self.sort {
-            Sort::Priority => items.sort_by_key(|r| r.priority),
-            Sort::Age => items.sort_by_key(|r| Reverse(r.age_days)),
-            Sort::Changed => items.sort_by_key(|r| r.effective_idle_days.unwrap_or(i32::MAX)),
-        }
-    }
-    fn lane_selected(&self, lane: State) -> bool {
-        self.status
-            .iter()
-            .any(|&state| StatusLabel(Some(state)).lane() == lane)
-    }
     pub(super) fn includes_closed(&self) -> bool {
         self.status.contains(&TicketState::Done)
     }

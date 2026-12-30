@@ -584,42 +584,6 @@ impl Steps {
     ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
         self.publish(&reviewed.id, action, Some(role), Some(reviewed), |_| Ok(()))
     }
-    // The outcome file precedes removal of a matching hold. A crash between
-    // those writes cannot be confirmed from the file alone.
-    pub(crate) fn remote_outcome(&self, id: &str) -> Result<Option<OwnerStep>, RepositoryError> {
-        let repo = Repository::load(&self.root)?;
-        Ok(self.records(&repo)?.into_iter().find(|row| {
-            row.id == id
-                && !row.ticket.as_ref().is_some_and(|ticket| {
-                    id.starts_with(&format!("{}-s-hold-", self.prefix))
-                        && (repo.unreadable_hold(ticket)
-                            || repo
-                                .holds
-                                .records
-                                .get(ticket)
-                                .is_some_and(|hold| hold.at == row.created))
-                })
-        }))
-    }
-    pub(crate) fn remote_respond(
-        &self,
-        reviewed: &OwnerStep,
-        action: Action<'_>,
-        id: &str,
-        reserve: impl FnOnce(&OwnerStep) -> std::io::Result<()>,
-    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
-        self.publish(
-            &reviewed.id,
-            action,
-            Some(Role::Owner),
-            Some(reviewed),
-            |record| {
-                record.remote_id = Some(id.into());
-                record.validate(&self.root, &self.prefix)?;
-                reserve(record).map_err(|e| io(&self.root, e))
-            },
-        )
-    }
     fn publish(
         &self,
         id: &str,

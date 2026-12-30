@@ -35,7 +35,7 @@ impl RelaunchSession {
             return Ok(());
         };
         let path = journal.0.join(FILE);
-        docket_core::remote::save_private(&path, self)
+        save_private(&path, self)
     }
 
     pub(crate) fn clear(journal: Option<&Journal>) {
@@ -139,7 +139,6 @@ impl Shell {
     }
 
     pub(crate) fn save_relaunch_session(&mut self, cx: &Context<Self>) -> io::Result<()> {
-        self.save_machine();
         let session = self.capture_relaunch_session(cx);
         session.save(self.journal.as_ref())
     }
@@ -192,4 +191,16 @@ impl Shell {
             }
         }
     }
+}
+
+/// Replace one private file without exposing partial JSON.
+/// # Errors
+/// Propagates serialization, publication and durability errors.
+pub(crate) fn save_private(path: &super::Path, value: &impl Serialize) -> io::Result<()> {
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
+    fs::File::open(dir)?.sync_all()
 }

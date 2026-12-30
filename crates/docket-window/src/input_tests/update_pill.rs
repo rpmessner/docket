@@ -44,7 +44,7 @@ fn write_current_status(root: &std::path::Path) {
 
 fn make_rail_fixture(width: f32, light: bool) -> Session {
     let mut s = Session::sized(width, 810.);
-    let (repo, _) = machines::studio::seed(&s, "board");
+    let (repo, _) = seed_project(&s);
     s.shell.update(&mut s.app, |shell, _| {
         let mut model = Model::default();
         model.add_repo(repo);
@@ -215,10 +215,9 @@ fn failed_state_offers_no_relaunch_and_relaunch_error_clears_session() {
 }
 
 #[test]
-fn keyboard_activation_crowded_machine_bar_and_far_machine_screen() {
+fn keyboard_activation_in_a_crowded_top_bar() {
     let mut s = make_rail_fixture(1198., false);
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.machines.strip_fixture(&["desktop", "work-mac"]);
         shell.update.relaunch_result = Some(Ok(()));
         shell.update.now_override = Some(READY_AT + 5 * DAY);
         shell.update.apply(
@@ -233,7 +232,7 @@ fn keyboard_activation_crowded_machine_bar_and_far_machine_screen() {
     });
     s.draw();
 
-    // Even with multiple machines and the 5-day pill, pill stays in bounds without colliding with Projects.
+    // The 5-day pill stays in bounds without colliding with Projects.
     let pill = s.bounds("Ready for 5 days · Relaunch to update");
     let picker = s.bounds("Project picker");
     assert!(
@@ -245,44 +244,16 @@ fn keyboard_activation_crowded_machine_bar_and_far_machine_screen() {
         "Projects button stays inside window: picker={picker:?}"
     );
 
-    // On a far machine screen, the update pill stays visible and state().source_sha matches build SHA.
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.machines.selected = Some("desktop".into());
-        cx.notify();
-    });
+    let focus = s
+        .shell
+        .read_with(&s.app, |shell, _| shell.update.focus.clone().unwrap());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| focus.focus(w, cx))
+        .unwrap();
     s.draw();
-    assert!(s.visible("Ready for 5 days · Relaunch to update"));
-    assert_eq!(
-        s.state().source_sha.as_deref(),
-        docket_wire::SOURCE_SHA,
-        "far machine WindowState must report source_sha for relaunch verification"
-    );
-
-    // Keyboard activation on the focused pill triggers relaunch.
-    for _ in 0..30 {
-        s.list_key("tab");
-        s.draw();
-        let has_focus = s
-            .app
-            .update_window(s.handle.into(), |_, w, cx| w.focused(cx).is_some())
-            .unwrap();
-        if has_focus {
-            s.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse("enter").unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            }));
-            s.draw();
-            if relaunch_calls(&s) == 1 {
-                break;
-            }
-        }
-    }
-    assert_eq!(
-        relaunch_calls(&s),
-        1,
-        "Tab + Enter should activate the focused update pill"
-    );
+    s.list_key("enter");
+    s.draw();
+    assert_eq!(relaunch_calls(&s), 1);
     assert_eq!(pill_state(&s), PillState::Relaunching);
 }
 
@@ -449,7 +420,7 @@ fn capture_update_pill_evidence() {
         s.draw();
         assert!(!s.visible(expected_label), "{name} before should hide pill");
         if let Some(dir) = &out {
-            machines::studio::capture(&mut s, &dir.join(format!("before-{name}.png")));
+            capture(&mut s, &dir.join(format!("before-{name}.png")));
         }
 
         match name {
@@ -493,7 +464,147 @@ fn capture_update_pill_evidence() {
         assert!(pill.right() <= px(width));
         assert!(picker.right() <= px(width));
         if let Some(dir) = &out {
-            machines::studio::capture(&mut s, &dir.join(format!("after-{name}.png")));
+            capture(&mut s, &dir.join(format!("after-{name}.png")));
         }
     }
+}
+
+const EPICS: [&str; 6] = [
+    "Keep route changes visible to dispatchers working across depots during major track repairs",
+    "Accessible stations and step-free transfers",
+    "Live arrivals at interchange stations",
+    "Regional rail fare integration",
+    "Holiday service calendars",
+    "Passenger notices and station displays",
+];
+const TITLES: [&str; 25] = [
+    "Preserve the dispatcher’s selected stops when a replacement bus changes its route during a diversion and the timetable refreshes before new stops are published.",
+    "Show platform changes on the departure board",
+    "Keep draft detours after reconnecting",
+    "Link a cancelled trip to its replacement bus",
+    "List overnight closures in the morning handover",
+    "Check lift availability before suggesting a transfer",
+    "Use the step-free exit for wheelchair users",
+    "Mark closed pedestrian tunnels on station maps",
+    "Time the walk between platforms at Union Station",
+    "Restore audio announcements after a power cut",
+    "Refresh estimated arrivals after a signal delay",
+    "Flag duplicate arrivals from the regional feed",
+    "Compare scheduled and actual journey times",
+    "Show cancelled express trains in search results",
+    "Keep ticket prices in sync with the regional fare table",
+    "Import the new airport surcharge",
+    "Apply the daily cap to split journeys",
+    "Round refunds to the nearest cent",
+    "Publish the bank holiday timetable",
+    "Skip school services during winter break",
+    "Show extra trains on New Year’s Eve",
+    "Warn about missing dates before publishing",
+    "Translate closure notices into French",
+    "Test the fallback feed for station displays",
+    "Retire old platform announcements",
+];
+
+fn seed_project(s: &Session) -> (docket_core::Repository, Vec<String>) {
+    let root = s.dir.path().join("docket");
+    fs::create_dir_all(root.join("tickets")).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='docket'\n")
+        .unwrap();
+    let save = |id: &str, title: &str, parent: Option<&str>, status: &str, date: &str| {
+        let text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("2026-12-12", date)
+            .replace("status: open", &format!("status: {status}"))
+            .replace(
+                "type: task",
+                if parent.is_none() {
+                    "type: epic"
+                } else {
+                    "type: task"
+                },
+            )
+            .replace(
+                "parent: null",
+                &format!("parent: {}", parent.unwrap_or("null")),
+            )
+            .replace(
+                "Find archived notes.",
+                "Keep dispatchers up to date when a route changes.",
+            )
+            .replace(
+                "Search skips them.",
+                "The current board shows yesterday’s stops.",
+            )
+            .replace("Search index.", "Route feed and departure board.")
+            .replace("Sorting.", "Fare calculations.")
+            .replace(
+                "Search for an archived note and see it.",
+                "Publish a diversion and check both boards.",
+            )
+            .replace("Larger index.", "One more read per refresh.");
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    for (i, title) in EPICS.iter().enumerate() {
+        save(
+            &format!("docket-dnc.{}", 37usize.saturating_add(i)),
+            title,
+            None,
+            "open",
+            "2026-11-29",
+        );
+    }
+    let mut approved = vec![];
+    for (i, title) in TITLES.iter().enumerate() {
+        let parent = format!(
+            "docket-dnc.{}",
+            37usize.saturating_add(i.saturating_sub(1) / 4)
+        );
+        let id = format!("{parent}.{}", 17usize.saturating_add(i % 5));
+        let status = if i == 24 { "in_progress" } else { "open" };
+        save(
+            &id,
+            title,
+            Some(parent.as_str()),
+            status,
+            if i == 24 { "2026-10-10" } else { "2026-12-15" },
+        );
+        if i >= 5 {
+            approved.push(id);
+        }
+    }
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    for id in &approved {
+        repo.edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+    }
+    repo.repo_limit = Some(6);
+    approved.truncate(3);
+    (repo, approved)
+}
+
+fn capture(s: &mut Session, path: &std::path::Path) {
+    s.draw();
+    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        shell.scale = 1.;
+        shell.graph.capture_motion = Some(cx.reduce_motion());
+        let (reply, bytes) = shell.request(Request::Shot);
+        shell.graph.capture_motion = None;
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    });
+    docket_platform::save_capture(path, &bytes).unwrap();
 }

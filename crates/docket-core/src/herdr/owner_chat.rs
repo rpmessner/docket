@@ -2,8 +2,8 @@
 use super::{Client, Terminal, scan_deadline, snapshot_client, snapshot_query};
 use crate::{
     Repository,
+    herdr::terminal_id,
     model_defaults::{Catalog, Kind, Store},
-    remote::terminal_id,
 };
 use docket_platform::checkout::run;
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,7 @@ fn workspace(main: &Path) -> io::Result<PathBuf> {
     Ok(docket_platform::data_dir()?
         .join(crate::settings::store::SETTINGS)
         .join("agy-chat")
-        .join(crate::remote::digest(&main)?))
+        .join(crate::digest::json(&main)?))
 }
 
 /// Preserve the existing launcher for other chats and keep a live agy chat when the default changes.
@@ -419,7 +419,7 @@ pub fn ensure_claude(main: &Path, coordinator: &str) -> io::Result<String> {
     }
     args.push(PROMPT.into());
     let end = scan_deadline(BUDGET)?;
-    let reply: LaunchReply = super::run(hc.command()?.args(args), end, None)?;
+    let reply: LaunchReply = super::run(hc.command()?.args(args), end)?;
     chat_in_space(&terminal(&hc, &reply.address, end)?, main, space)
 }
 
@@ -535,7 +535,6 @@ pub fn ensure(
                 "--json",
             ]),
             end,
-            None,
         )?;
         if !belongs(&c, main, "coordinator")
             || c.labels.as_ref().and_then(|l| l.space.as_deref()) != Some(name)
@@ -565,7 +564,7 @@ pub fn ensure(
     install_guard(&work, Role::OwnerChat)?;
     let id = session(&work)?;
     let command = start_command(main, &work, &space, model, id.as_deref())?;
-    let started: LaunchReply = super::run(hc.command()?.args(command), end, None)?;
+    let started: LaunchReply = super::run(hc.command()?.args(command), end)?;
     let new = terminal(&hc, &started.address, end)?;
     if !belongs(&new, main, "owner-chat")
         || !managed(&new)

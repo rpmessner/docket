@@ -99,9 +99,7 @@ impl Fixture {
                 "refs/remotes/origin/main",
             ],
         );
-        let store = Store::local(URL, &root, false)
-            .unwrap()
-            .with_trust_root(root.join("trust"));
+        let store = Store::local(URL, &root, false).unwrap();
         store
             .type_policy
             .set(ProjectPolicy {

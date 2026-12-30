@@ -143,7 +143,7 @@ impl Shell {
     }
 
     fn resume_slot(&self) -> Option<(Slot, Phase)> {
-        if self.machines.selected.is_some() || self.watched() {
+        if self.watched() {
             return None;
         }
         if self.all_projects() || self.checkout_root().is_none() {

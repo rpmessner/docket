@@ -81,7 +81,6 @@ impl Contact {
         root: &Path,
         ticket: Option<String>,
         notice: &Notice,
-        peers: std::collections::BTreeSet<String>,
     ) -> ContactChoice {
         if let Notice::Approval(approval) = notice {
             let Some(target) = approval.resolve(config, root, ticket.as_deref()) else {
@@ -103,9 +102,6 @@ impl Contact {
         let (route, name) = config.resolve_send_back(root, ticket.as_deref(), notice.watched());
         match route {
             Route::Ambiguous { addresses, .. } => ContactChoice::Conflict(addresses),
-            Route::Covered { .. } | Route::Unreachable { .. } if peers.len() > 1 => {
-                ContactChoice::Conflict(peers.into_iter().collect())
-            }
             Route::Parked
             | Route::NotConfigured
             | Route::Label { .. }
@@ -1320,10 +1316,6 @@ impl Shell {
     fn tell_pull(&mut self, root: &Path, url: String, notice: Notice, cx: &Context<Self>) {
         let ticket = self.listed_ticket(root, &url);
         let config = self.model.as_ref().map_or_default(|m| m.routing.clone());
-        let peers = match &notice {
-            Notice::Fix { .. } => self.machines.send_back_candidates(&url),
-            Notice::Approval(_) => std::collections::BTreeSet::new(),
-        };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
             let checkout = root.clone();
@@ -1332,13 +1324,7 @@ impl Shell {
             let (target, notice) = cx
                 .background_spawn(async move {
                     (
-                        Contact::resolve(
-                            &resolve_config,
-                            &checkout,
-                            resolve_ticket,
-                            &notice,
-                            peers,
-                        ),
+                        Contact::resolve(&resolve_config, &checkout, resolve_ticket, &notice),
                         notice,
                     )
                 })

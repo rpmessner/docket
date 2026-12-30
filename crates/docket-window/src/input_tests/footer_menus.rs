@@ -174,30 +174,3 @@ fn checkins_trigger_press_switches_from_open_build_limit_in_one_click() {
     s.hit("Check-ins: 0 enrolled");
     assert!(!s.visible("Global-+"));
 }
-
-#[test]
-fn far_build_limit_outside_press_closes_the_remote_menu() {
-    let mut s = Session::sized(1198., 820.);
-    let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().unwrap().limits.global = Some(8);
-        shell.machines.selected = Some("work_mac".into());
-        shell.machines.restart_answers(s.dir.path());
-        shell.machines.limit_fixture(&repo);
-    });
-    s.draw();
-    assert!(s.visible("3 running · 1 granted · 1 waiting"));
-    s.hit("build indicator");
-    s.draw();
-    assert!(s.visible("Global-+"));
-    assert!(s.visible("Builds: 10"));
-    assert!(s.visible("Guaranteed: 2 (atlas, relay)"));
-    assert!(s.visible("Shared: 8"));
-    let body = point(px(60.), px(300.));
-    s.click(body.x.into(), body.y.into());
-    assert!(!s.visible("Global-+"));
-    let far = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.machines.far_limits());
-    assert_eq!(far, Some(crate::builds::State::Closed));
-}

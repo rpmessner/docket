@@ -165,22 +165,3 @@ fn epic_reader_shows_the_same_progress_as_its_list_row() {
     assert!(s.visible("Children atlas-2.1 Blocked"));
     assert!(s.visible("Children atlas-2.3 Done"));
 }
-
-#[test]
-fn remote_footers_name_the_reported_ledger_not_local_stalled_tickets() {
-    for page in ["go", "list"] {
-        let (mut shell, dir) = atlas(Appearance::Dark);
-        let repo = Repository::load(&dir.path().join("atlas")).unwrap();
-        shell.status_followup_far_fixture(&repo, page);
-        let mut s = Session::with_shell(shell, dir, 1198., 900.);
-        if page == "list" {
-            s.hit("Hide decisions");
-            s.draw();
-        }
-        assert!(
-            s.visible("2 stuck"),
-            "{page} should show the two Stuck ledger entries"
-        );
-        assert!(!s.visible("2 stalled"), "{page} is not a Local ticket view");
-    }
-}

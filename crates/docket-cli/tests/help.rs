@@ -71,8 +71,6 @@ mod tests {
         for path in [
             "pull",
             "pull show",
-            "pull pair",
-            "pull unpair",
             "pull sent-back",
             "coordinator",
             "repo",

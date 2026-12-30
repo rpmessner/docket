@@ -1,5 +1,5 @@
 use super::{OwnerStep, Shell, State, StepText, Theme};
-use crate::{kit, machines::Gallery, theme::Icon};
+use crate::{kit, theme::Icon};
 use docket_core::steps::{Context as Notes, Details};
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 use std::{collections::BTreeMap, sync::Arc};
@@ -98,7 +98,7 @@ impl Shell {
     }
     fn picture(
         &self,
-        (details, gallery): (&Details, Option<&Gallery>),
+        details: &Details,
         url: &str,
         caption: Option<&String>,
         t: Theme,
@@ -112,8 +112,7 @@ impl Shell {
             .items_center()
             .gap_2();
         let key = url.to_owned();
-        let source = gallery.map(|g| Arc::clone(&g.source));
-        let loaded = gallery.map_or(&self.steps.images.loaded, |g| &g.loaded);
+        let loaded = &self.steps.images.loaded;
         match loaded.get(url) {
             None => tile.children(caption.cloned()).child("Loading image…"),
             Some(Err(_)) => tile
@@ -137,11 +136,7 @@ impl Shell {
                     .flex_row_reverse()
                     .child(Icon::Refresh.draw(14., t.foreground))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(source) = &source {
-                            s.machines.retry_images(source, Some(&key));
-                        } else {
-                            s.steps.images.loaded.remove(&key);
-                        }
+                        s.steps.images.loaded.remove(&key);
                         cx.notify();
                     })),
                 ),
@@ -185,11 +180,6 @@ impl Shell {
                     .map(crate::hit!("View image"))
                     .map(crate::hit!(format!("View image {n}")))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(source) = &source {
-                            s.open_far_image(source, Some(&key));
-                            cx.notify();
-                            return;
-                        }
                         s.open_step_image(&urls, &key);
                         cx.notify();
                     })),
@@ -220,7 +210,7 @@ impl Shell {
     fn annotate(
         &self,
         mut body: Div,
-        details: (&Details, Option<&Gallery>),
+        details: &Details,
         notes: &Notes,
         t: Theme,
         cx: &Context<Self>,
@@ -314,19 +304,18 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        self.rich_content(r, (details, None), heading, links, t, cx)
+        self.rich_content(r, details, heading, links, t, cx)
     }
 
     pub(crate) fn rich_content(
         &self,
         r: &OwnerStep,
-        pictures: (&Details, Option<&Gallery>),
+        details: &Details,
         heading: Div,
         links: Option<Div>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let (details, gallery) = pictures;
         let card = column()
             .map(crate::hit!(format!("Rich step {}", r.id)))
             .mt_3()
@@ -339,9 +328,9 @@ impl Shell {
             .text_size(px(13.));
         let mut header = column().gap_2().child(heading);
         if details.actions.is_empty() {
-            header = self.annotate(header.children(links), pictures, &details.context, t, cx);
+            header = self.annotate(header.children(links), details, &details.context, t, cx);
         } else {
-            let open = gallery.is_some() || self.steps.opened.contains(&r.id);
+            let open = self.steps.opened.contains(&r.id);
             let status = row()
                 .map(crate::hit!(format!("Action count {}", r.id)))
                 .flex_wrap()
@@ -385,22 +374,15 @@ impl Shell {
             } else {
                 header = self.annotate(
                     header.child(status.children(links)),
-                    pictures,
+                    details,
                     &details.context,
                     t,
                     cx,
                 );
             }
         }
-        let mut body = card.child(if gallery.is_some() {
-            header
-        } else {
-            self.step_heading(r, header, t, cx)
-        });
-        body = self.instructions(body, r, pictures, t, cx);
-        if gallery.is_some() {
-            return body;
-        }
+        let body = card.child(self.step_heading(r, header, t, cx));
+        let mut body = self.instructions(body, r, details, t, cx);
         if let Some(error) = self.steps.errors.get(&r.id) {
             body = body.child(error.clone());
         }
@@ -410,17 +392,15 @@ impl Shell {
         &self,
         mut body: Div,
         r: &OwnerStep,
-        pictures: (&Details, Option<&Gallery>),
+        details: &Details,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let details = pictures.0;
         for (n, a) in (1..).zip(&details.actions) {
             let title = div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(StepText.plain(cx, format!("{n}.  {}", a.action)));
-            let mut group =
-                self.annotate(column().mt_1().child(title), pictures, &a.context, t, cx);
+            let mut group = self.annotate(column().mt_1().child(title), details, &a.context, t, cx);
             if let Some(cmd) = &a.run {
                 group = group.child(self.copy_line(&format!("{}-{n}", r.id), cmd, t, cx));
             }

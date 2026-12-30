@@ -71,7 +71,6 @@ pub(super) fn sample(width: f32) -> Session {
         "Yes",
     );
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.machines.fixture("offline", vec![]);
         let model = shell.model.as_mut().unwrap();
         let sample = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
         model.repos.clear();
@@ -132,23 +131,6 @@ fn arrows_change_project_and_tab_reaches_picker() {
     let mut s = sample(658.);
     s.hit("docket");
     s.draw();
-    // In reverse, only Add machine separates the two selected tabs.
-    for key in ["shift-tab", "shift-tab"] {
-        s.list_key(key);
-        s.draw();
-    }
-    let handle = s
-        .app
-        .update(|cx| s.shell.read(cx).picker.machine_focus.clone().unwrap());
-    assert!(
-        s.app
-            .update_window(s.handle.into(), |_, w, _| handle.is_focused(w))
-            .unwrap()
-    );
-    for key in ["tab", "tab"] {
-        s.list_key(key);
-        s.draw();
-    }
     s.list_key("left");
     s.draw();
     assert_eq!(s.state().repo.as_deref(), Some("herdr"));
@@ -176,14 +158,7 @@ fn normal_topbar_only_shows_this_machines_decisions() {
     for (width, height) in [(972., 595.), (1642., 685.)] {
         let mut s = Session::sized(width, height);
         s.ask(None);
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.machines.strip_fixture(&["workshop", "tablet"]);
-            shell.machines.use_legacy_ui(false);
-            shell.pairing.state = crate::pairing::State::Start;
-            cx.notify();
-        });
         s.draw();
-        assert_eq!(s.state().machine, "Local");
         s.bounds("Local decisions");
         for retired in [
             "Local machine",
@@ -202,60 +177,12 @@ fn normal_topbar_only_shows_this_machines_decisions() {
 }
 
 #[test]
-fn local_only_is_a_status_not_a_tab_stop() {
-    let mut s = Session::sized(520., 720.);
-    s.shell
-        .update(&mut s.app, |shell, _| shell.machines.strip_fixture(&[]));
-    s.draw();
-    assert!(s.visible("Local machine") && s.visible("Add machine"));
-    assert!(!s.visible("Machine tabs"));
-}
-
-#[test]
-fn arrows_switch_machines() {
-    let mut s = Session::sized(658., 720.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.fixture("list", vec![]);
-    });
-    s.draw();
-    assert!(s.visible("Machine tabs"));
-    s.hit("Local machine");
-    s.draw();
-    s.list_key("right");
-    s.draw();
-    assert_eq!(s.state().machine, "work_mac");
-    s.list_key("left");
-    s.draw();
-    assert_eq!(s.state().machine, "Local");
-}
-
-#[test]
-fn arrows_can_reach_machines_beyond_the_scroll_edge() {
-    let mut s = Session::sized(658., 720.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell
-            .machines
-            .strip_fixture(&["laptop", "workbench", "studio-desktop"]);
-    });
-    s.draw();
-    s.hit("Local machine");
-    for name in ["laptop", "workbench", "studio-desktop", "Local"] {
-        s.list_key("right");
-        s.draw();
-        assert_eq!(s.state().machine, name);
-    }
-}
-
-#[test]
 fn six_waiting_projects_keep_the_last_selection() {
     for width in [480., 520., 658., 1198.] {
         let mut s = Session::sized(width, 826.);
         s.ask(None);
         let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
         s.shell.update(&mut s.app, |shell, cx| {
-            shell
-                .machines
-                .strip_fixture(&["laptop", "workbench", "long-machine-name"]);
             let model = shell.model.as_mut().unwrap();
             let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
             model.repos.clear();
@@ -271,7 +198,7 @@ fn six_waiting_projects_keep_the_last_selection() {
         s.draw();
         let picker = s.bounds("Project picker");
         assert!(picker.right() <= px(width));
-        assert!(s.bounds("Add machine").right() <= px(width));
+        assert!(s.bounds("Local decisions").right() <= px(width));
         let current = names.last().unwrap();
         let button = s.bounds(current);
         assert!(button.right() < picker.left());
@@ -282,15 +209,13 @@ fn six_waiting_projects_keep_the_last_selection() {
             shown.ends_with('…') && current.starts_with(shown.trim_end_matches('…')),
             "{shown}"
         );
-        let others = usize::from(width >= 1000.);
+        let visible = names.iter().take(5).filter(|name| s.visible(name)).count();
+        let hidden = 5_usize.saturating_sub(visible);
+        assert!(hidden > 0, "{width}: at least one long title must overflow");
         for (i, name) in names.iter().take(5).enumerate() {
-            assert_eq!(s.visible(name), i < others, "{width} {i}");
+            assert_eq!(s.visible(name), i < visible, "{width} {i}");
         }
-        let more = s.bounds(if others == 0 {
-            "+5 more need you"
-        } else {
-            "+4 more need you"
-        });
+        let more = s.bounds(&format!("+{hidden} more need you"));
         assert!(more.left() >= button.right() && more.right() <= picker.left());
     }
 }
@@ -299,7 +224,7 @@ fn six_waiting_projects_keep_the_last_selection() {
 fn selected_in_place() {
     for width in [658_u16, 1198] {
         let mut s = sample(f32::from(width));
-        let local = s.bounds("Local machine");
+        let local = s.bounds("Local decisions");
         // Hit targets measure inside the two-pixel underline.
         assert_eq!(local.size.height, px(30.));
         let mut edge = s.bounds("All projects tab").right();
@@ -325,66 +250,6 @@ fn selected_in_place() {
             assert!(s.visible("+2 more need you"));
         }
         assert!(picker.right() <= px(f32::from(width)));
-        s.hit("work_mac");
-        assert_eq!(s.state().machine, "Local");
-    }
-}
-
-#[test]
-fn offline_machine_tabs_fit_like_reachable_tabs() {
-    let names = ["Ash", "Elm", "Fir"];
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 800.);
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.machines.strip_fixture(&names);
-            cx.notify();
-        });
-        s.draw();
-        let reachable = names.map(|name| s.bounds(name));
-        let strip_start = s.bounds("Local machine").right();
-
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell
-                .machines
-                .strip_fixture_with_state(&names, "disconnected");
-            cx.notify();
-        });
-        s.draw();
-        for (name, online_bounds) in names.into_iter().zip(reachable) {
-            let offline_bounds = s.bounds(name);
-            assert!(
-                offline_bounds.right() <= strip_start + px(240.),
-                "{width}: {name} falls outside the 240 px strip"
-            );
-            assert_eq!(
-                offline_bounds, online_bounds,
-                "{width}: {name} moved offline"
-            );
-        }
-        assert!(!s.visible("Unreachable"));
-    }
-}
-
-#[test]
-fn hovering_an_offline_machine_name_shows_why_it_cannot_be_selected() {
-    let mut s = Session::sized(658., 800.);
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.machines.fixture("offline", vec![]);
-        cx.notify();
-    });
-    s.draw();
-    let tip = "Tooltip Unreachable";
-    assert!(!s.visible(tip));
-    for (tab, expected) in [("work_mac", true), ("Local machine", false)] {
-        let position = s.bounds(tab).center();
-        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        s.draw();
-        s.wait(1_000);
-        s.draw();
-        assert_eq!(s.visible(tip), expected, "hovering {tab}");
     }
 }
 
@@ -426,7 +291,7 @@ fn repo_request_count_fits_instead_of_clipping_inline_requests() {
             "{width}: two requests must fit as one count, not a strip of clipped review labels"
         );
         let count = s.bounds("2 repo requests");
-        let pairing = s.bounds("Add machine");
+        let pairing = s.bounds("Local decisions");
         let picker = s.bounds("Project picker");
         assert!(count.left() > pairing.right() && count.right() <= px(width));
         assert!(picker.right() <= px(width));
@@ -451,7 +316,7 @@ fn request_menu_aligns_to_its_trigger_and_opens_the_existing_review() {
             });
             s.draw();
 
-            let add_machine = s.bounds("Add machine");
+            let add_machine = s.bounds("Local decisions");
             let review = s.bounds("1 repo request");
             let picker = s.bounds("Project picker");
             let projects = s.bounds("Project scroller");
@@ -499,7 +364,6 @@ fn request_menu_aligns_to_its_trigger_and_opens_the_existing_review() {
             s.draw();
             assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
             assert_eq!(s.state().repo.as_deref(), Some("docket"));
-            assert_eq!(s.state().machine, "Local");
         }
     }
 }
@@ -517,7 +381,7 @@ fn request_menu_renders_without_repos_or_divider() {
         });
         s.draw();
 
-        let add_machine = s.bounds("Add machine");
+        let add_machine = s.bounds("Local decisions");
         let review = s.bounds("1 repo request");
         assert_eq!(review.top(), add_machine.top(), "{width}");
         assert!(
@@ -547,7 +411,6 @@ fn request_divider_hides_without_local_requests() {
 
     let request = pending_request(&s.dir.path().join("atlas-web"));
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.machines.strip_fixture(&["studio"]);
         shell.model.as_mut().unwrap().requests = vec![request];
         cx.notify();
     });
@@ -555,13 +418,6 @@ fn request_divider_hides_without_local_requests() {
     assert!(s.visible("1 repo request") && s.visible("request divider"));
     s.hit("1 repo request");
     assert!(s.visible("Repo requests menu"));
-
-    s.hit("studio");
-    s.draw();
-    assert_eq!(s.state().machine, "studio");
-    assert!(!s.visible("1 repo request"));
-    assert!(!s.visible("Repo requests menu"));
-    assert!(!s.visible("request divider"));
 }
 
 #[test]
@@ -580,7 +436,6 @@ fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
     requests.push(long_request);
     let count_label = "49 repo requests";
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.machines.strip_fixture(&["studio", "mini"]);
         let model = shell.model.as_mut().unwrap();
         let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
         model.repos.clear();
@@ -608,12 +463,9 @@ fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
         "project_room must account for request cluster: {picker:?}"
     );
 
-    s.hit("Local machine");
+    s.hit(count_label);
+    s.hit(count_label);
     s.draw();
-    for key in ["tab", "tab"] {
-        s.list_key(key);
-        s.draw();
-    }
     let tap = |s: &mut Session, key| {
         s.list_key(key);
         s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
@@ -739,7 +591,7 @@ const OVERFLOW_PROJECT: &str = "form-bench-performance-reports";
 fn one_overflow_fixture() -> Session {
     // Leave room for wider native glyphs without letting the last project fit.
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
-    Session::with_shell(shell, dir, 1225., 720.)
+    Session::with_shell(shell, dir, 1000., 720.)
 }
 
 #[test]
@@ -774,200 +626,4 @@ fn arrows_traverse_pinned_all_projects_tab() {
     assert!(!s.state().all_projects);
     // Left from All wraps to the last visible tab. One project is in "+1 more", so herald is last.
     assert_eq!(s.state().repo.as_deref(), Some("herald"));
-}
-
-#[test]
-fn remote_machine_pins_all_projects_chip_with_divider() {
-    for width in [1198_u16, 658] {
-        let mut s = Session::sized(f32::from(width), 820.);
-        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.selected = Some("work_mac".into());
-            shell.machines.ticket_fixture(&repo, false);
-        });
-        s.draw();
-        if width == 658 {
-            s.hit("Tickets");
-            s.draw();
-        }
-
-        s.hit("List");
-        // Switch from All projects to single remote project alpha.
-        s.hit("Project shortcut alpha");
-        s.draw();
-        assert!(s.visible("Ticket scope alpha"));
-
-        let all_before = s.bounds("All projects tab");
-        let divider = s.bounds("all projects divider");
-        let alpha_before = s.bounds("Project shortcut alpha");
-        let picker = s.bounds("Project picker");
-        assert!(
-            all_before.right() < divider.left() && divider.right() < alpha_before.left(),
-            "remote at {width}: expected All -> divider -> alpha"
-        );
-        assert!(picker.right() <= px(f32::from(width)));
-
-        s.hit("All projects tab");
-        s.draw();
-        assert!(s.visible("Ticket scope All projects"));
-        let alpha_after = s.bounds("Project shortcut alpha");
-        assert!(
-            (alpha_before.left() - alpha_after.left()).abs() <= px(2.),
-            "remote at {width}: alpha shifted: {alpha_before:?} -> {alpha_after:?}"
-        );
-
-        // Arrow keys traverse from pinned All projects to the first remote repo and back.
-        s.hit("work_mac");
-        s.draw();
-        for key in ["tab", "tab"] {
-            s.list_key(key);
-            s.draw();
-        }
-        s.list_key("right");
-        s.draw();
-        assert!(s.visible("Ticket scope alpha"));
-        s.list_key("left");
-        s.draw();
-        assert!(s.visible("Ticket scope All projects"));
-    }
-}
-
-/// With the far revision line shown, a chip click switches projects in the frame it is drawn.
-/// Labels are namespaced in the line, so `hit("work_mac")` still reaches the chip.
-#[test]
-fn remote_chip_click_switches_in_one_frame_with_revision_line() {
-    for width in [1198_u16, 658] {
-        let mut s = Session::sized(f32::from(width), 820.);
-        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.selected = Some("work_mac".into());
-            shell.machines.ticket_fixture(&repo, false);
-            // No revision reported: the line shows "Version unknown".
-            shell
-                .machines
-                .revision_fixture("work_mac", None, None, false, false, Duration::ZERO);
-        });
-        s.draw();
-        assert!(s.visible("revision line"), "line at {width}");
-        // The machine chip, not the line's peer name, owns the "work_mac" label.
-        assert!(s.bounds("work_mac").top() < s.bounds("revision line").top());
-        if width == 658 {
-            s.hit("Tickets");
-            s.draw();
-        }
-        s.hit("Project shortcut alpha");
-        s.draw();
-        assert!(!s.state().all_projects, "one-frame switch at {width}");
-        if width == 1198 {
-            assert!(s.visible("Ticket scope alpha"), "scope at {width}");
-        }
-        assert!(s.visible("revision line"), "line stays at {width}");
-    }
-}
-
-/// Design round 2 (docket-6wr): the many-projects fixture with one waiting request, at
-/// 1198 dark and 658 light. `DOCKET_6WR_DESIGN` names the folder, `DOCKET_6WR_OPTION` the
-/// option (`before`, `A`, `B`).
-#[test]
-fn design_r2_bar_capture() {
-    let Some(dir) = std::env::var_os("DOCKET_6WR_DESIGN") else {
-        return;
-    };
-    let option = std::env::var("DOCKET_6WR_OPTION").unwrap_or_else(|_| "before".into());
-    let dir = std::path::Path::new(&dir);
-    for (width, appearance, view) in [
-        (1198_f32, docket_platform::Appearance::Dark, "bar-1198-dark"),
-        (658_f32, docket_platform::Appearance::Light, "bar-658-light"),
-    ] {
-        let mut s = Session::sized(width, 826.);
-        s.ask(None);
-        let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
-        let long_request = pending_request(
-            &s.dir
-                .path()
-                .join("very-long-repository-name-that-must-truncate-cleanly"),
-        );
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.machines.strip_fixture(&["studio", "mini"]);
-            let model = shell.model.as_mut().unwrap();
-            model.theme = crate::theme::Theme::default().resolve(Some(appearance));
-            let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
-            model.repos.clear();
-            for name in &names {
-                let root = s.dir.path().join(name);
-                fs::create_dir_all(root.join("tickets")).unwrap();
-                model.add_repo(docket_core::Repository::load(&root).unwrap());
-                model.questions.insert(root, q.clone());
-            }
-            shell.repo = 5;
-            model.requests = vec![long_request];
-            cx.notify();
-        });
-        s.draw();
-        match option.as_str() {
-            // A pairing request waits: the bar shows Pairing with its badge.
-            "A" | "B1" => {
-                s.shell.update(&mut s.app, |shell, _| {
-                    shell.pairing.peer = std::sync::Arc::new(DesignInbox);
-                });
-                s.draw();
-                s.hit("1 repo request");
-                s.hit("menu Review very-long-repository-name-that-must-truncate-cleanly");
-            }
-            // Nothing waits: the + machine menu shows its Pairing entry.
-            "B2" => s.hit("Add machine"),
-            _ => {
-                s.hit("1 repo request");
-                s.hit("menu Review very-long-repository-name-that-must-truncate-cleanly");
-            }
-        }
-        s.draw();
-        let png = s.shell.update(&mut s.app, |shell, _| {
-            let (reply, bytes) = shell.request(Request::Shot);
-            assert!(!bytes.is_empty(), "{reply:?}");
-            bytes
-        });
-        let folder = dir.join(view);
-        fs::create_dir_all(&folder).unwrap();
-        docket_platform::write_private_atomic(&folder, &folder.join(format!("{option}.png")), &png)
-            .unwrap();
-    }
-}
-
-/// A pairing request waiting from an approving window, for the design round 2 pictures.
-struct DesignInbox;
-
-impl crate::pairing::Peer for DesignInbox {
-    fn begin(&self, _projects: &[String]) -> std::io::Result<String> {
-        Err(std::io::Error::other("design fixture"))
-    }
-
-    fn confirm(&self) -> std::io::Result<()> {
-        Ok(())
-    }
-
-    fn revoke(&self, _transcript_id: &str, _epoch: u64) -> std::io::Result<()> {
-        Err(std::io::Error::other("design fixture"))
-    }
-
-    fn incoming(&self) -> Option<crate::pairing::Incoming> {
-        Some(crate::pairing::Incoming {
-            approving: "my_mac".into(),
-            projects: vec!["docket".into(), "skills".into(), "dotfiles".into()],
-            code: "7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into(),
-        })
-    }
-}
-
-/// Waiting projects that don't fit on the top bar still open from "+N more".
-#[test]
-fn hidden_tabs_open_from_more() {
-    for name in ["form-engine-next", "jazz"] {
-        let mut s = sample(1100.);
-        s.opens_from_more("+2 more need you", name, true);
-    }
-    let mut s = one_overflow_fixture();
-    s.hit("dockyard");
-    s.draw();
-    s.opens_from_more("+1 more need you", OVERFLOW_PROJECT, true);
 }

@@ -88,7 +88,7 @@ pub(super) fn read(requests: Vec<Request>) -> Vec<(PathBuf, Reading)> {
                             .map(|(id, day)| (id.as_str(), day.as_str()))
                             .collect(),
                     );
-                    let (merged, error) = match docket_core::remote::recent_merges(&root) {
+                    let (merged, error) = match docket_core::pull::recent_merges(&root) {
                         Ok(merges) => (merges, None),
                         Err(reason) => (Merges::new(), Some(reason)),
                     };
