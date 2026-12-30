@@ -169,7 +169,9 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             words,
             options,
             &args.pictures,
-            std::env::var("HC_TERMINAL_ID").ok().as_deref(),
+            std::env::var_os("HC_TERMINAL_ID")
+                .as_deref()
+                .and_then(std::ffi::OsStr::to_str),
         ),
         ("attach", [id]) => {
             let mut ticket = existing(repo, id)?;

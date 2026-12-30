@@ -135,6 +135,52 @@ mod tests {
     }
 
     #[test]
+    fn historical_message_approval_imports_the_exact_owner_step_once() {
+        let dir = fixture();
+        let root = dir.path();
+        let store = root.join(".git/docket");
+        fs::create_dir_all(store.join("go/history")).unwrap();
+        fs::create_dir(store.join("hold")).unwrap();
+        let approval = r#"{"by":"owner_request","at":"2026-12-13T01:02:03.1Z"}"#;
+        let request = r#"{"id":"test-1","quote":"Inspect the menu","terminal":"t7","at":"2026-12-13T01:02:03.1Z"}"#;
+        let hold = r#"{"at":"2026-12-14T00:00:00Z","approved_at":"2026-12-13T01:02:03.1Z","by":"t7","reason":"Check label contrast","waits_on":"owner"}"#;
+        let historical = [
+            (store.join("go/test-1"), approval),
+            (store.join("go/history/test-1"), request),
+            (store.join("hold/test-1"), hold),
+            (root.join("tickets/test-1.md"), BASE),
+        ];
+        for (path, text) in &historical {
+            write(path, text);
+        }
+        let stamp: jiff::Timestamp = "2026-12-14T00:00:00Z".parse().unwrap();
+        let id = format!("test-s-hold-test-1-{}", stamp.as_nanosecond());
+        for _ in 0..2 {
+            let repo = Repository::load(root).unwrap();
+            let ticket = repo.get("test-1").unwrap();
+            assert_eq!(ticket.column(), Column::Blocked);
+            assert_eq!(
+                ticket.column_move().unwrap().wait_target(),
+                Some(id.as_str())
+            );
+            assert!(repo.ready(None, None).is_empty());
+            let steps = docket_core::steps::Steps::open(root)
+                .unwrap()
+                .list()
+                .unwrap();
+            let [step] = steps.as_slice() else {
+                panic!("exactly one imported step");
+            };
+            assert_eq!(step.id, id);
+            assert_eq!(step.instruction, "Check label contrast");
+            assert_eq!(step.created, stamp.to_string());
+        }
+        for (path, text) in historical {
+            assert_eq!(fs::read_to_string(path).unwrap(), text);
+        }
+    }
+
+    #[test]
     fn repository_tickets_round_trip() {
         let tickets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tickets");
         for entry in fs::read_dir(tickets).expect("tickets") {

@@ -141,7 +141,8 @@ fn finished_epics_require_closed_work_at_every_depth() {
     ] {
         assert_eq!(repo.finished_epic(id), count, "{id}");
     }
-    assert!(!repo.waiting_go(None).iter().any(|t| t.id == "test-b"));
+    assert!(!repo.get("test-b").unwrap().on_board());
+    assert!(!repo.ready(None, None).iter().any(|t| t.id == "test-b"));
     assert!(
         projects(&repo, None)
             .iter()

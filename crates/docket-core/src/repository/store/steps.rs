@@ -447,7 +447,7 @@ impl Steps {
         let mut rows = Vec::new();
         for (ticket, hold) in &repo.holds.records {
             if hold.waits_on != "owner"
-                || repo.go_source(ticket).is_none()
+                || repo.legacy_approval_source(ticket).is_none()
                 || !repo.holds.approvals.contains(&hold.approved_at)
             {
                 continue;

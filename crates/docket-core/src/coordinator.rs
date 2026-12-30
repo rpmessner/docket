@@ -94,7 +94,7 @@ impl Route {
         }
     }
     #[must_use]
-    pub fn warning(&self, name: &str, marks: usize, answers: usize) -> Option<String> {
+    pub fn warning(&self, name: &str, answers: usize) -> Option<String> {
         let reason = match self {
             Self::Ambiguous { addresses, fix } => {
                 let count = if addresses.len() == 2 {
@@ -114,19 +114,16 @@ impl Route {
                 return None;
             }
         };
-        let waiting = Self::waiting(marks, answers)?;
+        let waiting = Self::waiting_answers(answers)?;
         Some(format!("{reason} for {name}: {waiting}"))
     }
 
     #[must_use]
-    pub fn waiting(marks: usize, answers: usize) -> Option<String> {
-        Some(match (marks, answers) {
-            (0, 0) => return None,
-            (1, 0) => "1 Go mark is waiting".into(),
-            (n, 0) => format!("{n} Go marks are waiting"),
-            (0, 1) => "1 answer is waiting".into(),
-            (0, n) => format!("{n} answers are waiting"),
-            _ => format!("Go marks waiting: {marks}, answers waiting: {answers}"),
+    pub fn waiting_answers(answers: usize) -> Option<String> {
+        Some(match answers {
+            0 => return None,
+            1 => "1 answer is waiting".into(),
+            n => format!("{n} answers are waiting"),
         })
     }
 }
@@ -568,10 +565,7 @@ mod tests {
         assert_eq!(route.address(), Some("t1"));
         assert_eq!(route.own_address(), None);
         assert!(route.to_string().contains("t5"));
-        assert_eq!(
-            route.warning("demo", 0, 0).as_deref(),
-            route.label_warning()
-        );
+        assert_eq!(route.warning("demo", 0).as_deref(), route.label_warning());
         config.parked.insert(root.clone());
         assert_eq!(config.resolve(&root, &live), Route::Parked);
     }

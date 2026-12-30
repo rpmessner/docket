@@ -166,53 +166,13 @@ fn state_with_backlog(
     ticket: &Ticket,
     live: Option<&BTreeSet<String>>,
 ) -> DiagramState {
-    eligibility_with_parent(repo, ticket, live, ClosedParent::Blocks)
-}
-
-#[derive(Clone, Copy)]
-enum ClosedParent {
-    Blocks,
-    BlocksEpicsOnly,
-}
-
-// The approved queue includes owner waits so pickup can explain them.
-pub(crate) fn eligibility(
-    repo: &Repository,
-    ticket: &Ticket,
-    live: Option<&BTreeSet<String>>,
-) -> State {
-    eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly).legacy_state()
-}
-
-/// The state an unapproved ticket would have the moment it is approved: a
-/// ticket kept in the Backlog counts as ready when only its Backlog mark holds it.
-pub(crate) fn state_if_approved(
-    repo: &Repository,
-    ticket: &Ticket,
-    live: Option<&BTreeSet<String>>,
-) -> State {
-    match eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly) {
-        DiagramState::Backlog => State::Ready,
-        DiagramState::Work(state) => state,
-    }
-}
-
-fn eligibility_with_parent(
-    repo: &Repository,
-    ticket: &Ticket,
-    live: Option<&BTreeSet<String>>,
-    closed_parent: ClosedParent,
-) -> DiagramState {
     if ticket.status() == Status::Closed {
         DiagramState::Work(State::Closed)
     } else if building(ticket, live) {
         DiagramState::Work(State::Building)
     } else if ticket.parent.as_deref().is_none_or(|id| {
-        repo.get(id).is_some_and(|parent| {
-            parent.status() != Status::Closed
-                || (matches!(closed_parent, ClosedParent::BlocksEpicsOnly)
-                    && parent.ticket_type != TicketType::Epic)
-        })
+        repo.get(id)
+            .is_some_and(|parent| parent.status() != Status::Closed)
     }) && ticket
         .blocked_by
         .iter()
