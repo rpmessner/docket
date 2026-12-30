@@ -76,7 +76,7 @@ impl Line {
 }
 pub(super) struct Diagram {
     pub summary: graph::Summary,
-    pub saved_column: Option<Column>,
+    pub saved_columns: bool,
     pub light: u64,
     pub id: String,
     pub title: String,
@@ -132,7 +132,7 @@ fn index(i: usize) -> i64 {
 }
 impl Diagram {
     pub(super) fn use_saved_columns(&mut self, repo: &super::Repository) {
-        self.saved_column = repo.get(&self.id).map(Ticket::column);
+        self.saved_columns = true;
         for card in &mut self.cards {
             let Some(ticket) = repo.get(&card.id) else {
                 continue;
@@ -251,7 +251,7 @@ impl Diagram {
             .unwrap_or_default();
         Self {
             summary: epic.summary(repo),
-            saved_column: None,
+            saved_columns: false,
             light: 0,
             id: epic.id.to_owned(),
             title: epic.title.to_owned(),

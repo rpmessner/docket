@@ -212,7 +212,7 @@ impl Shell {
                                         100,
                                         selected,
                                         t,
-                                        repo.get(p.id()).map(docket_core::Ticket::column),
+                                        true,
                                     )
                                 } else {
                                     p.content(t, None, selected)
@@ -326,7 +326,7 @@ impl Item for graph::dashboard::Project {
             100,
             selected,
             t,
-            None,
+            false,
         )
     }
 }
@@ -354,7 +354,7 @@ impl Item for Diagram {
             self.light,
             selected,
             t,
-            self.saved_column,
+            self.saved_columns,
         )
         .children(counts.row(&self.id, t))
     }
@@ -366,10 +366,11 @@ fn graph_tile(
     light: u64,
     selected: bool,
     t: Theme,
-    column: Option<Column>,
+    saved_columns: bool,
 ) -> Div {
     let finished = summary.group == EpicGroup::Finished;
     let mut heading = div()
+        .map(crate::hit!(format!("tile heading {id}")))
         .flex()
         .gap_2()
         .when(finished, Styled::items_start)
@@ -386,17 +387,13 @@ fn graph_tile(
                 .opacity(opacity),
         );
     }
-    heading = heading
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .map(crate::hit!(format!("tile title {id}")))
-                .child(title),
-        )
-        .when_some(column, |heading, col| {
-            heading.child(t.pill(crate::home::column_ink(col, t)).child(col.label()))
-        });
+    heading = heading.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .map(crate::hit!(format!("tile title {id}")))
+            .child(title),
+    );
     let id_row = div()
         .flex()
         .items_center()
@@ -414,6 +411,7 @@ fn graph_tile(
                     div()
                         .flex_none()
                         .text_color(rgb(t.muted))
+                        .map(crate::hit!(format!("tile total {id}")))
                         .child(Theme::count_bracket(summary.total)),
                 ),
             )
@@ -423,7 +421,7 @@ fn graph_tile(
             "{}/{} done · {} ready",
             summary.closed, summary.total, summary.ready
         );
-        if column.is_none() {
+        if !saved_columns {
             use std::fmt::Write as _;
             let _format = write!(counts, " · {} approved", summary.go);
         }
@@ -436,7 +434,7 @@ fn graph_tile(
                 .gap_x_2()
                 .text_xs()
                 .text_color(rgb(t.muted))
-                .child(div().child(counts))
+                .child(div().map(crate::hit!(counts.clone())).child(counts))
                 .child(id_row),
         )
     }

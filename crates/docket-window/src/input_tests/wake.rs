@@ -1124,6 +1124,37 @@ fn epic_map() {
 }
 
 #[test]
+fn epic_map_grouping_tiles_have_no_board_stage() {
+    if !isolated("epic_map_grouping_tiles_have_no_board_stage") {
+        return;
+    }
+    let mut s = map_fixture(1198., 4);
+    let mut leaked = Vec::new();
+    for scope in ["project", "all projects"] {
+        if scope == "all projects" {
+            s.hit("All projects tab");
+            assert!(s.state().all_projects);
+        }
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        for (filter, id) in [("Idle", "test-3"), ("Finished", "test-4")] {
+            s.filter_fixture_graph(filter);
+            let title = s.bounds(&format!("tile title {id}"));
+            let room_for_badge = if filter == "Idle" {
+                s.bounds("0/1 done · 0 ready");
+                title.right() < s.bounds(&format!("tile heading {id}")).right()
+            } else {
+                let total = s.bounds(&format!("tile total {id}"));
+                total.left() - title.right() > gpui::px(8.)
+            };
+            if room_for_badge {
+                leaked.push((scope, filter));
+            }
+        }
+    }
+    assert_eq!(leaked, []);
+}
+
+#[test]
 fn epic_links() {
     if !isolated("epic_links") {
         return;

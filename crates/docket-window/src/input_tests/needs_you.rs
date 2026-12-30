@@ -462,6 +462,30 @@ fn local_count_opens_other_projects_decisions() {
 }
 
 #[test]
+fn graph_needs_you_counts_pulls_after_the_forge_listing_arrives() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::sized(972., 595.);
+    stub(
+        s.dir.path(),
+        &format!(
+            r#"case "$*" in
+'pr list --repo github.com/demo/alpha '*) echo '{SAMPLE}' ;;
+'pr list --repo github.com/demo/beta '*) echo '[]' ;;
+*) exit 1 ;;
+esac"#
+        ),
+    );
+    s.graph();
+    s.bounds("? needs you");
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.draw();
+    s.draw();
+    assert_eq!(s.state().screen, "Graph");
+    s.bounds("1 needs you");
+    assert!(!s.visible("? needs you"));
+}
+
+#[test]
 fn checking_pulls_does_not_show_a_zero_count() {
     let mut s = Session::sized(658., 760.);
     s.hit("Decisions");
