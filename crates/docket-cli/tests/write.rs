@@ -1,3 +1,4 @@
+mod board_fixture;
 mod fixtures;
 mod support;
 #[cfg(test)]
@@ -297,31 +298,27 @@ mod tests {
     }
 
     #[test]
-    fn check_and_repair_legacy_rows_and_warn_on_closed_dependants() {
+    fn check_warns_on_closed_dependants_and_reopen_does_not_schedule() {
         let repo = Repo::new();
-        let check = || repo.ok(&["check", "--json"]);
-        assert!(check().contains("test-1 has no Go; run docket park-unmarked"));
-        assert_eq!(repo.ok(&["park-unmarked"]).trim(), r#"["test-1"]"#);
-        assert!(repo.file("test-1").contains("docket: Backlog:"));
-        assert_eq!(repo.ok(&["park-unmarked"]).trim(), "[]");
-        assert_eq!(repo.ok(&["ready", "--unmarked"]).trim(), "[]");
-        assert!(!check().contains("park-unmarked"));
         let new = repo.ok(&["new", "Child", "--body", proposal(), "--parent", "test-1"]);
-        assert!(new.contains(r#""status":"deferred""#));
-        for status in ["open", "in_progress"] {
-            assert!(
-                repo.ok(&["update", "test-1.1", "--status", status])
-                    .contains("deferred")
-            );
-        }
+        assert!(new.contains(r#""status":"open""#));
+        assert_eq!(repo.ok(&["ready"]).trim(), "[]");
         repo.ok(&["dep", "add", "test-1.1", "test-1"]);
         repo.ok(&["close", "test-1.1", "--reason", "done"]);
-        assert!(check().contains("closed ticket test-1.1 has open blocker test-1"));
-        assert!(repo.ok(&["reopen", "test-1.1"]).contains("deferred"));
+        assert!(
+            repo.ok(&["check", "--json"])
+                .contains("closed ticket test-1.1 has open blocker test-1")
+        );
+        assert!(
+            repo.ok(&["reopen", "test-1.1"])
+                .contains(r#""status":"open""#)
+        );
+        assert_eq!(repo.ok(&["ready"]).trim(), "[]");
     }
 
     #[test]
-    fn closing_a_directly_approved_task_does_not_grant_its_child_go() {
+    fn closing_a_scheduled_task_does_not_schedule_its_child() {
+        use docket_core::column::{Actor, Event, Run};
         let repo = Repo::new();
         fs::File::create_new(repo.0.path().join("tickets/test-1.1.md"))
             .unwrap()
@@ -332,10 +329,18 @@ mod tests {
                     .as_bytes(),
             )
             .unwrap();
-        repo.ok(&["go", "test-1", "--owner"]);
-        assert!(!repo.ok(&["ready", "--go", "--json"]).contains("test-1.1"));
+        super::board_fixture::move_card(
+            repo.0.path(),
+            "test-1",
+            Actor::Owner,
+            Event::Schedule,
+            Run::Idle,
+        );
+        let ready = repo.ok(&["ready", "--json"]);
+        assert!(!ready.contains("test-1.1"));
+        assert!(ready.contains("test-1"));
         repo.ok(&["close", "test-1", "--reason", "Parent work finished"]);
-        assert_eq!(repo.ok(&["ready", "--go", "--json"]).trim(), "[]");
+        assert_eq!(repo.ok(&["ready", "--json"]).trim(), "[]");
     }
 
     #[test]
@@ -391,7 +396,6 @@ mod tests {
         }
         let repo = Repo::new();
         repo.ok(&["update", "test-1", "--type", "epic"]);
-        repo.ok(&["go", "test-1", "--owner"]);
         let check = || repo.ok(&["check", "--json"]);
         assert!(!check().contains("epic test-1:"));
         for title in ["Build", "Verify"] {
@@ -416,7 +420,8 @@ mod tests {
     }
 
     #[test]
-    fn linked_close_keeps_main_approved() {
+    fn linked_close_does_not_change_the_main_board() {
+        use docket_core::column::{Actor, Event, Run};
         let repo = Repo::new();
         let branch = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
@@ -439,256 +444,32 @@ mod tests {
             "--detach",
             branch.path().to_str().unwrap(),
         ]);
-        repo.ok(&["go", "test-1", "--owner"]);
-        let linked = Repo(branch);
-        let revocation = linked.run(
-            env!("CARGO_BIN_EXE_docket"),
-            &["go", "test-1", "--clear", "--owner"],
+        super::board_fixture::move_card(
+            repo.0.path(),
+            "test-1",
+            Actor::Owner,
+            Event::Schedule,
+            Run::Idle,
         );
-        assert_eq!(revocation.status.code(), Some(2));
+        let ready = repo.ok(&["ready", "--json"]);
+        assert!(ready.contains("test-1"));
+        let linked = Repo(branch);
+        assert_eq!(linked.file("test-1"), ORIGINAL);
+        let refused = linked.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["close", "test-1", "--reason", "done"],
+        );
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(
+            String::from_utf8(refused.stderr)
+                .unwrap()
+                .contains("in the main checkout")
+        );
         assert_eq!(linked.file("test-1"), ORIGINAL);
         assert_eq!(repo.file("test-1"), ORIGINAL);
-        assert!(!repo.ok(&["check"]).contains("has no Go"));
-        linked.ok(&["close", "test-1", "--reason", "done"]);
-        assert!(linked.ok(&["check"]).contains("stale go mark"));
-        assert!(repo.ok(&["ready", "--go"]).contains("test-1"));
-        assert!(
-            !linked
-                .run(
-                    env!("CARGO_BIN_EXE_docket"),
-                    &["check", "--clean-go", "--owner"]
-                )
-                .status
-                .success()
-        );
-        let clean = ["check", "--clean-closed", "test-1"];
-        let mark = repo.0.path().join(".git/docket/go/test-1");
-        let denied = |checkout: &Repo, args: &[&str]| {
-            let result = checkout.run(env!("CARGO_BIN_EXE_docket"), args);
-            assert!(!result.status.success(), "{args:?}: {result:?}");
-            assert!(mark.is_file());
-        };
-        denied(&repo, &clean);
-        denied(&linked, &clean);
-        assert!(repo.ok(&["ready", "--go"]).contains("test-1"));
-        fs::copy(
-            linked.0.path().join("tickets/test-1.md"),
-            repo.0.path().join("tickets/test-1.md"),
-        )
-        .unwrap();
-        let warning = repo.ok(&["check"]);
-        assert!(warning.contains("docket check --clean-closed test-1"));
-        assert!(warning.contains("Coordinators only"));
-        assert!(warning.contains("closed in the main checkout"));
-        denied(&linked, &clean);
-        denied(&repo, &["check", "--clean-closed", "test-missing"]);
-        denied(
-            &repo,
-            &["check", "--clean-closed", "test-1", "--clean-go", "--owner"],
-        );
-        for _ in 0..2 {
-            let report = repo.ok(&clean);
-            assert!(!report.contains("stale go mark"));
-            assert!(!mark.exists());
-            assert_eq!(repo.file("test-1"), linked.file("test-1"));
-        }
-        repo.ok(&["build-limit", "1", "--owner"]);
-        assert!(!repo.ok(&["check"]).contains("warnings"));
-    }
-
-    #[test]
-    fn triage_undo_preserves_noncanonical_bytes_and_refuses_later_edits() {
-        use docket_core::{Repository, Role, Triage};
-        let repo = Repo::new();
-        let root = repo.0.path();
-        let path = root.join("tickets/test-1.md");
-        fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .expect("open")
-            .write_all(b"\n\n")
-            .expect("seed");
-        repo.ok(&["go", "test-1", "--owner"]);
-        let before = repo.file("test-1");
-        let (_, receipt) =
-            Repository::triage(root, "test-1", Triage::StillWanted, Role::Owner).expect("triage");
-        receipt.undo(root, Role::Owner).expect("restore");
-        assert_eq!(repo.file("test-1"), before);
-        let (_, receipt) =
-            Repository::triage(root, "test-1", Triage::StillWanted, Role::Owner).expect("triage");
-        repo.ok(&["note", "test-1", "later"]);
-        assert!(receipt.undo(root, Role::Owner).is_err());
-        assert!(repo.file("test-1").contains("later"));
-    }
-
-    #[test]
-    fn triage_list_keeps_deferred_last_even_after_an_owner_note() {
-        #[derive(serde::Deserialize)]
-        struct Entry {
-            id: String,
-        }
-        let repo = Repo::new();
-        fs::File::create_new(repo.0.path().join("tickets/test-2.md"))
-            .expect("second ticket")
-            .write_all(ORIGINAL.replace("test-1", "test-2").as_bytes())
-            .expect("seed");
-        repo.ok(&["go", "test-1", "--owner"]);
-        repo.ok(&["triage", "test-1", "still-wanted", "--owner"]);
-        let first = || {
-            let json = repo.ok(&["triage", "--list"]);
-            let rows: Vec<Entry> = serde_json::from_str(&json).expect("array");
-            rows.into_iter().next().expect("first entry").id
-        };
-        assert_eq!(first(), "test-1");
-        repo.ok(&[
-            "triage",
-            "test-1",
-            "park",
-            "--reason",
-            "Wait for feedback",
-            "--owner",
-        ]);
-        let backlog = || repo.ok(&["triage", "--backlog", "--json"]);
-        assert!(backlog().contains(r#""reason":"Wait for feedback""#));
-        assert_eq!(first(), "test-2");
-        assert!(
-            repo.ok(&["triage", "test-1", "bring-back", "--owner"])
-                .contains("Still in Backlog")
-        );
-        assert!(backlog().contains("test-1"));
-        repo.ok(&["go", "test-1", "--owner"]);
-        assert_eq!(backlog().trim(), "[]");
-    }
-
-    #[test]
-    fn triage_is_owner_only_and_updates_the_idle_list() {
-        let repo = Repo::new();
-        for action in [
-            "still-wanted",
-            "park",
-            "bring-back",
-            "bring-back-epic",
-            "close-stale",
-        ] {
-            let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &["triage", "test-1", action]);
-            assert!(!denied.status.success());
-            assert!(
-                String::from_utf8(denied.stderr)
-                    .expect("message")
-                    .contains("owner")
-            );
-        }
-        assert_eq!(repo.file("test-1"), ORIGINAL);
-        repo.ok(&["go", "test-1", "--owner"]);
-        let act = |name| repo.ok(&["triage", "test-1", name, "--owner"]);
-        assert!(act("still-wanted").contains("owner: still wanted"));
-        assert!(
-            repo.ok(&["triage", "--list"])
-                .contains(r#""effective_idle_days":0"#)
-        );
-        assert!(act("park").contains(r#""status":"deferred""#));
-        assert!(repo.file("test-1").contains("owner: Backlog"));
-        assert!(act("close-stale").contains(r#""close_reason":"stale""#));
-        assert_eq!(repo.ok(&["triage", "--list"]).trim(), "[]");
-    }
-
-    #[test]
-    fn cli_shows_one_decision_and_never_parks_over_an_owner_mark() {
-        let repo = Repo::new();
-        repo.ok(&["update", "test-1", "--type", "epic"]);
-        repo.ok(&["go", "test-1", "--owner"]);
-        assert!(
-            repo.ok(&["new", "Child", "--body", proposal(), "--parent", "test-1"])
-                .contains(r#""go_from":"test-1""#)
-        );
-        let child = || repo.ok(&["show", "test-1.1", "--json"]);
-        assert!(child().contains(r#""go_from":"test-1""#));
-        repo.ok(&["go", "test-1.1", "--owner"]);
-        let update = repo.run(
-            env!("CARGO_BIN_EXE_docket"),
-            &["update", "test-1.1", "--status", "deferred"],
-        );
-        assert!(!update.status.success());
-        assert!(child().contains(r#""go":{"by":"owner""#));
-        repo.ok(&["triage", "test-1.1", "park", "--owner"]);
-        let parked = child();
-        assert!(parked.contains(r#""status":"deferred""#));
-        assert!(!parked.contains(r#""go""#));
-        assert!(!parked.contains("go_from"));
-        repo.ok(&["triage", "test-1.1", "bring-back", "--owner"]);
-        assert!(child().contains(r#""go_from":"test-1""#));
-    }
-
-    #[test]
-    fn bring_back_epic_names_changed_members_and_leaves_independent_parks_alone() {
-        #[derive(serde::Deserialize)]
-        struct Restored {
-            restored: Vec<String>,
-            skipped: Vec<String>,
-        }
-        let repo = Repo::new();
-        repo.ok(&["update", "test-1", "--type", "epic"]);
-        repo.ok(&["go", "test-1", "--owner"]);
-        for title in [
-            "Restore this",
-            "Edited meanwhile",
-            "Closed meanwhile",
-            "Parked separately",
-        ] {
-            repo.ok(&["new", title, "--body", proposal(), "--parent", "test-1"]);
-        }
-        repo.ok(&["triage", "test-1.4", "park", "--owner"]);
-        repo.ok(&["triage", "test-1", "park", "--owner"]);
-        repo.ok(&["note", "test-1.2", "Keep this decision"]);
-        repo.ok(&["triage", "test-1.3", "close-stale", "--owner"]);
-        let result = repo.ok(&["triage", "test-1", "bring-back-epic", "--owner"]);
-        let result: Restored = serde_json::from_str(&result).unwrap();
-        assert_eq!(result.restored, ["test-1.1"]);
-        assert_eq!(result.skipped, ["Edited meanwhile", "Closed meanwhile"]);
-        assert!(
-            repo.ok(&["show", "test-1.1"])
-                .contains(r#""go_from":"test-1""#)
-        );
-        assert!(repo.file("test-1.2").contains("Keep this decision"));
-        assert!(repo.file("test-1.2").contains("status: deferred"));
-        assert!(repo.file("test-1.3").contains("status: closed"));
-        assert!(repo.file("test-1.4").contains("status: deferred"));
-    }
-
-    #[test]
-    fn go_requires_owner_and_close_revokes_it() {
-        let repo = Repo::new();
-        for action in [vec!["go", "test-1"], vec!["go", "test-1", "--clear"]] {
-            let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &action);
-            assert!(!denied.status.success());
-            assert!(
-                String::from_utf8(denied.stderr)
-                    .expect("message")
-                    .contains("owner")
-            );
-            let mark = repo.ok(&["go", "test-1", "--owner"]);
-            assert!(mark.contains(r#""by":"owner""#));
-            assert!(!mark.contains("proposal_complete"));
-            assert_eq!(
-                repo.ok(&["show", "test-1"]),
-                mark.replace(
-                    "}\n",
-                    ",\"proposal_complete\":true,\"visual\":\"no\",\"visual_quote\":null}\n"
-                )
-            );
-            assert_eq!(
-                repo.ok(&["ready", "--go", "--json"]),
-                repo.ok(&["ls", "--json"])
-                    .replace("}]", r#","pickup":"unclaimed","pulls_checked":false}]"#)
-            );
-        }
-        repo.ok(&["go", "test-1", "--clear", "--owner"]);
-        assert!(repo.file("test-1").contains("status: deferred"));
-        repo.ok(&["go", "test-1", "--owner"]);
+        assert_eq!(repo.ok(&["ready", "--json"]), ready);
         repo.ok(&["close", "test-1", "--reason", "done"]);
-        assert!(!repo.file("test-1").contains("go:"));
-        repo.ok(&["reopen", "test-1"]);
-        assert_eq!(repo.ok(&["ready", "--go"]).trim(), "[]");
+        assert_eq!(repo.ok(&["ready", "--json"]).trim(), "[]");
     }
 
     // Set DOCKET_COMPARE_FOREMAN=1 for a second, independent scratch checkout.
@@ -745,8 +526,7 @@ mod tests {
             pair.docket.ok(&["reopen", id]);
             let file = pair.docket.file(id);
             assert!(
-                file.contains("status: deferred")
-                    && file.contains("closed: null\nclose_reason: null")
+                file.contains("status: open") && file.contains("closed: null\nclose_reason: null")
             );
         }
     }
@@ -755,14 +535,11 @@ mod tests {
     fn note_appends_inside_first_notes_section() {
         let pair = Pair::new();
         let id = "test-1";
-        pair.docket.ok(&["go", id, "--owner"]);
         let first = pair.compare(&["note", id, "first"], id);
         assert!(first.contains("No\n\n## Notes\n- "));
         assert!(first.ends_with(" user: first\n"));
-        pair.compare(
-            &["update", id, "--body", "## Notes \t\nold\n\n## Next\ntext"],
-            id,
-        );
+        let body = format!("{}\n## Notes \t\nold\n\n## Next\ntext", proposal());
+        pair.compare(&["update", id, "--body", &body], id);
         let second = pair.compare(&["note", id, "line\nmore", "--actor", "bot"], id);
         assert!(second.ends_with(" bot: line\nmore\n\n## Next\ntext\n"));
     }
@@ -772,7 +549,6 @@ mod tests {
         let pair = Pair::new();
         let id = "test-1";
         let child = "test-1.1";
-        pair.docket.ok(&["go", id, "--owner"]);
         pair.compare(
             &["new", "child", "--body", proposal(), "--parent", id],
             child,
@@ -944,8 +720,6 @@ mod tests {
                 "bug",
                 "--kind",
                 "internal",
-                "--status",
-                "deferred",
                 "--priority",
                 "0",
                 "--labels",
@@ -961,22 +735,23 @@ mod tests {
             ],
             "test-1",
         );
-        assert!(file.contains("status: deferred\npriority: 0"));
+        assert!(file.contains("status: open\npriority: 0"));
         assert!(file.contains(r#"labels: ["a","z"]"#));
         assert!(file.contains("kind: internal\n---\n\nReplacement\n"));
-        assert!(file.ends_with("docket: Backlog: Deferred by request\n"));
-        let closed = pair.compare(
-            &[
-                "update",
-                "test-1",
-                "--status=closed",
-                "--discovered-from",
-                "null",
-            ],
-            "test-1",
+        assert!(file.contains("discovered_from: test-x"));
+        let cleared = pair.compare(&["update", "test-1", "--discovered-from", "null"], "test-1");
+        assert!(cleared.contains("discovered_from: null"));
+        let denied = pair.docket.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["update", "test-1", "--status=closed"],
         );
-        assert!(closed.contains("close_reason: null"));
-        assert!(!closed.contains("closed: null"));
+        assert!(!denied.status.success(), "{denied:?}");
+        assert!(
+            String::from_utf8(denied.stderr)
+                .unwrap()
+                .contains("move the card on the board")
+        );
+        assert_eq!(pair.docket.file("test-1"), cleared);
     }
 
     #[test]
@@ -1005,9 +780,9 @@ mod tests {
             repo.ok(&["stage", "test-1", "--", value]);
             assert!(repo.file("test-1").contains(&format!("stage: \"{value}\"")));
         }
-        repo.ok(&["go", "test-1", "--owner"]);
-        repo.ok(&["update", "test-1", "--body", "---\nTitle\n---"]);
-        assert!(repo.file("test-1").ends_with("\n\n---\nTitle\n---\n"));
+        let body = format!("---\nTitle\n---\n{}", proposal());
+        repo.ok(&["update", "test-1", "--body", &body]);
+        assert!(repo.file("test-1").contains("\n\n---\nTitle\n---\n"));
     }
 
     struct Writer(Child);
@@ -1202,7 +977,6 @@ mod tests {
     #[test]
     fn no_op_preserves_hand_written_header() {
         let repo = Repo::new();
-        repo.ok(&["go", "test-1", "--owner"]);
         let text = ORIGINAL.replace("priority: 2", "priority: 2 # keep");
         fs::File::create(repo.0.path().join("tickets/test-1.md"))
             .expect("ticket")
@@ -1220,7 +994,6 @@ mod tests {
     #[test]
     fn stage_is_optional_free_text() {
         let repo = Repo::new();
-        repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["stage", "test-1", "Review: \"now\""]);
         assert!(
             repo.ok(&["show", "test-1"])

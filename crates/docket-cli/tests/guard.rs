@@ -95,7 +95,6 @@ mod tests {
                 "build-limit",
                 "capacity order",
                 "capacity set",
-                "check",
                 "model-defaults set",
                 "project-type",
                 "question answer",

@@ -94,7 +94,7 @@ mod tests {
         }
         assert!(guide.contains("Only the owner"));
         let created = repo.ticket(&["new", "Fix search", "--body", proposal()]);
-        assert_eq!(created.status, "deferred");
+        assert_eq!(created.status, "open");
         assert!(repo.json::<Vec<Ticket>>(&["ready"]).is_empty());
         docket_core::Repository::move_column(
             repo.0.path(),
@@ -117,7 +117,8 @@ mod tests {
             .output()
             .expect("status update");
         assert!(!refused.status.success(), "{refused:?}");
-        assert_eq!(repo.ticket(&["show", id]).status, "deferred");
+        assert_eq!(repo.ticket(&["show", id]).status, "open");
+        assert_eq!(repo.json::<Vec<Ticket>>(&["ready"])[0].id, *id);
         assert!(
             repo.ticket(&["note", id, "Reproduced"])
                 .body

@@ -1015,6 +1015,12 @@ x-house:
     fn production_keeps_the_exact_prior_json_even_with_a_clean_loop_record() {
         let dir = typed_setup("production");
         let root = dir.path();
+        fs::create_dir(root.join("tickets")).unwrap();
+        put(
+            &root.join("tickets/demo-1.md"),
+            &include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                .replace("test-1", "demo-1"),
+        );
         let expected = format!(
             "{{\"version\":1,\"pull\":\"{URL}\",\"head\":\"{HEAD}\",\"approved\":false,\"approved_at\":null,\"reason\":\"missing\"}}\n"
         );

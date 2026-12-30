@@ -125,10 +125,9 @@ mod tests {
         }
         let ticket = fs::read_dir(root.join("tickets"))
             .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "md"))
+            .unwrap();
         let original = fs::read(&ticket).unwrap();
         for args in [&["question", "ls"][..], &["init"], &["repo", "request"]] {
             assert_eq!(run(args).stderr, b"error: run docket init --adopt\n");
