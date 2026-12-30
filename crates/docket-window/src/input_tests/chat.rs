@@ -375,10 +375,6 @@ fn chat_round() {
         ("failed-658", 658, 910.),
     ] {
         let mut s = fixture(page, width, height);
-        if page == "starting-658" {
-            s.shell
-                .update(&mut s.app, |shell, _| shell.fixture_error(ID));
-        }
         s.shell
             .update(&mut s.app, |shell, _| shell.chat_fixture(ID, page));
         fs::create_dir_all(dir.join(page)).unwrap();

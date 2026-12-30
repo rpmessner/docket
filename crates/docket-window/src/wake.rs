@@ -279,13 +279,6 @@ fn overdue(since: jiff::Timestamp, now: jiff::Timestamp, minutes: Option<u64>) -
     minutes == 0 || i128::from(elapsed) > i128::from(minutes.saturating_mul(60_000))
 }
 
-pub(crate) struct GoDelivery<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-    pub target: Option<&'a str>,
-    pub state: Receipt,
-}
-
 fn unclaimed_since(repo: &docket_core::Repository, id: &str, startup: bool) -> jiff::Timestamp {
     if startup
         && let Some(mark) = repo.go_source(id).and_then(docket_core::Ticket::own_go)
@@ -323,89 +316,6 @@ impl Shell {
         })
     }
 
-    pub(crate) fn go_deliveries<'a>(
-        &'a self,
-        repo: &'a docket_core::Repository,
-    ) -> impl Iterator<Item = GoDelivery<'a>> {
-        self.wakes
-            .get(&repo.root)
-            .into_iter()
-            .flat_map(move |receipts| {
-                receipts.ids.iter().filter_map(move |(id, entry)| {
-                    if !matches!(
-                        entry.state,
-                        Receipt::Failed | Receipt::Uncertain | Receipt::Resending
-                    ) || repo.go_source(id).is_none()
-                    {
-                        return None;
-                    }
-                    Some(GoDelivery {
-                        id,
-                        title: &repo.get(id)?.title,
-                        target: receipts.destinations.get(id).map(String::as_str),
-                        state: entry.state,
-                    })
-                })
-            })
-    }
-
-    pub(crate) fn resend_desk_go(&mut self, root: &Path, id: &str, cx: &mut Context<Self>) {
-        let Some(model) = &self.model else { return };
-        if self.silent(model, root)
-            || self.ranked_slots().is_some()
-            || model.incomplete_steps(root)
-            || model.incomplete_questions(root)
-            || !self.pulls.settled(root)
-            || !model
-                .queue
-                .get(root)
-                .is_some_and(|queue| queue.contains(id))
-        {
-            return;
-        }
-        let Some(repo) = model
-            .repos
-            .iter()
-            .find(|r| r.root == root)
-            .and_then(model::Checkout::readable)
-        else {
-            return;
-        };
-        let Some(address) = model.ready_coordinator(repo, id) else {
-            return;
-        };
-        let Some(receipts) = self.wakes.get_mut(root) else {
-            return;
-        };
-        if receipts
-            .destinations
-            .get(id)
-            .is_none_or(|target| target != address)
-        {
-            return;
-        }
-        let Some(entry) = receipts.ids.get_mut(id) else {
-            return;
-        };
-        if entry.apply(Response::Resend) != Some(Action::Send) {
-            return;
-        }
-        let batch = Arc::new(());
-        entry.batch = Arc::clone(&batch);
-        if receipts.save(repo) {
-            Self::dispatch(
-                root,
-                Some(address),
-                Wake::Ready(vec![id.to_owned()]),
-                None,
-                batch,
-                &[],
-                cx,
-            );
-        }
-        cx.notify();
-    }
-
     fn failed_wake(&self, root: &Path) -> Option<&Entry> {
         self.wakes
             .get(root)?
@@ -435,34 +345,17 @@ impl Shell {
                 format!("{answers} answers were not delivered.\nChoose Resend on the Review desk.")
             });
         }
-        if let Some(checkout) = model.repos.iter().find(|r| r.root == root) {
-            if self.approval_deliveries(checkout).next().is_some() {
-                let desk = if checkout.watched() {
-                    "the All projects Review desk"
-                } else {
-                    "the Review desk"
-                };
-                warnings.push(format!(
-                    "An approval notice was not confirmed.\nChoose Resend on {desk}."
-                ));
-            }
-            if let Some(repo) = checkout.readable() {
-                let states: Vec<_> = self
-                    .go_deliveries(repo)
-                    .map(|notice| notice.state)
-                    .collect();
-                if states
-                    .iter()
-                    .any(|state| matches!(state, Receipt::Failed | Receipt::Resending))
-                {
-                    warnings.push(
-                        "A Go notice was not delivered.\nChoose Resend on the Review desk.".into(),
-                    );
-                }
-                if states.contains(&Receipt::Uncertain) {
-                    warnings.push("A Go notice may not have reached the coordinator.\nChoose Open decision on the Review desk.".into());
-                }
-            }
+        if let Some(checkout) = model.repos.iter().find(|r| r.root == root)
+            && self.approval_deliveries(checkout).next().is_some()
+        {
+            let desk = if checkout.watched() {
+                "the All projects Review desk"
+            } else {
+                "the Review desk"
+            };
+            warnings.push(format!(
+                "An approval notice was not confirmed.\nChoose Resend on {desk}."
+            ));
         }
         let pending = receipts.map_or(0, Receipts::waiting_count);
         if let Some(reason) = receipts.and_then(|r| r.problem.as_ref()) {
@@ -486,7 +379,7 @@ impl Shell {
                 docket_core::coordinator::Route::waiting(self.waiting_marks(root), 0)
             {
                 if link.state(false) == docket_core::coordinator::link::State::Choose {
-                    warnings.push(self.window_coordinator_choice(root));
+                    warnings.push(Self::window_coordinator_choice(root));
                 } else {
                     let route = &link.route;
                     let waiting = waiting
@@ -499,13 +392,9 @@ impl Shell {
         (!warnings.is_empty()).then(|| warnings.join("\n\n"))
     }
 
-    pub(super) fn window_coordinator_choice(&self, root: &Path) -> String {
+    pub(super) fn window_coordinator_choice(root: &Path) -> String {
         let name = model::name(root);
-        let mut message = format!("A coordinator has not been chosen for {name}.");
-        if self.has_other_decision(root) {
-            message.push_str(" In Review desk History, open an approved item under Other decisions and choose a coordinator.");
-        }
-        message
+        format!("A coordinator has not been chosen for {name}.")
     }
 
     fn waiting_marks(&self, root: &Path) -> usize {

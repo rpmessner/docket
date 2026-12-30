@@ -6,7 +6,6 @@ mod checkins;
 mod connection;
 mod control;
 mod issue_chat;
-mod jev;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
 macro_rules! hit {
@@ -19,7 +18,6 @@ macro_rules! hit {
     };
 }
 pub(crate) use hit;
-mod backlog;
 mod desk;
 mod display_state;
 mod divider;
@@ -116,7 +114,6 @@ struct Shell {
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
     graph: graph::Viewport,
-    last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
     list_scroll: gpui::UniformListScrollHandle,
@@ -129,8 +126,6 @@ struct Shell {
     inbox: questions::Inbox,
     results: results::Results,
     steps: steps::Panel,
-    go: go::Panel,
-    backlog: backlog::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screenshot_mode: paired::mode::State,
@@ -329,7 +324,6 @@ impl Shell {
             views: std::collections::BTreeMap::default(),
             last_write: None,
             graph: graph::Viewport::default(),
-            last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,
             list_scroll: gpui::UniformListScrollHandle::default(),
@@ -342,8 +336,6 @@ impl Shell {
             inbox: questions::Inbox::default(),
             results: results::Results::default(),
             steps: steps::Panel::default(),
-            go: go::Panel::default(),
-            backlog: backlog::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,
@@ -377,9 +369,7 @@ impl Shell {
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
         // A read already in flight at publication can still contain the open
         // question. Retry before installing, even if the receipt has expired.
-        if self.last_write.is_some_and(|write| write > started)
-            || self.last_batch.is_some_and(|write| write > started)
-        {
+        if self.last_write.is_some_and(|write| write > started) {
             return false;
         }
         self.flush_wheel();
@@ -404,22 +394,6 @@ impl Shell {
         }
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
-        let work_root = self.ledger_work_root().map(std::path::Path::to_owned);
-        self.go.reload(|| {
-            if let Some(root) = &work_root {
-                model
-                    .repos
-                    .iter()
-                    .find(|repo| &repo.root == root)?
-                    .readable()
-            } else {
-                model.repos.get(current?)?.readable()
-            }
-        });
-        for (root, view) in &mut self.views {
-            view.go
-                .reload(|| model.repos.iter().find(|r| &r.root == root)?.readable());
-        }
         self.pulls.configure(&model);
         if current.is_none() {
             self.save_view();
@@ -811,7 +785,6 @@ pub fn run_replacement(read_slots: SlotReader) -> io::Result<()> {
 
 fn launch(read_slots: Option<SlotReader>, activate: bool) -> io::Result<()> {
     let path = docket_platform::window_config()?;
-    jev::enable();
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
         docket_platform::prepare_notifications(cx);

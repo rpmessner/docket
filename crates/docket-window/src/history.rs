@@ -61,7 +61,6 @@ struct Entry {
     list: Point<Pixels>,
     answers: crate::answered::Position,
     ledger: crate::view::needs_you::Panel,
-    go: Point<Pixels>,
     camera: crate::graph::Framing,
 }
 
@@ -180,7 +179,6 @@ impl Shell {
             list: self.list_scroll.0.borrow().base_handle.offset(),
             answers: self.inbox.answers.position(),
             ledger: self.desk.needs_you.position(),
-            go: self.go.scroll.offset(),
             camera: self.graph.framing,
         })
     }
@@ -240,7 +238,7 @@ impl Shell {
         if let Some(id) = &p.ticket {
             let repo = checkout.readable()?;
             let ticket = repo.get(id)?;
-            if ticket.status() == docket_core::Status::Closed && p.decision != Screen::GoReading {
+            if ticket.status() == docket_core::Status::Closed {
                 let filters = &entry.filters;
                 if p.finder.list() && !filters.includes_closed() {
                     return None;
@@ -348,7 +346,6 @@ impl Shell {
             .borrow()
             .base_handle
             .set_offset(entry.list);
-        self.go.scroll.set_offset(entry.go);
         self.steps.scroll.set_offset(entry.steps);
         self.graph.framing = entry.camera;
         Ok(())
@@ -367,8 +364,6 @@ impl Shell {
             | Screen::Evidence
             | Screen::Pulls
             | Screen::PullReading
-            | Screen::Go
-            | Screen::GoReading
             | Screen::ListReading
             | Screen::ListDocument => return Err("Not a ticket view".into()),
         };
@@ -394,8 +389,6 @@ impl Shell {
         }
         let tab = if p.decision.pulls() {
             Nav::ShowPulls
-        } else if matches!(p.decision, Screen::Go | Screen::GoReading) {
-            Nav::ShowGo
         } else if p.decision == Screen::Steps {
             Nav::ShowSteps
         } else {

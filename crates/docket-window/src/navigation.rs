@@ -1,26 +1,16 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Steps, Evidence, Pulls, PullReading, Go, GoReading, List, ListReading, ListDocument }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowSteps, ShowPulls, ShowGo, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Steps, Evidence, Pulls, PullReading, List, ListReading, ListDocument }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowSteps, ShowPulls, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading + ShowSteps => Steps / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Pulls | PullReading | List | ListReading | ListDocument + ShowSteps => Steps / [Clear];
         Steps + Switch => Steps / [Clear];
         Steps + Home => Dashboard / [Clear];
         Steps + ShowGraph => Graph / [Clear];
         Steps + ShowQuestions => Questions / [Clear];
         Steps + ShowPulls => Pulls / [Clear];
-        Steps + ShowGo => Go / [Clear];
         Steps + ShowList => List / [Clear];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading + ShowGo => Go / [Clear];
-        Go | GoReading + ShowList => List / [Clear];
-        Go | GoReading + Home => Dashboard / [Clear];
-        Go | GoReading + ShowGraph => Graph / [Clear];
-        Go | GoReading + ShowQuestions => Questions / [Clear];
-        Go | GoReading + ShowPulls => Pulls / [Clear];
-        Go | GoReading + Switch => Go / [Clear];
-        Go | GoReading + Pick => GoReading / [Select];
-        GoReading + Close => Go / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Pulls | PullReading | List | ListReading | ListDocument + ShowList => List / [Clear];
         List | ListReading | ListDocument + Home => Dashboard / [Clear];
         List | ListReading | ListDocument + ShowGraph => Graph / [Clear];
@@ -125,24 +115,7 @@ docket_fsm::machine! {
         List | ListReading | ListDocument + ZoomOut => NotOnGraph;
         List | ListReading | ListDocument + Reset => NotOnGraph;
         List | ListReading | ListDocument + Toggle => NotOnGraph;
-        Go | Pulls + Close => NoTicket;
-        Go | GoReading + OpenDocument => NoTicket;
-        Go | GoReading + Back => NoDocument;
-        Go | GoReading + Inspect => NotOnQuestions;
-        Go | GoReading + Accept => NotOnQuestions;
-        Go | GoReading + Choose => NotOnQuestions;
-        Go | GoReading + Write => NotOnQuestions;
-        Go | GoReading + AskEvidence => NotOnQuestions;
-        Go | GoReading + Defer => NotOnQuestions;
-        Go | GoReading + Reopen => NotOnQuestions;
-        Go | GoReading + Resend => NotOnQuestions;
-        Go | GoReading + Mark => NotOnQuestions;
-        Go | GoReading + Next => NotOnGraph;
-        Go | GoReading + Previous => NotOnGraph;
-        Go | GoReading + ZoomIn => NotOnGraph;
-        Go | GoReading + ZoomOut => NotOnGraph;
-        Go | GoReading + Reset => NotOnGraph;
-        Go | GoReading + Toggle => NotOnGraph;
+        Pulls + Close => NoTicket;
         Pulls | PullReading + OpenDocument => NoTicket;
         Pulls | PullReading + Back => NoDocument;
         Pulls | PullReading + Inspect => NotOnQuestions;
@@ -200,7 +173,6 @@ impl State {
                 | Self::GraphDocument
                 | Self::ListReading
                 | Self::ListDocument
-                | Self::GoReading
                 | Self::PullReading
                 | Self::Evidence
         )
@@ -236,10 +208,7 @@ mod tests {
                     Event::OpenDocument => {
                         assert_eq!(
                             result.is_ok(),
-                            from.drawer()
-                                && !from.document()
-                                && !from.pulls()
-                                && from != State::GoReading
+                            from.drawer() && !from.document() && !from.pulls()
                         );
                     }
                     Event::Inspect => assert_eq!(
@@ -278,8 +247,6 @@ mod tests {
                                 | State::ListDocument
                                 | State::Pulls
                                 | State::PullReading
-                                | State::Go
-                                | State::GoReading
                         )
                     ),
                     Event::Home
@@ -287,7 +254,6 @@ mod tests {
                     | Event::ShowSteps
                     | Event::ShowList
                     | Event::ShowPulls
-                    | Event::ShowGo
                     | Event::ShowGraph
                     | Event::Switch => {
                         assert_eq!(result.expect("transition").effects, &[Effect::Clear]);

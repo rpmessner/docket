@@ -18,7 +18,7 @@ pub(crate) fn app_running(path: &std::ffi::OsStr) -> bool {
 }
 use crate::{
     Shell,
-    selection::Pane::Go as GoText,
+    selection::Pane::Coordinator as CoordinatorText,
     theme::Theme,
     view::{FooterDensity, FooterFit},
 };
@@ -411,7 +411,7 @@ impl Shell {
                 }
                 summary
             }
-            State::Choose => warning.unwrap_or_else(|| self.window_coordinator_choice(root)),
+            State::Choose => warning.unwrap_or_else(|| Self::window_coordinator_choice(root)),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
@@ -551,7 +551,7 @@ impl Shell {
                 .child(status())
         };
         let Some((id, label, event)) = action else {
-            return Some(fallback());
+            return Some(fallback().children(self.connection_panel(root, t, cx)));
         };
         let Some(launcher) = launcher else {
             return Some(
@@ -607,10 +607,9 @@ impl Shell {
         }))
     }
 
-    // Opening Go must not expose a Start button from an earlier poll. Leaving
-    // the tab drops the check, so an old response cannot authorize a new visit.
+    // Recheck the selected project's uncovered route before showing Start.
     pub(super) fn check_start(&mut self, cx: &Context<Self>) {
-        let visible = self.decisions_visible() && self.desk.decision == crate::State::Go;
+        let visible = !self.all_projects() && !self.watched();
         let root = self.checkout_root().filter(|_| visible).map(Path::to_owned);
         if self.connections.visible == root {
             return;
@@ -662,10 +661,12 @@ impl Shell {
         }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {
-                Ok(()) => return Some(panel.child(GoText.plain(cx, "Updating Herdr…"))),
+                Ok(()) => return Some(panel.child(CoordinatorText.plain(cx, "Updating Herdr…"))),
                 Err(reason) => {
-                    panel = panel
-                        .child(GoText.plain(cx, format!("Could not change coordinator: {reason}")));
+                    panel = panel.child(
+                        CoordinatorText
+                            .plain(cx, format!("Could not change coordinator: {reason}")),
+                    );
                 }
             }
         }
@@ -676,7 +677,7 @@ impl Shell {
         }
         Some(
             panel
-                .child(GoText.plain(cx, "Choose a coordinator"))
+                .child(CoordinatorText.plain(cx, "Choose a coordinator"))
                 .child(Self::candidate_rows(root, link, t, cx)),
         )
     }
@@ -712,7 +713,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(GoText.plain(cx, label)),
+                            .child(CoordinatorText.plain(cx, label)),
                     )
                     .child(
                         t.button(("choose", i), "Use this one".into(), false)

@@ -172,12 +172,6 @@ impl Shell {
         waits
     }
 
-    // The live ID set and per-terminal turns come from the same observation. A
-    // missing turn must not turn an observed running ID into a stalled ticket.
-    pub(crate) fn build_reading(&self, id: &str) -> Option<bool> {
-        self.live.as_ref().map(|ids| ids.contains(id))
-    }
-
     pub(crate) fn work_evidence(
         &self,
         repo: &Repository,

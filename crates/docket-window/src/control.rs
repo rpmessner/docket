@@ -6,7 +6,6 @@ use std::{io, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Scroll {
-    pub backlog: ScrollHandle,
     pub questions: ScrollHandle,
     pub answer: ScrollHandle,
     pub pulls: ScrollHandle,
@@ -24,7 +23,6 @@ impl Scroll {
             new
         }
         Self {
-            backlog: copy(&self.backlog),
             questions: copy(&self.questions),
             answer: copy(&self.answer),
             pulls: copy(&self.pulls),
@@ -48,7 +46,6 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowSteps => "Your steps",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
-        Event::ShowGo => "Go",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
         Event::ZoomIn => "Zoom in",
@@ -115,9 +112,7 @@ impl Shell {
             .collect()
     }
     fn current_selection(&self, graph_selection: Option<&str>) -> Option<String> {
-        if self.current() == State::Go {
-            None
-        } else if self.current().pulls() {
+        if self.current().pulls() {
             self.desk.pull.clone()
         } else if self.current() == self.desk.decision {
             self.desk.question.clone()
@@ -135,6 +130,25 @@ impl Shell {
             .flat_map(|m| m.repos.iter())
             .filter_map(|r| r.readable())
             .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect()
+    }
+
+    fn backlog_ids(&self) -> std::collections::BTreeMap<std::path::PathBuf, Vec<String>> {
+        self.model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .filter_map(model::Checkout::readable)
+            .map(|repo| {
+                let cards = repo
+                    .list(None, None)
+                    .into_iter()
+                    .filter(|ticket| {
+                        ticket.on_board() && ticket.column() == docket_core::column::Column::Backlog
+                    })
+                    .map(|ticket| ticket.id.clone())
+                    .collect();
+                (repo.root.clone(), cards)
+            })
             .collect()
     }
 
@@ -209,9 +223,7 @@ impl Shell {
                 .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
                 .collect(),
             pickup_by_repo: self.pickup_by_repo(),
-            go_by_repo: repos()
-                .map(|(index, repo)| (repo.root.clone(), self.go_count(index)))
-                .collect(),
+            go_by_repo: std::collections::BTreeMap::new(),
             waiting_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
                 .collect(),
@@ -334,7 +346,7 @@ impl Shell {
     ) -> Result<(), String> {
         if matches!(
             event,
-            Event::ShowQuestions | Event::ShowSteps | Event::ShowPulls | Event::ShowGo
+            Event::ShowQuestions | Event::ShowSteps | Event::ShowPulls
         ) {
             return self.decision_transition(event, target);
         }

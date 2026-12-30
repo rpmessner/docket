@@ -79,9 +79,39 @@ fn approved_work(width: f32) -> Session {
         .unwrap()
         .write_all(proposal.as_bytes())
         .unwrap();
-    let mut repo = docket_core::Repository::load(&root).unwrap();
-    repo.edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+    let loaded = docket_core::Repository::load(&root).unwrap();
+    let card = loaded.get("test-1.1").unwrap();
+    if card.column_move().is_none() {
+        let ready = docket_core::Repository::move_column(
+            &root,
+            "test-1.1",
+            None,
+            docket_core::column::Change {
+                cause: docket_core::column::Event::Schedule,
+                actor: docket_core::column::Actor::Owner,
+                run: docket_core::column::Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
         .unwrap();
+        docket_core::Repository::move_column(
+            &root,
+            "test-1.1",
+            Some(&ready),
+            docket_core::column::Change {
+                cause: docket_core::column::Event::PickUp,
+                actor: docket_core::column::Actor::Coordinator,
+                run: docket_core::column::Run::Running,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+    } else {
+        assert_eq!(card.column(), docket_core::column::Column::InProgress);
+    }
+    let repo = docket_core::Repository::load(&root).unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().repos[0] = repo.into();
     });
@@ -128,23 +158,6 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     assert!(s.visible("node test-1.1 id"));
     assert!(!s.visible(ACTION));
 
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.transition(crate::Event::ShowGo, None).unwrap();
-    });
-    s.draw();
-    assert!(s.visible(ACTION));
-    s.hit(ACTION);
-    assert!(
-        !s.visible("Remove Go test-1.1"),
-        "focus must not expand the row"
-    );
-    assert_eq!(
-        fs::read_to_string(&focused).unwrap(),
-        command.repeat(3),
-        "Work approvals: {:?}",
-        s.bounds(ACTION)
-    );
-
     s.hit("Home");
     s.shell.update(&mut s.app, |shell, _| {
         shell.pane(crate::desk::Event::Focus).unwrap();
@@ -156,7 +169,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     assert!(!s.visible(ACTION));
     let card = s.bounds("Home card test-1.1");
     assert!(card.contains(&s.bounds("This build ended.").center()));
-    assert_eq!(fs::read_to_string(&focused).unwrap(), command.repeat(3));
+    assert_eq!(fs::read_to_string(&focused).unwrap(), command.repeat(2));
     refresh(&mut s);
     s.wait(9_000);
     s.draw();

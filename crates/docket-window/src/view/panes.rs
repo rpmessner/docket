@@ -148,12 +148,12 @@ impl Shell {
             .flex_none()
             .bg(rgb(t.chrome))
             .child(
-                control(t, "board-projects", project, t.foreground, true).on_click(cx.listener(
-                    |s, _, w, cx| {
+                control(t, "board-projects", project, t.foreground, true)
+                    .map(crate::hit!("Project picker"))
+                    .on_click(cx.listener(|s, _, w, cx| {
                         s.dismiss_board_epics(cx);
                         s.open_picker(Vec::new(), w, cx);
-                    },
-                )),
+                    })),
             )
             .children(board_tabs(t, ready, cx))
             .child(div().flex_1().min_w_0())
@@ -470,11 +470,6 @@ impl Shell {
                 .children(self.outage_heading(t, cx))
                 .children(self.outage(t));
         };
-        if self.desk.decision == State::Go
-            && let Some(repo) = repo.readable()
-        {
-            return self.go_panel(repo, t, cx);
-        }
         if self.desk.decision == State::PullReading {
             return body.child(self.pull_reader(repo, t, cx));
         }
@@ -682,7 +677,6 @@ impl Shell {
             self.prepare_step_images(cx);
         }
         self.prepare_pull_order(w, cx);
-        self.prepare_defect_pictures(cx);
         if self.board_page() {
             return self.board_panes(t, w, cx);
         }

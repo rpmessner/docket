@@ -230,21 +230,13 @@ fn chooser_targeted_routes() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.show_all().unwrap();
         shell
-            .decision_transition(Event::ShowGo, Some("test-12".into()))
-            .unwrap();
-    });
-    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
-    assert_eq!(s.state().decisions, "Go");
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.show_all().unwrap();
-        shell
-            .decision_transition(Event::ShowGo, Some("test-2".into()))
+            .decision_transition(Event::ShowSteps, Some("missing-step".into()))
             .unwrap();
     });
     s.draw();
     assert!(s.state().all_projects);
     s.bounds("choose alpha");
-    s.hit("needs you beta");
+    s.hit("choose beta");
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
     assert_eq!(s.state().decisions, "Steps");
 }

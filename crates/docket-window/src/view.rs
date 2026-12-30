@@ -268,12 +268,10 @@ impl Shell {
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
-        } else if questions > 0 {
-            Event::ShowQuestions
-        } else if steps > 0 {
+        } else if questions == 0 && steps > 0 {
             Event::ShowSteps
         } else {
-            Event::ShowGo
+            Event::ShowQuestions
         };
         if self.repo != index || self.all_projects() {
             self.change_repo(index);
@@ -286,9 +284,9 @@ impl Shell {
             self.begin_visit();
             self.desk.pull = None;
         }
-        if event == Event::ShowGo && self.project_review_count(index) > 0 {
+        if pulls == 0 && questions == 0 && steps == 0 && self.project_review_count(index) > 0 {
             self.show_results(cx);
-        } else if event != Event::ShowGo {
+        } else {
             self.navigate(event, cx);
         }
     }
@@ -428,12 +426,7 @@ impl Shell {
             });
         }
         root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-            if s.backlog
-                .editor
-                .as_ref()
-                .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
-                || s.composer_focused(window, cx)
-            {
+            if s.composer_focused(window, cx) {
                 return;
             }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
@@ -1264,13 +1257,13 @@ impl Shell {
                     && self.decisions_visible()
                     && (matches!(
                         self.desk.decision,
-                        State::Go | State::Steps | State::Pulls | State::PullReading
+                        State::Steps | State::Pulls | State::PullReading
                     ) || self.desk.mail.active
                         || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                         if s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
-                            s.approval_tab(e, w, cx);
+                            s.decision_tab_key(e, w, cx);
                         }
                     }))
                 },

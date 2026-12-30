@@ -183,9 +183,6 @@ fn fixture_with(
                 format!("docket-{}", DATA[selection].0),
             )));
         }
-        if view == "line" {
-            shell.transition(crate::Event::ShowGo, None).unwrap();
-        }
     });
     s.draw();
     s

@@ -325,7 +325,7 @@ impl Shell {
             self.open_decision_count(i),
             self.step_badge(i),
             self.pull_count(i).unwrap_or_default(),
-            self.go_count(i),
+            0,
         ]
     }
     pub(super) fn all_counts(&self) -> [usize; 4] {

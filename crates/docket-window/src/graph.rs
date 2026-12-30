@@ -1,7 +1,6 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
 mod breadcrumb;
 mod diagram;
-pub(crate) use diagram::approval_label;
 mod factory;
 mod map;
 pub(super) use map::MapPosition;
@@ -379,7 +378,6 @@ impl Viewport {
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
-            | Nav::ShowGo
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
@@ -429,7 +427,6 @@ impl Viewport {
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
-            | Nav::ShowGo
             | Nav::OpenDocument
             | Nav::Inspect
             | Nav::Accept

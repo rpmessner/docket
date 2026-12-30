@@ -47,11 +47,6 @@ impl Item {
             danger: false,
         }
     }
-
-    pub(crate) fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
 }
 
 struct Local {
@@ -74,7 +69,6 @@ struct Trigger {
 
 #[derive(Clone, Copy)]
 enum Placement {
-    Below,
     AboveLeft,
 }
 
@@ -179,30 +173,6 @@ impl RenderOnce for CardLine {
         }
         footer_line(tools, self.primary).relative().children(popup)
     }
-}
-
-pub(crate) fn rail(
-    scope: &str,
-    ticket: &str,
-    primary: Div,
-    items: Vec<Item>,
-    t: Theme,
-    cx: &Context<Shell>,
-) -> Div {
-    let line = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap_1()
-        .child(primary);
-    line.children(trigger(
-        scope,
-        ticket,
-        items,
-        t,
-        Placement::Below,
-        cx.weak_entity(),
-    ))
 }
 
 fn trigger(
@@ -351,7 +321,6 @@ fn overlay(
     cx: &App,
 ) -> Stateful<Div> {
     let (edge, attach, offset, width) = match placement {
-        Placement::Below => (Anchor::TopRight, Anchor::BottomRight, px(2.), px(202.)),
         Placement::AboveLeft => (Anchor::BottomLeft, Anchor::TopLeft, px(-2.), px(246.)),
     };
     let measure = actions.state.clone();

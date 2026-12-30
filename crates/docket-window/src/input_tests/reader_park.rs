@@ -245,7 +245,7 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
 
 #[test]
 fn reader_returns_to_origin() {
-    for route in ["List", "Graph", "Backlog", "Work approvals", "Questions"] {
+    for route in ["List", "Graph", "Questions"] {
         for width in [658., 1198.] {
             let mut s = Session::sized(width, 720.);
             let target = open_from(&mut s, route);
@@ -256,19 +256,13 @@ fn reader_returns_to_origin() {
                     .update(&mut s.app, |shell, _| shell.combined_row().clone());
                 let other_offsets = |s: &mut Session| {
                     s.shell.update(&mut s.app, |shell, _| {
-                        (shell.scroll.backlog.offset(), shell.go.scroll.offset())
+                        (shell.scroll.pulls.offset(), shell.steps.scroll.offset())
                     })
                 };
                 let offsets = other_offsets(&mut s);
                 let row = s.bounds(target);
                 s.hit(target);
-                let panel = s.bounds("reader panel");
-                if route == "Backlog" {
-                    let approve = s.bounds("Approve");
-                    assert!(panel.left() <= approve.left() && approve.right() <= panel.right());
-                    let more = format!("More actions for {CHILD}");
-                    assert!(!s.visible(&more) || !panel.contains(&s.bounds(&more).center()));
-                }
+                assert!(s.visible("reader panel"));
                 if escape {
                     s.list_key("escape");
                 } else {

@@ -806,8 +806,11 @@ impl Session {
         assert!(!self.state().all_projects);
     }
     fn reveal(&mut self, label: &str, edge: &str) {
-        if self.visible("Review desk") && decision_route(label).is_some() {
-            // Local queues no longer have an offscreen tab to reveal.
+        if !self.visible(label)
+            && decision_route(label).is_some()
+            && (self.visible("Review desk") || self.visible("Open Review desk"))
+        {
+            // `hit` opens the local Review desk and selects the queue.
             return;
         }
         for _ in 0..4 {
@@ -912,6 +915,15 @@ impl Session {
         self.hit(&format!("{label} {id}"));
     }
     fn hit(&mut self, label: &str) {
+        if label == "Home" && !self.visible(label) && self.visible("Board") {
+            self.click_target("Board");
+            return;
+        }
+        if label == "All projects tab" && !self.visible(label) && self.visible("Project picker") {
+            self.click_target("Project picker");
+            self.click_target("Choose All projects");
+            return;
+        }
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.
         if (matches!(label, "Needs you" | "Decisions") || decision_route(label).is_some())

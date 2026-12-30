@@ -156,10 +156,6 @@ fn steps<'a>(
         })
 }
 
-pub(super) fn listed_go(repo: &docket_core::Repository, id: &str) -> bool {
-    repo.go_source(id).is_some() && repo.finished_epic(id).is_none()
-}
-
 fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zoned) {
     let ledger = &shell.desk.needs_you;
     let done = ledger.filter == Filter::Done;

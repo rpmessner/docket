@@ -372,7 +372,7 @@ impl Shell {
             .flex_col()
             .flex_none()
             .px_4()
-            .on_key_down(cx.listener(Self::approval_tab));
+            .on_key_down(cx.listener(Self::decision_tab_key));
         let Some(repo) = self.repo() else {
             return list;
         };
