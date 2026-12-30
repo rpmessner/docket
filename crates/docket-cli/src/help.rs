@@ -96,17 +96,14 @@ Questions and steps for the owner
   inbox, message        Open the Needs you inbox, or file or read a message.
   question, step        Ask for a decision or request an action.
   step create           Group instructions with --action, --run and --expect.
-Approval
-  go                    Give or remove approval as the owner.
-  triage                Review idle work or park a ticket in Backlog.
-  park, unpark          Pause this whole project or bring it back as the owner.
+Board and review
+  column wait, clear    Record or clear what's blocking a card.
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
   branch, work-branch   Show the target branch or register it as the owner.
   instruction           Record or read build instructions, stops and abandon.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
-  hold, release         Record why work is waiting or lift a hold.
 Setup
   init, repo            Run docket init --prefix app or add a repo locally.
   registry adopt        Copy Foreman's project registry without overwriting.
@@ -127,17 +124,13 @@ Run these commands in the main checkout. Only the owner may use --owner.
 Copy old records
   docket copy-records
     Copy questions and steps without replacing existing local records.
-  docket go --migrate --owner
-    Copy Go marks to the shared store and list ticket files to clean up.
 
-Repair legacy tickets
-  docket ready --unmarked
-    List unmarked work except epics. Run docket check to include epics.
-  docket park-unmarked
-    Move all open tickets without Go to Backlog, including epics.
-    Review and commit the ticket changes.
+Load the board
+  The first load of a legacy project saves its initial columns in the main checkout.
+  Inspect tickets/.board-cutover.json and commit it with the ticket records.
+  No owner action is needed.
 
-Remove stale Go marks
+Clean up obsolete local records (does not schedule work)
   docket check --clean-closed ID
     Coordinators only: once the ticket is closed in the main checkout,
     run there to remove only its stale Go mark.
@@ -147,10 +140,7 @@ Remove stale Go marks
 }
 
 fn migration_flag(path: &str, flag: &str) -> bool {
-    matches!(
-        (path, flag),
-        ("go", "--migrate") | ("ready", "--unmarked") | ("check", "--clean-go" | "--owner")
-    )
+    matches!((path, flag), ("check", "--clean-go" | "--owner"))
 }
 
 pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
