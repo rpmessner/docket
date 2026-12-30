@@ -1,5 +1,5 @@
 use super::{COMPLETE, Model, Session};
-use docket_core::{Repository, Role::Owner, pickup::Hold};
+use docket_core::{Repository, Role::Owner};
 use std::{fs, io::Write};
 
 fn fixture(width: f32) -> Session {
@@ -62,20 +62,6 @@ fn sized_fixture(width: f32, height: f32) -> Session {
                 .unwrap();
         }
         model.add_repo(repo);
-        model.holds.entry(root.clone()).or_default().insert(
-            "test-7".into(),
-            Hold {
-                reason: "Waiting for the new feed.".into(),
-                waits_on: "feed".into(),
-                by: "coordinator".into(),
-                at: String::new(),
-                approved_at: String::new(),
-                recheck: None,
-                ask_text: None,
-                owner: None,
-                clearable: None,
-            },
-        );
         let step = docket_core::steps::Steps::open(&root)
             .unwrap()
             .create(

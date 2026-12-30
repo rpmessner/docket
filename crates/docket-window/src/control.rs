@@ -122,6 +122,33 @@ impl Shell {
             self.selected.clone()
         }
     }
+    pub(super) fn stalled(
+        &self,
+        repo: &docket_core::Repository,
+    ) -> Vec<docket_wire::StalledTicket> {
+        repo.list(None, None)
+            .into_iter()
+            .filter(|ticket| ticket.on_board() && self.card_is_stuck(repo, ticket))
+            .map(|ticket| docket_wire::StalledTicket {
+                id: ticket.id.clone(),
+                title: ticket.title.clone(),
+                why: self
+                    .terminals
+                    .get(&ticket.id)
+                    .and_then(|build| {
+                        build
+                            .gate
+                            .as_ref()?
+                            .stalled(build.terminal.clone(), self.ticket_clock().as_second())
+                    })
+                    .and_then(|problem| problem.problem(&ticket.id).map(|(_, why)| why))
+                    .or_else(|| self.column_display(repo, ticket).reason)
+                    .unwrap_or_else(|| "Build needs attention".into()),
+                root: ticket.id.clone(),
+            })
+            .collect()
+    }
+
     fn stalled_by_root(
         &self,
     ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<docket_wire::StalledTicket>> {
@@ -130,6 +157,67 @@ impl Shell {
             .flat_map(|m| m.repos.iter())
             .filter_map(|r| r.readable())
             .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect()
+    }
+
+    pub(super) fn pickup_by_repo(
+        &self,
+    ) -> std::collections::BTreeMap<
+        std::path::PathBuf,
+        std::collections::BTreeMap<String, docket_wire::Pickup>,
+    > {
+        use docket_core::column::Column;
+        self.model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .filter_map(model::Checkout::readable)
+            .map(|repo| {
+                let rows = repo
+                    .list(None, None)
+                    .into_iter()
+                    .filter(|ticket| {
+                        ticket.on_board()
+                            && !matches!(ticket.column(), Column::Done | Column::Backlog)
+                    })
+                    .map(|ticket| {
+                        let slot = self.slot_detail(repo, ticket);
+                        let pickup = slot.as_ref().map_or_else(
+                            || {
+                                ticket
+                                    .column()
+                                    .label()
+                                    .to_ascii_lowercase()
+                                    .replace(' ', "_")
+                            },
+                            |slot| slot.state.to_owned(),
+                        );
+                        let (reason, warning) = slot.map_or_else(
+                            || (self.column_display(repo, ticket).reason, None),
+                            |slot| {
+                                if matches!(
+                                    slot.tone,
+                                    crate::display_state::SlotTone::Error
+                                        | crate::display_state::SlotTone::Warning
+                                ) {
+                                    (None, Some(slot.text))
+                                } else {
+                                    (Some(slot.text), None)
+                                }
+                            },
+                        );
+                        (
+                            ticket.id.clone(),
+                            docket_wire::Pickup {
+                                pickup,
+                                reason,
+                                warning,
+                                pulls_checked: self.pulls.checked(&repo.root),
+                            },
+                        )
+                    })
+                    .collect();
+                (repo.root.clone(), rows)
+            })
             .collect()
     }
 

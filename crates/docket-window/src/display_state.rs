@@ -1,6 +1,8 @@
 //! Saved card display and supplemental local observations.
 mod diagnostics;
 mod review;
+mod slots;
+
 use crate::{
     Shell,
     theme::{Icon, Theme},
@@ -16,6 +18,7 @@ use docket_core::{
 };
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 use jiff::Timestamp;
+pub(super) use slots::Tone as SlotTone;
 use std::{collections::BTreeMap, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

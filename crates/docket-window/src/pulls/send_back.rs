@@ -184,11 +184,6 @@ impl Shell {
         fix: FixOutcome,
         cx: &mut Context<Self>,
     ) {
-        if let Some(model) = &mut self.model
-            && let Some(holds) = model.holds.get_mut(root)
-        {
-            holds.retain(|_, h| !h.waits_on.eq_ignore_ascii_case(&fix.request.record.pull));
-        }
         let key = (
             fix.request.record.pull.clone(),
             fix.request.record.head.clone(),

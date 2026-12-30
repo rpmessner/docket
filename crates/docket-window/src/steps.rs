@@ -982,34 +982,13 @@ impl Shell {
                         }
                         s.steps.errors.remove(&id);
                         let label = results::label(&record);
-                        if let Some(model) = s.model.as_mut() {
-                            // One step can account for tickets in several checkouts.
-                            // Only update the view; the next scan confirms retirement on disk.
-                            for holds in model.holds.values_mut() {
-                                holds.retain(|_, hold| hold.waits_on != record.id);
-                            }
-                            if let Some(ticket) = &record.ticket
-                                && let Some(holds) = model.holds.get_mut(&root)
-                                && holds.get(ticket).is_some_and(|h| {
-                                    h.waits_on == "owner" && h.at == record.created
-                                })
-                            {
-                                holds.remove(ticket);
-                                if let Some(checkout) =
-                                    model.repos.iter_mut().find(|r| r.root == root)
-                                    && let crate::model::Health::Readable(repo) =
-                                        &mut checkout.health
-                                {
-                                    repo.observe_step_outcome(&record);
-                                }
-                            }
-                            if let Some(row) = model
+                        if let Some(model) = s.model.as_mut()
+                            && let Some(row) = model
                                 .steps
                                 .get_mut(&root)
                                 .and_then(|rows| rows.iter_mut().find(|r| r.id == id))
-                            {
-                                *row = record;
-                            }
+                        {
+                            *row = record;
                         }
                         if let Some(notice) = notice {
                             s.send_step(root, id, label, Attempt::First(notice), cx);

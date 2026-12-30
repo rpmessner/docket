@@ -66,7 +66,7 @@ fn fixture(width: u16, state: &str) -> Session {
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     if state == "missing" {
         s.shell
-            .update(&mut s.app, |shell, cx| shell.refresh_ready(true, cx));
+            .update(&mut s.app, |shell, cx| shell.refresh_notices(cx));
     }
     if width >= 658 {
         open(&mut s, "step");

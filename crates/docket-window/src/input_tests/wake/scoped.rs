@@ -287,43 +287,6 @@ fn decision_backlog() {
 }
 
 #[test]
-fn failed_round_backs_off() {
-    if !isolated("scoped::failed_round_backs_off") {
-        return;
-    }
-    let mut s = backlog(12);
-    scoped(&s);
-    let bin = env::temp_dir();
-    let listings = bin.join("listings");
-    let calls = || fs::read_to_string(&listings).unwrap().lines().count();
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.model.as_mut().unwrap().refresh_routes().unwrap();
-        fs::remove_file(bin.join("scoped")).unwrap();
-        fs::File::create(bin.join("offline")).unwrap();
-        fs::File::create(&listings).unwrap();
-        shell.refresh_ready(false, cx);
-        shell.refresh_ready(false, cx);
-    });
-    s.wait(0);
-    assert_eq!(calls(), 1);
-    assert_eq!(waiting(&s), 12);
-    s.shell
-        .update(&mut s.app, |shell, cx| shell.refresh_ready(false, cx));
-    s.wait(999);
-    assert_eq!(calls(), 1);
-    s.wait(1);
-    assert_eq!(calls(), 2);
-    assert_eq!(waiting(&s), 12);
-    scoped(&s);
-    s.wait(1999);
-    assert_eq!(messages(), "");
-    s.wait(1);
-    assert_eq!(calls(), 3);
-    assert_eq!(waiting(&s), 0);
-    assert_eq!(messages().lines().count(), 12);
-}
-
-#[test]
 fn offline_decisions() {
     if !isolated("scoped::offline_decisions") {
         return;

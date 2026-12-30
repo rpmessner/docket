@@ -1171,7 +1171,6 @@ fn approved_merge() {
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     reload_override(&mut s);
     s.draw();
-    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     let gone = r#"case "$2" in
@@ -3655,26 +3654,7 @@ fn trial_fixture(s: &mut Session, linked: bool) {
             store.create(ticket, what, then, copy, "t99").unwrap();
         }
     }
-    let mut repo = docket_core::Repository::load(&alpha).unwrap();
-    repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
-        .unwrap();
-    let trial = "Connect the second monitor. You should see the desktop on both screens.";
-    if linked {
-        let step = docket_core::steps::Steps::open(&alpha)
-            .unwrap()
-            .create(Some("test-6"), trial, "Check the layout.", None, "t99")
-            .unwrap();
-        repo.hold(
-            "test-6",
-            "Waiting on the owner's answer",
-            &step.id,
-            "t99",
-            std::slice::from_ref(&alpha),
-        )
-        .unwrap();
-    } else {
-        repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
-    }
+    add_trial(&alpha, linked);
     let config = docket_platform::window_config().unwrap();
     assert!(config.starts_with(env::temp_dir()));
     fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -3689,6 +3669,52 @@ fn trial_fixture(s: &mut Session, linked: bool) {
     s.draw();
     s.draw();
 }
+fn add_trial(root: &Path, linked: bool) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    let ready = docket_core::Repository::move_column(
+        root,
+        "test-6",
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap();
+    let trial = "Connect the second monitor. You should see the desktop on both screens.";
+    let step = docket_core::steps::Steps::open(root)
+        .unwrap()
+        .create(
+            Some("test-6"),
+            trial,
+            if linked {
+                "Check the layout."
+            } else {
+                "Continue the build."
+            },
+            None,
+            "t99",
+        )
+        .unwrap();
+    docket_core::Repository::move_wait_column(
+        root,
+        "test-6",
+        &ready,
+        Change {
+            actor: Actor::Coordinator,
+            cause: Event::Wait,
+            run: Run::Idle,
+            public_reason: Some("Waiting for the owner step"),
+            at: jiff::Timestamp::now(),
+        },
+        &step.id,
+    )
+    .unwrap();
+}
+
 mod steps;
 
 #[test]
@@ -4285,47 +4311,6 @@ fn marked() -> Session {
     s.open_fixture_ticket("test-1.1");
     s.hit("Approve");
     s
-}
-
-#[test]
-fn lone_mark_refreshes_without_more_file_changes() {
-    if !isolated("lone_mark_refreshes_without_more_file_changes") {
-        return;
-    }
-    let mut s = marked();
-    reload(&mut s, Some("t99"));
-    let config = s.dir.path().join("config.toml");
-    writeln!(
-        fs::File::create_new(&config).unwrap(),
-        "repos = ['{}/alpha']\ncoordinator='t99'\n[builds]\nglobal=8",
-        s.dir.path().display()
-    )
-    .unwrap();
-    s.shell.update(&mut s.app, |shell, cx| {
-        // A partial update must not settle the mark on the same disk snapshot.
-        shell.wake_ready(cx);
-        cx.spawn(async move |this, cx| {
-            let watch = docket_platform::Watch::new().unwrap();
-            crate::Shell::wait_for_refresh(&this, &watch, cx)
-                .await
-                .unwrap();
-            let mut model = Model::read(&config);
-            let builds = model.refresh_routes();
-            this.update(cx, |shell, cx| {
-                shell.set_builds(builds);
-                assert!(shell.install(model, Instant::now(), cx));
-            })
-            .unwrap();
-        })
-        .detach();
-    });
-    s.draw();
-    s.wait(14_000);
-    assert_eq!(messages(), "");
-    s.wait(2_000);
-    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
-    reload(&mut s, Some("t99"));
-    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
 }
 
 #[test]

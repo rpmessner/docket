@@ -67,7 +67,6 @@ pub(super) struct Cache {
     // Keep withdrawn rows for the existing merge/close wake checks. The flag
     // marks a withdrawal newer than the running listing.
     retired: Vec<(Pull, bool)>,
-    pub(super) holders: std::collections::BTreeMap<String, String>,
 }
 const PERIOD: Duration = Duration::from_secs(60);
 /// A repo whose pull requests nobody looks at and no reader waits on.
@@ -96,7 +95,6 @@ impl Cache {
             rows: None,
             collision_roster: None,
             retired: Vec::new(),
-            holders: std::collections::BTreeMap::new(),
         }
     }
     // A checkout can change upstream while its old reader is still running.

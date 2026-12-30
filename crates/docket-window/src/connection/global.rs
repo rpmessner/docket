@@ -113,7 +113,7 @@ impl Shell {
                     model.routes = routes;
                     model.scopes = scopes;
                     model.watched_contacts = contacts;
-                    shell.wake_ready(cx);
+                    shell.refresh_notices(cx);
                 }
                 cx.notify();
             }));

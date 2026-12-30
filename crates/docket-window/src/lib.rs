@@ -28,7 +28,6 @@ mod evidence;
 #[cfg(test)]
 #[path = "../../test-support/executable.rs"]
 mod executable;
-mod go;
 mod graph;
 mod history;
 pub mod home;
@@ -403,7 +402,7 @@ impl Shell {
         self.model = Some(model);
         self.refresh_scope();
         self.start_pulls(cx);
-        self.refresh_ready(startup, cx);
+        self.refresh_notices(cx);
         self.repo = current.unwrap_or_default();
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
@@ -420,8 +419,6 @@ impl Shell {
         cx.notify();
         true
     }
-    // A lone Go mark may be the last file event. At the normal live poll
-    // cadence, force a full snapshot only for pending notices.
     async fn wait_for_refresh(
         this: &gpui::WeakEntity<Self>,
         watch: &docket_platform::Watch,
@@ -438,12 +435,9 @@ impl Shell {
             }
             // An ignored or external checkout can vanish or recover without
             // generating a file event in the ticket project.
-            let Ok(Some(links)) = this.update(cx, |shell, _| {
-                if shell.pending_ready() {
-                    return None;
-                }
-                Some(shell.model.as_ref()?.links.clone())
-            }) else {
+            let Ok(Some(links)) =
+                this.update(cx, |shell, _| Some(shell.model.as_ref()?.links.clone()))
+            else {
                 return Ok(());
             };
             if !links.is_empty()
@@ -493,7 +487,6 @@ impl Shell {
                         }
                         if let Some(model) = &mut shell.model {
                             model.set_questions(snapshot);
-                            shell.wake_ready(cx);
                             shell.check_alerts(cx);
                             shell.graph.invalidate();
                             shell.refresh_drawer();
@@ -711,7 +704,7 @@ impl Shell {
                             model.initiatives = initiatives;
                             model.scopes = scopes;
                             model.watched_contacts = watched_contacts;
-                            shell.wake_ready(cx);
+                            shell.refresh_notices(cx);
                             shell.check_ended(cx);
                             cx.notify();
                         } else if cleared

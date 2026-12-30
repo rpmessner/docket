@@ -1,7 +1,10 @@
 use super::{ASKS, NEW, STUCK, WORK};
 use crate::input_tests::{COMPLETE, Model, Session};
 use docket_core::question::{Draft, Kind, Questions};
-use docket_core::{Repository, Role, pickup::Hold};
+use docket_core::{
+    Repository,
+    column::{Actor, Change, Event, Run},
+};
 use std::{fs, io::Write};
 
 pub(super) fn window(width: f32, height: f32, share: u32) -> Session {
@@ -148,7 +151,7 @@ fn populate(tickets: &std::path::Path, stress: bool) {
     }
 }
 fn review(root: std::path::PathBuf) -> Model {
-    let mut repo = Repository::load(&root).unwrap();
+    let repo = Repository::load(&root).unwrap();
     let ids = repo
         .list(None, None)
         .into_iter()
@@ -160,30 +163,41 @@ fn review(root: std::path::PathBuf) -> Model {
         .collect::<Vec<_>>();
     assert_eq!(ids.len(), 29);
     for id in ids {
-        repo.edit_go(&id, true, Some(Role::Owner)).unwrap();
-    }
-    assert_eq!(repo.new_tickets().len(), 5);
-    let mut model = Model::default();
-    model.limits.global = Some(2);
-    model.add_repo(repo);
-    for (id, state, title) in WORK {
-        if state == "Held" || state.starts_with("Mockups") {
-            model.holds.entry(root.clone()).or_default().insert(
-                id.into(),
-                Hold {
-                    reason: title.into(),
-                    waits_on: "archive".into(),
-                    by: "coordinator".into(),
-                    at: String::new(),
-                    approved_at: String::new(),
-                    recheck: None,
-                    ask_text: None,
-                    owner: None,
-                    clearable: None,
+        let wait = WORK
+            .iter()
+            .find_map(|(work, state, title)| {
+                (*work == id && (*state == "Held" || state.starts_with("Mockups")))
+                    .then_some(*title)
+            })
+            .or_else(|| {
+                STUCK
+                    .iter()
+                    .find_map(|(stuck, _, reason)| (*stuck == id).then_some(*reason))
+            });
+        let blockers = repo.get(&id).is_some_and(|t| !t.blocked_by.is_empty());
+        if !blockers {
+            Repository::move_column(
+                &root,
+                &id,
+                None,
+                Change {
+                    actor: Actor::Owner,
+                    cause: if wait.is_some() {
+                        Event::ScheduleBlocked
+                    } else {
+                        Event::Schedule
+                    },
+                    run: Run::Idle,
+                    public_reason: wait,
+                    at: jiff::Timestamp::now(),
                 },
-            );
+            )
+            .unwrap();
         }
     }
+    let mut model = Model::default();
+    model.limits.global = Some(2);
+    model.add_repo(Repository::load(&root).unwrap());
     let step = docket_core::steps::Steps::open(&root)
         .unwrap()
         .create(
@@ -194,22 +208,6 @@ fn review(root: std::path::PathBuf) -> Model {
             "t99",
         )
         .unwrap();
-    for (id, _, reason) in STUCK {
-        model.holds.entry(root.clone()).or_default().insert(
-            id.into(),
-            Hold {
-                reason: reason.into(),
-                waits_on: "rescope".into(),
-                by: "coordinator".into(),
-                at: "2020-01-01T00:00:00Z".into(),
-                approved_at: String::new(),
-                recheck: None,
-                ask_text: None,
-                owner: None,
-                clearable: None,
-            },
-        );
-    }
     let store = Questions::open(&root).unwrap();
     let design = crate::input_tests::design::propose_for(&store, None, ASKS[0].0);
     model

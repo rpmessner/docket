@@ -680,7 +680,7 @@ impl Shell {
                 }
                 shell.replace_link(&root, link, cx);
                 if result.is_ok() && matches!(next.to, State::Starting | State::Resuming) {
-                    shell.wake_ready(cx);
+                    shell.refresh_notices(cx);
                 }
                 let notice = match result {
                     Ok(Outcome::Connected) => None,

@@ -10,7 +10,7 @@ use docket_core::{
 use jiff::SignedDuration;
 
 impl Shell {
-    pub(super) fn column_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
+    pub(crate) fn column_display(&self, repo: &Repository, ticket: &Ticket) -> Display {
         let column = ticket.column();
         if column == Column::Review {
             return self.review_display(repo, ticket);
@@ -82,7 +82,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn card_is_stuck(&self, repo: &Repository, ticket: &Ticket) -> bool {
+    pub(crate) fn card_is_stuck(&self, repo: &Repository, ticket: &Ticket) -> bool {
         let column = ticket.column();
         if column == Column::Done || self.unreadable_record(repo, ticket).is_some() {
             return false;

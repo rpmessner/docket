@@ -1,2 +1,0 @@
-mod pickup;
-mod slots;

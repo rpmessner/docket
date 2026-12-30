@@ -641,7 +641,7 @@ impl Shell {
                     .is_some_and(|l| l.state(false) == State::Uncovered)
                 {
                     shell.replace_link(&root, link, cx);
-                    shell.wake_ready(cx);
+                    shell.refresh_notices(cx);
                 }
                 cx.notify();
             }));
@@ -760,7 +760,7 @@ impl Shell {
                         .insert(root.clone(), Err(e.to_string()));
                 }
                 shell.replace_link(&root, link, cx);
-                shell.wake_ready(cx);
+                shell.refresh_notices(cx);
                 cx.notify();
             }));
         })

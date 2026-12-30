@@ -9,7 +9,6 @@ use std::{
 #[derive(Deserialize, Default)]
 struct Config {
     owner_name: Option<String>,
-    unclaimed_minutes: Option<u64>,
     #[serde(flatten)]
     routing: docket_core::coordinator::Config,
     #[serde(default)]
@@ -336,9 +335,6 @@ impl StageFeed {
 pub(super) struct Model {
     pub checkins: CheckinFeed,
     pub owner_name: Option<String>,
-    pub unclaimed_minutes: Option<u64>,
-    pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
-    pub status_holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
@@ -362,7 +358,6 @@ pub(super) struct Model {
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
-    pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub list_dates: BTreeMap<PathBuf, BTreeMap<String, (i32, i32)>>,
     pub stages: StagesByRoot,
     pub factory: Option<docket_core::factory::Blueprint>,
@@ -482,32 +477,10 @@ impl Model {
                 name(&repo.root)
             )),
         }
-        self.status_holds
-            .insert(repo.root.clone(), repo.observed_holds(&self.routing.repos));
-        match repo.active_holds(&self.routing.repos) {
-            Ok(holds) => {
-                self.holds.insert(repo.root.clone(), holds);
-            }
-            Err(error) => {
-                self.repos.push(Checkout {
-                    root: repo.root,
-                    health: Health::Unreadable {
-                        reason: cause(&error),
-                        since: jiff::Zoned::now().to_string(),
-                    },
-                });
-                return;
-            }
-        }
         let messages = crate::view::messages::load(&repo.root);
         self.messages.insert(repo.root.clone(), messages);
         let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
-        if docket_core::steps::Steps::may_have_records(main)
-            || self
-                .holds
-                .get(&repo.root)
-                .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
-        {
+        if docket_core::steps::Steps::may_have_records(main) {
             match docket_core::steps::Steps::open(&repo.root)
                 .and_then(|s| Ok((s.read_for_display()?, s)))
             {
@@ -539,13 +512,6 @@ impl Model {
                 }
             }
         }
-        self.queue.insert(
-            repo.root.clone(),
-            repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
-                .into_iter()
-                .map(|ticket| ticket.id.clone())
-                .collect(),
-        );
         self.read_remote(&repo.root);
         self.repos.push(repo.into());
     }
@@ -771,7 +737,6 @@ impl Model {
                 model.routing = data.routing;
                 model.limits = data.builds;
                 model.notifications = data.notifications;
-                model.unclaimed_minutes = data.unclaimed_minutes;
                 model.routing.watch = model.routing.watched_roots();
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
@@ -843,10 +808,6 @@ impl Model {
             return &[];
         }
         self.steps.get(root).map_or(&[], Vec::as_slice)
-    }
-
-    pub(super) fn incomplete_questions(&self, root: &Path) -> bool {
-        self.unreadable_questions.contains(root) || !self.partial_questions(root).is_empty()
     }
 
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {

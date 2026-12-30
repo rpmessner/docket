@@ -1,7 +1,7 @@
 use crate::{Shell, SlotReading, model};
 use docket_core::{
     Repository, Ticket,
-    pickup::Pickup,
+    column::Column,
     slots::{
         JobKind,
         reading::{Queued, Reading, UNGRANTED},
@@ -10,21 +10,21 @@ use docket_core::{
 use jiff::{Timestamp, tz::TimeZone};
 
 #[derive(Clone, Copy)]
-pub(super) enum Tone {
+pub(crate) enum Tone {
     Supporting,
     Deadline,
     Warning,
     Error,
 }
 
-pub(super) struct Detail {
-    pub state: Pickup,
+pub(crate) struct Detail {
+    pub state: &'static str,
     pub text: String,
     pub tone: Tone,
 }
 
 impl Shell {
-    pub(super) fn slot_detail(&self, repo: &Repository, ticket: &Ticket) -> Option<Detail> {
+    pub(crate) fn slot_detail(&self, repo: &Repository, ticket: &Ticket) -> Option<Detail> {
         let model = self.model.as_ref()?;
         if model.parked.contains(&repo.root) || self.unreadable_record(repo, ticket).is_some() {
             return None;
@@ -33,27 +33,11 @@ impl Shell {
         let reading = match self.ranked_slots()? {
             SlotReading::Loading => return None,
             SlotReading::Paused(reason) => {
-                if !model.queue.get(&repo.root)?.contains(id) {
-                    return None;
-                }
-                let row = model.pickup(
-                    &self.pulls,
-                    &repo.root,
-                    ticket,
-                    false,
-                    self.terminals.get(id),
-                );
-                if row.state != Pickup::Unclaimed
-                    && !(row.state == Pickup::NeedsDesign
-                        && matches!(
-                            row.reason.as_deref(),
-                            Some("missing" | "incomplete" | "not_approved")
-                        ))
-                {
+                if ticket.column() != Column::Ready {
                     return None;
                 }
                 return Some(Detail {
-                    state: Pickup::WaitingForSlot,
+                    state: "waiting_for_slot",
                     text: format!("Slots paused: history not saved ({reason}). Try again."),
                     tone: Tone::Error,
                 });
@@ -62,14 +46,14 @@ impl Shell {
         };
         if reading.ungranted.iter().any(|run| &run.ticket == id) {
             return Some(Detail {
-                state: Pickup::Building,
+                state: "building",
                 text: UNGRANTED.into(),
                 tone: Tone::Warning,
             });
         }
         if let Some(grant) = reading.granted.iter().find(|grant| &grant.ticket == id) {
             return Some(Detail {
-                state: Pickup::Granted,
+                state: "granted",
                 text: format!("Start by {}", clock(grant.expires)),
                 tone: Tone::Deadline,
             });
@@ -83,7 +67,7 @@ impl Shell {
             None => waiting_text(waiting, reading, model),
         };
         Some(Detail {
-            state: Pickup::WaitingForSlot,
+            state: "waiting_for_slot",
             text,
             tone: Tone::Supporting,
         })

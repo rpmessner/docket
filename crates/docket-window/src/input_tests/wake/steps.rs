@@ -13,8 +13,6 @@ fn open(width: f32) -> (Session, Steps) {
     let mut s = Session::sized(width, 1000.);
     step_fixture(&mut s);
     let store = Steps::open(&s.dir.path().join("alpha")).unwrap();
-    s.hit("Backlog tab");
-    s.hit("needs you alpha");
     s.hit("Your steps");
     assert_eq!(s.state().decisions, "Steps");
     (s, store)
@@ -61,8 +59,6 @@ fn linked_trial() {
     for width in [1198., 658.] {
         let mut s = Session::sized(width, 1600.);
         super::trial_fixture(&mut s, true);
-        s.hit("Backlog tab");
-        s.hit("needs you alpha");
         s.hit("Your steps");
         capture(&mut s, width, "linked");
         let rows = Steps::open(&s.dir.path().join("alpha"))
@@ -73,34 +69,24 @@ fn linked_trial() {
             .iter()
             .filter(|r| r.ticket.as_deref() == Some("test-6"))
             .collect::<Vec<_>>();
-        s.reveal("Work approvals", "›");
-        s.hit("Work approvals");
-        s.scroll_at(width - 100., -2000.);
-        s.bounds("waiting on you test-6");
-        capture(&mut s, width, "linked-go");
-        let root = s.dir.path().join("alpha");
-        s.shell.update(&mut s.app, |shell, _| {
-            assert_eq!(
-                shell.pickup_by_repo()[&root]["test-6"].reason.as_ref(),
-                Some(&trials[0].instruction)
-            );
-        });
-        s.text_at(&trials[0].instruction, 0);
         assert_eq!(trials.len(), 1);
-        s.hit("View step test-6");
-        s.hit(&format!("Done {}", trials[0].id));
+        let trial = trials[0];
+        let root = s.dir.path().join("alpha");
+        let repo = docket_core::Repository::load(&root).unwrap();
+        let card = repo.get("test-6").unwrap();
+        assert_eq!(card.column(), docket_core::column::Column::Blocked);
+        assert_eq!(
+            card.column_move()
+                .and_then(docket_core::column::Move::wait_target),
+            Some(trial.id.as_str())
+        );
+        s.text_at(&trial.instruction, 0);
+        s.hit(&format!("Done {}", trial.id));
         s.draw();
-        s.shell.update(&mut s.app, |shell, _| {
-            assert!(
-                !shell
-                    .model
-                    .as_ref()
-                    .unwrap()
-                    .holds
-                    .values()
-                    .any(|rows| rows.contains_key("test-6"))
-            );
-        });
+        assert_eq!(
+            Steps::open(&root).unwrap().show(&trial.id).unwrap().state,
+            State::Done
+        );
     }
 }
 #[test]
