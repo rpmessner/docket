@@ -23,6 +23,8 @@ use docket_core::{
 use evidence::Facts;
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
+#[cfg(test)]
+mod owner_request_tests;
 mod poll;
 pub(super) mod preview;
 #[cfg(feature = "window")]
