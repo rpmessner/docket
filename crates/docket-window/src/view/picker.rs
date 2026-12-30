@@ -174,52 +174,6 @@ impl Shell {
         }
         cx.notify();
     }
-    fn park_project(&mut self, root: &std::path::Path, parked: bool, cx: &mut Context<Self>) {
-        use docket_core::coordinator::parking::{self, Event};
-        let Some(model) = &mut self.model else { return };
-        let action = if parked {
-            Event::BringBack
-        } else {
-            Event::Park
-        };
-        match parking::change(&model.config_path, root, action) {
-            Ok(change) => {
-                let unparked = change.unparked.then(|| change.project());
-                model.routing.parked = change.config.parked;
-                model.refresh_parking();
-                // Discard route polls and config reloads started before the click.
-                self.last_write = Some(std::time::Instant::now());
-                self.installed = self.last_write;
-                self.graph.invalidate();
-                self.refresh_scope();
-                self.refresh_ready(false, cx);
-                if let Some(project) = unparked {
-                    Self::wake(
-                        root,
-                        None,
-                        docket_core::question::delivery::Wake::Unparked(project),
-                        cx,
-                    );
-                }
-                if let Some(menu) = &mut self.picker.menu {
-                    menu.error = None;
-                    menu.order_error = None;
-                    menu.first.clear();
-                    menu.active = 0;
-                    menu.scroll.scroll_to_item(0);
-                }
-            }
-            Err(e) => {
-                if let Some(menu) = &mut self.picker.menu {
-                    menu.error = Some(format!(
-                        "Could not update {}: {e}. Try again.",
-                        model::name(root)
-                    ));
-                }
-            }
-        }
-        cx.notify();
-    }
     pub(crate) fn project_menu_target(&self, root: &PathBuf) -> Option<crate::menu::Target> {
         let model = self.model.as_ref()?;
         let i = model.repos.iter().position(|r| &r.root == root)?;
@@ -289,7 +243,6 @@ impl Shell {
                 "down" if !parked => self.move_project(&root, order::Direction::Down, cx),
                 "s" => self.open_settings(&root, cx),
                 "p" if !parked => self.pin(&root, cx),
-                "x" => self.park_project(&root, parked, cx),
                 _ => {}
             }
             return;
@@ -676,7 +629,7 @@ impl Shell {
                     .text_xs()
                     .text_color(rgb(t.muted))
                     .map(crate::hit!("Menu keys"))
-                    .child("Alt+↑ ↓ Reorder   Alt+S Settings   Alt+P Pin   Alt+X Park"),
+                    .child("Alt+↑ ↓ Reorder   Alt+S Settings   Alt+P Pin"),
             );
         div()
             .id("picker-overlay")

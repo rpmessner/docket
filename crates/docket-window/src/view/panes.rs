@@ -242,24 +242,10 @@ impl Shell {
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
         for (label, event, active) in [
-            (
-                if self.saved_columns_view() {
-                    "Board"
-                } else {
-                    "Home"
-                },
-                Event::Home,
-                self.home_finder(),
-            ),
+            ("Board", Event::Home, self.home_finder()),
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
-            ("Triage", Event::ShowTriage, self.screen.triage()),
-            ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {
-            if self.saved_columns_view() && matches!(event, Event::ShowBacklog | Event::ShowTriage)
-            {
-                continue;
-            }
             tabs = tabs.child(
                 tab(t, label, active && !self.desk.step_preview.is_open())
                     .when(self.split_visible() && self.ticket_width() < 600, |tab| {
@@ -270,21 +256,6 @@ impl Shell {
                             cx,
                             crate::menu::Subject::Tab(label, Some(event)),
                         ))
-                    })
-                    .when(event == Event::ShowBacklog, |b| {
-                        let parked = self
-                            .ticket_repos()
-                            .iter()
-                            .map(|r| r.backlog().len())
-                            .fold(0, usize::saturating_add);
-                        b.map(crate::hit!("Backlog tab")).when(parked > 0, |b| {
-                            b.child(
-                                div()
-                                    .map(crate::hit!(format!("Backlog count {parked}")))
-                                    .text_color(rgb(t.muted))
-                                    .child(format!("({parked})")),
-                            )
-                        })
                     })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if event == Event::Home && s.home_epic().is_some() {
@@ -307,7 +278,7 @@ impl Shell {
         let answered = !self.desk.results
             && self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
-        let [questions, steps, pulls, approvals] = if self.all_projects() {
+        let [questions, steps, pulls, _] = if self.all_projects() {
             self.all_counts()
         } else {
             self.project_counts(self.repo)
@@ -339,12 +310,6 @@ impl Shell {
                 Event::ShowPulls,
                 self.desk.decision.pulls(),
                 pulls,
-            ),
-            (
-                "Work approvals",
-                Event::ShowGo,
-                self.desk.decision == State::Go,
-                approvals,
             ),
         ]
         .into_iter()

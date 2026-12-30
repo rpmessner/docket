@@ -67,10 +67,10 @@ impl Repository {
         self.board_at.is_some()
     }
 
-    /// Recheck mode after taking the machine slot lock, before acting on an earlier snapshot.
+    /// Guard admission against a restore of the initial column data during a slot read.
     /// # Errors
-    /// Reports a failed Git or cutover record read.
-    pub fn board_mode_current(&self) -> Result<bool, RepositoryError> {
+    /// Reports a failed Git or column record read.
+    pub fn column_generation_current(&self) -> Result<bool, RepositoryError> {
         let Some(main) = board_checkout(&self.root)? else {
             return Ok(!self.board_active());
         };

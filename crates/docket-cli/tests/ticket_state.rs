@@ -830,10 +830,15 @@ esac
         fs::create_dir_all(home.join("docket")).unwrap();
         write(
             &home.join("docket/config.toml"),
-            format!("repos = [{alpha:?}, {beta:?}]\nnotifications = false\n"),
+            format!("repos = [{alpha:?}, {beta:?}]\nparked = [{beta:?}]\nnotifications = false\n"),
         );
         let report = state(home, &alpha, true);
         assert_eq!(report.projects.len(), 2);
+        let routes: serde_json::Value = read_json(home, &alpha, &["coordinator", "--json"]);
+        assert_ne!(
+            routes[beta.to_str().unwrap()]["source"].as_str().unwrap(),
+            "parked"
+        );
         for (root, project) in [alpha, beta].iter().zip(report.projects) {
             assert!(
                 root.join("tickets/.board-cutover.json").is_file(),

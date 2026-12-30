@@ -6,12 +6,11 @@ use docket_core::question::delivery::Wake;
 #[cfg(feature = "window")]
 use docket_core::slots::reading::{Allocation, Usage};
 use docket_core::{
-    Repository, Status,
+    Repository,
     capacity::{BuildSettings, Limits},
     column::{Actor, Column, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
     herdr::{self, BuildObservation, Snapshot},
-    pickup::Pickup,
     slots::{
         Job, JobKind, Occupied, SlotSettings,
         collision::{self, PullRoster, RosterMark, Target},
@@ -28,8 +27,6 @@ pub(super) mod preview;
 #[cfg(feature = "window")]
 pub(super) mod window;
 
-/// `design_wait`'s reason while the owner's pick is pending.
-const PICK_PENDING: &str = "pending";
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -117,7 +114,6 @@ pub(super) fn pickup_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
 /// One project as the rank sees it.
 struct Project<'a> {
     repo: &'a Repository,
-    parked: bool,
     facts: Facts,
     collision: CollisionProject,
 }
@@ -168,21 +164,7 @@ fn project_facts(
         .iter()
         .map(|ticket| (ticket.id.clone(), collision::intent(&ticket.body)))
         .collect();
-    let roster = if enforce
-        || repo.board_active()
-        || repo
-            .ready_go_with_live(None, None, Some(&BTreeSet::new()))
-            .iter()
-            .any(|ticket| {
-                matches!(
-                    facts.base_pickup(ticket),
-                    Pickup::Unclaimed | Pickup::InReview | Pickup::NeedsDesign
-                )
-            }) {
-        read().roster.as_ref()
-    } else {
-        pulls.get().and_then(|p| p.roster.as_ref())
-    };
+    let roster = read().roster.as_ref();
     let git = collision::snapshot(repo, roster, previous, |target| {
         crate::stalled::settlements(&repo.root, target)
     });
@@ -311,14 +293,7 @@ impl Machine {
         let reader = self.reader_repo(reader);
         let mut settings = settings.clone();
         let root = self.reader_path(reader).to_owned();
-        if reader.board_active() {
-            settings.parked.remove(&root);
-        }
-        for (root, repo) in &self.others {
-            if repo.board_active() {
-                settings.parked.remove(root);
-            }
-        }
+        settings.parked.clear();
         if !settings.repos.contains(&root) {
             settings.repos.push(root.clone());
         }
@@ -383,7 +358,7 @@ impl Machine {
                 .collect::<Vec<_>>()
         });
         let mut projects = Vec::new();
-        for (index, ((root, repo), facts)) in repos.into_iter().zip(facts).enumerate() {
+        for (index, ((_, repo), facts)) in repos.into_iter().zip(facts).enumerate() {
             // The reader's own errors stop the read. Another project's records
             // that cannot be read leave it with no startable work, like a
             // project that did not load; its builds still count.
@@ -393,7 +368,6 @@ impl Machine {
                 Err(_unreadable) => continue,
             };
             projects.push(Project {
-                parked: !repo.board_active() && config.is_parked(root),
                 repo,
                 facts,
                 collision,
@@ -543,15 +517,14 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((dir, history, lock)) => {
-                let first = steering(&mut projects, &dir, config)?;
+                check_column_generations(&projects)?;
                 let request = RankRequest {
                     coordinator,
                     action,
                     foreman: offer.is_some(),
                 };
                 let mut input =
-                    RankInput::new(&projects, &snapshot, settings, &built, collision.clone())
-                        .with_first(&first);
+                    RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
                 self.observe_foreman(&dir, reader, &mut input, &mut snapshot, request.foreman)?;
                 let (foreman_grants, observed_at) = (input.managed.clone(), Timestamp::now());
                 let ranked = match poll {
@@ -673,39 +646,20 @@ impl Machine {
     }
 }
 
-/// Recheck the admission source under the slot lock before using an earlier snapshot.
-fn steering(
-    projects: &mut [Project<'_>],
-    data: &Path,
-    config: &Config,
-) -> io::Result<BTreeMap<String, usize>> {
-    let sources: Vec<_> = projects.iter().map(|project| project.repo).collect();
-    for repo in &sources {
-        if !repo.board_mode_current().map_err(io::Error::other)? {
+/// Refuse a snapshot whose initial column data was replaced while taking the slot lock.
+fn check_column_generations(projects: &[Project<'_>]) -> io::Result<()> {
+    for project in projects {
+        if !project
+            .repo
+            .column_generation_current()
+            .map_err(io::Error::other)?
+        {
             return Err(io::Error::other(
-                "project switched while reading slots; retry",
+                "initial columns changed while reading slots; retry",
             ));
         }
     }
-    let legacy: Vec<_> = sources
-        .iter()
-        .copied()
-        .filter(|repo| !repo.board_active())
-        .collect();
-    if legacy.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let first = docket_core::first::List::read_settled(data, &sources)?.places(&legacy);
-    for project in projects
-        .iter_mut()
-        .filter(|project| !project.repo.board_active())
-    {
-        project.facts.pauses = project
-            .repo
-            .pauses_for_slots(&config.repos)
-            .map_err(io::Error::other)?;
-    }
-    Ok(first)
+    Ok(())
 }
 
 fn apply_board_lines(
@@ -963,69 +917,6 @@ enum Bucket {
     Review,
 }
 
-/// Which list a ready ticket would join, and as what job; `None` when it joins none.
-fn classify(
-    project: &Project<'_>,
-    ticket: &docket_core::Ticket,
-    specified: &mut BTreeSet<String>,
-) -> Option<(Bucket, JobKind)> {
-    if !ticket.schedulable() {
-        return None;
-    }
-    let terminal = project.facts.terminal(ticket);
-    let bucket = match project.facts.base_pickup(ticket) {
-        Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
-            (Bucket::Startable, JobKind::AfterPick)
-        }
-        Pickup::Unclaimed => {
-            if ticket.labels.iter().any(|label| label == "design")
-                && matches!(
-                    work_approval::check(ticket).visual,
-                    Some(Visual::Specified(_))
-                )
-            {
-                specified.insert(ticket.id.clone());
-            }
-            (Bucket::Startable, JobKind::New)
-        }
-        Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
-            let kind = if project.facts.design_pick_approved(ticket) {
-                JobKind::AfterPick
-            } else {
-                JobKind::New
-            };
-            (Bucket::Staying, kind)
-        }
-        // Decision 20: a design round joins by itself, not while the owner's pick is pending.
-        Pickup::NeedsDesign if project.facts.design_round(ticket) => {
-            let bucket = if terminal {
-                Bucket::Staying
-            } else {
-                Bucket::Startable
-            };
-            (bucket, JobKind::DesignRound)
-        }
-        // Only finishing work waits on a ticket in review.
-        Pickup::InReview => (Bucket::Review, JobKind::New),
-        Pickup::Building
-        | Pickup::Held
-        | Pickup::NeedsDesign
-        | Pickup::WaitingOnYou
-        | Pickup::WaitingForSlot
-        | Pickup::Granted
-        | Pickup::WaitingForUndo
-        | Pickup::Paused
-        | Pickup::Map => return None,
-    };
-    // Like work in review, a pause is closed to new starts but leaves the
-    // finishing lane open. The ranker still requires proof a build exists.
-    if project.facts.pauses.contains(&ticket.id) {
-        Some((Bucket::Review, bucket.1))
-    } else {
-        Some(bucket)
-    }
-}
-
 fn classify_card(project: &Project<'_>, ticket: &docket_core::Ticket) -> Option<(Bucket, JobKind)> {
     if !ticket.on_board()
         || !ticket.schedulable()
@@ -1060,8 +951,6 @@ impl RankInput {
         built: &BTreeSet<String>,
         collision: BTreeMap<String, CollisionProject>,
     ) -> Self {
-        let repos: Vec<&Repository> = projects.iter().map(|p| p.repo).collect();
-        let unblocks = inputs::unblock_counts(&repos);
         let zone = TimeZone::system();
         let mut input = Self {
             settings: settings.clone(),
@@ -1077,11 +966,7 @@ impl RankInput {
                 .owner_stopped
                 .extend(project.facts.confirmed_owner_stops().cloned());
             input.done.extend(retired_builds(project));
-            if project.repo.board_active() {
-                input.board_jobs(project, &zone);
-            } else {
-                input.legacy_jobs(project, &repos, &unblocks, &zone);
-            }
+            input.board_jobs(project, &zone);
         }
         input
     }
@@ -1121,86 +1006,6 @@ impl RankInput {
             Bucket::Staying => self.staying.push(job),
             Bucket::Review => self.review.push(job),
         }
-    }
-
-    fn legacy_jobs(
-        &mut self,
-        project: &Project<'_>,
-        repos: &[&Repository],
-        unblocks: &BTreeMap<String, u32>,
-        zone: &TimeZone,
-    ) {
-        let sizes = sizes(&project.repo.root);
-        for ticket in project.repo.list(None, None) {
-            let pickup = project.facts.base_pickup(ticket);
-            let design = project.facts.design(ticket);
-            // A pending or rejected design pick ends the previous round.
-            if ticket.status() == Status::Closed
-                || pickup == Pickup::InReview
-                || matches!(design, Some(PICK_PENDING | "not_approved"))
-            {
-                self.done.insert(ticket.id.clone());
-            }
-            if project.facts.terminal(ticket) {
-                self.built.insert(ticket.id.clone());
-            }
-        }
-        if project.parked {
-            return;
-        }
-        let none = BTreeSet::new();
-        for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
-            let Some((bucket, kind)) = classify(project, ticket, &mut self.specified) else {
-                continue;
-            };
-            if let Some(job) = inputs::job(
-                repos,
-                &ticket.id,
-                kind,
-                sizes.get(&ticket.id).copied(),
-                unblocks,
-                zone,
-            ) {
-                self.add_job(bucket, job);
-            }
-        }
-        // Only the tickets the Work approvals rows show get a forecast, never a join.
-        for ticket in project.repo.new_tickets() {
-            match project.repo.unapproved_state(ticket, Some(&none)) {
-                Some(docket_core::graph::State::Blocked) => {
-                    self.blocked.insert(ticket.id.clone());
-                }
-                Some(docket_core::graph::State::Ready) => {
-                    if let Some((Bucket::Startable, kind)) =
-                        classify(project, ticket, &mut self.specified)
-                        && let Some(job) = inputs::job_at(
-                            repos,
-                            &ticket.id,
-                            kind,
-                            sizes.get(&ticket.id).copied(),
-                            unblocks,
-                            Timestamp::UNIX_EPOCH,
-                        )
-                    {
-                        self.approvable.push(job);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn with_first(mut self, places: &BTreeMap<String, usize>) -> Self {
-        for job in self
-            .startable
-            .iter_mut()
-            .chain(&mut self.staying)
-            .chain(&mut self.review)
-            .chain(&mut self.approvable)
-        {
-            job.first = places.get(&job.ticket).copied();
-        }
-        self
     }
 
     fn observe_foreman_in_snapshot(
@@ -1333,17 +1138,6 @@ fn running_slots(snapshot: &Snapshot) -> Vec<Occupied> {
             ticket,
         })
         .collect()
-}
-
-/// Stored Jev sizes. Reading capacity never scores; unreadable records rank as medium.
-fn sizes(root: &Path) -> BTreeMap<String, docket_core::slots::Size> {
-    match docket_core::jev::load(root) {
-        Ok(records) => records
-            .into_iter()
-            .map(|(id, record)| (id, record.size()))
-            .collect(),
-        Err(_unreadable) => BTreeMap::new(),
-    }
 }
 
 /// History lines carry whole seconds, as the pack's shape shows.

@@ -17,6 +17,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub repos: Vec<PathBuf>,
+    #[serde(skip)]
     pub parked: std::collections::BTreeSet<PathBuf>,
     /// Machine-local ticket prefixes opted in to collision admission.
     pub collision_enforce: std::collections::BTreeSet<String>,
