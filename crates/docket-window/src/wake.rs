@@ -974,8 +974,7 @@ impl Shell {
                     receipts.reload_other(&root);
                     cx.notify();
                 }
-                if let Wake::Proposal(problem) = notice {
-                    shell.proposal_result(root, &problem, &result, cx);
+                if matches!(notice, Wake::Proposal(_)) {
                     return;
                 }
                 let event = response(&result, !delays.is_empty());

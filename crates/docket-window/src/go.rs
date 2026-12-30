@@ -4,7 +4,6 @@ mod batch;
 mod new;
 pub(crate) mod pictures;
 mod reader;
-pub(crate) use new::ProposalSurface;
 use new::Receipt;
 mod pickup;
 pub(crate) mod receipts;
@@ -17,7 +16,6 @@ use crate::{
 use docket_core::{GoReceipt, Repository, Role};
 use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
-pub(super) use view::epic;
 
 pub(crate) fn named_map<'a>(
     repo: &'a Repository,
@@ -89,7 +87,6 @@ pub(super) struct Panel {
     reader_feedback: Option<String>,
     undone_request: Option<(std::path::PathBuf, docket_core::owner_request::Request)>,
     error: Option<String>,
-    backlog_root: Option<std::path::PathBuf>,
 }
 impl Panel {
     pub(super) fn reload<'a>(&mut self, repo: impl FnOnce() -> Option<&'a Repository>) {
@@ -207,7 +204,6 @@ impl Shell {
         if !start.effects.contains(&Effect::Persist) {
             return;
         }
-        self.go.backlog_root = None;
         self.go.preview = Preview::Off;
         let result = self.persist_go(index, action);
         if matches!(result, Ok(Some(_))) {

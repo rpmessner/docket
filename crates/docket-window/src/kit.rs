@@ -6,10 +6,10 @@ use gpui::{
 
 mod navigation;
 #[cfg(test)]
+pub(crate) use navigation::heading_disclosure;
+#[cfg(test)]
 pub(crate) use navigation::list_disclosure;
-pub(crate) use navigation::{
-    LinkArrow, button_face, flat_button, heading_disclosure, navigation_link,
-};
+pub(crate) use navigation::{LinkArrow, button_face, flat_button, navigation_link};
 
 type Button = Stateful<Div>;
 pub(crate) fn tab_key(e: &gpui::KeyDownEvent, w: &mut gpui::Window, cx: &mut gpui::App) {

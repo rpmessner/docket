@@ -244,28 +244,6 @@ fn heading(text: impl Into<String>, t: Theme, cx: &Context<Shell>) -> Div {
         .child(crate::selection::Pane::Reader.plain(cx, text.into()))
 }
 impl Shell {
-    pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
-        let id = target
-            .filter(|id| Some(*id) == self.ticket_id())
-            .ok_or("Open that ticket first.")?;
-        let index = self.ticket_index().ok_or("Repository unavailable.")?;
-        let checkout = self
-            .model
-            .as_mut()
-            .and_then(|model| model.repos.get_mut(index))
-            .ok_or("Repository unavailable.")?;
-        let crate::model::Health::Readable(repo) = &mut checkout.health else {
-            return Err("Repository unavailable.".into());
-        };
-        Repository::discover(&repo.root)
-            .and_then(|_| repo.edit_go(id, enabled, Some(docket_core::Role::Owner)))
-            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))?;
-        if enabled {
-            crate::jev::after_go(&repo.root);
-        }
-        Ok(())
-    }
-
     pub(super) fn reader_gutter(&self) -> gpui::Pixels {
         px(if self.split_visible() { 10. } else { 16. })
     }

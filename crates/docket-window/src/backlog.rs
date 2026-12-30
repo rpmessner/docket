@@ -1,26 +1,8 @@
 //! One inline reason editor; each checkout keeps its own action receipts.
 use crate::{Shell, editor::Editor, theme::Theme};
-use docket_core::{
-    Decision as ApprovalDecision, Repository, Role, Triage, TriageReceipt, WindowTriageUndo,
-    question::delivery::Wake,
-};
-use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-    sync::Arc,
-    time::Instant,
-};
-
-/// What a ticket row says about its decision.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mark {
-    New,
-    Kept,
-    WithEpic,
-}
-mod groups;
-mod notice;
+use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
+use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, rgb};
+use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 docket_fsm::machine! {
     states { Idle, Reason, Confirming, Writing, Done, Failed, Locked, Asking, Asked, Unreachable, Uncertain }
@@ -63,74 +45,32 @@ docket_fsm::machine! {
     }
 }
 
-#[derive(Clone)]
-enum Receipt {
-    Ordinary(Box<TriageReceipt>),
-    Triage(Arc<WindowTriageUndo>),
-}
-
-impl Receipt {
-    fn undo(&self, root: &std::path::Path) -> Result<(), docket_core::RepositoryError> {
-        match self {
-            Self::Ordinary(saved) => saved.undo(root, Role::Owner),
-            Self::Triage(saved) => saved.undo(root, Role::Owner),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ActionTier {
-    Secondary,
-    DestructiveSecondary,
-}
-
-const ACTION_COLUMN_WIDTH: f32 = 156.;
-
-pub(crate) fn action_column() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .w(px(ACTION_COLUMN_WIDTH))
-        .gap(px(6.))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
     Epic,
     Go,
-    Backlog,
-    Triage,
 }
-use Place::Backlog;
 
 #[derive(Clone)]
 struct Decision {
     state: State,
     id: String,
-    receipt: Option<Receipt>,
+    receipt: Option<Box<TriageReceipt>>,
     approved_title: Option<String>,
     message: String,
-    attempted: Option<Triage>,
 }
 #[derive(Default, Clone)]
 pub(super) struct Panel {
     rows: BTreeMap<(PathBuf, Place), Decision>,
-    requests: BTreeMap<(PathBuf, String), notice::Request>,
-    focus: std::cell::OnceCell<gpui::FocusHandle>,
     pub(super) editor: Option<Entity<Editor>>,
     draft: String,
-    /// Groups the owner folded: a checkout and its epic, `None` for No epic.
-    folded: BTreeSet<(PathBuf, Option<String>)>,
 }
 impl Panel {
     pub(super) fn snapshot(&self) -> Self {
         Self {
             rows: self.rows.clone(),
-            requests: self.requests.clone(),
-            focus: std::cell::OnceCell::new(),
             editor: None,
             draft: self.draft.clone(),
-            folded: self.folded.clone(),
         }
     }
 }
@@ -163,11 +103,7 @@ impl Shell {
         event: Event,
         cx: &mut Context<Self>,
     ) {
-        let repos = if key.1 == Place::Triage {
-            self.home_status_repos().collect()
-        } else {
-            self.ticket_repos()
-        };
+        let repos = self.ticket_repos();
         let Some(repo) = repos.into_iter().find(|r| r.root == key.0) else {
             return;
         };
@@ -190,7 +126,6 @@ impl Shell {
                 receipt: None,
                 approved_title: None,
                 message: String::new(),
-                attempted: None,
             });
         if row.id != id && row.state == State::Writing {
             return;
@@ -219,7 +154,6 @@ impl Shell {
             Some(Effect::Restore) => None,
             Some(Effect::Edit | Effect::Notify) | None => return,
         };
-        row.attempted = edit;
         let receipt = row.receipt.clone();
         let reason = if edit == Some(Triage::Park) {
             self.backlog
@@ -235,16 +169,12 @@ impl Shell {
         key: (PathBuf, Place),
         id: String,
         edit: Option<Triage>,
-        receipt: Option<Receipt>,
+        receipt: Option<Box<TriageReceipt>>,
         reason: String,
         reviewed: Option<docket_core::Ticket>,
         cx: &Context<Self>,
     ) {
         let (root, place) = key.clone();
-        let unapproved = place == Place::Triage
-            && reviewed
-                .as_ref()
-                .is_some_and(|ticket| matches!(ticket.decision(), ApprovalDecision::Undecided));
         cx.spawn(async move |this, cx| {
             let target = root.clone();
             let ticket = id.clone();
@@ -254,24 +184,18 @@ impl Shell {
                     match edit {
                         Some(a) => {
                             let seen = reviewed.as_ref().ok_or("Ticket no longer available.")?;
-                            let written = if place == Place::Triage {
-                                Repository::record_window_triage(&target, seen, a, &reason, Role::Owner)
-                                    .map(|(ticket, saved)| (ticket, saved.map(|r| Receipt::Triage(Arc::new(r)))))
-                            } else {
-                                Repository::record_triage(&target, &ticket, a, &reason, Some(seen), Role::Owner)
-                                    .map(|(ticket, saved)| (ticket, Some(Receipt::Ordinary(Box::new(saved)))))
-                            };
+                            let written = Repository::record_triage(&target, &ticket, a, &reason, Some(seen), Role::Owner);
                             written.map(|(ticket, saved)| {
                                 if a == Triage::MarkGo {
                                     crate::jev::after_go(&target);
                                 }
-                                (saved, ticket.is_backlogged())
+                                (Some(Box::new(saved)), ticket.is_backlogged())
                             })
                             .map_err(|e| crate::model::approval_error(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
-                            .undo(&target)
+                            .undo(&target, Role::Owner)
                             .map(|()| (None, false))
                             .map_err(|e| crate::model::approval_error(&e)),
                     }
@@ -295,14 +219,12 @@ impl Shell {
                         row.receipt = saved;
                         row.approved_title = approved_title;
                         row.message = match edit {
-                            Some(Triage::Park) if unapproved => "Parked in Backlog. Approve it to bring it back.",
                             Some(Triage::Park) => "Parked in Backlog",
                             Some(Triage::BringBack) if parked => {
                                 "Still in Backlog: no approved epic. Choose Approve to bring it back."
                             }
                             Some(Triage::BringBack) => "Using epic approval",
                             Some(Triage::MarkGo) => "Approved",
-                            Some(Triage::CloseStale) if unapproved => "Closed as stale. Undo moves it to Backlog.",
                             Some(Triage::CloseStale) => "Closed as stale",
                             Some(Triage::CloseFinished) => "Epic closed",
                             Some(Triage::StillWanted) => "Note saved",
@@ -413,7 +335,7 @@ impl Shell {
                     id,
                     "Park",
                     Event::Park,
-                    matches!(place.1, Place::Go | Place::Triage),
+                    place.1 == Place::Go,
                     t,
                     cx,
                 ))
@@ -455,51 +377,6 @@ impl Shell {
         };
         button
             .when(place.1 == Place::Epic, |b| b.tab_stop(true))
-            .when(place.1 == Backlog, |b| {
-                b.focusable()
-                    .tab_stop(true)
-                    .flex_none()
-                    .focus_visible(|s| s.border_color(rgb(t.accent)))
-            })
-            .map(crate::hit!(format!("{id} {label}")))
-            .map(crate::hit!(format!("backlog {label} {id}")))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                cx.stop_propagation();
-                s.park_event(key.clone(), &target, event, cx);
-            }))
-    }
-    fn backlog_button(
-        place: (&std::path::Path, Place),
-        id: &str,
-        label: &'static str,
-        event: Event,
-        tier: ActionTier,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let target = id.to_owned();
-        let key = (place.0.to_owned(), place.1);
-        let button_id = SharedString::from(format!("{id}-{label}"));
-        let button = match tier {
-            ActionTier::Secondary => {
-                crate::kit::secondary(t, button_id, label.into(), crate::kit::State::Rest)
-            }
-            ActionTier::DestructiveSecondary => crate::kit::control(
-                t,
-                button_id,
-                label.into(),
-                crate::kit::Kind::Secondary,
-                t.colors[2],
-                crate::kit::State::Rest,
-            )
-            .border_color(rgb(t.colors[2]))
-            .text_color(rgb(t.colors[2])),
-        };
-        button
-            .w_full()
-            .when(label == "Approve", |b| {
-                b.map(crate::hit!(format!("{label} {id}")))
-            })
             .map(crate::hit!(format!("{id} {label}")))
             .map(crate::hit!(format!("backlog {label} {id}")))
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -595,15 +472,6 @@ impl Shell {
         if row.state == State::Done && row.receipt.is_some() {
             let id = row.id.clone();
             let key = (place.0.to_owned(), place.1);
-            if place.1 == Place::Triage {
-                return Some(crate::go::receipts::row(
-                    format!("{id} Undo"),
-                    row.message.clone(),
-                    t,
-                    cx,
-                    move |s, cx| s.park_event(key.clone(), &id, Event::Undo, cx),
-                ));
-            }
             let message = row.approved_title.as_ref().map_or_else(
                 || format!("{id} · {}", row.message),
                 |title| format!("Approved {id} · {title}"),
@@ -626,13 +494,6 @@ impl Shell {
             State::Failed | State::Done => {
                 let id = &row.id;
                 let message = format!("{id} · {}", row.message);
-                if place.1 == Backlog && row.state == State::Failed {
-                    line = line
-                        .rounded_md()
-                        .py_2()
-                        .bg(rgb(t.wash(t.colors[2], 12)))
-                        .text_color(rgb(t.colors[2]));
-                }
                 line = line.child(div().min_w_0().child(message));
                 if row.receipt.is_some() {
                     line = line.child(Self::row_button(
@@ -666,243 +527,6 @@ impl Shell {
             | State::Asked
             | State::Unreachable
             | State::Uncertain => None,
-        }
-    }
-    pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let focus = self.backlog.focus.get_or_init(|| cx.focus_handle()).clone();
-        let desk = self.desk_focus.clone();
-        let mut list = div()
-            .id("backlog-list")
-            .track_focus(&focus)
-            .child(
-                gpui::canvas(
-                    move |_, w, app| {
-                        if desk.as_ref().is_some_and(|root| root.is_focused(w)) {
-                            focus.focus(w, app);
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute(),
-            )
-            .on_key_down(cx.listener(|_, e: &KeyDownEvent, w, cx| {
-                if e.keystroke.key == "tab" {
-                    if e.keystroke.modifiers.shift {
-                        w.focus_prev(cx);
-                    } else {
-                        w.focus_next(cx);
-                    }
-                    cx.stop_propagation();
-                }
-            }))
-            .px_4()
-            .track_scroll(&self.scroll.backlog)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll();
-        let mut empty = true;
-        for repo in self.ticket_repos() {
-            let rows = repo.backlog();
-            let count = rows.len();
-            let feedback = self.backlog_feedback(repo, t, cx);
-            let message = self.park_message((&repo.root, Backlog), t, cx);
-            let epic_feedback = self.epic_park_backlog_feedback(&repo.root, t, cx);
-            if count == 0 && message.is_none() && feedback.is_none() && epic_feedback.is_none() {
-                continue;
-            }
-            empty &= count == 0;
-            list = list.child(
-                div()
-                    .id(SharedString::from(repo.root.to_string_lossy().into_owned()))
-                    .when(self.all_projects(), |d| {
-                        d.child(Self::section(&repo.root, count, t))
-                    })
-                    .children(message)
-                    .children(feedback)
-                    .children(epic_feedback)
-                    .child(self.backlog_groups(repo, rows, t, cx)),
-            );
-        }
-        let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
-        if empty {
-            panel = panel.child(div().px_4().py_3().child(
-                "Nothing is parked here. Choose Move to Backlog in Work approvals or Triage to park a ticket.",
-            ));
-        }
-        panel.child(crate::scroll_cue::wrap(
-            list,
-            &self.scroll.backlog,
-            t.background,
-            t,
-        ))
-    }
-    fn backlog_row(
-        &self,
-        repo: &Repository,
-        row: &docket_core::backlog::Parked<'_>,
-        mark: Mark,
-        last: bool,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let pending = mark == Mark::New;
-        let root = repo.root.clone();
-        let id = &row.ticket.id;
-        let (actions, note, included) = if pending {
-            Self::new_actions(repo, row.ticket, crate::go::ProposalSurface::Backlog, t, cx)
-        } else {
-            (self.kept_actions(repo, row.ticket, t, cx), None, None)
-        };
-        let target = id.clone();
-        let epic = row.ticket.ticket_type == docket_core::TicketType::Epic;
-        let problem = docket_core::work_approval::incomplete(row.ticket);
-        let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
-        let reason = row.reason.filter(|r| !pending && *r != "Kept in Backlog");
-        let dated = row.parked.filter(|_| !pending);
-        let (status, tone) = match mark {
-            Mark::New => ("New", t.needs_you),
-            Mark::Kept => ("Kept", t.muted),
-            Mark::WithEpic => ("Parked with epic", t.muted),
-        };
-        let meta = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .map(crate::hit!(format!("backlog meta {id}")))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(crate::theme::mono(cx))
-                    .child(text(id.clone())),
-            )
-            .when(epic, |d| {
-                d.child(t.pill(t.accent).child("Epic"))
-                    .when_some(included, |d, count| {
-                        let noun = if count == 1 { "child" } else { "children" };
-                        d.child(format!("{count} {noun}"))
-                    })
-            })
-            .child(
-                t.pill(tone)
-                    .map(crate::hit!(format!("backlog status {id} {status}")))
-                    .child(status),
-            )
-            .when_some(dated, |d, date| d.child(text(date.to_owned())));
-        let title = div()
-            .id(SharedString::from(format!("read-backlog-{id}")))
-            .map(crate::hit!(format!("read backlog {id}")))
-            .cursor_pointer()
-            .max_w(px(740.))
-            .text_color(rgb(t.foreground))
-            .hover(|d| d.underline().text_color(rgb(t.accent)))
-            .child(text(row.ticket.title.clone()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.target_project(&root) {
-                    s.activate(crate::Event::Pick, Some(target.clone()), cx);
-                }
-            }));
-        let detail = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .child(meta)
-            .child(title)
-            .when_some(reason.filter(|_| mark != Mark::WithEpic), |d, r| {
-                d.child(text(r.to_owned()))
-            })
-            .children(note);
-        div()
-            .map(crate::hit!(format!("backlog row {id}")))
-            .when(!last, |d| d.border_b_1().border_color(rgb(t.border)))
-            .px_2()
-            .py_2()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_4()
-                    .child(detail)
-                    .child(actions.flex_none()),
-            )
-            .when_some(problem, |d, problem| {
-                d.child(self.proposal_notice(&repo.root, &problem, t, cx))
-            })
-    }
-
-    fn kept_actions(
-        &self,
-        repo: &Repository,
-        ticket: &docket_core::Ticket,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let key = (repo.root.as_path(), Backlog);
-        let id = &ticket.id;
-        let inherit = repo.can_use_epic_approval(ticket);
-        let problem = docket_core::work_approval::incomplete(ticket);
-        let button = |label, event, tier| Self::backlog_button(key, id, label, event, tier, t, cx);
-        let actions = action_column();
-        if self
-            .parked_row(key)
-            .is_some_and(|r| r.id == *id && r.state == State::Confirming)
-        {
-            actions
-                .child(button("Cancel", Event::Cancel, ActionTier::Secondary))
-                .child(button(
-                    "Confirm close",
-                    Event::Confirm,
-                    ActionTier::DestructiveSecondary,
-                ))
-        } else {
-            use crate::{menu::row, theme::Icon};
-            let (label, approval) = if inherit {
-                ("Use epic approval", Event::BringBack)
-            } else {
-                ("Approve", Event::MarkGo)
-            };
-            let make = |label, icon, event| {
-                let key = (repo.root.clone(), Backlog);
-                let target = id.clone();
-                row::Item::action(label, icon, move |s, _, cx| {
-                    s.park_event(key.clone(), &target, event, cx);
-                })
-            };
-            let mut items = Vec::new();
-            if inherit {
-                items.push(if problem.is_some() {
-                    row::Item::refused("Approve on its own", Icon::Check, "Proposal incomplete")
-                } else {
-                    make("Approve on its own", Icon::Check, Event::MarkGo)
-                });
-            }
-            let primary = if problem.is_some() {
-                items.push(Self::ask_for_proposal(&repo.root, id));
-                crate::kit::secondary(
-                    t,
-                    SharedString::from(format!("{id}-{label}")),
-                    label.into(),
-                    crate::kit::State::Disabled,
-                )
-                .map(crate::hit!(format!("backlog {label} {id}")))
-            } else {
-                button(label, approval, ActionTier::Secondary).w_auto()
-            };
-            items.push(row::Item::copy(id));
-            items.push(make("Close as stale", Icon::Error, Event::Close).danger());
-            row::rail(
-                &format!("kept-{}", repo.root.display()),
-                id,
-                div().child(primary),
-                items,
-                t,
-                cx,
-            )
         }
     }
 }

@@ -9,8 +9,6 @@ use std::{fs, io::Write, time::Duration};
 
 use crate::pulls::tests::HEAD;
 mod answered;
-mod backlog_groups;
-mod backlog_layout;
 mod board_lanes;
 mod checkins;
 mod colours;

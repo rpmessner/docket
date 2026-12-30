@@ -380,7 +380,6 @@ impl Viewport {
             | Nav::ShowList
             | Nav::Switch
             | Nav::ShowGo
-            | Nav::ShowBacklog
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
@@ -393,8 +392,6 @@ impl Viewport {
             | Nav::Reopen
             | Nav::Resend
             | Nav::Mark
-            | Nav::Go
-            | Nav::Ungo
             | Nav::Close => true,
         }
     }
@@ -433,9 +430,6 @@ impl Viewport {
             | Nav::ShowList
             | Nav::Switch
             | Nav::ShowGo
-            | Nav::ShowBacklog
-            | Nav::Go
-            | Nav::Ungo
             | Nav::OpenDocument
             | Nav::Inspect
             | Nav::Accept

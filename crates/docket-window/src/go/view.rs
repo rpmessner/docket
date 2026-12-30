@@ -9,7 +9,6 @@ use crate::{
     selection::Pane::Go as GoText,
     theme::{Icon, Theme},
 };
-pub(crate) use awaiting::epic;
 use awaiting::{column, line};
 use docket_core::{Repository, Ticket, ages::days_ago, graph, status::today, work_approval::check};
 use gpui::{Div, div, prelude::*, px, rgb};
@@ -274,7 +273,7 @@ impl Shell {
                     .receipts
                     .iter()
                     .filter(|r| r.root == repo.root)
-                    .map(|r| r.row(false, t, cx)),
+                    .map(|r| r.row(t, cx)),
             )
             .children(self.request_receipt(repo, t, cx))
             .children(self.epic_message(repo, t, cx))

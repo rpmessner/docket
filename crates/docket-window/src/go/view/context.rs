@@ -1,4 +1,4 @@
-use super::{GoText, Shell, Theme, column, epic};
+use super::{GoText, Shell, Theme, awaiting::epic, column};
 use docket_core::{
     Provenance, Repository, SourceKind, Status, Ticket, TicketType,
     slots::reading::{Forecast, Reading},

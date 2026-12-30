@@ -1,5 +1,7 @@
 use super::{Button, State, ring};
-use crate::theme::{Icon, Theme};
+#[cfg(test)]
+use crate::theme::Icon;
+use crate::theme::Theme;
 use gpui::{Div, ElementId, FontWeight, Role, div, prelude::*, px, rgb};
 
 pub(crate) fn flat_button(t: Theme, id: impl Into<ElementId>, label: &str, face: Div) -> Button {
@@ -80,6 +82,7 @@ pub(crate) fn navigation_link(
         })
 }
 
+#[cfg(test)]
 fn fold_control(t: Theme, id: impl Into<ElementId>, face: Div, open: bool) -> Button {
     face.rounded(px(4.))
         .id(id)
@@ -115,6 +118,7 @@ pub(crate) fn list_disclosure(t: Theme, id: &'static str, label: String, open: b
         .aria_label(label)
 }
 
+#[cfg(test)]
 pub(crate) fn heading_disclosure(
     t: Theme,
     id: impl Into<ElementId>,

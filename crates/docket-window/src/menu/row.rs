@@ -52,13 +52,6 @@ impl Item {
         self.danger = true;
         self
     }
-
-    pub(crate) fn copy(id: &str) -> Self {
-        let id = id.to_owned();
-        Self::action("Copy number", Icon::Clipboard, move |_, _, cx| {
-            docket_platform::copy_text(cx, &id);
-        })
-    }
 }
 
 struct Local {

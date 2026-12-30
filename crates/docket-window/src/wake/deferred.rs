@@ -498,9 +498,6 @@ impl Receipts {
                         Ok(Some(Wake::Advisory { pull, head, check })) => {
                             shell.pulls.advisory_sent((pull, head, check));
                         }
-                        Ok(Some(Wake::Proposal(problem))) => {
-                            shell.proposal_replayed(&root, &problem, cx);
-                        }
                         Ok(Some(Wake::SentBack(record))) => {
                             shell.pulls.finish_fix(*record, true);
                         }

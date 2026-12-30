@@ -46,7 +46,6 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
-        Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
         Event::ShowGo => "Go",
@@ -64,8 +63,6 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         | Event::Defer
         | Event::Reopen
         | Event::Resend
-        | Event::Go
-        | Event::Ungo
         | Event::Mark
         | Event::OpenDocument
         | Event::Pick
@@ -370,7 +367,6 @@ impl Shell {
         if matches!(
             event,
             Event::Home
-                | Event::ShowBacklog
                 | Event::ShowGraph
                 | Event::ShowList
                 | Event::Pick
@@ -385,12 +381,7 @@ impl Shell {
             self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
-        if result.is_ok()
-            && matches!(
-                event,
-                Event::Home | Event::Switch | Event::ShowList | Event::ShowBacklog
-            )
-        {
+        if result.is_ok() && matches!(event, Event::Home | Event::Switch | Event::ShowList) {
             self.home.epic = None;
         }
         self.log_transition(
@@ -402,7 +393,6 @@ impl Shell {
         result
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
-        self.epic_park.leave_for(event);
         if event == Event::Switch {
             self.graph = graph::Viewport::default();
         } else if event == Event::ShowGraph && target.is_some() {
@@ -465,7 +455,6 @@ impl Shell {
                         self.document = None;
                     }
                     Effect::Preview => self.selected = target.map(str::to_owned),
-                    Effect::WriteGo => return self.write_go(target, event == Event::Go),
                     Effect::Respond => (),
                 }
             }
@@ -578,17 +567,6 @@ impl Shell {
                     return Ok(());
                 }
                 return Err("not a list target".into());
-            }
-            if self.screen.backlog() && event == Event::Pick {
-                if self.finder_visible()
-                    && self
-                        .repo()
-                        .and_then(|r| r.get(id))
-                        .is_some_and(docket_core::Ticket::is_backlogged)
-                {
-                    return Ok(());
-                }
-                return Err("not a Backlog target".into());
             }
             if !self.finder_visible()
                 || !self
@@ -809,10 +787,7 @@ mod tests {
                 shell.screen = from;
                 let result = shell.transition(row.event, None);
                 // Approval also requires a real ticket in the drawer.
-                assert_eq!(
-                    result.is_ok(),
-                    row.result.is_ok() && !matches!(row.event, Event::Go | Event::Ungo)
-                );
+                assert_eq!(result.is_ok(), row.result.is_ok());
                 let records = shell.records().expect("log");
                 let entry = records
                     .iter()

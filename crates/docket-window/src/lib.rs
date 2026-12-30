@@ -25,7 +25,6 @@ mod display_state;
 mod divider;
 mod drawer;
 mod editor;
-mod epic_park;
 mod epic_progress;
 mod evidence;
 #[cfg(test)]
@@ -117,7 +116,6 @@ struct Shell {
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
     graph: graph::Viewport,
-    epic_park: epic_park::Panel,
     last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
@@ -331,7 +329,6 @@ impl Shell {
             views: std::collections::BTreeMap::default(),
             last_write: None,
             graph: graph::Viewport::default(),
-            epic_park: epic_park::Panel::default(),
             last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,

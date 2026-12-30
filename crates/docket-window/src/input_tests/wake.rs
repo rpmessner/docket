@@ -554,7 +554,6 @@ fn watched_approval() {
             assert!(!shell.tickets_visible());
             assert!(shell.set_split(Some(60)).is_err());
             assert!(shell.transition(crate::Event::ShowQuestions, None).is_err());
-            assert!(shell.transition(crate::Event::ShowBacklog, None).is_err());
         });
         watch_shot(&mut fresh, &format!("selected-{width}"));
         fresh.hit("pull row");
@@ -1699,80 +1698,6 @@ fn board_fixture(width: f32, count: usize) -> Session {
     }
     reload_override(&mut s);
     s
-}
-
-pub(super) fn harbor_board(width: f32) -> Session {
-    use docket_core::{Repository, Role::Owner};
-    let mut s = board_fixture(width, 2);
-    let root = s.dir.path().join("alpha");
-    let path = root.join("tickets/test-1.1.md");
-    let task = fs::read_to_string(path).unwrap();
-    for index in 2..=8 {
-        let id = format!("test-1.{index}");
-        let text = task
-            .replace("test-1.1", &id)
-            .replace("Read me", &format!("Harbor task {index}"));
-        let text = if index <= 3 {
-            text.replace("status: open", "status: in_progress")
-        } else {
-            text
-        };
-        fs::File::create_new(root.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(text.as_bytes())
-            .unwrap();
-    }
-    let mut repo = Repository::load(&root).unwrap();
-    for id in ["test-1", "test-1.8", "test-2"] {
-        repo.edit_go(id, true, Some(Owner)).unwrap();
-    }
-    reload_override(&mut s);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.live = Some(["test-1.2".into(), "test-1.3".into()].into());
-    });
-    s.draw();
-    s.hit("Home");
-    s
-}
-
-pub(super) fn park_harbor(s: &mut Session) {
-    use docket_core::{Repository, Role};
-    let root = s.dir.path().join("alpha");
-    let repo = Repository::load(&root).unwrap();
-    let live = ["test-1.2".into(), "test-1.3".into()].into();
-    let preview = repo.preview_epic_park("test-1", Some(&live)).unwrap();
-    Repository::park_reviewed_epic(&root, &preview, Some(&live), Role::Owner).unwrap();
-    reload_override(s);
-}
-
-#[test]
-fn backlog_epic_card_brings_back_only_unchanged_members() {
-    if !isolated("backlog_epic_card_brings_back_only_unchanged_members") {
-        return;
-    }
-    for width in [1198., 658.] {
-        let mut s = harbor_board(width);
-        let root = s.dir.path().join("alpha");
-        park_harbor(&mut s);
-        s.hit("Backlog tab");
-        assert!(s.visible("backlog group test-1 count 7"));
-        assert!(s.visible("backlog row test-1.4"));
-        docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
-        s.hit("Bring back epic");
-        assert!(s.visible("Backlog tab"));
-        assert!(s.visible("undo-epic-restore"));
-        assert!(s.visible("Skipped: Harbor task 4."));
-        let repo = docket_core::Repository::load(&root).unwrap();
-        assert_eq!(repo.go_source("test-1.7").unwrap().id, "test-1");
-        assert_eq!(repo.go_source("test-1.8").unwrap().id, "test-1.8");
-        assert_eq!(
-            repo.backlog()
-                .iter()
-                .map(|row| row.ticket.id.as_str())
-                .collect::<Vec<_>>(),
-            ["test-1.4"]
-        );
-    }
 }
 
 #[test]

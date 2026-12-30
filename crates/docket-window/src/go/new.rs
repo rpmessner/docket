@@ -25,7 +25,6 @@ docket_fsm::machine! {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProposalSurface {
-    Backlog,
     Work,
     Review,
 }
@@ -111,7 +110,6 @@ impl Shell {
         &mut self,
         root: &std::path::Path,
         action: &Action,
-        backlog: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(index) = self
@@ -122,37 +120,6 @@ impl Shell {
             return;
         };
         self.go_action_at(index, action, cx);
-        if backlog {
-            self.go.backlog_root = Some(root.to_owned());
-        }
-    }
-
-    pub(crate) fn backlog_feedback(
-        &self,
-        repo: &Repository,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let root = repo.root.clone();
-        if self.go.backlog_root.as_ref() != Some(&root) {
-            return None;
-        }
-        let receipt = self.go.latest(&root);
-        if receipt.is_none() && self.go.error.is_none() {
-            return None;
-        }
-        Some(
-            div()
-                .flex()
-                .min_w_0()
-                .gap_2()
-                .py_2()
-                .flex_col()
-                .children(receipt.map(|saved| saved.row(true, t, cx)))
-                .when_some(self.go.error.clone(), |d, message| {
-                    d.child(div().text_color(rgb(t.colors[2])).child(message))
-                }),
-        )
     }
 
     fn proposal_action(
@@ -191,7 +158,6 @@ impl Shell {
         let id = &ticket.id;
         let (label, approve, note, included) = Self::proposal_action(repo, ticket);
         let eligible = docket_core::work_approval::incomplete(ticket).is_none();
-        let backlog = surface == ProposalSurface::Backlog;
         let root = repo.root.clone();
         let button = |label: String, action: Action, filled| {
             let disabled = !eligible;
@@ -215,7 +181,7 @@ impl Shell {
             let path = root.clone();
             button.when(!disabled, |b| {
                 invoke(b.key_context("NewApprove"), cx, move |s, cx| {
-                    s.new_action_at(&path, &action, backlog, cx);
+                    s.new_action_at(&path, &action, cx);
                 })
             })
         };
@@ -241,27 +207,17 @@ impl Shell {
                         .aria_label(name)
                         .key_context("NewKeep"),
                         cx,
-                        move |s, cx| s.new_action_at(&root, &keep, false, cx),
+                        move |s, cx| s.new_action_at(&root, &keep, cx),
                     ))
                 })
         } else {
-            let primary = div().when(eligible || backlog, |d| {
-                d.child(button(label, approve, false))
-            });
-            let area = if backlog { "new-backlog" } else { "new-work" };
-            let scope = format!("{area}-{}", root.display());
-            let mut items = Vec::new();
-            if backlog && !eligible {
-                items.push(Self::ask_for_proposal(&root, id));
-            }
-            items.push(row::Item::action(
+            let primary = div().when(eligible, |d| d.child(button(label, approve, false)));
+            let scope = format!("new-work-{}", root.display());
+            let items = vec![row::Item::action(
                 "Keep in Backlog",
                 Icon::Archive,
-                move |s, _, cx| s.new_action_at(&root, &keep, backlog, cx),
-            ));
-            if backlog {
-                items.push(row::Item::copy(id));
-            }
+                move |s, _, cx| s.new_action_at(&root, &keep, cx),
+            )];
             row::rail(&scope, id, primary, items, t, cx)
         };
         (actions, note, included)
