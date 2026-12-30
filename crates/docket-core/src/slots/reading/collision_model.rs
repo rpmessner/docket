@@ -555,6 +555,7 @@ fn locked_read(
 ) -> Result<Reading, Refusal> {
     let sight = sight(bounds, &sys.world, evidence);
     let seen = Seen {
+        scheduling: None,
         now: now(sys.ticks),
         settings: &sight.settings,
         working: &sight.working,

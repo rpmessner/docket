@@ -259,6 +259,7 @@ fn rank_claim(s: &mut Session, stopped: bool) {
     let reading = read(
         &history,
         &Seen {
+            scheduling: None,
             now,
             settings: &SlotSettings {
                 total: 1,

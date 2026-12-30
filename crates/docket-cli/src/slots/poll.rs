@@ -192,6 +192,7 @@ mod tests {
         let at: Timestamp = "2026-12-20T10:00:00Z".parse().expect("timestamp");
         let mut grant = WaitLine::new(at, Event::Granted, "app", "app-1", JobKind::New);
         grant.slot = Some(slot);
+        grant.scheduled_at = Some(at);
         let mut lines = vec![grant];
         if slot == Slot::Lent {
             let later = at
@@ -199,6 +200,7 @@ mod tests {
                 .expect("later");
             let mut other = WaitLine::new(later, Event::Granted, "app", "app-2", JobKind::New);
             other.slot = Some(Slot::Guaranteed);
+            other.scheduled_at = Some(at);
             lines.push(other);
         }
         history.append(&lines).expect("past grants");
@@ -238,6 +240,10 @@ mod tests {
                 RankInput {
                     settings: settings.clone(),
                     startable: startable.clone(),
+                    scheduling: startable
+                        .iter()
+                        .map(|job| (job.ticket.clone(), at))
+                        .collect(),
                     ..RankInput::default()
                 },
                 BTreeMap::new(),

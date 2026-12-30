@@ -15,12 +15,13 @@ From the repository root, with mise Rust and the locked dependencies cached:
 timeout 900 bash .agents/skills/verify-slots/verify-slots.sh
 ```
 
-The script sets `DOCKET_CAPACITY_EXHAUSTIVE=1`. Default workspace tests skip the searches but run all four CLI tests. The script prints state, transition and projection audit counts. A compile error, missing dependency, state limit or timeout is not a pass.
+The script sets `DOCKET_CAPACITY_EXHAUSTIVE=1`. Default workspace tests skip the searches but run the CLI tests. The script prints state, transition and projection audit counts. A compile error, missing dependency, state limit or timeout is not a pass.
 
 ## What is checked
 
 - **Capacity.** A breadth-first search (`crates/docket-core/src/slots/reading/capacity_model.rs`) calls `read_with_collisions` and `replay`, not copies of the ranker or lifecycle. It counts each ticket holding a grant, launch reservation, startup reservation or self slot, plus each redeemed launch not yet delivered and each terminal starting or working. A turn stays in the count even if a reader wrongly relabels it ungranted. It checks every transition, including between reads, and checks each read's free count.
 - **Redemption.** A coordinator can keep an old grant ID while another reader acts. A successful `redeem` must name the live ID and job. The clock case requires refusals both when the read lapses an unused grant and when a different live ID has already replaced the saved one. A launch can open a terminal only after successful redemption. A coordinator can also cancel its redeemed launch before it starts.
+- **Board rescheduling.** Two real CLI tests save Ready → Backlog → Ready between slot reads: a new poll must replace the unused grant, and a launcher using the previous ID must be refused even if it redeems before another poll.
 - **Withdrawal.** The finishing search requires successful withdrawals of both waiting asks and unused grants, and a refusal after redemption. It keeps any saved grant ID after a withdrawal, so a later redeem still has to match the live grant. The CLI tests check immediate reranking and a fresh process's replay.
 - **Serialization.** `crates/docket-cli/tests/slot_lock.rs` runs real `docket` processes on scratch repos. The first reader's fake Herdr scan waits at a handshake. During that scan the machine lock is held and no grant has been written. An overlapping window read reports no allocation; a second CLI reader sees no remaining slot. The search can therefore treat lock → Herdr snapshot → replay/rank → append as one step. It does not model Git or forge evidence fetched before the lock.
 

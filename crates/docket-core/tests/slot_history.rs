@@ -254,6 +254,7 @@ mod tests {
             running: &running,
             owner_stopped: &BTreeSet::new(),
             startable: &startable,
+            scheduling: None,
             specified: &BTreeSet::new(),
             staying: &staying,
             review: &review,

@@ -316,6 +316,7 @@ fn observe(
     read(
         &lines,
         &Seen {
+            scheduling: None,
             now,
             settings: &settings,
             working: &working,

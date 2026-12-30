@@ -39,6 +39,9 @@ pub struct Seen<'a> {
     /// New starts that may join the line now: Go, ready, not held, not
     /// waiting on the owner, no build terminal, project unparked.
     pub startable: &'a [Job],
+    /// Latest saved scheduling move for each startable card. Model readers
+    /// without a board supply `None`; production readers always supply a map.
+    pub scheduling: Option<&'a BTreeMap<String, Timestamp>>,
     /// Startable tickets with a legacy design label and an owner-specified look.
     pub specified: &'a BTreeSet<String>,
     /// Jobs that may keep a wait or a grant but not join: the same, except a
@@ -292,6 +295,7 @@ struct Record {
     granted: Option<(Timestamp, Slot)>,
     /// The grant identity survives until the launch starts or is canceled.
     grant_id: Option<usize>,
+    scheduled_at: Option<Timestamp>,
     /// Enforced grants and launches also retain a collision pin.
     reservation: Option<AdmissionGrant>,
     /// Unpublished claims, independent of the slot and any finishing reservation.
@@ -314,6 +318,7 @@ impl Record {
             go_at: None,
             granted: None,
             grant_id: None,
+            scheduled_at: None,
             reservation: None,
             started_claims: BTreeMap::new(),
             lapsed: None,
@@ -513,6 +518,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
                 grant_id: line.slot_id(index),
+                scheduled_at: line.scheduled_at,
                 reservation: matches!(line.event, Line::Granted | Line::Redeemed)
                     .then(|| line.admission.as_deref().cloned())
                     .flatten(),
@@ -1328,6 +1334,7 @@ fn grant(
             line.why = Some(grant.why);
             line.go_at = record.go_at;
             line.total = Some(seen.settings.total);
+            line.scheduled_at = scheduling_revision(seen, &grant.ticket, grant.kind);
             record.log_grant(&mut line);
             if record.job == JobKind::FixRound {
                 line.terminal_turn =
@@ -2190,6 +2197,20 @@ fn current_rosters<'a>(
     rosters
 }
 
+fn board_start(job: JobKind) -> bool {
+    matches!(
+        job,
+        JobKind::New | JobKind::DesignRound | JobKind::AfterPick
+    )
+}
+
+fn scheduling_revision(seen: &Seen<'_>, ticket: &str, job: JobKind) -> Option<Timestamp> {
+    if !board_start(job) {
+        return None;
+    }
+    seen.scheduling?.get(ticket).copied()
+}
+
 /// Check unused grants before either a launcher or the ranker can use them.
 fn revalidate(
     read: &CollisionRead<'_>,
@@ -2197,7 +2218,8 @@ fn revalidate(
     replayed: &mut Replayed,
     lines: &mut Vec<WaitLine>,
 ) -> BTreeMap<String, AdmissionGrant> {
-    if !read.projects.values().any(|project| project.enforce)
+    if seen.scheduling.is_none()
+        && !read.projects.values().any(|project| project.enforce)
         && !replayed
             .records
             .values()
@@ -2212,6 +2234,14 @@ fn revalidate(
     let mut releases = Vec::new();
     for (id, record) in &replayed.records {
         if record.state != State::Granted {
+            continue;
+        }
+        if seen.scheduling.is_some()
+            && board_start(record.job)
+            && (record.scheduled_at.is_none()
+                || record.scheduled_at != scheduling_revision(seen, id, record.job))
+        {
+            releases.push((id.clone(), Event::Invalidated, None));
             continue;
         }
         let project = read

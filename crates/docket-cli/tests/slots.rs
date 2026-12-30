@@ -1913,6 +1913,26 @@ mod tests {
     }
 
     #[test]
+    fn polling_after_rescheduling_replaces_the_unused_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "docket");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
+        let held = read(&home, &home);
+        let grant = &held.granted[0];
+        assert_eq!(grant.ticket, ticket);
+        reschedule_card(&home, &ticket);
+        let after = read(&home, &home);
+        assert!(after.granted.iter().all(|g| g.id != grant.id));
+        assert_eq!(after.launching, []);
+        let next = read(&home, &home);
+        assert_eq!(next.granted[0].ticket, ticket);
+        assert_ne!(next.granted[0].id, grant.id);
+    }
+
+    #[test]
     fn redeem_reads_backlog_even_without_a_capacity_poll() {
         use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
@@ -6026,19 +6046,27 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
     }
 
     #[test]
-    fn map_work_is_never_ranked_or_counted() {
+    fn ready_map_task_is_ranked_but_the_map_itself_is_not() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
         let id = scheduled_ticket(&home, &home, &["--labels", "wayfinder:task"]);
-        let shown = read(&home, &home);
+        let map = create(&home, &home, &["--labels", "wayfinder:map"]).id;
         assert!(
-            shown.granted.is_empty() && shown.waiting.is_empty(),
-            "{shown:?}"
+            !docket_core::Repository::load(&home)
+                .unwrap()
+                .get(&map)
+                .unwrap()
+                .on_board()
         );
-        assert!(lines(&home).iter().all(|line| line.ticket != id));
-        assert_eq!(pickup(&home, &home, &id), "map");
+        let shown = read(&home, &home);
+        assert_eq!(shown.granted.len(), 1, "{shown:?}");
+        assert_eq!(shown.granted[0].ticket, id);
+        assert_eq!(shown.granted[0].job, "new");
+        assert!(shown.waiting.is_empty(), "{shown:?}");
+        assert_eq!(shown.free, Some(1));
+        assert!(lines(&home).iter().all(|line| line.ticket != map));
     }
 }

@@ -99,14 +99,24 @@ impl Repository {
         self.board_at.is_some()
     }
 
-    /// Guard admission against a restore of the initial column data during a slot read.
+    /// Check that the slot reader's saved column inputs still match the main checkout.
     /// # Errors
     /// Reports a failed Git or column record read.
-    pub fn column_generation_current(&self) -> Result<bool, RepositoryError> {
-        let Some(main) = board_checkout(&self.root)? else {
-            return Ok(!self.board_active());
-        };
-        Ok(seed(&main)?.map(|seed| seed.at) == self.board_at)
+    pub fn columns_current(&self) -> Result<bool, RepositoryError> {
+        let main = board_checkout(&self.root)?;
+        let root = main.as_deref().unwrap_or(&self.root);
+        let saved = if main.is_some() { seed(root)? } else { None };
+        if saved.as_ref().map(|seed| seed.at) != self.board_at {
+            return Ok(false);
+        }
+        for ticket in self.tickets.values().filter(|ticket| ticket.on_board()) {
+            let latest = read(&path(root, &ticket.id))?;
+            let initial = saved.as_ref().and_then(|s| s.moves.get(&ticket.id));
+            if newest(initial, latest.as_ref()) != ticket.column_move() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Save columns before exposing an old project to any board reader. Linked
@@ -219,12 +229,16 @@ impl Repository {
             } else {
                 read(&path(&main, &ticket.id))?
             };
-            let initial = seed.moves.remove(&ticket.id);
-            ticket.column_move = match (initial, latest) {
-                (Some(initial), Some(latest)) if latest.at() <= initial.at() => Some(initial),
-                (initial, latest) => latest.or(initial),
-            };
+            let initial = seed.moves.get(&ticket.id);
+            ticket.column_move = newest(initial, latest.as_ref()).cloned();
         }
         Ok(())
+    }
+}
+
+fn newest<'a>(initial: Option<&'a Move>, latest: Option<&'a Move>) -> Option<&'a Move> {
+    match (initial, latest) {
+        (Some(initial), Some(latest)) if latest.at() <= initial.at() => Some(initial),
+        (initial, latest) => latest.or(initial),
     }
 }

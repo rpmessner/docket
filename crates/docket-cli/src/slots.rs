@@ -493,7 +493,7 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((dir, history, lock)) => {
-                check_column_generations(&projects)?;
+                check_columns(&projects)?;
                 let request = RankRequest {
                     coordinator,
                     action,
@@ -649,16 +649,12 @@ impl Machine {
     }
 }
 
-/// Refuse a snapshot whose initial column data was replaced while taking the slot lock.
-fn check_column_generations(projects: &[Project<'_>]) -> io::Result<()> {
+/// Refuse a snapshot whose column data changed before the locked read.
+fn check_columns(projects: &[Project<'_>]) -> io::Result<()> {
     for project in projects {
-        if !project
-            .repo
-            .column_generation_current()
-            .map_err(io::Error::other)?
-        {
+        if !project.repo.columns_current().map_err(io::Error::other)? {
             return Err(io::Error::other(
-                "initial columns changed while reading slots; retry",
+                "columns changed while reading slots; retry",
             ));
         }
     }
@@ -874,6 +870,7 @@ struct RankInput {
     foreman_resumes: BTreeSet<String>,
     owner_stopped: BTreeSet<String>,
     startable: Vec<Job>,
+    scheduling: BTreeMap<String, Timestamp>,
     specified: BTreeSet<String>,
     staying: Vec<Job>,
     review: Vec<Job>,
@@ -1005,6 +1002,11 @@ impl RankInput {
             {
                 self.specified.insert(id.clone());
             }
+            if matches!(bucket, Bucket::Startable)
+                && let Some(moved) = ticket.column_move()
+            {
+                self.scheduling.insert(id.clone(), moved.at());
+            }
             self.add_job(bucket, job);
         }
     }
@@ -1083,6 +1085,7 @@ impl RankInput {
             running: &self.running,
             owner_stopped: &self.owner_stopped,
             startable: &self.startable,
+            scheduling: Some(&self.scheduling),
             specified: &self.specified,
             staying: &self.staying,
             review: &self.review,
