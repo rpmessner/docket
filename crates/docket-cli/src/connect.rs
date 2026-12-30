@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, BufRead as _, BufReader, Read as _, Write},
+    path::Path,
     sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
 };
@@ -133,7 +134,11 @@ pub(super) fn end(args: &crate::Args<'_>) -> Result<(), crate::CliError> {
 }
 
 pub(super) fn connected() -> io::Result<bool> {
-    let path = docket_platform::data_dir()?.join("connect.lock");
+    connected_in(&docket_platform::data_dir()?)
+}
+
+pub(super) fn connected_in(data: &Path) -> io::Result<bool> {
+    let path = data.join("connect.lock");
     let lock = match File::open(path) {
         Ok(lock) => lock,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
