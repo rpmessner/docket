@@ -82,7 +82,14 @@ fn in_progress_card(width: f32) -> Session {
         .unwrap()
         .write_all(proposal.as_bytes())
         .unwrap();
-    start_card(&root, "test-1.1");
+    // In the recording-Herdr cases migration already sees the running build.
+    use docket_core::column::Column;
+    let column = saved_board::saved(&root, "test-1.1");
+    if column == Column::Backlog {
+        start_card(&root, "test-1.1");
+    } else {
+        assert_eq!(column, Column::InProgress);
+    }
     let repo = docket_core::Repository::load(&root).unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().repos[0] = repo.into();

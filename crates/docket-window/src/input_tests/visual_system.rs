@@ -512,7 +512,7 @@ fn status_vocabulary_children_column() {
         assert_eq!(
             *aligned.get_or_insert(badge.left()),
             badge.left(),
-            "{id}: {word}"
+            "{id}: {badge_word}"
         );
     }
 }
