@@ -390,22 +390,6 @@ impl Model {
             .enumerate()
             .filter(|(_, r)| !self.parked.contains(&r.root))
     }
-    pub(super) fn refresh_parking(&mut self) {
-        self.parked = self
-            .repos
-            .iter()
-            .filter(|r| {
-                self.routing.is_parked(&r.root)
-                    && !r
-                        .readable()
-                        .is_some_and(docket_core::Repository::board_active)
-            })
-            .map(|r| r.root.clone())
-            .collect();
-        self.routes.retain(|root, _| !self.parked.contains(root));
-        self.watched_contacts
-            .retain(|root, _| !self.parked.contains(root));
-    }
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
         self.routes.get(root)?.route.address()
     }
@@ -831,7 +815,6 @@ impl Model {
                 .notices
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
-        model.refresh_parking();
         model.read_factory();
         (model.stages, model.status_records) = model.stage_feed.read();
         let snapshot = model.feed.read();

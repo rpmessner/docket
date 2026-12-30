@@ -136,11 +136,6 @@ impl BuildSettings {
                 repos.push(root);
             }
         }
-        let parked = repos
-            .iter()
-            .filter(|root| config.is_parked(root))
-            .cloned()
-            .collect();
         Self {
             total: limits.global,
             repos,
@@ -150,7 +145,7 @@ impl BuildSettings {
                 .cloned()
                 .map(docket_platform::expand_home)
                 .collect(),
-            parked,
+            parked: BTreeSet::new(),
             caps,
         }
     }
