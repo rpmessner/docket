@@ -405,11 +405,18 @@ fn delivered_receipt_sits_above_pictures_and_explains_disabled_approval() {
 
 #[test]
 fn owner_unfixable_picture_offers_send_back() {
+    if !super::wake::isolated_case(
+        "pull_buttons::owner_unfixable_picture_offers_send_back",
+        "input_tests::pull_buttons::owner_unfixable_picture_offers_send_back",
+    ) {
+        return;
+    }
     let mut s = fixture(1000, 900.);
     let root = s.dir.path().join("alpha");
     show(&mut s, &["outside"], false);
     assert!(!s.visible("Approve"));
     assert!(s.visible("Send back"));
+    s.reveal_work_target("send slot");
     s.hit("Send back");
     s.draw();
     let (url, head) = s
