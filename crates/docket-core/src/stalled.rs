@@ -475,10 +475,11 @@ pub fn board_account_slotted(
 }
 
 impl Evidence<'_> {
-    fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
+    /// Classify the observed terminal without inferring a ticket state.
+    #[must_use]
+    pub fn build_observation(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
         use crate::herdr::Turn;
-        let build = self
-            .terminals
+        self.terminals
             .as_ref()
             .and_then(|map| map.get(id))
             .map(|b| {
@@ -504,7 +505,11 @@ impl Evidence<'_> {
                     Turn::Error => Accounted::BuildError { terminal },
                     Turn::Dead => Accounted::AgentDead { terminal },
                 }
-            });
+            })
+    }
+
+    fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
+        let build = self.build_observation(id, now);
         if matches!(
             build,
             Some(Accounted::Building { .. } | Accounted::GateStalled { .. })

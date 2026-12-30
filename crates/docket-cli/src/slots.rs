@@ -1,7 +1,7 @@
 //! Ranking on read for `docket capacity` (docs/specs/build-slots.md, decision
 //! 21). Every configured project is loaded; then, under one machine lock, the
 //! reader reads Herdr and the wait history, ranks, and appends the new lines.
-use crate::output::Facts;
+mod evidence;
 use docket_core::question::delivery::Wake;
 #[cfg(feature = "window")]
 use docket_core::slots::reading::{Allocation, Usage};
@@ -20,6 +20,7 @@ use docket_core::{
     },
     work_approval::{self, Visual},
 };
+use evidence::Facts;
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
 mod poll;
@@ -104,7 +105,7 @@ impl Slots {
 
 /// Read the machine's wait history without locking or ranking. With no
 /// total set, nothing is ranked and the history is treated as empty.
-pub(super) fn pickup_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
+pub(super) fn slot_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
     if limits.global.is_none() {
         return Ok(Vec::new());
     }
@@ -120,19 +121,11 @@ struct Project<'a> {
 
 #[derive(Default)]
 pub(super) struct Pulls {
-    pub reviews: Option<BTreeMap<String, u64>>,
     pub roster: Option<PullRoster>,
-}
-
-#[derive(Clone, Copy)]
-enum HoldRead {
-    Active,
-    Passive,
 }
 
 fn pull_source(root: &Path) -> Pulls {
     crate::stalled::pull_index(root).map_or_else(Pulls::default, |index| Pulls {
-        reviews: Some(index.mentions),
         roster: index.roster,
     })
 }
@@ -142,29 +135,15 @@ fn project_facts(
     source: impl FnOnce(&Path) -> Pulls,
     previous: &BTreeMap<Target, RosterMark>,
     enforce: bool,
-    passive_roots: Option<&[PathBuf]>,
 ) -> io::Result<(Facts, CollisionProject)> {
-    let pulls = std::cell::OnceCell::new();
-    let mut source = Some(source);
-    let mut read = || {
-        pulls.get_or_init(|| {
-            source
-                .take()
-                .map_or_else(Pulls::default, |load| load(&repo.root))
-        })
-    };
-    let reviews = |_: &Path| read().reviews.clone();
-    let facts = if let Some(roots) = passive_roots {
-        Facts::read_passive(repo, roots, reviews)?
-    } else {
-        Facts::read_with_reviews(repo, None, reviews)?
-    };
+    let facts = Facts::read(repo)?;
+    let pulls = source(&repo.root);
     let tickets = repo.list(None, None);
     let intents = tickets
         .iter()
         .map(|ticket| (ticket.id.clone(), collision::intent(&ticket.body)))
         .collect();
-    let roster = read().roster.as_ref();
+    let roster = pulls.roster.as_ref();
     let git = collision::snapshot(repo, roster, previous, |target| {
         crate::stalled::settlements(&repo.root, target)
     });
@@ -324,7 +303,6 @@ impl Machine {
         config: &Config,
         pulls: &(impl Fn(&Path) -> Pulls + Sync),
         previous: &BTreeMap<Target, RosterMark>,
-        holds: HoldRead,
     ) -> io::Result<Vec<Project<'a>>> {
         // Each project's facts may wait on its forge for open pulls; read them side by side.
         let reader = self.reader_repo(reader);
@@ -343,9 +321,7 @@ impl Machine {
                         let enforce = repo
                             .prefix()
                             .is_some_and(|p| config.collision_enforce.contains(p));
-                        let passive =
-                            matches!(holds, HoldRead::Passive).then_some(config.repos.as_slice());
-                        project_facts(repo, pulls, previous, enforce, passive)
+                        project_facts(repo, pulls, previous, enforce)
                     })
                 })
                 .collect();
@@ -399,7 +375,7 @@ impl Machine {
                 ),
             },
         );
-        let mut projects = self.projects(reader, config, pulls, &previous, HoldRead::Active)?;
+        let mut projects = self.projects(reader, config, pulls, &previous)?;
         let collision = projects
             .iter_mut()
             .filter_map(|project| {
@@ -422,7 +398,7 @@ impl Machine {
         config: &Config,
         settings: &BuildSettings,
         action: Option<Action<'_>>,
-    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+    ) -> io::Result<(Option<Snapshot>, Slots)> {
         let settings = self.rank_settings(reader, settings)?;
         self.read_slots(reader, config, &settings, Reader::Coordinator(action))
     }
@@ -435,7 +411,7 @@ impl Machine {
         offer: &mut Offer<'_>,
     ) -> io::Result<()> {
         let settings = self.rank_settings(reader, settings)?;
-        let (_, _, slots) = self.read_slots(reader, config, &settings, Reader::Foreman(offer))?;
+        let (_, slots) = self.read_slots(reader, config, &settings, Reader::Foreman(offer))?;
         match slots {
             Slots::Paused(error) => Err(error),
             Slots::Unranked | Slots::Refused(_) | Slots::Ranked(_) => Ok(()),
@@ -448,7 +424,7 @@ impl Machine {
         config: &Config,
         settings: &SlotSettings,
         mode: Reader<'_>,
-    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+    ) -> io::Result<(Option<Snapshot>, Slots)> {
         self.read_with(
             reader,
             config,
@@ -476,7 +452,7 @@ impl Machine {
             impl Fn(&Path) -> Pulls + Sync,
             impl FnOnce(&[WaitLine]),
         >,
-    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+    ) -> io::Result<(Option<Snapshot>, Slots)> {
         let Read {
             snapshot,
             pulls,
@@ -508,7 +484,7 @@ impl Machine {
             Ok((dir, history, lock))
         });
         let Ok(mut snapshot) = snapshot() else {
-            return Ok((None, reader_facts(projects), Slots::Unranked));
+            return Ok((None, Slots::Unranked));
         };
         for project in &mut projects {
             project.facts.observe(project.repo, &snapshot);
@@ -576,7 +552,7 @@ impl Machine {
                 return Err(error);
             }
         }
-        Ok((Some(snapshot), reader_facts(projects), slots))
+        Ok((Some(snapshot), slots))
     }
 
     fn observe_foreman(
@@ -877,12 +853,6 @@ fn report_rounds<'a>(
 }
 
 /// The reader's facts: the first project is always the reader.
-fn reader_facts(projects: Vec<Project<'_>>) -> Facts {
-    projects
-        .into_iter()
-        .next()
-        .map_or_else(Facts::default, |p| p.facts)
-}
 
 #[derive(Clone, Copy, Default)]
 struct RankRequest<'a> {

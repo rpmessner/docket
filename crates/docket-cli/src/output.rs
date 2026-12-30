@@ -1,7 +1,7 @@
 //! All terminal output is written through locked handles with propagated errors.
 use std::io::{self, Write};
 
-use docket_core::{Repository, Ticket, TicketType, Tree};
+use docket_core::{Repository, Ticket, Tree};
 use serde::Serialize;
 
 /// Export only legal steps to the local installer. Missing pairs are refusals.
@@ -289,101 +289,6 @@ pub(crate) fn sent_back(
 
 #[cfg(test)]
 mod tests {
-    /// Decision 20: a design round joins when the design is missing,
-    /// incomplete or not approved; never while the owner's pick is pending.
-    #[test]
-    fn a_pending_pick_is_not_a_design_round() {
-        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
-        let ticket = docket_core::parse(text).unwrap();
-        for (reason, round) in [
-            ("missing", true),
-            ("incomplete", true),
-            ("not_approved", true),
-            ("pending", false),
-        ] {
-            let facts = super::Facts {
-                designs: [(ticket.id.clone(), reason)].into(),
-                ..super::Facts::default()
-            };
-            assert_eq!(facts.design_round(&ticket), round, "{reason}");
-        }
-        assert!(!super::Facts::default().design_round(&ticket));
-    }
-
-    fn at_stage(stage: &str) -> docket_core::Ticket {
-        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
-        let mut ticket = docket_core::parse(text).unwrap();
-        ticket.stage = Some(stage.into());
-        ticket
-    }
-
-    /// A failed pull request read is unknown, never empty: the published stage still
-    /// says the pull request is open.
-    #[test]
-    fn a_failed_pull_read_at_merge_approval_is_not_unclaimed() {
-        use docket_core::pickup::Pickup;
-        let ticket = at_stage("merge-approval");
-        let failed = super::Facts {
-            pulls_unknown: true,
-            ..super::Facts::default()
-        };
-        assert_eq!(failed.base_pickup(&ticket), Pickup::InReview);
-    }
-
-    #[test]
-    fn a_working_pull_read_at_merge_approval_reads_in_review() {
-        use docket_core::pickup::Pickup;
-        let ticket = at_stage("merge-approval");
-        let facts = super::Facts {
-            reviews: Some([(ticket.id.clone(), 600)].into()),
-            ..super::Facts::default()
-        };
-        assert_eq!(facts.base_pickup(&ticket), Pickup::InReview);
-        let empty = super::Facts {
-            reviews: Some(std::collections::BTreeMap::new()),
-            ..super::Facts::default()
-        };
-        assert_eq!(empty.base_pickup(&ticket), Pickup::Unclaimed);
-    }
-
-    #[test]
-    fn a_failed_pull_read_without_a_published_pull_still_reads_unclaimed() {
-        use docket_core::pickup::Pickup;
-        let failed = super::Facts {
-            pulls_unknown: true,
-            ..super::Facts::default()
-        };
-        for stage in ["build", "publish"] {
-            assert_eq!(failed.base_pickup(&at_stage(stage)), Pickup::Unclaimed);
-        }
-        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
-        let mut bare = docket_core::parse(text).unwrap();
-        bare.stage = None;
-        assert_eq!(failed.base_pickup(&bare), Pickup::Unclaimed);
-    }
-
-    #[test]
-    fn ready_explains_why_a_design_pick_keeps_the_ticket_out_of_line() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("tickets")).unwrap();
-        let repo = super::Repository::load_with(dir.path(), Some(&[])).unwrap();
-        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
-        let ticket = docket_core::parse(text).unwrap();
-        let facts = super::Facts {
-            designs: [(ticket.id.clone(), "pending")].into(),
-            ..super::Facts::default()
-        };
-        let mut out = Vec::new();
-        super::write_ticket_status(&mut out, &repo, &facts, &ticket, None).unwrap();
-        let text = String::from_utf8(out).unwrap();
-        assert!(
-            text.lines()
-                .any(|line| line
-                    == "  Out of the slot line: waiting for the owner to pick a design."),
-            "{text}"
-        );
-    }
-
     #[test]
     fn only_design_records_gain_gaps() {
         let original = r#"{"pull":"https://github.com/demo/app/pull/42","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-12-14T00:00:00Z","conflicts_with":"main","checks":[],"delivery":"local"}"#;
@@ -535,41 +440,7 @@ fn observe() -> io::Result<Option<docket_core::herdr::Snapshot>> {
 pub(crate) enum List {
     All,
     Ready,
-    Unmarked,
-    Go { unclaimed: bool },
 }
-#[derive(Serialize)]
-#[serde(untagged)]
-enum Why {
-    Slot(docket_core::capacity::SlotWait),
-    Design(&'static str),
-    Collision(String),
-}
-
-#[derive(Serialize)]
-struct Ready<'a> {
-    #[serde(flatten)]
-    ticket: &'a Ticket,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    stale_claim: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pickup: Option<docket_core::pickup::Pickup>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    why: Option<Why>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    held_by: Option<&'a docket_core::slots::collision::CollisionVerdict>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hold: Option<&'a docket_core::pickup::Hold>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pause: Option<&'a docket_core::pause::Pause>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    unreadable_hold: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pulls_checked: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    send_back: Option<SendBack<'a>>,
-}
-
 #[derive(Serialize)]
 pub(super) struct SendBack<'a> {
     question: &'a str,
@@ -605,478 +476,6 @@ impl<'a> SendBack<'a> {
             reviewed: report.or_else(|| review.evidence.first())?,
         })
     }
-
-    pub(super) fn human(&self, mut out: impl Write, indent: &str) -> io::Result<()> {
-        writeln!(out, "{indent}Research sent back ({})", self.question)
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Facts {
-    reviews: Option<std::collections::BTreeMap<String, u64>>,
-    /// The pull request read was tried and failed: open pulls are unknown, not absent.
-    pulls_unknown: bool,
-    waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
-    terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
-    holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
-    unreadable_holds: std::collections::BTreeSet<String>,
-    pub(super) pauses: std::collections::BTreeSet<String>,
-    questions: Vec<docket_core::question::Question>,
-    designs: std::collections::BTreeMap<String, &'static str>,
-    steps: std::collections::BTreeSet<String>,
-    /// Where jobs stand in the machine's wait history, read without ranking.
-    standings: std::collections::BTreeMap<String, docket_core::slots::reading::Standing>,
-    collision_waits:
-        std::collections::BTreeMap<String, docket_core::slots::collision::CollisionVerdict>,
-}
-impl Facts {
-    pub(super) fn read(
-        repo: &Repository,
-        snapshot: Option<&docket_core::herdr::Snapshot>,
-    ) -> io::Result<Self> {
-        Self::read_with_reviews(repo, snapshot, crate::stalled::reviews)
-    }
-    pub(super) fn read_with_reviews(
-        repo: &Repository,
-        snapshot: Option<&docket_core::herdr::Snapshot>,
-        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
-    ) -> io::Result<Self> {
-        let holds = repo
-            .active_holds(&docket_core::coordinator::Config::read()?.repos)
-            .map_err(io::Error::other)?;
-        Self::read_pickup(repo, snapshot, reviews, holds)
-    }
-
-    pub(super) fn read_passive(
-        repo: &Repository,
-        roots: &[std::path::PathBuf],
-        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
-    ) -> io::Result<Self> {
-        Self::read_pickup(repo, None, reviews, repo.observed_holds(roots))
-    }
-
-    fn read_pickup(
-        repo: &Repository,
-        snapshot: Option<&docket_core::herdr::Snapshot>,
-        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
-        holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
-    ) -> io::Result<Self> {
-        let terminals = match snapshot {
-            Some(observed) => observed.terminals_for(repo),
-            None => std::collections::BTreeMap::new(),
-        };
-        let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
-        let steps = if docket_core::steps::Steps::may_have_records(&main) {
-            docket_core::steps::Steps::open(&main)
-                .and_then(|s| s.list())
-                .map_err(io::Error::other)?
-                .into_iter()
-                .filter(|s| s.state == docket_core::steps::State::Open)
-                .filter_map(|s| s.ticket)
-                .collect()
-        } else {
-            std::collections::BTreeSet::new()
-        };
-        let questions = if main.join("docket.toml").is_file() {
-            questions(repo)?
-        } else {
-            Vec::new()
-        };
-        let mut facts = Self {
-            reviews: None,
-            pulls_unknown: false,
-            waits: std::collections::BTreeMap::new(),
-            terminals,
-            holds,
-            unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
-            pauses: repo.paused_ids(),
-            designs: design_waits(&repo.list(None, None), &questions)?,
-            questions,
-            steps,
-            standings: std::collections::BTreeMap::new(),
-            collision_waits: std::collections::BTreeMap::new(),
-        };
-        // A pull can only change an unclaimed pickup. Keep fully held queues offline.
-        if repo
-            .ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
-            .into_iter()
-            .any(|t| facts.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed)
-        {
-            facts.reviews = reviews(&repo.root);
-            facts.pulls_unknown = facts.reviews.is_none();
-        }
-        Ok(facts)
-    }
-    pub(super) fn with_slots(
-        mut self,
-        repo: &Repository,
-        capacity: &docket_core::capacity::Capacity,
-    ) -> Self {
-        self.waits = capacity.slot_waits(repo, |t| {
-            self.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed
-        });
-        self
-    }
-    pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
-        use docket_core::{pickup::Pickup, slots::reading::Standing};
-        if self.pauses.contains(&ticket.id)
-            && !self.terminal(ticket)
-            && self.base_pickup(ticket) != Pickup::InReview
-            && !self
-                .standings
-                .get(&ticket.id)
-                .is_some_and(|standing| match standing {
-                    Standing::Waiting { job, .. } | Standing::Granted(job) => job.finishing(),
-                    Standing::SelfBuild => true,
-                })
-        {
-            return Pickup::Paused;
-        }
-        if self.unreadable_holds.contains(&ticket.id) {
-            return Pickup::Held;
-        }
-        if let Some(pickup) = self.standing(ticket) {
-            return pickup;
-        }
-        if self.waits.contains_key(&ticket.id) {
-            return Pickup::WaitingForSlot;
-        }
-        self.base_pickup(ticket)
-    }
-    /// The pickup the wait history gives a job that may wait: a new start,
-    /// a design round (not while the owner's pick is pending), or finishing
-    /// work after a stopped turn or in review. A running `--self` build is building.
-    fn standing(&self, ticket: &Ticket) -> Option<docket_core::pickup::Pickup> {
-        use docket_core::{pickup::Pickup, slots::reading::Standing};
-        let standing = *self.standings.get(&ticket.id)?;
-        let job = match standing {
-            Standing::SelfBuild => return Some(Pickup::Building),
-            Standing::Waiting { job, .. } | Standing::Granted(job) => job,
-        };
-        if self.pauses.contains(&ticket.id) && !job.finishing() {
-            return None;
-        }
-        let may_wait = match self.base_pickup(ticket) {
-            Pickup::Unclaimed | Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
-                true
-            }
-            // Only finishing work waits on a ticket in review.
-            Pickup::InReview => job.finishing(),
-            Pickup::NeedsDesign => self.design_round(ticket),
-            Pickup::Building
-            | Pickup::Held
-            | Pickup::WaitingOnYou
-            | Pickup::WaitingForSlot
-            | Pickup::Granted
-            | Pickup::WaitingForUndo
-            | Pickup::Paused
-            | Pickup::Map => false,
-        };
-        match standing {
-            _ if !may_wait => None,
-            Standing::Waiting { .. } => Some(Pickup::WaitingForSlot),
-            Standing::Granted(_) => Some(Pickup::Granted),
-            Standing::SelfBuild => Some(Pickup::Building),
-        }
-    }
-    fn owner_wait<'a>(
-        &'a self,
-        repo: &'a Repository,
-        ticket: &Ticket,
-        live: Option<&std::collections::BTreeSet<String>>,
-    ) -> Option<&'a docket_core::pickup::Hold> {
-        repo.owner_hold(&ticket.id, live).or_else(|| {
-            self.holds
-                .get(&ticket.id)
-                .filter(|h| docket_core::pickup::ask_id(&h.waits_on))
-        })
-    }
-    fn recheck_hold(&self, ticket: &Ticket) -> Option<&docket_core::pickup::Hold> {
-        use docket_core::pickup::HoldKind;
-        self.holds
-            .get(&ticket.id)
-            .filter(|hold| hold.kind().is_some_and(HoldKind::requires_recheck))
-    }
-    pub(super) fn available_offline(&self, repo: &Repository, ticket: &Ticket) -> bool {
-        self.pauses.contains(&ticket.id)
-            || !docket_core::graph::building(ticket, None)
-            || self.unreadable_holds.contains(&ticket.id)
-            || self.owner_wait(repo, ticket, None).is_some()
-            || self.recheck_hold(ticket).is_some()
-    }
-    pub(super) fn observed(
-        repo: &Repository,
-        evidence: &docket_core::stalled::Evidence<'_>,
-    ) -> io::Result<Self> {
-        let mut facts = Self {
-            reviews: Some(evidence.pulls.clone()),
-            pulls_unknown: evidence.pulls_unknown,
-            terminals: evidence.terminals.clone().unwrap_or_default(),
-            holds: evidence.holds.cloned().unwrap_or_default(),
-            unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
-            pauses: repo.paused_ids(),
-            questions: evidence.questions.to_vec(),
-            designs: design_waits(&repo.list(None, None), evidence.questions)?,
-            steps: evidence
-                .steps
-                .iter()
-                .filter(|step| step.state == docket_core::steps::State::Open)
-                .filter_map(|step| step.ticket.clone())
-                .collect(),
-            waits: std::collections::BTreeMap::new(),
-            standings: std::collections::BTreeMap::new(),
-            collision_waits: std::collections::BTreeMap::new(),
-        };
-        if let Some(capacity) = &evidence.capacity {
-            facts = facts.with_slots(repo, capacity);
-        }
-        Ok(facts)
-    }
-    /// Use only after observing a fresh Herdr snapshot.
-    pub(super) fn ended_or_absent(&self, id: &str) -> bool {
-        self.terminals
-            .get(id)
-            .is_none_or(|build| build.turn == docket_core::herdr::Turn::Ended)
-    }
-    pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
-        self.designs.get(&ticket.id).copied()
-    }
-    /// A design ticket with no design wait has a current approved pick unless
-    /// the owner specified the look instead.
-    pub(super) fn design_pick_approved(&self, ticket: &Ticket) -> bool {
-        ticket.labels.iter().any(|label| label == "design")
-            && self.design(ticket).is_none()
-            && !matches!(
-                docket_core::work_approval::check(ticket).visual,
-                Some(docket_core::work_approval::Visual::Specified(_))
-            )
-    }
-    /// A build terminal is open for the ticket, whatever its turn.
-    pub(super) fn terminal(&self, ticket: &Ticket) -> bool {
-        self.terminals.contains_key(&ticket.id)
-    }
-    /// The ticket needs a design round: its design is missing, incomplete or
-    /// not approved, with no open owner step. A pending pick is not one.
-    pub(super) fn design_round(&self, ticket: &Ticket) -> bool {
-        matches!(
-            self.design(ticket),
-            Some("missing" | "incomplete" | "not_approved")
-        ) && !self.steps.contains(&ticket.id)
-    }
-    fn why(&self, ticket: &Ticket) -> Option<Why> {
-        if self.pickup(ticket) == docket_core::pickup::Pickup::Paused {
-            return None;
-        }
-        // A wait in the history keeps the per-repo pass's reason when it has one.
-        match self.standing(ticket) {
-            Some(docket_core::pickup::Pickup::WaitingForSlot) => {
-                if let Some(why) = self.collision_why(ticket) {
-                    return Some(Why::Collision(why));
-                }
-                return Some(Why::Slot(
-                    self.waits
-                        .get(&ticket.id)
-                        .copied()
-                        .unwrap_or(docket_core::capacity::SlotWait::InLine),
-                ));
-            }
-            Some(_) => return None,
-            None => {}
-        }
-        if let Some(wait) = self.waits.get(&ticket.id) {
-            return Some(Why::Slot(*wait));
-        }
-        let reason = self.designs.get(&ticket.id)?;
-        (self.pickup(ticket) == docket_core::pickup::Pickup::NeedsDesign)
-            .then_some(Why::Design(reason))
-    }
-    fn collision_hold(
-        &self,
-        ticket: &Ticket,
-    ) -> Option<&docket_core::slots::collision::CollisionVerdict> {
-        let verdict = self.collision_waits.get(&ticket.id)?;
-        (self.standing(ticket) == Some(docket_core::pickup::Pickup::WaitingForSlot))
-            .then_some(verdict)
-    }
-    fn collision_why(&self, ticket: &Ticket) -> Option<String> {
-        use docket_core::slots::collision::{CollisionVerdict, Missing};
-        let verdict = self.collision_hold(ticket)?;
-        match verdict {
-            CollisionVerdict::Clear => None,
-            CollisionVerdict::ExactOverlap { .. } => Some(format!(
-                "Overlapping edits: {}",
-                crate::capacity::collision_reason(verdict)
-            )),
-            CollisionVerdict::UnknownFootprint { .. } => Some(format!(
-                "Unknown footprint: {}",
-                crate::capacity::collision_reason(verdict)
-            )),
-            CollisionVerdict::UnavailableRoster { missing } => {
-                let inputs = missing
-                    .iter()
-                    .map(|source| match source {
-                        Missing::Target => "the target branch",
-                        Missing::TargetTip => "the target tip",
-                        Missing::PullRoster => "the forge PR roster",
-                        Missing::BuildRoster => "the build roster",
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Some(format!("Could not read {inputs}"))
-            }
-        }
-    }
-    fn queue(
-        repo: &Repository,
-        snapshot: Option<&docket_core::herdr::Snapshot>,
-    ) -> io::Result<Self> {
-        let mut facts = Self::read(repo, snapshot)?;
-        let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
-        // Capacity reads rank into the wait history; pickups read where jobs stand there.
-        if let Ok(lines) = crate::slots::pickup_history(&limits) {
-            facts.standings =
-                docket_core::slots::reading::standings(&lines, jiff::Timestamp::now());
-            facts.collision_waits = docket_core::slots::reading::collision_waits(&lines)
-                .into_iter()
-                .map(|(id, verdict)| (id.to_owned(), verdict.clone()))
-                .collect();
-        }
-        let Some(observed) = snapshot else {
-            return Ok(facts);
-        };
-        let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
-        Ok(facts.with_slots(repo, &capacity))
-    }
-    /// Attach the live terminals from a snapshot taken after `read`.
-    pub(super) fn observe(&mut self, repo: &Repository, snapshot: &docket_core::herdr::Snapshot) {
-        self.terminals = snapshot.terminals_for(repo);
-    }
-    /// The pickup before any slot wait.
-    pub(super) fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
-        if self.unreadable_holds.contains(&ticket.id) {
-            return docket_core::pickup::Pickup::Held;
-        }
-        let hold = self.holds.get(&ticket.id);
-        let turn = self.terminals.get(&ticket.id).map(|build| build.turn);
-        let reviewed = self
-            .reviews
-            .as_ref()
-            .is_some_and(|map| map.contains_key(&ticket.id))
-            || (self.pulls_unknown && docket_core::pickup::pull_by_stage(ticket));
-        docket_core::pickup::dispatch(
-            turn,
-            docket_core::pickup::building(ticket, hold, false),
-            hold.map(|h| h.waits_on.as_str()),
-            self.designs.get(&ticket.id).copied(),
-            self.steps.contains(&ticket.id)
-                || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
-            turn.is_none() && reviewed,
-        )
-        .for_ticket(ticket)
-    }
-}
-fn questions(repo: &Repository) -> io::Result<Vec<docket_core::question::Question>> {
-    docket_core::question::Questions::list_for(repo).map_err(io::Error::other)
-}
-
-fn design_waits(
-    tickets: &[&Ticket],
-    rows: &[docket_core::question::Question],
-) -> io::Result<std::collections::BTreeMap<String, &'static str>> {
-    let mut waits = std::collections::BTreeMap::new();
-    for t in tickets {
-        if let Some(reason) = docket_core::question::design_wait(t, rows)? {
-            waits.insert(t.id.clone(), reason);
-        }
-    }
-    Ok(waits)
-}
-
-fn filter_description(status: Option<&str>, kind: Option<&str>) -> String {
-    [
-        status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
-        kind.map(|k| format!("type={k}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(", ")
-}
-
-// Count by type, independent of the status filter. Open epics are containers.
-fn ready_counts(
-    repo: &Repository,
-    kind: Option<&str>,
-    live: Option<&std::collections::BTreeSet<String>>,
-) -> (usize, usize) {
-    use docket_core::graph::{State, state};
-    let mut blocked = 0_usize;
-    let mut active = 0_usize;
-    for ticket in repo.list(None, kind) {
-        match state(repo, ticket, live) {
-            State::Building => active = active.saturating_add(1),
-            State::Blocked if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() => {
-                blocked = blocked.saturating_add(1);
-            }
-            State::Closed | State::Ready | State::Blocked | State::Stalled => (),
-        }
-    }
-    (blocked, active)
-}
-
-/// Says why a listing is empty, in the terms of the list that was asked for.
-fn nothing(
-    out: &mut impl Write,
-    repo: &Repository,
-    status: Option<&str>,
-    kind: Option<&str>,
-    list: List,
-    live: Option<&std::collections::BTreeSet<String>>,
-) -> io::Result<()> {
-    let filters = filter_description(status, kind);
-    if matches!(list, List::Unmarked) {
-        return writeln!(out, "Nothing is waiting for your Go.");
-    }
-    if matches!(list, List::Go { .. }) {
-        return writeln!(out, "No matching approved work is ready.");
-    }
-    if matches!(list, List::Ready) {
-        let (blocked, active) = ready_counts(repo, kind, live);
-        let scope = if filters.is_empty() {
-            String::new()
-        } else {
-            format!(" matching {filters}")
-        };
-        return writeln!(
-            out,
-            "Nothing ready{scope}: {blocked} blocked, {active} in progress."
-        );
-    }
-    if filters.is_empty() {
-        return writeln!(out, "No tickets.");
-    }
-    writeln!(out, "No tickets match {filters}.")
-}
-
-fn omit_designs(repo: &Repository, tickets: &mut Vec<&Ticket>) -> io::Result<Vec<String>> {
-    let mut omitted = Vec::new();
-    if tickets
-        .iter()
-        .any(|t| t.labels.iter().any(|l| l == "design"))
-    {
-        let waits = design_waits(tickets, &questions(repo)?)?;
-        tickets.retain(|t| {
-            if let Some(reason) = waits.get(&t.id) {
-                omitted.push(format!(
-                    "Not ready: {} needs design approval ({reason})",
-                    t.id
-                ));
-                return false;
-            }
-            true
-        });
-    }
-    Ok(omitted)
 }
 
 // Compute coverage once, from the same live observation used for pickup. A
@@ -1104,77 +503,6 @@ pub(super) fn queue_filter<'a>(
     })
 }
 
-fn write_ticket_status(
-    out: &mut impl Write,
-    repo: &Repository,
-    facts: &Facts,
-    ticket: &Ticket,
-    live: Option<&std::collections::BTreeSet<String>>,
-) -> io::Result<()> {
-    summary(out, ticket, "")?;
-    if let Some(pause) = repo.pause_for(&ticket.id) {
-        writeln!(
-            out,
-            "  paused by the owner on {} until {}",
-            pause.ticket,
-            pause.until.as_deref().unwrap_or("the owner resumes it")
-        )?;
-    }
-    if repo.unreadable_hold(&ticket.id) {
-        writeln!(out, "  held: {}", docket_core::pickup::HOLD_UNREADABLE)?;
-    } else if let Some(hold) = facts.owner_wait(repo, ticket, live) {
-        writeln!(out, "  waiting on you: {}", hold.instruction())?;
-    } else if let Some(hold) = facts.recheck_hold(ticket) {
-        let label = hold.condition().map_or_else(
-            || hold.waits_on.replacen("until:", "until ", 1),
-            |kind| kind.as_str().to_owned(),
-        );
-        let suffix = if hold.clearable == Some(true) {
-            ", clearable"
-        } else {
-            ""
-        };
-        writeln!(
-            out,
-            "  held by coordinator ({label}{suffix}): {}",
-            hold.instruction()
-        )?;
-    } else if docket_core::graph::stale_claim(ticket, live) {
-        writeln!(out, "  claimed, nothing running")?;
-    }
-    if matches!(facts.why(ticket), Some(Why::Design("pending"))) {
-        writeln!(
-            out,
-            "  Out of the slot line: waiting for the owner to pick a design."
-        )?;
-    }
-    if let Some(why) = facts.collision_why(ticket) {
-        writeln!(out, "  held by collision: {why}")?;
-    }
-    if let Some(send_back) = SendBack::for_ticket(&facts.questions, &ticket.id) {
-        send_back.human(out, "  ")?;
-    }
-    Ok(())
-}
-
-fn include_paused<'a>(
-    repo: &'a Repository,
-    status: Option<&str>,
-    kind: Option<&str>,
-    tickets: &mut Vec<&'a Ticket>,
-) {
-    let listed: std::collections::BTreeSet<_> =
-        tickets.iter().map(|ticket| ticket.id.as_str()).collect();
-    let extra: Vec<_> = repo
-        .list(status, kind)
-        .into_iter()
-        .filter(|ticket| {
-            !listed.contains(ticket.id.as_str()) && repo.pause_for(&ticket.id).is_some()
-        })
-        .collect();
-    tickets.extend(extra);
-}
-
 fn board_ready(
     repo: &Repository,
     status: Option<&str>,
@@ -1182,7 +510,7 @@ fn board_ready(
     scope: Option<&str>,
     use_json: bool,
 ) -> io::Result<()> {
-    let mut tickets = repo.ready(status, kind);
+    let mut tickets = repo.ready_cards(status, kind);
     if scope.is_some() {
         let owns = queue_filter(repo, scope, observe()?.as_ref())?;
         tickets.retain(|ticket| owns(&ticket.id));
@@ -1208,108 +536,43 @@ pub(crate) fn tickets(
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
-    if repo.board_active() && matches!(list, List::Ready) {
+    if matches!(list, List::Ready) {
         return board_ready(repo, status, kind, scope, use_json);
     }
-    let mut snapshot = if matches!(list, List::All) {
-        None
-    } else {
-        observe()?
-    };
-    if let Some(observed) = &mut snapshot {
-        observed.observe_repo(repo);
-    }
-    let ids = snapshot
-        .as_ref()
-        .map(docket_core::herdr::Snapshot::building_ids);
-    let live = ids.as_ref();
-    let mut tickets = match list {
-        List::Unmarked => repo
-            .waiting_go(live)
-            .into_iter()
-            .filter(|ticket| {
-                status.is_none_or(|s| s == ticket.status().as_str())
-                    && kind.is_none_or(|k| k == ticket.ticket_type.as_str())
-            })
-            .collect(),
-        List::Go { .. } => repo.ready_go_with_live(
-            status,
-            kind,
-            Some(live.unwrap_or(&std::collections::BTreeSet::new())),
-        ),
-        List::Ready => repo.ready_with_live(status, kind, live),
-        List::All => repo.list(status, kind),
-    };
-    if matches!(list, List::Go { unclaimed: false }) {
-        include_paused(repo, status, kind, &mut tickets);
-    }
-    let omitted = if matches!(list, List::Ready) {
-        tickets.retain(|ticket| repo.pause_for(&ticket.id).is_none());
-        omit_designs(repo, &mut tickets)?
-    } else {
-        Vec::new()
-    };
-    let facts = if matches!(list, List::Go { .. }) {
-        Facts::queue(repo, snapshot.as_ref())?
-    } else {
-        Facts::default()
-    };
+    let mut tickets = repo.list(status, kind);
     if scope.is_some() {
-        let owns = queue_filter(repo, scope, snapshot.as_ref())?;
+        let owns = queue_filter(repo, scope, observe()?.as_ref())?;
         tickets.retain(|ticket| owns(&ticket.id));
     }
-    if matches!(list, List::Go { .. }) && live.is_none() {
-        tickets.retain(|ticket| facts.available_offline(repo, ticket));
-    }
-    if matches!(list, List::Go { unclaimed: true }) {
-        // A granted ticket is unclaimed work whose slot is reserved: start it.
-        tickets.retain(|ticket| {
-            repo.pause_for(&ticket.id).is_none()
-                && matches!(
-                    facts.pickup(ticket),
-                    docket_core::pickup::Pickup::Unclaimed | docket_core::pickup::Pickup::Granted
-                )
-        });
-    }
     if use_json {
-        if matches!(list, List::All) {
-            return json(&tickets);
-        }
-        return json(
-            &tickets
-                .iter()
-                .map(|ticket| Ready {
-                    ticket,
-                    stale_claim: repo.pause_for(&ticket.id).is_none()
-                        && docket_core::graph::stale_claim(ticket, live)
-                        && facts.owner_wait(repo, ticket, live).is_none()
-                        && facts.recheck_hold(ticket).is_none()
-                        && !repo.unreadable_hold(&ticket.id),
-                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
-                    why: facts.why(ticket),
-                    held_by: facts.collision_hold(ticket),
-                    hold: facts.holds.get(&ticket.id),
-                    pause: repo.pause_for(&ticket.id),
-                    unreadable_hold: repo.unreadable_hold(&ticket.id),
-                    pulls_checked: matches!(list, List::Go { .. })
-                        .then_some(facts.reviews.is_some()),
-                    send_back: SendBack::for_ticket(&facts.questions, &ticket.id),
-                })
-                .collect::<Vec<_>>(),
-        );
+        return json(&tickets);
     }
     let mut out = io::stdout().lock();
-    if tickets.is_empty() && omitted.is_empty() {
-        return nothing(&mut out, repo, status, kind, list, live);
+    if tickets.is_empty() {
+        let filters = [status, kind]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        return if filters.is_empty() {
+            writeln!(out, "No tickets.")
+        } else {
+            writeln!(out, "No tickets match {filters}.")
+        };
     }
     for ticket in tickets {
-        write_ticket_status(&mut out, repo, &facts, ticket, live)?;
-    }
-    for line in omitted {
-        writeln!(out, "{line}")?;
+        summary(&mut out, ticket, "")?;
+        if ticket.column() == docket_core::column::Column::Blocked
+            && let Some(reason) = ticket
+                .column_move()
+                .and_then(docket_core::column::Move::public_reason)
+        {
+            writeln!(out, "  {reason}")?;
+        }
     }
     Ok(())
 }
+
 fn branch(out: &mut impl Write, tree: &Tree<'_>, indent: &str) -> io::Result<()> {
     summary(out, tree.ticket, indent)?;
     for edge in tree.ticket.foreign_blockers.values() {

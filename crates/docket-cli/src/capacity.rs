@@ -142,7 +142,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .map_or(repo, |machine| machine.reader_repo(repo));
     let (snapshot, slots, settings) = if let Some(machine) = &machine {
         let settings = BuildSettings::new(&limits, &config, machine.caps(repo));
-        let (snapshot, _, slots) = machine.read(repo, &config, &settings, None)?;
+        let (snapshot, slots) = machine.read(repo, &config, &settings, None)?;
         (snapshot, slots, settings)
     } else {
         read_unranked(repo, &limits, &config)
@@ -366,7 +366,7 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let config = Config::read()?;
     let machine = crate::slots::Machine::load(&repo, &config)?;
     let settings = BuildSettings::new(&limits, &config, machine.caps(&repo));
-    let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
+    let (_snapshot, slots) = machine.read(&repo, &config, &settings, Some(action))?;
     let reading = match slots {
         Slots::Ranked(reading) => reading,
         Slots::Refused(reason) => {
@@ -427,9 +427,7 @@ fn redundant_ask(
         return None;
     };
     // The refusal stands as its plain message if this second read can't rank.
-    let Ok((_snapshot, _facts, Slots::Ranked(reading))) =
-        machine.read(repo, config, settings, None)
-    else {
+    let Ok((_snapshot, Slots::Ranked(reading))) = machine.read(repo, config, settings, None) else {
         return None;
     };
     if let Some(grant) = reading.granted.iter().find(|grant| grant.ticket == ticket) {

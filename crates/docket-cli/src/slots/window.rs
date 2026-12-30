@@ -178,7 +178,6 @@ fn observe(
         config,
         limits,
         roots,
-        reviews,
         collision_rosters,
     } = input;
     let blocker_config = Config::read().into_iter().next();
@@ -197,7 +196,7 @@ fn observe(
         reader,
         &BuildSettings::new(&limits, &config, machine.caps(reader)),
     )?;
-    let (snapshot, _, slots) = machine.read_with(
+    let (snapshot, slots) = machine.read_with(
         reader,
         &config,
         &settings,
@@ -207,7 +206,6 @@ fn observe(
             data_dir: docket_platform::data_dir(),
             poll: Some(poll),
             pulls: |root: &Path| super::Pulls {
-                reviews: reviews.get(root).cloned(),
                 roster: collision_rosters.get(root).cloned(),
             },
             notify: |lines: &[super::WaitLine]| machine.notify(reader, &config, lines),
@@ -358,7 +356,7 @@ mod tests {
                     &BuildSettings::new(&limits, &self.config, machine.caps(reader)),
                 )
                 .expect("slot settings");
-            let (_, _, slots) = machine
+            let (_, slots) = machine
                 .read_with(
                     reader,
                     &self.config,

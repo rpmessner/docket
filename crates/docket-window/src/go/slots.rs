@@ -21,7 +21,6 @@ pub struct SlotInput {
     pub config: Config,
     pub limits: Limits,
     pub roots: Vec<PathBuf>,
-    pub reviews: BTreeMap<PathBuf, BTreeMap<String, u64>>,
     pub collision_rosters: BTreeMap<PathBuf, PullRoster>,
 }
 
@@ -108,10 +107,6 @@ impl Shell {
         if roots.iter().any(|root| !self.pulls.settled(root)) {
             return None;
         }
-        let reviews = roots
-            .iter()
-            .map(|root| (root.clone(), self.pulls.ticket_reviews(root)))
-            .collect();
         let collision_rosters = roots
             .iter()
             .filter_map(|root| Some((root.clone(), self.pulls.collision_roster(root)?)))
@@ -120,7 +115,6 @@ impl Shell {
             config: model.routing.clone(),
             limits: model.limits.clone(),
             roots,
-            reviews,
             collision_rosters,
         })
     }

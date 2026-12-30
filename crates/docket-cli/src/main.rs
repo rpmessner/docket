@@ -1,6 +1,7 @@
 mod ages;
 mod args;
 mod board_events;
+mod board_report;
 mod capacity;
 mod catalog;
 mod check;
@@ -17,7 +18,6 @@ mod instruction;
 mod message;
 mod model_defaults;
 mod output;
-mod parked_hold;
 mod pull;
 mod question;
 mod registry;
@@ -27,7 +27,6 @@ mod slots;
 mod stalled;
 mod steps;
 mod ticket_rules;
-mod ticket_state;
 mod ui;
 mod wait_report;
 mod work_branch;
@@ -408,7 +407,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
         Job::Read if args.cmd.path == "ticket-state" => {
-            ticket_state::run(args.options.contains_key("--all-projects"), json)?;
+            board_report::run(args.options.contains_key("--all-projects"), json)?;
         }
         Job::Read => read(&args)?,
     }
@@ -498,16 +497,6 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
         return output::repo_status(&label, next, args.json).map_err(CliError::Stdout);
     }
     let repository = Repository::load(&root)?;
-    if repository.board_active()
-        && args.cmd.path == "ready"
-        && ["--go", "--unmarked", "--unclaimed"]
-            .iter()
-            .any(|flag| args.options.contains_key(flag))
-    {
-        return Err(
-            usage("this project uses the board; use docket ready or docket capacity").into(),
-        );
-    }
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();
@@ -528,24 +517,10 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             status,
             ticket_type,
             scope,
-            match args.cmd.path {
-                "ready"
-                    if args.options.contains_key("--unclaimed")
-                        && !args.options.contains_key("--go") =>
-                {
-                    return Err(usage("--unclaimed requires --go").into());
-                }
-                "ready" if args.options.contains_key("--unmarked") => {
-                    if args.options.contains_key("--go") {
-                        return Err(usage("Choose either --go or --unmarked").into());
-                    }
-                    output::List::Unmarked
-                }
-                "ready" if args.options.contains_key("--go") => output::List::Go {
-                    unclaimed: args.options.contains_key("--unclaimed"),
-                },
-                "ready" => output::List::Ready,
-                _ => output::List::All,
+            if args.cmd.path == "ready" {
+                output::List::Ready
+            } else {
+                output::List::All
             },
             args.json,
         ),

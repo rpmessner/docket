@@ -1,5 +1,4 @@
 use super::*;
-use docket_core::ticket_state::{self, Build, Facts, Herdr, Stage, State, Turn, Wait};
 
 fn at(s: &str) -> Timestamp {
     s.parse().unwrap()
@@ -19,38 +18,30 @@ fn december_26_saved_prs_replay_as_approved_five_hours_ago() {
     // At 21:41 all were still open (the first merge in the extract was at 22:06:39).
     let approved = at("2026-12-26T16:40:45Z");
     let now = at("2026-12-26T21:41:00Z");
-    for (number, id, head, opened, stage, turn) in [
+    for (number, id, head, opened) in [
         (
             386,
             "sk-xr6.108",
             "f3bc9050a8e8840e5c330eb404fc7d9f25af7e70",
             "2026-12-25T22:09:42Z",
-            Stage::Integrate,
-            Turn::Working,
         ),
         (
             396,
             "sk-04s.4",
             "e14ce6ada25ae2e1b8f3928b2c770a8ae5fb3338",
             "2026-12-26T07:13:17Z",
-            Stage::MergeApproval,
-            Turn::Ended,
         ),
         (
             397,
             "sk-xr6.112",
             "39085cec9f3d19ed0817219526b08b3376a87a35",
             "2026-12-26T07:27:44Z",
-            Stage::MergeApproval,
-            Turn::Ended,
         ),
         (
             398,
             "sk-4v2.2",
             "470a201d4082546869ad19ad135ba03d98ccd35f",
             "2026-12-26T07:56:00Z",
-            Stage::MergeApproval,
-            Turn::Ended,
         ),
     ] {
         let pr = listed(number, id, head, opened, number == 398);
@@ -59,26 +50,15 @@ fn december_26_saved_prs_replay_as_approved_five_hours_ago() {
         rows.by_ticket.insert(id.into(), pr.metadata.url.clone());
         let hold = matches!(number, 396 | 397).then_some(pr.metadata.url.as_str());
         let pull = rows.ticket(id, hold);
-        let answer = ticket_state::decide(
-            &Facts {
-                stage: Some(stage),
-                pull,
-                approved: true,
-                herdr: Herdr::Fresh(Some(Build { turn, check: None })),
-                ..Facts::default()
+        assert_eq!(
+            pull,
+            Pull::Ready {
+                clock: MergeClock::Owner(approved),
+                conflict: number == 398
             },
-            now,
+            "{id}"
         );
-        assert_eq!(answer.state, Some(State::Stuck), "{id}");
-        assert!(answer.cause.is_none(), "{id}");
-        let mut text = Vec::new();
-        super::super::write_reason(&mut text, &answer, now).unwrap();
-        let expected = if number == 398 {
-            "Approved 5 h ago (conflict)"
-        } else {
-            "Approved 5 h ago"
-        };
-        assert_eq!(String::from_utf8(text).unwrap(), expected, "{id}");
+        assert_eq!(now.duration_since(approved).as_secs().div_euclid(3600), 5);
     }
 }
 
@@ -114,17 +94,13 @@ fn forge_failure_keeps_the_last_head_age_and_wait_decision() {
         ("last", Some(now), Some(240))
     );
     let (pull, pull_as_of) = last.facts("sk-1", None);
+    assert_eq!(pull_as_of, Some(now));
     assert_eq!(
-        ticket_state::decide(
-            &Facts {
-                pull,
-                pull_as_of,
-                ..Facts::default()
-            },
-            later
-        )
-        .state,
-        Some(State::FinishingUp)
+        pull,
+        Pull::Ready {
+            clock: MergeClock::Owner(at("2026-12-26T19:43:00Z")),
+            conflict: false
+        }
     );
     let new_head = listed(1, "sk-1", &"b".repeat(40), "2026-12-26T17:00:00Z", false);
     let fresh = reader.refresh(later, || {
@@ -141,17 +117,4 @@ fn forge_failure_keeps_the_last_head_age_and_wait_decision() {
             url: &new_head.metadata.url
         }
     );
-    let answer = ticket_state::decide(
-        &Facts {
-            pull,
-            wait: Some(Wait {
-                explanation: "An unrelated owner step",
-                cause: ticket_state::Cause::Step { id: "sk-s-1" },
-                since: None,
-            }),
-            ..Facts::default()
-        },
-        later,
-    );
-    assert_eq!(answer.reason, Some("An unrelated owner step"));
 }

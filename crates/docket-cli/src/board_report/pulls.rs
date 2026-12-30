@@ -1,11 +1,11 @@
 use crate::stalled::{self, PullIndex};
 use docket_core::{
     Repository,
+    board_evidence::{MergeClock, Pull},
     coordinator::Config,
     forge,
     owner_ops::pull_listing::{OpenPull, Readiness, parse_open_pulls},
     pull::receipt::{Allowed, Refused, Verdict},
-    ticket_state::{MergeClock, Pull},
 };
 use jiff::Timestamp;
 use std::{
@@ -166,7 +166,6 @@ impl Index {
     pub(super) fn slot_pulls(&self) -> crate::slots::Pulls {
         match self {
             Self::Listed(pulls) => crate::slots::Pulls {
-                reviews: Some(pulls.mentions.clone()),
                 roster: pulls.roster.clone(),
             },
             Self::NoRemote | Self::Unavailable => crate::slots::Pulls::default(),
@@ -177,7 +176,7 @@ impl Index {
         &self,
         config: &Config,
         root: &Path,
-        holds: &BTreeSet<&str>,
+        saved_pulls: &BTreeSet<&str>,
     ) -> Result<Option<Rows>, ()> {
         match self {
             Self::NoRemote => Ok(None),
@@ -200,7 +199,7 @@ impl Index {
                         .iter()
                         .filter(|(_, number)| **number == p.number)
                         .peekable();
-                    if tickets.peek().is_none() && !holds.contains(p.url.as_str()) {
+                    if tickets.peek().is_none() && !saved_pulls.contains(p.url.as_str()) {
                         continue;
                     }
                     rows.add(pr, crate::pull::listed_verdict(config, pr))?;
