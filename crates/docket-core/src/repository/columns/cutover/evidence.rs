@@ -33,7 +33,10 @@ pub(super) fn read(repo: &Repository) -> Evidence {
             pulls: Some(BTreeMap::new()),
         };
     }
-    let live = herdr::snapshot().ok().map(|s| s.terminals_for(repo));
+    let live = match herdr::snapshot() {
+        Ok(snapshot) => Some(snapshot.terminals_for(repo)),
+        Err(_unavailable) => None,
+    };
     Evidence {
         live,
         pulls: open_pulls(&repo.root),
@@ -106,15 +109,18 @@ fn open_pulls(root: &Path) -> Option<BTreeMap<String, Vec<String>>> {
         return Some(BTreeMap::new());
     };
     let repo = remote.repo()?;
-    let bytes = forge::response(docket_platform::checkout::run(
+    let Ok(bytes) = forge::response(docket_platform::checkout::run(
         root,
         None,
         Duration::from_secs(12),
         forge::LIST_LIMIT,
         forge::open_pulls(repo),
-    ))
-    .ok()?;
-    let rows = parse_open_pulls(&bytes).ok()?;
+    )) else {
+        return None;
+    };
+    let Ok(rows) = parse_open_pulls(&bytes) else {
+        return None;
+    };
     if rows.len() >= forge::MAX_ROWS {
         return None;
     }

@@ -9,7 +9,11 @@ mod support;
 
 #[cfg(test)]
 mod tests {
-    use docket_core::slots::history::History;
+    use docket_core::{
+        Repository,
+        column::{Actor, Change, Event, Run},
+        slots::history::History,
+    };
     use serde::Deserialize;
     use std::{
         fs::File,
@@ -98,10 +102,6 @@ mod tests {
             ],
         );
         let id = serde_json::from_slice::<Created>(&made).unwrap().id;
-        use docket_core::{
-            Repository,
-            column::{Actor, Change, Event, Run},
-        };
         // Migrate before installing the handshaking observer. The next Herdr
         // scan is the slot read, not the project's one-time column import.
         drop(Repository::load(root).unwrap());

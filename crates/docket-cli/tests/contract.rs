@@ -3,8 +3,15 @@ mod support;
 #[cfg(test)]
 mod tests {
     use crate::support;
-    use docket_core::consumer_contract::Contract;
-    use serde::de::{DeserializeOwned, IgnoredAny};
+    use docket_core::{
+        Repository,
+        column::{Actor, Change, Event, Run},
+        consumer_contract::Contract,
+    };
+    use serde::{
+        Deserialize,
+        de::{DeserializeOwned, IgnoredAny},
+    };
     use std::{
         collections::{BTreeMap, BTreeSet},
         io::Write,
@@ -39,7 +46,7 @@ mod tests {
         assert_eq!(contract.version, 5);
         assert_eq!(contract.consumers.len(), 1);
         assert_eq!(contract.consumers[0].id, "guard-hook");
-        assert!(contract.pickup_values.is_empty());
+        assert_eq!(contract.pickup_values, Vec::<String>::new());
     }
 
     #[test]
@@ -70,10 +77,14 @@ mod tests {
 
     #[test]
     fn retired_controls_are_not_commands_or_owner_window_sends() {
+        #[derive(Deserialize)]
+        struct GuardPaths {
+            owner_ui_send: Vec<String>,
+        }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let guard: serde_json::Value = json(root, &["guard", "paths", "--json"]);
-        assert_eq!(guard["owner_ui_send"], serde_json::json!(["answer"]));
+        let guard: GuardPaths = json(root, &["guard", "paths", "--json"]);
+        assert_eq!(guard.owner_ui_send, ["answer"]);
         for path in [
             "go",
             "hold",
@@ -92,8 +103,8 @@ mod tests {
             args.push("--json");
             let out = run(root, &args);
             assert!(!out.status.success(), "{path}");
-            let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(reply["code"], "unknown_command", "{path}: {reply}");
+            let reply: BTreeMap<String, String> = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(reply["code"], "unknown_command", "{path}: {reply:?}");
         }
     }
 
@@ -137,10 +148,6 @@ mod tests {
                 "../../docket-core/tests/fixtures/complete.ticket"
             ))
             .unwrap();
-        use docket_core::{
-            Repository,
-            column::{Actor, Change, Event, Run},
-        };
         Repository::move_column(
             root,
             "test-1",

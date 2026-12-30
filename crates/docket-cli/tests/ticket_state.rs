@@ -821,6 +821,10 @@ esac
 
     #[test]
     fn all_projects_saves_columns_for_every_project() {
+        #[derive(Deserialize)]
+        struct Route {
+            source: Option<String>,
+        }
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let alpha = home.join("alpha");
@@ -834,11 +838,9 @@ esac
         );
         let report = state(home, &alpha, true);
         assert_eq!(report.projects.len(), 2);
-        let routes: serde_json::Value = read_json(home, &alpha, &["coordinator", "--json"]);
-        assert_ne!(
-            routes[beta.to_str().unwrap()]["source"].as_str().unwrap(),
-            "parked"
-        );
+        let routes: std::collections::BTreeMap<std::path::PathBuf, Route> =
+            read_json(home, &alpha, &["coordinator", "--json"]);
+        assert_ne!(routes[&beta].source.as_deref().unwrap(), "parked");
         for (root, project) in [alpha, beta].iter().zip(report.projects) {
             assert!(
                 root.join("tickets/.board-cutover.json").is_file(),
@@ -951,6 +953,11 @@ esac
             Repository,
             column::{Actor, Change, Event, Run},
         };
+        #[derive(Deserialize, Debug)]
+        struct Capacity {
+            next: Vec<String>,
+            granted: Vec<serde::de::IgnoredAny>,
+        }
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let root = home.join("alpha");
@@ -987,9 +994,9 @@ esac
             "#!/bin/sh\necho '{\"terminals\":[]}'\n",
             0o755,
         );
-        let capacity: serde_json::Value = read_json(home, &root, &["capacity", "--json"]);
-        assert_eq!(capacity["next"], serde_json::json!([]));
-        assert_eq!(capacity["granted"], serde_json::json!([]));
+        let capacity: Capacity = read_json(home, &root, &["capacity", "--json"]);
+        assert_eq!(capacity.next, Vec::<String>::new());
+        assert!(capacity.granted.is_empty(), "{capacity:?}");
     }
 
     #[test]

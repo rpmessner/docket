@@ -557,7 +557,7 @@ footer then names the epic; use **Start coordinator** there. That session carrie
 `role=coordinator` and `scope=<epic id>`. It launches, reviews and publishes the epic's
 work, and notices about tickets under the epic go to it. Everything else stays with the
 repo coordinator, including every merge, install and relaunch. Builds share the global
-and repo limits. `docket ready --go --json --scope <epic id>` lists one epic's queue and
+and repo limits. `docket ready --json --scope <epic id>` lists one epic's Ready cards and
 `--scope repo` the rest. A second coordinator for the same epic is a conflict; that epic's
 notices fall back to the repo coordinator.
 
@@ -566,19 +566,14 @@ For a repo, use **Start coordinator** in the footer (**Start** when space is sho
 
 Click **Focus** beside the coordinator's name to visit that repo's coordinator. When the
 global coordinator covers the repo, notices go to the global terminal and say the repo
-has no coordinator. You can still start a repo session. An unlabelled agent isn't automatically chosen. To use an existing
-agent, open **Work approvals** and click **Use this one**. Only that choice changes labels.
+has no coordinator. You can still start a repo session. An unlabelled agent isn't automatically chosen.
 
 For one release, `coordinator` and `[coordinators]` remain deprecated fallbacks when
 the corresponding label is absent. Label separate sessions, then remove the old address
 settings. Never assign both roles to one address.
 
 `docket coordinator --json` keeps the checkout paths at the top level and adds `global`.
-A parked checkout maps to `{"source":"parked"}` with no address. Skip it, even if
-`global` is available. In that checkout, `docket stalled --json` returns
-`{"tickets":[],"skipped":[]}`. `docket capacity --json` returns `status: "parked"`,
-`next: []` and `excluded: null`. Limits and remaining slots still describe physical
-capacity; running builds still count. Do not dispatch until the owner brings it back.
+Ready and slot grants, not the coordinator route, determine what may start.
 
 Only `own` and `repo_config` expose a repo `address`. `covered` carries `global_address`
 for notifications only. The old `agent` source is gone. The global source is `global`,
@@ -697,31 +692,17 @@ work. A local record always wins, even if a merge changes its old copy. Old bina
 clones may show stale approvals. Verify decisions with the updated `docket question show ID`
 in the clone where the owner answered.
 
-All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
-A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
-in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
-under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Closing in a linked worktree keeps the mark so the open ticket in main stays approved.
-Closing in the main checkout clears it. Run `go` (including `--clear` and `--migrate`),
-`triage` edits, `check --clean-go --owner` and `park-unmarked` in the main checkout.
-A linked worktree shows the main checkout path and the command to run there instead.
-You can still use `triage --list` and `triage --backlog` in any worktree.
-When a closed ticket file arrives in main, the coordinator runs `docket check --clean-closed ID`
-there to clear its leftover Go mark. This is safe to repeat. It refuses a linked checkout or
-a missing or non-closed ticket. `docket check` names this repair for closed tickets. Only main
-warns about marks for missing tickets: a linked checkout may predate them. The broader
-`docket check --clean-go --owner` still removes both kinds in main.
+All worktrees of a clone share the build limit in `docket/build-limit` under the Git common
+directory. Git does not track it. A fresh clone or second machine has no repo limit. Ticket
+columns and moves live under `tickets/` in the main checkout and are committed with the tickets.
 
 From any worktree, `docket check` also warns about new or edited ticket files left uncommitted
 in the main checkout for more than 24 hours since their last edit. The coordinator publishes
 these edits in a records pull request.
 
-**Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
-in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,
-without editing them. Older branches still read legacy fields, but a cleared migrated mark stays
-cleared. If you used `[builds.repos]`, have the owner reapply each cap with
-`docket build-limit N --repo --owner` before resuming dispatch. Remove the old table; it no
-longer controls capacity. Verify with `docket ready --go` and `docket capacity --json`.
+**Upgrading:** Read [First load after updating](docs/coordinator.md#first-load-after-updating).
+Commit the initial columns in the main checkout. Do not remove old shared records as part of the
+upgrade. Use `docket ready --json` and `docket capacity --json` to check the new queue.
 
 ## Configure
 

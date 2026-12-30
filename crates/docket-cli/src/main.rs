@@ -461,10 +461,11 @@ fn coordinator(json: bool) -> Result<(), CliError> {
 
 fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a str>> {
     let scope = args.options.get("--scope").copied();
-    if let Some(id) = scope {
-        if id != "repo" && repo.initiative(id) != Some(id) {
-            return Err(usage("--scope requires a top-level epic ID or repo"));
-        }
+    if let Some(id) = scope
+        && id != "repo"
+        && repo.initiative(id) != Some(id)
+    {
+        return Err(usage("--scope requires a top-level epic ID or repo"));
     }
     Ok(scope)
 }

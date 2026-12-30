@@ -92,7 +92,9 @@ fn line(text: &str) -> bool {
 }
 
 fn owner_hold_id(prefix: &str, ticket: &str, created: &str) -> Option<String> {
-    let stamp: jiff::Timestamp = created.parse().ok()?;
+    let Ok(stamp) = created.parse::<jiff::Timestamp>() else {
+        return None;
+    };
     Some(format!(
         "{prefix}-s-hold-{ticket}-{}",
         stamp.as_nanosecond()
@@ -504,7 +506,7 @@ impl Steps {
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    ask.publish(&dir, None)?
+                    ask.publish(&dir, None)?;
                 }
                 Err(error) => return Err(io(&source, error)),
             }
