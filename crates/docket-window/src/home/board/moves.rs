@@ -306,12 +306,12 @@ impl Shell {
     }
 
     fn board_run(&self, repo: &Repository, ticket: &Ticket) -> Run {
-        use docket_core::ticket_state::{Herdr, Turn};
-        let facts = self.ticket_facts(repo, ticket);
-        match facts.herdr {
-            Herdr::Fresh(Some(build)) if build.turn == Turn::Ended && facts.report_at.is_some() => {
-                Run::HandedOff
-            }
+        use docket_core::board_evidence::{Herdr, Turn};
+        let has_report = self
+            .build_record(repo, ticket)
+            .is_some_and(|record| record.report_at.is_some());
+        match self.status_herdr(&ticket.id) {
+            Herdr::Fresh(Some(build)) if build.turn == Turn::Ended && has_report => Run::HandedOff,
             Herdr::Fresh(Some(_)) | Herdr::Last { build: Some(_), .. } => Run::Running,
             Herdr::Last { .. } | Herdr::Unavailable
                 if ticket.ticket_type != TicketType::Epic

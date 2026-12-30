@@ -14,12 +14,13 @@ use docket_core::{
     slots::{
         collision::CollisionVerdict,
         history::{Event, History, WaitLine},
+        line::{self, Slot},
         reading::{Reading, collision_waits},
     },
     steps::{OwnerStep, Steps},
     ticket_state::{
-        self as state, Answer, Build, Cause, Facts, Herdr, Slot, Stage, State, TicketRecord, Turn,
-        Unreadable, Wait, slot_line,
+        self as state, Answer, Build, Cause, Facts, Herdr, Stage, State, TicketRecord, Turn,
+        Unreadable, Wait,
     },
 };
 use jiff::Timestamp;
@@ -475,7 +476,7 @@ impl<'a> Slots<'a> {
         Self {
             runs,
             collisions,
-            line: ranked.map_or_else(BTreeMap::new, |r| slot_line::project(r, history)),
+            line: ranked.map_or_else(BTreeMap::new, |r| line::project(r, history)),
         }
     }
 

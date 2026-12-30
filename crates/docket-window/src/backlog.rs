@@ -531,28 +531,6 @@ impl Shell {
         self.finished_controls(repo, id, true, t, cx)
     }
 
-    pub(crate) fn begin_close_epic(&mut self, root: PathBuf, id: &str, cx: &mut Context<Self>) {
-        self.park_event((root, Place::Epic), id, Event::Close, cx);
-    }
-
-    pub(crate) fn epic_confirmation(
-        &self,
-        repo: &Repository,
-        id: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let place = (repo.root.as_path(), Place::Epic);
-        let row = self.parked_row(place).filter(|row| row.id == id)?;
-        if row.state == State::Reason {
-            self.park_field(id, place, t, cx)
-        } else if row.state == State::Confirming {
-            self.finished_controls(repo, id, false, t, cx)
-        } else {
-            None
-        }
-    }
-
     pub(crate) fn finished_controls(
         &self,
         repo: &Repository,
@@ -876,20 +854,6 @@ impl Shell {
             | State::Unreachable
             | State::Uncertain => self.park_message(key, t, cx),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn parity_backlog(repo: &Repository) -> BTreeSet<String> {
-        groups::plan(repo, repo.backlog())
-            .into_iter()
-            .flat_map(|group| {
-                group
-                    .parked
-                    .map(|epic| epic.id.clone())
-                    .into_iter()
-                    .chain(group.rows.into_iter().map(|(row, _)| row.ticket.id.clone()))
-            })
-            .collect()
     }
 
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {

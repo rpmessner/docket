@@ -10,7 +10,7 @@ use docket_core::{
     Repository, Ticket,
     column::Column,
     graph::State,
-    ticket_state::{self, Deck},
+    slots::line::{QueueOrder, Slot},
 };
 use gpui::{Div, FocusHandle, FontWeight, ScrollHandle, Stateful, div, prelude::*, px, rgb};
 
@@ -37,6 +37,12 @@ pub(super) struct Board {
 }
 
 impl Board {
+    pub(super) fn reset_scroll(&self) {
+        for handle in &self.scroll {
+            handle.set_offset(gpui::Point::default());
+        }
+    }
+
     pub(super) fn snapshot(&self) -> Self {
         Self {
             open_edge: self.open_edge,
@@ -260,9 +266,9 @@ impl Shell {
         if let Some(ready) = cards.get_mut(1) {
             ready.sort_by_cached_key(|(repo, ticket)| {
                 let deck = match self.status_slot(repo, &ticket.id) {
-                    ticket_state::Slot::Granted { .. } => Deck::Starting,
-                    ticket_state::Slot::Queued { place, .. } => Deck::Queued { place },
-                    ticket_state::Slot::None | ticket_state::Slot::Lapsed { .. } => Deck::Unranked,
+                    Slot::Granted { .. } => QueueOrder::Starting,
+                    Slot::Queued { place, .. } => QueueOrder::Queued { place },
+                    Slot::None | Slot::Lapsed { .. } => QueueOrder::Unranked,
                 };
                 let project = project_order.iter().position(|root| *root == repo.root);
                 (

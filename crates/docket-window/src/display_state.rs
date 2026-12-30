@@ -303,13 +303,21 @@ impl Shell {
         display
     }
 
+    pub(super) fn build_record(&self, repo: &Repository, ticket: &Ticket) -> Option<&BuildRecord> {
+        self.model
+            .as_ref()?
+            .status_records
+            .get(&repo.root)?
+            .get(&ticket.id)
+    }
+
     pub(super) fn ticket_facts<'a>(
         &'a self,
         repo: &'a Repository,
         ticket: &'a Ticket,
     ) -> Facts<'a> {
         let model = self.model.as_ref();
-        let record = model.and_then(|m| m.status_records.get(&repo.root)?.get(&ticket.id));
+        let record = self.build_record(repo, ticket);
         let unreadable = self.unreadable_record(repo, ticket).map(|bad| match bad {
             BadRecord::Hold => Unreadable::Hold,
             BadRecord::Question => Unreadable::Question,
@@ -366,7 +374,7 @@ impl Shell {
         facts
     }
 
-    fn status_herdr(&self, id: &str) -> Herdr {
+    pub(super) fn status_herdr(&self, id: &str) -> Herdr {
         let build = self
             .terminals
             .get(id)
@@ -524,7 +532,7 @@ impl Shell {
             return Slot::None;
         };
         // Before the first history sample, the rank still identifies live grants and waiters.
-        ticket_state::slot_line::project(reading, &[])
+        docket_core::slots::line::project(reading, &[])
             .remove(id)
             .unwrap_or_default()
     }
@@ -540,9 +548,6 @@ impl Shell {
     }
 
     pub(super) fn ticket_scope_stuck_count(&self) -> usize {
-        if let Some(count) = self.home_frame_stuck() {
-            return count;
-        }
         self.home_status_repos()
             .filter(|repo| self.all_projects() || self.checkout_root() == Some(repo.root.as_path()))
             .map(|repo| {
@@ -600,7 +605,7 @@ impl Slots {
         let history = history.as_deref().unwrap_or_default();
         let line = match ranked {
             crate::SlotReading::Ranked(reading) => {
-                Some(ticket_state::slot_line::project(reading, history))
+                Some(docket_core::slots::line::project(reading, history))
             }
             crate::SlotReading::Loading | crate::SlotReading::Paused(_) => None,
         };

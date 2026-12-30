@@ -2,6 +2,7 @@
 pub mod ages;
 pub mod ask;
 pub mod backlog;
+pub mod board_evidence;
 pub mod capacity;
 pub mod check;
 pub mod checkins;

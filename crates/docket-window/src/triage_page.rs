@@ -77,23 +77,6 @@ impl Shell {
         self.all_projects() || self.checkout_root() == Some(root)
     }
 
-    #[cfg(test)]
-    pub(crate) fn parity_triage(
-        &self,
-    ) -> std::collections::BTreeMap<(PathBuf, String), crate::display_state::ParityStatus> {
-        Page::read(self, self.ticket_clock())
-            .cards
-            .iter()
-            .map(|(key, card)| {
-                let source = (card.repo.root.clone(), key.id.to_owned());
-                (
-                    source,
-                    (card.answer.state, card.answer.reason.map(str::to_owned)),
-                )
-            })
-            .collect()
-    }
-
     pub(super) fn triage_ticket(&self) -> Option<(&Repository, &Ticket)> {
         let selected = self
             .triage_page

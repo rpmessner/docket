@@ -712,9 +712,7 @@ impl Shell {
                 .when(!(bookends && layout.narrow()), |pane| {
                     pane.child(self.ticket_tabs(t, cx))
                 });
-            if self.home_finder() && self.finder_visible() && !self.desk.step_preview.is_open() {
-                left = left.child(self.home_view(t, w, cx));
-            } else if let Some(repo) = self.repo().or_else(|| {
+            if let Some(repo) = self.repo().or_else(|| {
                 self.ticket_repos()
                     .first()
                     .copied()

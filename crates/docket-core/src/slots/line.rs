@@ -1,11 +1,35 @@
-use crate::{
-    slots::{
-        history::{Event, WaitLine},
-        reading::Reading,
-    },
-    ticket_state::Slot,
+use super::{
+    history::{Event, WaitLine},
+    reading::Reading,
 };
+use jiff::Timestamp;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Slot {
+    #[default]
+    None,
+    Granted {
+        at: Option<Timestamp>,
+    },
+    Lapsed {
+        at: Timestamp,
+    },
+    Queued {
+        place: usize,
+        continues: bool,
+    },
+}
+
+/// Sort live grants first, then by machine-wide place, then unranked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QueueOrder {
+    Starting,
+    Queued { place: usize },
+    Unranked,
+}
 
 /// A dry rank reports the grants it would write. They lead the line but do not
 /// count as Starting until a coordinator read actually records them.
