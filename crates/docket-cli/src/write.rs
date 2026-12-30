@@ -5,6 +5,7 @@ mod note;
 mod reopen;
 mod stage;
 mod update;
+pub(super) use new::create as new_ticket;
 
 use crate::{CliError, args::Args, output, usage};
 use docket_core::{Repository, Ticket};
@@ -163,7 +164,13 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),
-        ("new", words) => new::create(repo, words, options, &args.pictures),
+        ("new", words) => new_ticket(
+            repo,
+            words,
+            options,
+            &args.pictures,
+            std::env::var("HC_TERMINAL_ID").ok().as_deref(),
+        ),
         ("attach", [id]) => {
             let mut ticket = existing(repo, id)?;
             docket_core::ticket_pictures::append(root, &mut ticket, &args.pictures)?;
