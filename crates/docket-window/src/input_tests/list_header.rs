@@ -1,8 +1,5 @@
 use super::*;
-use docket_core::{
-    Role,
-    question::{Draft, Kind, Questions},
-};
+use docket_core::question::{Draft, Kind, Questions};
 
 struct TicketSeed<'a> {
     id: &'a str,
@@ -122,11 +119,9 @@ fn seed_harbour_list(repo_root: &std::path::Path) -> docket_core::Repository {
         put(tickets.join(format!("{}.md", item.id)), &body);
     }
 
-    let mut repo = docket_core::Repository::load(repo_root).expect("load harbour");
-    repo.edit_go("harbour-1", true, Some(Role::Owner))
-        .expect("go harbour-1");
-    repo.edit_go("harbour-2", true, Some(Role::Owner))
-        .expect("go harbour-2");
+    for id in ["harbour-1.1", "harbour-1.2", "harbour-2"] {
+        super::schedule_card(repo_root, id);
+    }
     docket_core::Repository::load(repo_root).expect("reload harbour")
 }
 

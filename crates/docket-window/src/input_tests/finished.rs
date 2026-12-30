@@ -1,5 +1,5 @@
 use super::*;
-use docket_core::{Repository, Role, Status, status::Event};
+use docket_core::{Repository, Status, status::Event};
 
 fn reload(s: &mut Session) {
     let root = s.dir.path().join("alpha");
@@ -14,10 +14,7 @@ fn reload(s: &mut Session) {
 fn open(width: f32, done: usize) -> Session {
     let mut s = Session::sized(width, 689.);
     let root = s.dir.path().join("alpha");
-    Repository::load(&root)
-        .unwrap()
-        .edit_go("test-1", true, Some(Role::Owner))
-        .unwrap();
+    super::schedule_card(&root, "test-1.1");
     Repository::write(&root, |repo| {
         let mut epic = repo.get("test-1").unwrap().clone();
         epic.title = "Release the atlas".into();
@@ -120,10 +117,7 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
             })
             .unwrap();
         }
-        Repository::load(&root)
-            .unwrap()
-            .edit_go("test-3", true, Some(Role::Owner))
-            .unwrap();
+        super::schedule_card(&root, "test-3");
         let repo = Repository::load(&root).unwrap();
         assert_eq!(
             repo.new_tickets()

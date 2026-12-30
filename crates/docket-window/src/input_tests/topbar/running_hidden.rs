@@ -6,7 +6,7 @@ use super::*;
 /// last, `OVERFLOW_PROJECT` (fb), loses its tab.
 fn session(width: f32, builds: &[&str]) -> Session {
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
-    let mut s = Session::with_shell(shell, dir, width, 720.);
+    let mut s = Session::with_shell(shell, dir, width, 720.).on_list();
     set_builds(&mut s, builds);
     s
 }
@@ -249,7 +249,7 @@ fn running_hidden_capture() {
         ("opens-1087", 1087, Dark, true),
     ] {
         let (shell, dir) = chips_evidence::fixture_shell_with_last_project("form-bench");
-        let mut s = Session::with_shell(shell, dir, f32::from(width), 720.);
+        let mut s = Session::with_shell(shell, dir, f32::from(width), 720.).on_list();
         set_builds(&mut s, &["fb-1", "fb-2", "fb-3", "fb-4", "fb-5", "dy-1"]);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()

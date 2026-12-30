@@ -1,6 +1,6 @@
 use super::{COMPLETE, Model, Request, Session, Write, fs};
 use crate::theme::Theme;
-use docket_core::{Repository, Role};
+use docket_core::Repository;
 use gpui::{MouseMoveEvent, PlatformInput, px};
 
 const CHILD: &str = "docket-dnc.37.17";
@@ -34,8 +34,7 @@ pub(super) fn fixture(width: f32) -> Session {
             .write_all(text.as_bytes())
             .unwrap();
     }
-    let mut repo = Repository::load(&root).unwrap();
-    repo.edit_go(PARENT, true, Some(Role::Owner)).unwrap();
+    super::schedule_card(&root, CHILD);
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     let dates = model.list_dates.get_mut(&root).unwrap();
@@ -414,10 +413,10 @@ fn shot_session(width: f32, full_width: bool, theme: Theme) -> Session {
         );
     }
 
-    let mut repo = Repository::load(&root).unwrap();
-    repo.edit_go("beacon-a1", true, Some(Role::Owner)).unwrap();
-    repo.edit_go("beacon-b2", true, Some(Role::Owner)).unwrap();
-    repo.edit_go("beacon-c7", true, Some(Role::Owner)).unwrap();
+    for id in ["beacon-a1", "beacon-b2", "beacon-c7"] {
+        super::schedule_card(&root, id);
+    }
+    let repo = Repository::load(&root).unwrap();
 
     let mut model = Model {
         theme,
