@@ -1134,11 +1134,56 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     assert_eq!(capacity.granted.len(), 0);
     clear_is_refused(&machine, &first);
     finish_stop_instruction(&machine, &first, &stop_instruction.id);
-    machine.exec(&["column", "clear", &first]);
+    assert_eq!(card(&machine, &first).wait_target(), None);
     let restarted = peer.next();
     let (_, resumed_run, ticket, _) = start(&restarted);
     assert_eq!(ticket, first);
     assert_ne!(resumed_run, run);
+    peer.disconnect();
+}
+
+#[test]
+fn resuming_a_stop_does_not_release_a_foreman_slot_before_finish() {
+    let machine = Machine::new();
+    let first = machine.ticket("Stop this");
+    let next = machine.ticket("Next");
+    schedule_card(&machine, &first);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    schedule_card(&machine, &next);
+    let stop: HasId = machine.read(&[
+        "instruction",
+        "new",
+        &first,
+        "--stop",
+        "--round",
+        "1",
+        "--terminal",
+        "t42",
+        "--text",
+        "Wait here",
+        "--json",
+    ]);
+    machine.exec(&[
+        "column",
+        "wait",
+        &first,
+        "--waits-on",
+        &format!("instruction:{}", stop.id),
+        "--reason",
+        "Wait here",
+    ]);
+    assert!(matches!(peer.next(), FromDocket::Stop { .. }));
+    finish_stop_instruction(&machine, &first, &stop.id);
+    assert_eq!(card(&machine, &first).wait_target(), None);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    assert!(capacity.granted.is_empty());
+    peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
+    assert!(matches!(peer.next(), FromDocket::Start { .. }));
     peer.disconnect();
 }
 

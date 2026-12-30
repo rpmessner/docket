@@ -6,7 +6,11 @@
 //! terminal tX] TEXT` (created as a stop) or `[instruction ID STATUS] EVIDENCE`
 //! (an outcome). Finding the instruction's terminal with Herdr stays with the caller.
 
-use crate::{Repository, RepositoryError, Ticket, repository::invalid};
+use crate::{
+    Repository, RepositoryError, Ticket,
+    column::{Actor, Change, Column, Event as ColumnEvent, Run},
+    repository::invalid,
+};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -510,12 +514,12 @@ pub struct Moved {
     pub status: Status,
     /// False when the instruction was already done and nothing was written.
     pub written: bool,
-    /// The ticket's stop hold was released because a resume completed.
+    /// The card's binding Stop wait was cleared because a resume completed.
     pub released: bool,
 }
 
 /// Record an outcome for one instruction, applying the lifecycle and its refusals.
-/// A completed resume releases the hold the stop placed on the ticket.
+/// A completed resume clears the wait the Stop placed on the card.
 /// # Errors
 /// Refuses what `instruct.py` refuses, with the same words.
 pub fn outcome(
@@ -561,7 +565,7 @@ pub fn outcome(
 }
 
 /// A completed instruction ends the stop only when no stop was binding after it,
-/// some stop was binding just before it, and the ticket is held on that stop.
+/// some stop was binding just before it, and the card still waits on that Stop.
 fn release_resumed(root: &Path, items: &[Item], saved: &Item) -> Result<bool, RepositoryError> {
     let at_completion: Vec<Item> = items
         .iter()
@@ -580,12 +584,39 @@ fn release_resumed(root: &Path, items: &[Item], saved: &Item) -> Result<bool, Re
     {
         return Ok(false);
     }
-    let repo = Repository::load(root)?;
-    let held = stops
+    let main = Repository::main_checkout(root)?;
+    let repo = Repository::load(&main)?;
+    let Some(ticket) = repo.get(&saved.ticket) else {
+        return Ok(false);
+    };
+    let Some(card) = ticket.column_move().filter(|card| {
+        card.column() == Column::Blocked
+            && card.wait_target().is_some_and(|target| {
+                stops
+                    .iter()
+                    .any(|stop| target.strip_prefix("instruction:") == Some(&stop.id))
+            })
+    }) else {
+        return Ok(false);
+    };
+    if ticket
+        .blocked_by
         .iter()
-        .any(|stop| repo.waits_on(&saved.ticket, &format!("instruction:{}", stop.id)));
-    if held {
-        repo.release(&saved.ticket)?;
+        .any(|id| !repo.blocker_closed(ticket, id))
+    {
+        return Ok(false);
     }
-    Ok(held)
+    Repository::move_column(
+        &main,
+        &saved.ticket,
+        Some(card),
+        Change {
+            cause: ColumnEvent::ClearWait,
+            actor: Actor::Docket,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )?;
+    Ok(true)
 }
