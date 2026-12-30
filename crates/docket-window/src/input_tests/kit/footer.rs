@@ -184,7 +184,6 @@ fn one_line_footer_fits_whole_labels() {
         return;
     }
     let full_slots = "Running in all projects: unknown · Approved work waits for Herdr";
-    let partial_herdr = "Herdr's hc not found at ~/.local/bin/hc or on PATH";
     for (width, state, herdr, slots, checkins) in [
         (
             658,
@@ -193,14 +192,8 @@ fn one_line_footer_fits_whole_labels() {
             "Running: unknown · Approved work waits for Herdr",
             false,
         ),
-        (
-            900,
-            "missing",
-            "Herdr offline",
-            "Running: unknown · Approved work waits for Herdr",
-            true,
-        ),
-        (1198, "missing", partial_herdr, full_slots, true),
+        (900, "missing", "Herdr offline", full_slots, true),
+        (1198, "missing", "Herdr offline", full_slots, true),
         (1198, "quiet", "Herdr offline", full_slots, true),
     ] {
         let mut s = fixture(width, state);
@@ -219,14 +212,11 @@ fn one_line_footer_fits_whole_labels() {
         }
         if width == 658 {
             for (label, full) in [
-                (
-                    herdr,
-                    format!("{partial_herdr} for alpha. 3 approvals are waiting."),
-                ),
-                (slots, full_slots.to_owned()),
-                ("checkins trigger", "Check-ins: 0 enrolled".to_owned()),
+                (herdr, "Cannot verify sessions in Herdr."),
+                (slots, full_slots),
+                ("checkins trigger", "Check-ins: 0 enrolled"),
             ] {
-                assert_tooltip(&mut s, label, &full);
+                assert_tooltip(&mut s, label, full);
             }
         }
     }

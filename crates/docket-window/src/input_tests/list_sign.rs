@@ -178,8 +178,14 @@ fn list_status_filters_and_navigation() {
         s.hit("Last change");
         assert!(s.bounds(CHILD).top() > s.bounds(PARENT).top());
         s.type_search(CHILD);
-        s.hit(CHILD);
-        assert_eq!(s.state().ticket_selection.as_deref(), Some(CHILD));
+        // The row's text is selectable; open the ticket from its right padding.
+        let row = s.bounds(CHILD);
+        s.click((row.right() - px(2.)).into(), row.center().y.into());
+        assert_eq!(
+            s.state().ticket_selection.as_deref(),
+            Some(CHILD),
+            "{width}px"
+        );
     }
 }
 

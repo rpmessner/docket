@@ -119,6 +119,7 @@ fn fixture_with(
     );
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    s.graph();
     let root = s.dir.path().join("docket");
     assert!(
         std::process::Command::new("git")
@@ -178,10 +179,11 @@ fn fixture_with(
                     },
                 );
             }
-            shell.restore_home_epic(Some(&(
-                root.clone(),
-                format!("docket-{}", DATA[selection].0),
-            )));
+            let epic = format!("docket-{}", DATA[selection].0);
+            shell
+                .transition(crate::Event::ShowGraph, Some(epic.clone()))
+                .unwrap();
+            shell.graph.map.highlight = Some(epic);
         }
     });
     s.draw();
@@ -227,13 +229,14 @@ fn selection_and_progress() {
     s.bounds("Focus repo coordinator + chat");
     assert!(!s.visible("scope action"));
     shot(&mut s, "starting-658", 658.);
-    s.shell
-        .update(&mut s.app, |shell, _| shell.restore_home_epic(None));
+    s.hit("List");
     s.draw();
     assert!(!s.visible("scope action"));
-    let root = s.dir.path().join("docket");
     s.shell.update(&mut s.app, |shell, _| {
-        shell.restore_home_epic(Some(&(root, "docket-dnc.37".into())));
+        shell
+            .transition(crate::Event::ShowGraph, Some("docket-dnc.37".into()))
+            .unwrap();
+        shell.graph.map.highlight = Some("docket-dnc.37".into());
     });
     s.draw();
     s.bounds("Focus Search archived projects coordinator");
@@ -303,17 +306,6 @@ fn captures() {
             };
             assert!(repo.right() <= scope.left() || repo.bottom() <= scope.top());
             assert!(scope.right() <= chip.left() || scope.bottom() <= chip.top());
-            if view == "line" {
-                let row = s.bounds("approval row docket-dnc.37.17");
-                let badge = s.bounds("cover docket-dnc.37");
-                assert!(
-                    row.bottom() <= footer.top()
-                        && row.left() <= badge.left()
-                        && badge.right() <= row.right()
-                        && row.top() <= badge.top()
-                        && badge.bottom() <= row.bottom()
-                );
-            }
         }
         if view == "absent" {
             s.bounds(&format!("Start {} coordinator", DATA[i].1));

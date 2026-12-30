@@ -51,7 +51,12 @@ fn forecast(store: &Questions, named: bool, count: usize) -> String {
 
 mod charts;
 fn station(width: u16, named: bool, count: usize) -> Card {
-    let card = Card::with_proposal(width, |store| forecast(store, named, count));
+    let mut card = Card::with_proposal(width, |store| forecast(store, named, count));
+    card.s.hit("List");
+    if width == 658 {
+        card.s.hit("Decisions");
+    }
+    card.s.hit("Questions");
     charts::draw(card.s.dir.path());
     card
 }

@@ -501,6 +501,11 @@ fn design_card_at_both_widths() {
 fn failed_option_has_no_pick_until_retry() {
     for width in [658, 1198] {
         let mut card = Card::new(width);
+        card.s.hit("List");
+        if width == 658 {
+            card.s.hit("Decisions");
+        }
+        card.s.hit("Questions");
         let file = card.s.dir.path().join("fail");
         fs::File::create_new(&file).unwrap();
         let s = &mut card.s;
