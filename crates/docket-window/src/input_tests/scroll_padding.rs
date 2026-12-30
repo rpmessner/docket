@@ -133,14 +133,14 @@ fn text_bottom(s: &mut Session, needle: &str) -> gpui::Pixels {
 }
 
 #[test]
-fn reader_and_document_scroll_clear_fixed_bottom_bars() {
+fn reader_and_document_scroll_clear_the_bottom_edge() {
     let mut failures = Vec::new();
     for width in [658_u16, 1198] {
         let mut s = fixture(f32::from(width), 700.);
         s.open_fixture_ticket(ID);
         s.draw();
 
-        // 1. Ticket reader scrolled to end clears the action footer.
+        // 1. Ticket reader scrolled to end clears the fixed Chat action.
         let vp = s.bounds("reader viewport");
         let max_ticket = s.shell.update(&mut s.app, |shell, _| {
             let max = shell.scroll.drawer.max_offset();
@@ -149,14 +149,14 @@ fn reader_and_document_scroll_clear_fixed_bottom_bars() {
         });
         assert!(max_ticket.y > px(0.));
         s.draw();
-        let footer = s.bounds("reader footer");
+        let chat = s.bounds("Chat about this");
         let last_ticket = text_bottom(&mut s, LAST_TICKET_LINE);
         save_shot(&mut s, &format!("ticket-{width}"));
-        if !(last_ticket + px(MIN_BOTTOM_PAD) <= vp.bottom() && vp.bottom() < footer.top()) {
+        if !(last_ticket + px(MIN_BOTTOM_PAD) <= vp.bottom() && vp.bottom() < chat.top()) {
             failures.push(format!(
-                "ticket {width}: last={last_ticket:?} vp_bot={:?} footer_top={:?}",
+                "ticket {width}: last={last_ticket:?} vp_bot={:?} chat_top={:?}",
                 vp.bottom(),
-                footer.top()
+                chat.top()
             ));
         }
 
