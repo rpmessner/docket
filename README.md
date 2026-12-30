@@ -964,6 +964,40 @@ Notices go through Herdr's `hc`; without it docket still records everything
 and sends nothing. Host integrations sit behind one crate: `docs/platform.md` lists them and what
 a macOS port needs.
 
+### Project settings
+
+Each project's approvals, stages, checks and release steps start from a template
+(today's project type) and record only what differs. Open a project's **Settings** in the window's **Projects**
+menu, or use `docket settings` in the checkout. Both follow the same rules and show
+the same preview.
+
+```sh
+docket settings show                            # saved values beside the template's
+docket settings change <setting=value> --owner  # stage a change
+docket settings preview --owner                 # stricter: now; looser: later builds
+docket settings save --why "..." --owner        # a new version, kept in history
+docket settings history                         # who, when and why
+```
+
+- A stricter change applies at once. A looser one, or one whose direction isn't
+  obvious, applies only to builds that start afterwards.
+- When a build starts, docket keeps a copy of its rules that agents can't edit. At
+  merge, each setting takes the stricter of that copy and the current settings. A
+  build with no copy needs the owner's Approve.
+- Agents can't change settings. A merge always uses the exact commit that was
+  checked, and changes to the guards always need Approve.
+- `docket settings connect` links this machine to the owner's private settings
+  repository, and `docket settings sync` sends and receives saved settings. Until
+  that one-time step, settings are saved on this machine only, and the screen says
+  so. Exceptions for one machine use `docket settings local`.
+- Missing or unreadable settings fall back to the last good copy, with its age.
+  With no copy, everything needs Approve.
+
+A project moves over from its type only when the owner confirms; until then it keeps
+today's files and rules. Projects that have moved follow their settings at merge
+(see the `settings_allowed` reason above). The full design is
+[docs/specs/project-settings.md](docs/specs/project-settings.md).
+
 ### Keep design pictures local
 
 Before filing the project's first design question, add `local_design_pictures = true`

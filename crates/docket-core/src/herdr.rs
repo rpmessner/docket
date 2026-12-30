@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod agy_coordinator;
 mod build_shortcut;
 pub mod owner_chat;
 pub use build_shortcut::{BuildShortcut, LocalBuild};
@@ -86,6 +87,9 @@ pub(crate) struct Labels {
     pub(crate) space: Option<String>,
     #[serde(rename = "session-agent")]
     pub(crate) session_agent: Option<String>,
+    pub(crate) session: Option<String>,
+    #[serde(rename = "session-model")]
+    pub(crate) session_model: Option<String>,
     #[serde(default, deserialize_with = "present_scope")]
     pub(crate) scope: Option<String>,
 }

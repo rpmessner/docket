@@ -170,6 +170,20 @@ fn needs_window(args: &Args<'_>) -> bool {
     ) || (args.cmd.path == "hold" && !args.options.contains_key("--list"))
 }
 
+fn agy_session_hook(input: &[String]) -> io::Result<bool> {
+    use docket_core::herdr::{agy_coordinator, owner_chat};
+    let [name] = input else {
+        return Ok(false);
+    };
+    match name.as_str() {
+        agy_coordinator::SESSION_HOOK => agy_coordinator::record_session(io::stdin().lock())?,
+        owner_chat::SESSION_HOOK => owner_chat::record_session(io::stdin().lock())?,
+        _ => return Ok(false),
+    }
+    io::stdout().lock().write_all(b"{}\n")?;
+    Ok(true)
+}
+
 fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
     let mut input = env::args_os()
         .skip(1)
@@ -189,9 +203,7 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
         install_receipt::run(args)?;
         return Ok(ExitCode::SUCCESS);
     }
-    if input == [docket_core::herdr::owner_chat::SESSION_HOOK] {
-        docket_core::herdr::owner_chat::record_session(io::stdin().lock())?;
-        io::stdout().lock().write_all(b"{}\n")?;
+    if agy_session_hook(&input)? {
         return Ok(ExitCode::SUCCESS);
     }
     if updater_command(&input)? {

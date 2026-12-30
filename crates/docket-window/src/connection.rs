@@ -33,6 +33,7 @@ use std::{
 enum LaunchNotice {
     CoordinatorOnly,
     Diagnostic(String),
+    GuardError(String),
     InlineError(String),
 }
 
@@ -457,9 +458,21 @@ impl Shell {
                 t.muted,
             ),
             LaunchNotice::Diagnostic(reason) => (reason.as_str(), t.colors[2]),
-            LaunchNotice::InlineError(_) => return None,
+            LaunchNotice::GuardError(_) | LaunchNotice::InlineError(_) => return None,
         };
         Some(message("launch-result", text.into(), t, cx).text_color(rgb(color)))
+    }
+
+    pub(super) fn coordinator_guard_error(&self) -> Option<&str> {
+        if self.all_projects() {
+            return None;
+        }
+        let (_, LaunchNotice::GuardError(reason)) =
+            self.connections.launch_notices.get(self.checkout_root()?)?
+        else {
+            return None;
+        };
+        Some(reason)
     }
 
     pub(super) fn fit_offline_footer(&self, root: &Path) -> bool {

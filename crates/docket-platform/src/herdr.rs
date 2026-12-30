@@ -72,6 +72,12 @@ pub fn terminal_docket_environment() -> io::Result<Vec<OsString>> {
     Ok(args)
 }
 
+/// The shared shell guard's owner-controlled merge approval switch.
+#[must_use]
+pub fn merge_approval_switch(home: &Path) -> PathBuf {
+    home.join(".config/docket/require-merge-approval")
+}
+
 /// Legacy issue-chat declaration. The path is fixed even when `XDG_CONFIG_HOME` is set.
 #[must_use]
 pub fn issue_chat_declaration_path(home: &Path) -> PathBuf {
