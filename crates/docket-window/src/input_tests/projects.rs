@@ -193,8 +193,8 @@ fn grouped_list_reader_keeps_its_checkout_through_history() {
 
 #[test]
 fn grouped_backlog_writes_to_the_row_checkout() {
-    let mut s = three_projects(1198.);
     use docket_core::column::Column;
+    let mut s = three_projects(1198.);
 
     s.click_target("Column Backlog");
     saved_board::drag_card(&mut s, "alpha-2", "Ready");
@@ -646,6 +646,7 @@ fn all_projects_question_opens_its_own_ticket() {
             s.click_target("Decisions");
         }
         s.hit(&format!("decision alpha {id}"));
+        s.bounds("Accept");
         s.click_target("question ticket test-1.1");
         assert!(s.state().all_projects);
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
@@ -653,11 +654,8 @@ fn all_projects_question_opens_its_own_ticket() {
             assert!(shell.repo().unwrap().root.ends_with("alpha"));
         });
         s.hit("Close");
-        s.bounds(if width < 860. {
-            "Back to list"
-        } else {
-            "desk queue tab"
-        });
+        s.bounds("Accept");
+        s.bounds("question ticket test-1.1");
     }
 }
 

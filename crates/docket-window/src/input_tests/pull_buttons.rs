@@ -295,6 +295,11 @@ fn check_disabled_approval(s: &mut Session, root: &std::path::Path, state: &str)
 fn stationary_actions_and_guarded_approval() {
     for width in [1000, 658, 1198] {
         let mut s = fixture(width, 1100.);
+        if s.visible("Tickets") {
+            s.click_target("Tickets");
+        }
+        s.click_target("Board");
+        s.hit("Pull requests");
         let root = s.dir.path().join("alpha");
         let mut reference = None;
         let mut ready_y = None;

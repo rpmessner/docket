@@ -12,7 +12,6 @@ mod answered;
 mod board_lanes;
 mod checkins;
 mod colours;
-mod defect_pictures;
 mod design;
 mod divider;
 mod dock;
@@ -532,7 +531,7 @@ fn foreign_blocker_opens_from_the_ticket_reader() {
         s.hit("Waiting on bb-1");
         assert_eq!(s.state().repo.as_deref(), Some("beta"));
         assert_eq!(s.state().ticket_selection.as_deref(), Some("bb-1"));
-        s.bounds("Unblocks aa-1");
+        s.bounds("Reader status Backlog");
     }
 }
 

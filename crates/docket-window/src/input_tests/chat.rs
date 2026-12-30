@@ -54,7 +54,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
     } else {
         Ok(docket_core::herdr::Snapshot::default())
     });
-    let mut s = Session::with_shell(shell, dir, width.into(), height);
+    let mut s = Session::with_shell(shell, dir, width.into(), height).on_list();
     if width == 658 {
         s.hit("Decisions");
     }

@@ -53,7 +53,7 @@ fn clearing_the_mark_closes_the_card() {
 /// Shows `failure`'s copy after a relaunch that left the window open, and
 /// returns every painted name.
 fn fail_relaunch(failure: Failure, reason: &str) -> (Session, Vec<String>) {
-    let mut s = Session::sized(1200., 800.);
+    let mut s = Session::sized(1200., 800.).on_list();
     set_mark(&mut s, Some(Relation::CliNewer));
     s.shell.update(&mut s.app, Shell::toggle_revision);
     s.shell.update(&mut s.app, |shell, _| {

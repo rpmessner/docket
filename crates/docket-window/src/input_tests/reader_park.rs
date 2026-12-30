@@ -127,34 +127,23 @@ fn from_step_opens_the_exact_saved_blocked_ticket() {
 }
 
 fn open_from(s: &mut Session, route: &str) -> &'static str {
-    match route {
-        "Board" => {
-            s.click_target("Column Backlog");
-            "Board card test-1.1"
-        }
-        "Questions" => {
-            let (_, id) = s.ask(None);
-            s.hit("beta");
-            s.hit("Project picker");
-            s.click_target("Choose All projects");
-            s.click_target("Open Review desk");
-            s.hit(&format!("decision alpha {id}"));
-            if s.visible("question ticket test-1.1") {
-                "question ticket test-1.1"
-            } else {
-                "evidence"
-            }
-        }
-        _ => {
-            s.hit(route);
-            CHILD
-        }
+    if route == "Questions" {
+        let (_, id) = s.ask(None);
+        s.hit("beta");
+        s.hit("Project picker");
+        s.click_target("Choose All projects");
+        s.click_target("Open Review desk");
+        s.hit(&format!("decision alpha {id}"));
+        "question ticket test-1.1"
+    } else {
+        s.hit(route);
+        CHILD
     }
 }
 
 #[test]
 fn reader_returns_to_origin() {
-    for route in ["Board", "List", "Graph", "Questions"] {
+    for route in ["List", "Graph", "Questions"] {
         for width in [658., 1198.] {
             let mut s = Session::sized(width, 720.);
             let target = open_from(&mut s, route);

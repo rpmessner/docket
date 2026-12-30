@@ -1,3 +1,4 @@
+use super::super::{block_card, schedule_card, start_card};
 use super::{ATLAS, CLAIM, Session, Shell, TicketSpec, atlas_shell, go_action};
 use docket_core::{
     Repository,
@@ -82,8 +83,6 @@ fn atlas(appearance: Appearance) -> (Shell, tempfile::TempDir) {
     super::super::isolate_herdr();
     let (mut shell, dir) = atlas_shell(EXTRA, appearance);
     let root = dir.path().join("atlas");
-    use super::super::{block_card, schedule_card, start_card};
-
     schedule_card(&root, SLOT);
     start_card(&root, ENDED);
     for id in ["atlas-2.1", "atlas-2.2"] {
