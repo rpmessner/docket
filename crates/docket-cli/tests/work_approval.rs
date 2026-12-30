@@ -1,7 +1,10 @@
+mod board_fixture;
+mod executable;
 mod support;
 
 #[cfg(test)]
 mod tests {
+    use docket_core::column::{Actor, Column, Event, Run};
     use std::{
         collections::BTreeMap,
         fs,
@@ -31,6 +34,7 @@ mod tests {
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .args(args)
             .output()
             .expect("docket")
@@ -56,19 +60,6 @@ mod tests {
         dir
     }
 
-    #[derive(serde::Deserialize, Debug, Eq, PartialEq)]
-    #[serde(deny_unknown_fields)]
-    struct Mark {
-        by: String,
-        at: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Approved {
-        id: String,
-        go: Mark,
-        pickup: Option<String>,
-    }
-
     #[test]
     fn owner_request_is_a_source_not_a_role() {
         let dir = scratch();
@@ -84,38 +75,40 @@ mod tests {
             quote,
             "--json",
         ];
-        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
-            .current_dir(root)
-            .envs(super::support::sandbox(root))
-            .env("HC_TERMINAL_ID", "t84")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        let row: Approved = serde_json::from_slice(&out.stdout).unwrap();
-        let id = &row.id;
-        assert_eq!(row.go.by, "owner_request");
-        let [ready]: [Approved; 1] =
-            serde_json::from_str(&ok(root, &["ready", "--go", "--json"])).unwrap();
-        assert_eq!(ready.go, row.go);
-        assert_eq!(ready.pickup.as_deref(), Some("waiting_for_undo"));
-        assert_eq!(
-            ok(root, &["ready", "--go", "--unclaimed", "--json"]).trim(),
-            "[]"
+        super::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o700,
         );
-        let history = root.join(".git/docket/go/history").join(id);
-        let record: docket_core::owner_request::Request =
-            serde_json::from_slice(&fs::read(&history).unwrap()).unwrap();
-        assert_eq!(record.quote, quote);
-        assert_eq!(record.terminal, "t84");
-        assert_eq!(record.at, row.go.at);
+        ok(root, &["build-limit", "1", "--owner"]);
+        let before = jiff::Timestamp::now();
+        let out = request(root, &args, true);
+        let after = jiff::Timestamp::now();
+        assert!(out.status.success(), "{out:?}");
+        let row: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let id = row["id"].as_str().unwrap();
+        let shown: serde_json::Value =
+            serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
+        let provenance = &shown["provenance"];
+        assert_eq!(provenance["raised_by"], "owner");
+        assert_eq!(provenance["source_kind"], "owner_chat");
+        assert_eq!(provenance["source_ref"], "t72");
+        let filed: jiff::Timestamp = provenance["raised_at"].as_str().unwrap().parse().unwrap();
+        assert!((before..=after).contains(&filed));
+        assert!(shown.get("go").is_none());
+        let board = docket_core::Repository::load(root).unwrap();
+        assert_eq!(board.get(id).unwrap().column(), Column::Backlog);
+        assert_eq!(ok(root, &["ready", "--json"]).trim(), "[]");
+        let capacity: serde_json::Value =
+            serde_json::from_str(&ok(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(capacity["free"], 1, "{capacity}");
+        assert_eq!(capacity["granted"], serde_json::json!([]));
         assert!(
             !fs::read_to_string(root.join(format!("tickets/{id}.md")))
                 .unwrap()
                 .contains("restore the menu")
         );
-        fs::remove_file(history).unwrap();
-        assert!(!run(root, &["ready", "--go", "--json"]).status.success());
+        assert!(!root.join(".git/docket/go").exists());
     }
 
     fn request(root: &Path, args: &[&str], herdr: bool) -> Output {
@@ -138,7 +131,6 @@ mod tests {
         for (proposal, text, kind, live) in [
             (body, " \n", "bug", true),
             ("missing", quote, "task", true),
-            (body, quote, "epic", true),
             (body, quote, "task", false),
         ] {
             let out = request(
@@ -165,8 +157,16 @@ mod tests {
         seed(root, COMPLETE);
         for args in [
             vec!["update", "test-1", "--owner-request", quote],
-            vec!["go", "test-1"],
-            vec!["triage", "test-1", "mark-go"],
+            vec![
+                "new",
+                "Fix",
+                "--body",
+                body,
+                "--owner-request",
+                quote,
+                "--provenance",
+                r#"{"raised_by":"owner","source_kind":"owner_chat","source_ref":"t72","raised_at":"2026-12-16T15:20:00Z"}"#,
+            ],
             vec![
                 "new",
                 "Fix",
@@ -191,136 +191,12 @@ mod tests {
                 "owner_request",
             ],
         );
-        assert_eq!(ok(root, &["ready", "--go", "--json"]).trim(), "[]");
+        assert_eq!(ok(root, &["ready", "--json"]).trim(), "[]");
         let path = root.join("tickets/test-1.md");
         fs::remove_file(&path).unwrap();
         seed(root, &format!("{COMPLETE}\n--owner-request {quote}\n"));
-        assert_eq!(ok(root, &["ready", "--go", "--json"]).trim(), "[]");
-        fs::remove_file(path).unwrap();
-        seed(
-            root,
-            &COMPLETE.replace(
-                "priority: 2",
-                "priority: 2\ngo: {by: owner_request, at: 2026-12-16T15:42:00Z}",
-            ),
-        );
-        assert!(!run(root, &["ready", "--go", "--json"]).status.success());
+        assert_eq!(ok(root, &["ready", "--json"]).trim(), "[]");
         assert!(!root.join(".git/docket/go/history").exists());
-    }
-
-    #[test]
-    fn request_undo_rechecks_and_keeps_history_under_an_epic() {
-        use docket_core::{Repository, Role::Owner, Triage};
-        let dir = scratch();
-        let root = dir.path();
-        seed(root, &COMPLETE.replace("type: task", "type: epic"));
-        ok(root, &["go", "test-1", "--owner"]);
-        let body = COMPLETE.split_once("\n---\n").unwrap().1;
-        let out = request(
-            root,
-            &[
-                "new",
-                "Fix",
-                "--body",
-                body,
-                "--parent",
-                "test-1",
-                "--owner-request",
-                "Fix search",
-            ],
-            true,
-        );
-        assert!(out.status.success(), "{out:?}");
-        let id = "test-1.1";
-        let history = root.join(".git/docket/go/history").join(id);
-        let original = fs::read(&history).unwrap();
-        assert!(
-            !run(root, &["update", id, "--type", "epic"])
-                .status
-                .success()
-        );
-        ok(
-            root,
-            &[
-                "update",
-                id,
-                "--title",
-                "Edited",
-                "--labels",
-                "edited",
-                "--body",
-                &body.replace("archived", "past"),
-            ],
-        );
-        let load = || Repository::load(root).unwrap();
-        let mut stale = load();
-        let idle = std::collections::BTreeSet::new();
-        let live = std::collections::BTreeSet::from([id.to_owned()]);
-        for reading in [None, Some(&live)] {
-            assert!(load().withdraw_approval(id, true, reading, Owner).is_err());
-        }
-        ok(root, &["update", id, "--status", "in_progress"]);
-        assert!(
-            stale
-                .withdraw_approval(id, true, Some(&idle), Owner)
-                .is_err()
-        );
-        assert!(
-            load()
-                .withdraw_approval(id, true, Some(&idle), Owner)
-                .is_err()
-        );
-        ok(root, &["update", id, "--status", "open"]);
-        let mut stale = load();
-        load()
-            .withdraw_approval(id, true, Some(&idle), Owner)
-            .unwrap();
-        assert!(load().get(id).unwrap().is_backlogged());
-        assert!(load().go_source(id).is_none());
-        assert!(!ok(root, &["ready", "--go", "--json"]).contains(id));
-        Repository::triage(root, id, Triage::MarkGo, Owner).unwrap();
-        assert!(
-            stale
-                .withdraw_approval(id, true, Some(&idle), Owner)
-                .is_err()
-        );
-        let row: Approved = serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
-        assert_eq!(row.go.by, "owner");
-        assert_eq!(fs::read(history).unwrap(), original);
-    }
-
-    #[test]
-    fn reader_restore_after_a_request_is_a_separate_owner_grant() {
-        use docket_core::{Repository, Role::Owner};
-        let dir = scratch();
-        let root = dir.path();
-        let body = COMPLETE.split_once("\n---\n").unwrap().1;
-        let out = request(
-            root,
-            &[
-                "new",
-                "Fix",
-                "--body",
-                body,
-                "--owner-request",
-                "Fix search",
-                "--json",
-            ],
-            true,
-        );
-        let row: Approved = serde_json::from_slice(&out.stdout).unwrap();
-        let idle = std::collections::BTreeSet::new();
-        let mut repo = Repository::load(root).unwrap();
-        let receipt = repo
-            .withdraw_approval(&row.id, true, Some(&idle), Owner)
-            .unwrap();
-        receipt
-            .restore_approval(&mut repo, Some(&idle), Owner)
-            .unwrap();
-        let restored: Approved =
-            serde_json::from_str(&ok(root, &["show", &row.id, "--json"])).unwrap();
-        assert_eq!(restored.go.by, "owner");
-        assert_ne!(restored.go.at, row.go.at);
     }
 
     fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -415,11 +291,11 @@ mod tests {
     }
 
     #[test]
-    fn update_refuses_visual_yes_with_same_line_prose_on_approved_ticket() {
+    fn update_refuses_visual_yes_with_same_line_prose_on_ready_card() {
         let dir = scratch();
         let root = dir.path();
         seed(root, COMPLETE);
-        ok(root, &["go", "test-1", "--owner"]);
+        schedule(root, "test-1");
         let body = COMPLETE
             .split_once("\n---\n")
             .unwrap()
@@ -457,8 +333,12 @@ mod tests {
         assert_eq!(snapshot(root), before);
     }
 
+    fn schedule(root: &Path, id: &str) {
+        super::board_fixture::move_card(root, id, Actor::Owner, Event::Schedule, Run::Idle);
+    }
+
     #[test]
-    fn short_form_repair_and_visual_pickup() {
+    fn short_form_visual_answers_and_design_admission() {
         #[derive(serde::Deserialize)]
         struct Created {
             id: String,
@@ -469,18 +349,14 @@ mod tests {
             visual: String,
             visual_quote: Option<String>,
         }
-        #[derive(serde::Deserialize)]
-        struct Ready {
-            pickup: String,
-        }
-        for (answer, visual, quote, pickup) in [
-            ("No", "no", None, "unclaimed"),
-            ("Yes", "yes", None, "needs_design"),
+        for (answer, visual, quote, job) in [
+            ("No", "no", None, "new"),
+            ("Yes", "yes", None, "design_round"),
             (
                 "Specified\n> Move it left.\n> Keep the colour.",
                 "specified",
                 Some("Move it left.\nKeep the colour."),
-                "unclaimed",
+                "new",
             ),
         ] {
             let dir = scratch();
@@ -507,17 +383,27 @@ mod tests {
                     assert!(!run(root, &args).status.success());
                 }
             }
-            ok(root, &["go", id, "--owner"]);
-            let ready = ok(root, &["ready", "--go", "--json"]);
-            assert!(!ready.contains("\"visual\":") && !ready.contains("\"visual_quote\":"));
-            let [row]: [Ready; 1] = serde_json::from_str(&ready).unwrap();
-            assert_eq!(row.pickup, pickup);
+            schedule(root, id);
+            let ready = ok(root, &["ready", "--json"]);
+            let [row]: [Created; 1] = serde_json::from_str(&ready).unwrap();
+            assert_eq!(row.id, id);
+            super::executable::install(
+                &root.join("hc"),
+                "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+                0o700,
+            );
+            ok(root, &["build-limit", "1", "--owner"]);
+            let capacity: serde_json::Value =
+                serde_json::from_str(&ok(root, &["capacity", "--json"])).unwrap();
+            assert_eq!(capacity["next"], serde_json::json!([id]), "{capacity}");
+            assert_eq!(capacity["granted"][0]["job"], job, "{capacity}");
         }
     }
 
     #[test]
-    fn approved_visual_edits_guard_only_the_specified_contract() {
+    fn ready_card_visual_edits_enforce_the_specified_contract() {
         let specified = "## Visual change\nSpecified\n> Move it left.";
+        let valid_body = COMPLETE.split_once("\n---\n").unwrap().1;
         for (answer, edit, value, accepted) in [
             ("Specified\n> Move it left.", "--labels", "design", false),
             (
@@ -541,8 +427,10 @@ mod tests {
                 ticket = ticket.replace("labels: []", "labels: [design]");
             }
             seed(root, &ticket);
-            ok(root, &["go", "test-1", "--owner"]);
+            schedule(root, "test-1");
             let before = snapshot(root);
+            let edited = valid_body.replace("## Visual change\nNo", value);
+            let value = if edit == "--body" { &edited } else { value };
             let result = run(root, &["update", "test-1", edit, value]);
             assert_eq!(
                 result.status.success(),
@@ -603,11 +491,23 @@ mod tests {
     }
 
     #[test]
-    fn parking_does_not_require_repair_but_replacing_the_proposal_does() {
+    fn putting_a_card_aside_preserves_the_incomplete_proposal() {
         let dir = scratch();
         let root = dir.path();
         seed(root, &incomplete());
-        ok(root, &["update", "test-1", "--status", "deferred"]);
+        schedule(root, "test-1");
+        let moved = super::board_fixture::move_card(
+            root,
+            "test-1",
+            Actor::Owner,
+            Event::PutAside,
+            Run::Idle,
+        );
+        assert_eq!(moved.column(), Column::Backlog);
+        assert_eq!(
+            fs::read_to_string(root.join("tickets/test-1.md")).unwrap(),
+            incomplete()
+        );
         refuse(
             root,
             &[
@@ -628,16 +528,9 @@ mod tests {
         seed(root, &incomplete());
         let warning = format!("test-1: {GAPS}");
         assert!(ok(root, &["check", "--json"]).contains(&warning));
-        refuse(root, &["go", "test-1", "--owner"], GAPS);
         ok(root, &["note", "test-1", "Keep this note"]);
         assert!(ok(root, &["check", "--json"]).contains(&warning));
-        for args in [
-            &["update", "test-1", "--type", "feature"][..],
-            &["go", "test-1", "--owner"],
-            &["triage", "test-1", "bring-back", "--owner"],
-        ] {
-            refuse(root, args, GAPS);
-        }
+        refuse(root, &["update", "test-1", "--type", "feature"], GAPS);
         let text = fs::read_to_string(file).expect("ticket");
         let notes = text.split_once("## Notes").expect("notes").1;
         let body = format!(
@@ -661,27 +554,24 @@ mod tests {
             ],
             "Missing: ## Touches.",
         );
-        assert!(ok(root, &["go", "test-1", "--owner"]).contains("Keep this note"));
+        assert!(ok(root, &["show", "test-1"]).contains("Keep this note"));
     }
 
     #[test]
-    fn close_and_park_legacy_work_but_refuse_reopen() {
+    fn close_incomplete_work_but_require_a_proposal_to_reopen() {
         let dir = scratch();
         let root = dir.path();
         seed(root, &incomplete());
-        ok(root, &["triage", "test-1", "park", "--owner"]);
-        assert!(!ok(root, &["check", "--json"]).contains(GAPS));
-        refuse(root, &["go", "test-1", "--owner"], GAPS);
         ok(root, &["close", "test-1", "--reason", "done"]);
+        assert!(!ok(root, &["check", "--json"]).contains(GAPS));
         refuse(root, &["reopen", "test-1"], GAPS);
     }
 
     #[test]
-    fn retry_from_stderr_for_child_of_approved_epic() {
+    fn retry_from_stderr_for_child_of_an_epic() {
         let dir = scratch();
         let root = dir.path();
         seed(root, &COMPLETE.replace("type: task", "type: epic"));
-        ok(root, &["go", "test-1", "--owner"]);
         let mut args = vec![
             "new", "Search", "--type", "chore", "--parent", "test-1", "--body",
         ];
