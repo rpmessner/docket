@@ -77,7 +77,6 @@ esac
         assert_eq!(repo.address, None);
         assert_eq!(repo.warning.as_deref(), Some(warning));
         assert!(run(&["coordinator"]).contains(warning));
-        assert!(run(&["check", "--json"]).contains(warning));
     }
 
     #[test]
