@@ -101,6 +101,16 @@ fn ticket_text(
                 .gap_2()
                 .child(div().min_w_0().truncate().child(meta))
                 .children(approval)
+                .when(row.display.column.is_some(), |row_view| {
+                    let label = row.display.label();
+                    row_view.child(
+                        row.display
+                            .status
+                            .text(t)
+                            .map(crate::hit!(format!("List {} {label}", row.id)))
+                            .child(cell(7, label.to_owned())),
+                    )
+                })
                 .child(progress.render(t, &row.id, |label| cell(2, label))),
         );
     }
@@ -112,7 +122,7 @@ fn ticket_text(
         .children(approval)
         .child(ticket_meta(row, meta, parent, t, cx));
     let status = row.display.status;
-    let label = status.label();
+    let label = row.display.label();
     let state = status
         .text(t)
         .map(crate::hit!(format!("List {} {label}", row.id)))
@@ -246,6 +256,43 @@ fn approved_legend(t: Theme) -> Div {
         .map(crate::hit!("List Approved"))
         .child("= Approved")
 }
+fn saved_column_controls(
+    t: Theme,
+    f: &Filters,
+    compact: bool,
+    mut controls: Div,
+    cx: &Context<Shell>,
+) -> Div {
+    let columns = crate::home::BOARD_COLUMNS;
+    for (index, col) in columns.into_iter().enumerate() {
+        controls = controls.child(
+            crate::kit::status(
+                t,
+                col.label(),
+                crate::home::column_ink(col, t),
+                f.columns.contains(&col).into(),
+                index == 0,
+                index.saturating_add(1) == columns.len(),
+            )
+            .when(compact, |button| button.px(px(5.)))
+            .map(crate::hit!(format!("List status {}", col.label())))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.change(
+                    |f| {
+                        if f.columns.contains(&col) {
+                            f.columns.retain(|&c| c != col);
+                        } else {
+                            f.columns.push(col);
+                        }
+                    },
+                    cx,
+                );
+            })),
+        );
+    }
+    controls
+}
+
 enum Entry {
     Section(PathBuf, usize),
     Ticket(PathBuf, Row),
@@ -382,6 +429,7 @@ impl Shell {
         cx.notify();
     }
     fn status_controls(
+        &self,
         t: Theme,
         f: &Filters,
         remote: Option<&[State]>,
@@ -423,6 +471,8 @@ impl Shell {
                     })),
                 );
             }
+        } else if self.saved_columns_view() {
+            return saved_column_controls(t, f, compact, controls, cx);
         } else {
             for (index, state) in ORDER.into_iter().enumerate() {
                 let label = StatusLabel(Some(state));
@@ -471,6 +521,7 @@ impl Shell {
     }
 
     pub(crate) fn list_controls(
+        &self,
         t: Theme,
         f: &Filters,
         remote: Option<&[State]>,
@@ -504,7 +555,7 @@ impl Shell {
                 line()
                     .when(compact, Styled::gap_1)
                     .child("Status")
-                    .child(Self::status_controls(t, f, remote, compact, cx)),
+                    .child(self.status_controls(t, f, remote, compact, cx)),
             )
             .child(
                 line()
@@ -513,7 +564,7 @@ impl Shell {
                     .child(sorting),
             )
     }
-    fn list_heading(t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
+    fn list_heading(&self, t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
         let mut heading = line().child("List").child(
             div()
                 .text_xs()
@@ -521,6 +572,9 @@ impl Shell {
                 .map(crate::hit!("List count"))
                 .child(Theme::count_bracket(matches)),
         );
+        if self.saved_columns_view() {
+            return heading;
+        }
         heading = heading
             .child(
                 div()
@@ -554,7 +608,7 @@ impl Shell {
             total,
             matches,
         } = self.results();
-        let heading = Self::list_heading(t, &filters, matches, cx);
+        let heading = self.list_heading(t, &filters, matches, cx);
         let mut view = div()
             .flex()
             .flex_col()
@@ -592,7 +646,7 @@ impl Shell {
                             }),
                     ),
             )
-            .child(Self::list_controls(
+            .child(self.list_controls(
                 t,
                 &filters,
                 None,
@@ -665,6 +719,7 @@ impl Shell {
         let root = root.to_owned();
         let approval = repo
             .and_then(|repo| repo.get(&id))
+            .filter(|_| !self.saved_columns_view())
             .and_then(|ticket| crate::go::wording(ticket).label);
         div()
             .id(gpui::SharedString::from(id.clone()))
