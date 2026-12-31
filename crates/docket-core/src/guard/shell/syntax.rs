@@ -64,10 +64,7 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Res
         pipe::check(commands, cwd, depth, batch)?;
         batch.checkout_boundary(|batch| isolated(commands, cwd, depth, batch))?;
     } else if let Kind::Redirect { op, target, .. } = &node.kind {
-        let descriptor_only = op == ">&"
-            && matches!(&target.kind, Kind::Word { value, .. }
-            if value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())));
-        if op.contains('>') && !descriptor_only {
+        if op.contains('>') && !nonmutating_output(op, target) {
             batch.unchecked_mutation();
         }
         isolated([target.as_ref()], cwd, depth, batch)?;
@@ -77,6 +74,21 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Res
         batch.checkout_boundary(|batch| scoped_children(&node.kind, cwd, depth, batch))?;
     }
     Ok(())
+}
+
+fn nonmutating_output(op: &str, target: &Node) -> bool {
+    let Kind::Word { value, parts, .. } = &target.kind else {
+        return false;
+    };
+    if op == ">&"
+        && (value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())))
+    {
+        return true;
+    }
+    parts
+        .iter()
+        .all(|part| matches!(part.kind, Kind::WordLiteral { .. }))
+        && matches!(shlex::split(value).as_deref(), Some([path]) if path == docket_platform::checkout::NULL_DEVICE)
 }
 
 fn visit_list(

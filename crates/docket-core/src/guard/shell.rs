@@ -527,9 +527,7 @@ fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(),
     };
     let has =
         |long, letter| flags(args).any(|arg| long_git_option(arg, long) || short(arg, letter));
-    let broad = args
-        .iter()
-        .any(|arg| matches!(*arg, "." | "./" | ":/" | ":(top)" | ":(top)."));
+    let broad = args.iter().any(|arg| broad_pathspec(arg));
     let computed = args.iter().any(|arg| is_computed(arg));
     let refusal = match verb {
         "reset" if flags(args).any(|arg| long_git_option(arg, "--hard") || is_computed(arg)) => {
@@ -588,6 +586,22 @@ fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(),
         }
     };
     Err(refusal.into())
+}
+
+fn broad_pathspec(arg: &str) -> bool {
+    // A bare colon selects all paths. Long and short magic can anchor the
+    // selection at the root or change how Git interprets the pattern.
+    let (pattern, literal) = if let Some((magic, pattern)) =
+        arg.strip_prefix(":(").and_then(|rest| rest.split_once(')'))
+    {
+        (pattern, magic.split(',').any(|word| word == "literal"))
+    } else if arg == ":" {
+        ("", false)
+    } else {
+        (arg.strip_prefix(":/").unwrap_or(arg), false)
+    };
+    let pattern = pattern.trim_start_matches("./");
+    matches!(pattern, "" | ".") || (!literal && matches!(pattern, "*" | "**" | "**/*"))
 }
 
 fn push(args: &[&str]) -> Result<(), String> {

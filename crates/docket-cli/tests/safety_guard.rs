@@ -751,6 +751,7 @@ mod tests {
         for command in [
             "git restore --staged --source=fixture -- newly_added.py",
             "git restore --staged --source=fixture .",
+            "git restore --staged --source=fixture -- '*'",
             "git restore -S -s fixture '*.py'",
             "git restore --sta --sou=fixture -- newly_added.py",
             "git restore --staged --source=fixture --pathspec-from-file=paths.txt",
@@ -1310,6 +1311,74 @@ mod tests {
         assert!(stderr(&denied).contains("fresh.py"), "{denied:?}");
         let allowed = shell(root, "git ci -m 'text only' -- 'notes and #text.txt'");
         assert!(allowed.status.success(), "{allowed:?}");
+    }
+
+    #[test]
+    fn whole_tree_pathspecs_are_blocked_only_for_worktree_restores() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("top.txt"), "top\n");
+        fs::create_dir(root.join("nested")).unwrap();
+        put(root.join("nested/bottom.txt"), "bottom\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "tracked files"]);
+        for spec in ["*", "./*", ":(top)*", ":(top,glob)**/*", ":/*", ":"] {
+            let listing = git_output(root, &["ls-files", "--", spec]);
+            let paths = String::from_utf8(listing.stdout).unwrap();
+            assert!(
+                listing.status.success()
+                    && paths.contains("top.txt")
+                    && paths.contains("nested/bottom.txt"),
+                "{spec}: {paths}"
+            );
+            for command in [
+                format!("git restore -- '{spec}'"),
+                format!("git checkout -- '{spec}'"),
+            ] {
+                let out = shell(root, &command);
+                assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+                assert!(
+                    stderr(&out).contains("broad git checkout/restore"),
+                    "{command}: {out:?}"
+                );
+            }
+            let out = shell(root, &format!("git restore --staged -- '{spec}'"));
+            assert!(out.status.success(), "{spec}: {out:?}");
+        }
+        for command in [
+            "git restore -- 'nested/*.txt'",
+            "git restore -- ':(literal)*'",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn output_to_dev_null_does_not_prevent_checked_git_writes() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("note.txt"), "# text\n");
+        put(root.join("new.py"), "# new Python\n");
+        for command in [
+            "git add note.txt 2>/dev/null",
+            "git add note.txt >'/dev/null' 2>&1",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        let out = shell(root, "git add new.py 2>/dev/null");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("new.py"), "{out:?}");
+        for target in ["docket.toml", ".git/index", "\"$OUTPUT\""] {
+            let command = format!("git add note.txt 2>{target}");
+            let out = shell(root, &command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("run Git writes separately"),
+                "{command}: {out:?}"
+            );
+        }
     }
 
     #[test]
