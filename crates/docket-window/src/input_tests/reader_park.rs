@@ -131,7 +131,7 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
         s.hit("beta");
         s.hit("Project picker");
         s.click_target("Choose All projects");
-        s.click_target("Open Review desk");
+        s.open_global_review_desk();
         s.hit(&format!("decision alpha {id}"));
         "question ticket test-1.1"
     } else {

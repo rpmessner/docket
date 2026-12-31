@@ -350,7 +350,7 @@ fn waiting_review_counts_in_the_project_and_decisions_badges() {
     let mut c = count_scene(658., Dark, true);
     c.s.click_target("Back to list");
     c.s.draw();
-    c.s.click_target("Project picker");
+    c.s.open_project_picker();
     assert_eq!(
         (
             c.s.visible("harbour badge 2"),
@@ -402,7 +402,7 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
         let mut c = count_scene(f32::from(width), appearance, true);
         let s = &mut c.s;
         assert!(s.visible("Results header"));
-        s.click_target("Project picker");
+        s.open_project_picker();
         s.bounds("harbour badge 2");
         s.list_key("escape");
         if width == 1198 {
@@ -423,7 +423,7 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
         s.draw();
         assert!(!s.visible("Research results"));
         assert!(s.visible("Questions 1"));
-        s.click_target("Project picker");
+        s.open_project_picker();
         s.bounds("harbour badge 1");
         s.list_key("escape");
         if width == 658 {

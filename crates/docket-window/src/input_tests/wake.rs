@@ -874,7 +874,7 @@ fn history_restores_map_scroll_and_graph_camera() {
         .expect("visible tile");
     s.hit(&format!("tile-test-{tile}"));
     let fit = s.state().zoom;
-    s.wheel(210.);
+    s.wheel_graph_at(210);
     s.draw();
     let focused = s.state();
     assert_ne!(focused.zoom, fit);
@@ -908,7 +908,7 @@ fn graph_first_history() {
     assert_eq!(first.epic.as_deref(), Some("test-1"));
     s.graph();
     assert_eq!(s.state().history_length, first.history_length);
-    s.wheel(210.);
+    s.wheel_graph_at(210);
     s.draw();
     let zoom = s.state().zoom;
     assert_ne!(zoom, first.zoom);
@@ -967,7 +967,7 @@ fn graph_first() {
         s.hit("Epic map");
         s.hit("tile-test-2");
         let fit = s.state().zoom;
-        s.wheel(210.);
+        s.wheel_graph_at(210);
         s.draw();
         let before = s.state();
         assert_eq!(before.epic.as_deref(), Some("test-2"));
@@ -1204,7 +1204,7 @@ fn scrolled_epic_links() {
     }
     for width in [1198., 658.] {
         let mut s = map_fixture(width, 20);
-        let position = point(px(150.), px(400.));
+        let position = s.bounds("overview viewport").center();
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
             ..Default::default()
@@ -1407,7 +1407,7 @@ fn check_map(s: &mut Session) {
 }
 fn wheel_map(s: &mut Session) -> f32 {
     use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
-    let position = point(px(150.), px(400.));
+    let position = s.bounds("overview viewport").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -1436,7 +1436,7 @@ fn scroll_map(s: &mut Session) {
     s.hit(&format!("tile-test-{tile}"));
     assert_eq!(s.state().epic, Some(format!("test-{tile}")));
     let fit = s.state().zoom;
-    s.wheel(210.);
+    s.wheel_graph_at(210);
     s.draw();
     assert_ne!(fit, s.state().zoom);
     resume_graph(s);

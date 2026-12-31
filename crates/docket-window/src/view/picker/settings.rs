@@ -877,7 +877,7 @@ impl Shell {
 
     /// The gear: opens the project's settings screen.
     pub(super) fn open_settings(&mut self, root: &Path, cx: &mut Context<Self>) {
-        self.picker.menu = None;
+        self.picker.dismiss();
         if let Some(model) = &self.model {
             self.settings = Some(Screen::open(model, root));
             self.run_settings_sync(SyncWork::Publish, cx);

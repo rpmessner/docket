@@ -94,9 +94,9 @@ fn menu_pairs_at_both_widths() {
         s.hit("List");
         s.pair(width, "list", "test-1.1", "Open ticket");
         let mut watched = Session::sized(f32::from(width), 580.);
-        topbar::watch_selected(&mut watched);
+        show_waiting_project(&mut watched);
         watched.menu_evidence(width, "chip", "before");
-        let chip = watched.bounds("repo frame beta");
+        let chip = watched.bounds("Sidebar project beta");
         watched.right_at(point(chip.center().x, chip.bottom() - px(2.)));
         watched.assert_menu_stays_open("menu Pin project");
         watched.menu_evidence(width, "chip", "after");
@@ -130,6 +130,18 @@ fn menu_pairs_at_both_widths() {
     }
 }
 
+fn show_waiting_project(s: &mut Session) {
+    s.ask(None);
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        let questions = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+        model.questions.insert(s.dir.path().join("beta"), questions);
+        cx.notify();
+    });
+    s.draw();
+    s.show_project_sidebar();
+}
+
 #[test]
 fn tabs_list_and_project_use_the_right_clicked_target() {
     let mut s = Session::open();
@@ -140,11 +152,11 @@ fn tabs_list_and_project_use_the_right_clicked_target() {
     s.right("test-1.1");
     s.hit("menu Open ticket");
     assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
-    topbar::watch_selected(&mut s);
-    s.right("beta");
+    show_waiting_project(&mut s);
+    s.right("Sidebar project beta");
     assert!(s.visible("menu Switch to beta"));
     s.hit("menu Pin project");
-    s.right("beta");
+    s.right("Sidebar project beta");
     assert!(s.visible("menu Unpin project"));
     s.hit("menu Switch to beta");
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
@@ -156,14 +168,14 @@ fn tabs_list_and_project_use_the_right_clicked_target() {
 #[test]
 fn menu_highlight_follows_pointer_and_arrows_without_taking_focus() {
     let mut s = Session::sized(658., 540.).on_list();
-    topbar::watch_selected(&mut s);
+    show_waiting_project(&mut s);
     let focus = |s: &mut Session| {
         s.app
             .update_window(s.handle.into(), |_, w, cx| w.focused(cx))
             .unwrap()
     };
     let original = focus(&mut s).expect("initial focus");
-    let position = s.bounds("repo frame beta").center();
+    let position = s.bounds("Sidebar project beta").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()

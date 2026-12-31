@@ -47,7 +47,6 @@ fn advisory_checks() {
             if s.visible("Decisions") {
                 s.hit("Decisions");
             }
-            s.reveal("Pull requests", "›");
             s.hit("Pull requests");
             s.draw();
             assert_eq!(s.visible("Linux run"), case == "both");

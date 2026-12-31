@@ -201,22 +201,42 @@ fn ticket_tabs_stay_put_when_switching_views() {
         let tabs = ["Board", "List", "Graph"];
         let board = tabs.map(|tab| s.bounds(tab));
         let header = s.bounds("Ticket header");
-        let project = s.bounds("Project picker");
-        let needs_you = s.bounds("Open Review desk");
+        let sidebar = if width < 900. {
+            "Open project sidebar"
+        } else {
+            "Project sidebar"
+        };
+        let projects = s.bounds(sidebar);
         for view in ["List", "Graph", "Board"] {
             s.click_target(view);
             assert_eq!(tabs.map(|tab| s.bounds(tab)), board, "{view} at {width}");
             assert_eq!(s.bounds("Ticket header"), header);
-            assert_eq!(s.bounds("Project picker"), project);
-            assert_eq!(s.bounds("Open Review desk"), needs_you);
+            let current = s.bounds(sidebar);
+            assert_eq!(current.origin, projects.origin);
+            assert_eq!(current.size.width, projects.size.width);
+            if width >= 900. && view != "Board" {
+                let footer = s.bounds("footer panel");
+                let gap = u32::from(footer.top()).saturating_sub(u32::from(current.bottom()));
+                assert!(
+                    gap >= u32::from(crate::theme::Theme::inset()),
+                    "sidebar and footer borders touch on {view}"
+                );
+                assert_eq!(footer.left(), current.left());
+                assert_eq!(footer.right(), header.right());
+            }
             assert!(!s.visible("Project scroller"));
-            s.click_target("Project picker");
+            s.open_project_picker();
+            let projects = s.bounds("Project picker");
+            assert!(s.bounds("Projects filter").bottom() < projects.top());
+            if view != "Board" {
+                assert!(projects.bottom() <= s.bounds("footer panel").top());
+            }
             assert!(s.visible("Choose beta"));
             s.list_key("escape");
-            s.click_target("Open Review desk");
+            s.open_global_review_desk();
             assert!(s.state().layout.ends_with("Decisions"));
             assert!(s.state().all_projects);
-            s.click_target("Project picker");
+            s.open_project_picker();
             s.click_target("Choose alpha");
         }
     }
@@ -321,7 +341,11 @@ fn list_status_is_keyboard_reachable_from_search() {
 #[test]
 fn shared_header_fits_with_notices() {
     use docket_platform::Appearance::Dark;
-    for (width, height, size) in [(1642., 685., "wide"), (760., 720., "narrow")] {
+    for (width, height, size) in [
+        (1642., 685., "wide"),
+        (900., 720., "minimum-wide"),
+        (760., 720., "narrow"),
+    ] {
         let mut s = harbour_window(width, height, Dark);
         let root = s.dir.path().join("harbour");
         let request = topbar::pending_request(&s.dir.path().join("pier"));
@@ -345,22 +369,25 @@ fn shared_header_fits_with_notices() {
                 "List",
                 "Graph",
                 "Epic filter",
-                "Project picker",
-                "Open Review desk",
                 "1 repo request",
                 pill,
                 "Pull details unavailable",
             ];
             let mut edge = header.left();
-            for target in shared.into_iter().chain(
-                match view {
-                    "Board" => [None, None],
-                    "List" => [Some("Search shortcut /"), Some("List status menu")],
-                    _ => [Some("Graph zoom"), None],
-                }
+            for target in (size == "narrow")
+                .then_some("Open project sidebar")
                 .into_iter()
-                .flatten(),
-            ) {
+                .chain(shared)
+                .chain(
+                    match view {
+                        "Board" => [None, None],
+                        "List" => [Some("Search shortcut /"), Some("List status menu")],
+                        _ => [Some("Graph zoom"), None],
+                    }
+                    .into_iter()
+                    .flatten(),
+                )
+            {
                 let b = s.bounds(target);
                 assert!(
                     b.left() >= edge && b.right() <= header.right(),

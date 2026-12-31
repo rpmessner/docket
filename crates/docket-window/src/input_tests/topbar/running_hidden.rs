@@ -4,11 +4,11 @@ use super::*;
 
 const OVERFLOW_WIDTH: f32 = 960.;
 
-/// The watched project view still uses the project strip.
+/// Project settings still use the old project strip.
 fn session(width: f32, builds: &[&str]) -> Session {
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
     let mut s = Session::with_shell(shell, dir, width, 720.);
-    watch_selected(&mut s);
+    show_legacy_settings_bar(&mut s);
     set_builds(&mut s, builds);
     s
 }

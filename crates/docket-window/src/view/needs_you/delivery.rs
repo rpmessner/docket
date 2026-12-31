@@ -18,7 +18,10 @@ impl Shell {
             .fold(0, usize::saturating_add)
     }
 
-    fn project_delivery_count(&self, checkout: &crate::model::Checkout) -> usize {
+    pub(in crate::view) fn project_delivery_count(
+        &self,
+        checkout: &crate::model::Checkout,
+    ) -> usize {
         self.answer_deliveries(&checkout.root)
             .count()
             .saturating_add(self.approval_deliveries(checkout).count())

@@ -16,7 +16,7 @@ fn newly_filed_work_stays_in_backlog_until_a_board_move() {
             cx.notify();
         });
         s.draw();
-        s.click_target("Project picker");
+        s.open_project_picker();
         s.click_target("Choose beta");
         assert_eq!(s.state().repo.as_deref(), Some("beta"));
         assert_eq!(saved_board::saved(&root, &ticket.id), Column::Backlog);
