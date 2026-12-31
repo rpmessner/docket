@@ -140,6 +140,23 @@ esac
         );
     }
 
+    fn working_legacy_terminal(&self, ticket: &str, grant: Option<usize>) {
+        let launch = grant.map_or_else(String::new, |id| format!(r#", "docket.launch":"{id}""#));
+        super::executable::install(
+            &self.home.join("bin/hc"),
+            &format!(
+                r#"#!/bin/sh
+case "$1" in
+ls) echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
+get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}"{launch}}},"status":{{"app":"pi","state":"working"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":1}}' ;;
+*) exit 1 ;;
+esac
+"#
+            ),
+            0o700,
+        );
+    }
+
     fn messages(&self) -> String {
         match fs::read_to_string(self.home.join("sends")) {
             Ok(messages) => messages,
@@ -1628,20 +1645,7 @@ fn connection_observes_an_ordinary_redeemed_launch_without_granting_new_work() {
         &machine.home.join("docket/config.toml"),
         &format!("repos = [{:?}]\n", machine.root),
     );
-    super::executable::install(
-        &machine.home.join("bin/hc"),
-        &format!(
-            r#"#!/bin/sh
-case "$1" in
-ls) echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
-get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}","docket.launch":"{}"}},"status":{{"app":"pi","state":"working"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":1}}' ;;
-*) exit 1 ;;
-esac
-"#,
-            grant.id
-        ),
-        0o700,
-    );
+    machine.working_legacy_terminal(&ticket, Some(grant.id));
     let ready = machine.ticket("An unrelated new card");
     schedule_card(&machine, &ready);
     let mut peer = machine.session();
@@ -1671,6 +1675,43 @@ esac
             .all(|line| line.ticket != ready
                 || line.event != docket_core::slots::history::Event::Granted)
     );
+    peer.disconnect();
+}
+
+#[test]
+fn a_labelled_legacy_build_is_not_offered_after_its_terminal_exits() {
+    let machine = Machine::new();
+    let legacy = machine.ticket("Already working in a labelled terminal, with no grant");
+    schedule_card(&machine, &legacy);
+    machine.working_legacy_terminal(&legacy, None);
+    let ready = machine.ticket("Ready while the legacy terminal is live");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, ticket, _) = start(&offer);
+    assert_eq!(ticket, ready);
+    peer.ack(id);
+    peer.disconnect();
+
+    // End the legacy terminal after the connection has seen it, without a capacity command.
+    machine.coordinator();
+    let next = machine.ticket("Ready after the legacy terminal exits");
+    schedule_card(&machine, &next);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ready, RunState::Offered));
+    let offer = peer.next();
+    let (id, _, ticket, _) = start(&offer);
+    assert_eq!(ticket, next, "the legacy card must not be offered again");
+    peer.ack(id);
+    assert!(
+        matches!(
+            peer.output.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "the legacy card must not be offered again"
+    );
+    assert_eq!(card(&machine, &legacy).column(), Column::InProgress);
     peer.disconnect();
 }
 

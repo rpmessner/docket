@@ -109,7 +109,10 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     // A legacy redeem and a Foreman offer for the same card cannot pass each other.
     let history = History::new(&docket_platform::data_dir()?);
     let lock = history.lock(crate::slots::LOCK_WAIT)?;
-    let live = docket_core::herdr::snapshot()?.live_build_turns();
+    let live: BTreeSet<_> = docket_core::herdr::snapshot()?
+        .live_build_turns()
+        .into_keys()
+        .collect();
     let legacy = legacy_starts(&history.read_replay()?);
     for repo in &projects {
         let Some(project) = repo.prefix() else {
@@ -129,7 +132,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
         let tickets = ready
             .into_iter()
             .filter(|ticket| {
-                !live.contains_key(&ticket.id)
+                !live.contains(&ticket.id)
                     && !matches!(legacy.get(&ticket.id), Some(LegacyStart::InFlight(_)))
                     && legacy_finishing(ledger, ticket, legacy.get(&ticket.id)).is_none()
                     && ready_attempt(ledger, ticket)
@@ -142,7 +145,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     }
     drop(lock);
 
-    let legacy = pending_legacy(projects, config, &legacy, ledger);
+    let legacy = pending_legacy(projects, config, &legacy, &live, ledger);
     Ok(Scheduled {
         diagnostics,
         legacy,
@@ -153,16 +156,18 @@ fn pending_legacy(
     projects: Vec<Repository>,
     config: Config,
     legacy: &BTreeMap<String, LegacyStart>,
+    live: &BTreeSet<String>,
     ledger: &Ledger,
 ) -> Option<LegacyPoll> {
-    // Observe a redeemed legacy start even when there is no finishing work.
+    // Observe legacy pickups even if there was no grant or finishing request.
     let mut reconcile = false;
     let mut finishing = BTreeMap::new();
     for repo in &projects {
         for ticket in repo.list(None, None) {
             let start = legacy.get(&ticket.id);
-            reconcile |=
-                ticket.column() == Column::Ready && matches!(start, Some(LegacyStart::InFlight(_)));
+            reconcile |= ticket.column() == Column::Ready
+                && (matches!(start, Some(LegacyStart::InFlight(_)))
+                    || live.contains(&ticket.id) && ready_attempt(ledger, ticket));
             if crate::slots::ready_card(repo, ticket)
                 && let Some(job) = legacy_finishing(ledger, ticket, start)
             {
