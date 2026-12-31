@@ -5,6 +5,8 @@ mod patch;
 mod stash;
 mod tree_paths;
 
+pub(super) use tree_paths::restore_index_only;
+
 use crate::{Repository, config};
 use std::{
     collections::BTreeSet,

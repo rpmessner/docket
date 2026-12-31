@@ -1,3 +1,4 @@
+mod git_alias;
 mod syntax;
 
 use super::python;
@@ -27,10 +28,18 @@ enum IndexPolicy {
     MayChange,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum AliasConfig {
+    #[default]
+    Known,
+    MayChange,
+}
+
 #[derive(Default)]
 struct Batch {
     git_writes: GitWrites,
     index_policy: IndexPolicy,
+    alias_config: AliasConfig,
     unchecked_effects: bool,
     head_may_change: bool,
     directory_changes: usize,
@@ -66,6 +75,7 @@ impl Batch {
     fn unchecked_mutation(&mut self) {
         self.unchecked_effects = true;
         self.index_policy = IndexPolicy::MayChange;
+        self.alias_config = AliasConfig::MayChange;
     }
 
     fn checkout_boundary(
@@ -126,7 +136,7 @@ fn invocation(
         {
             Err(PROCESS_KILL.into())
         }
-        "git" => git(args, cwd, batch),
+        "git" => git(args, cwd, depth, batch),
         "cd" if name == "cd" => {
             batch.directory_changes = batch.directory_changes.saturating_add(1);
             batch.ambiguous_checkout |= args
@@ -312,6 +322,9 @@ fn wrapper(
     if program == "xargs" {
         batch.unchecked_mutation();
     }
+    if matches!(program, "sudo" | "doas") {
+        batch.alias_config = AliasConfig::MayChange;
+    }
     let mut cwd = cwd.to_owned();
     let mut remaining = args;
     while let Some((&arg, rest)) = remaining.split_first() {
@@ -429,11 +442,24 @@ fn changes_git_env(assignment: &str) -> bool {
             | "GIT_COMMON_DIR"
             | "GIT_CONFIG"
             | "GIT_CONFIG_COUNT"
+            | "GIT_CONFIG_GLOBAL"
+            | "GIT_CONFIG_SYSTEM"
+            | "GIT_CONFIG_NOSYSTEM"
+            | "GIT_CONFIG_PARAMETERS"
+            | "HOME"
     ) || key.starts_with("GIT_CONFIG_KEY_")
         || key.starts_with("GIT_CONFIG_VALUE_")
 }
 
-fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
+struct GitLocation<'a> {
+    dir: PathBuf,
+    global: &'a [&'a str],
+    command: &'a [&'a str],
+    other_checkout: bool,
+}
+
+fn git_location<'a>(original: &'a [&'a str], cwd: &Path) -> Result<GitLocation<'a>, String> {
+    let mut args = original;
     let mut dir = cwd.to_owned();
     let mut other_checkout = false;
     while let Some((&flag, tail)) = args.split_first() {
@@ -449,7 +475,9 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                     if !value.is_empty() {
                         dir = dir.join(value);
                     }
-                } else if flag != "-c" || !value.starts_with("user.") {
+                } else if !(matches!(flag, "-c" | "--config-env")
+                    && (value.starts_with("user.") || value.starts_with("alias.")))
+                {
                     other_checkout = true;
                 }
             }
@@ -458,7 +486,26 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
             _ => other_checkout = true,
         }
     }
-    let Some((&verb, args)) = args.split_first() else {
+    let global = original
+        .get(..original.len().saturating_sub(args.len()))
+        .unwrap_or_default();
+    Ok(GitLocation {
+        dir,
+        global,
+        command: args,
+        other_checkout,
+    })
+}
+
+fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(), String> {
+    limit(depth)?;
+    let GitLocation {
+        dir,
+        global,
+        command,
+        other_checkout,
+    } = git_location(args, cwd)?;
+    let Some((&verb, args)) = command.split_first() else {
         return Ok(());
     };
     let has =
@@ -483,7 +530,11 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         {
             "git branch -D force-deletes branches."
         }
-        "checkout" | "restore" if broad || computed => RESTORE,
+        "checkout" | "restore"
+            if computed || (broad && (verb != "restore" || !python::restore_index_only(args)?)) =>
+        {
+            RESTORE
+        }
         "push" => return push(args),
         "pull" if matches!(args, ["--dry-run" | "-h" | "--help"]) => return Ok(()),
         "pull" => {
@@ -512,6 +563,16 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" => return Ok(()),
         _ => {
+            let uncertain = batch.alias_config == AliasConfig::MayChange
+                || global
+                    .iter()
+                    .any(|flag| *flag == "--config-env" || flag.starts_with("--config-env="));
+            if let Some(alias) = git_alias::resolve(cwd, global, verb, uncertain)? {
+                let mut expanded = global.to_vec();
+                expanded.extend(alias.iter().map(String::as_str));
+                expanded.extend_from_slice(args);
+                return git(&expanded, cwd, depth.saturating_add(1), batch);
+            }
             batch.unchecked_mutation();
             return Ok(());
         }

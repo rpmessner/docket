@@ -46,8 +46,14 @@ struct Options<'a> {
     positional: Vec<&'a str>,
     after_separator: Option<&'a [&'a str]>,
     staged: bool,
+    worktree: Option<bool>,
     patch: bool,
     path_file: bool,
+}
+
+pub(in crate::guard) fn restore_index_only(args: &[&str]) -> Result<bool, String> {
+    let options = parse("restore", args)?;
+    Ok(options.staged && options.worktree != Some(true))
 }
 
 pub(super) fn check(cwd: &Path, verb: &str, args: &[&str]) -> Result<bool, String> {
@@ -201,6 +207,7 @@ fn long_option<'a>(
             options.path_file = active;
         }
         "staged" => options.staged = active,
+        "worktree" => options.worktree = Some(active),
         "patch" => options.patch = active,
         "conflict" | "orphan" | "unified" | "inter-hunk-context" if active => {
             option_value(verb, arg, inline, rest)?;
@@ -238,6 +245,7 @@ fn short_options<'a>(
         match letter {
             'p' => options.patch = true,
             'S' if verb == "restore" => options.staged = true,
+            'W' if verb == "restore" => options.worktree = Some(true),
             's' | 'U' | 'b' | 'B'
                 if letter == 'U'
                     || (letter == 's' && verb == "restore")
@@ -250,7 +258,7 @@ fn short_options<'a>(
                 }
                 break;
             }
-            'q' | 'm' | 'W' | 'l' | 'd' | 't' | 'f' | '2' | '3' | 'N' => {}
+            'q' | 'm' | 'l' | 'd' | 't' | 'f' | '2' | '3' | 'N' => {}
             _ => return Err(unknown(verb, arg)),
         }
     }

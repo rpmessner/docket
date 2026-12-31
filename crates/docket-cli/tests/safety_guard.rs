@@ -750,6 +750,7 @@ mod tests {
         put(root.join("paths.txt"), "newly_added.py\n");
         for command in [
             "git restore --staged --source=fixture -- newly_added.py",
+            "git restore --staged --source=fixture .",
             "git restore -S -s fixture '*.py'",
             "git restore --sta --sou=fixture -- newly_added.py",
             "git restore --staged --source=fixture --pathspec-from-file=paths.txt",
@@ -1187,6 +1188,96 @@ mod tests {
         fs::remove_file(root.join("new.py")).unwrap();
         let allowed = shell(root, "git commit --interactive");
         assert!(allowed.status.success(), "{allowed:?}");
+    }
+
+    #[test]
+    fn configured_git_aliases_receive_the_underlying_command_checks() {
+        let dir = repo();
+        let root = dir.path();
+        git(root, &["config", "alias.aa", "add -A ."]);
+        git(root, &["config", "alias.ci", "commit -v"]);
+        git(
+            root,
+            &["config", "alias.add-text", "add 'notes and #text.txt'"],
+        );
+        git(root, &["config", "alias.st", "status --short"]);
+        git(root, &["config", "alias.see", "st"]);
+        git(root, &["config", "alias.grep", "reset --hard"]);
+        git(root, &["config", "alias.erase", "reset --hard"]);
+        git(root, &["config", "alias.shell-add", "!git add -A"]);
+        put(root.join("notes and #text.txt"), "# text\n");
+        put(root.join("fresh.py"), "# new Python\n");
+        for (command, reason) in [
+            ("git aa", "fresh.py"),
+            ("git -c alias.stage-all='add -A .' stage-all", "fresh.py"),
+            ("git erase", "git reset --hard"),
+            ("git shell-add", "shell alias"),
+            (
+                "git config alias.later 'add -A .' && git later",
+                "change Git aliases",
+            ),
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains(reason), "{command}: {out:?}");
+        }
+        for command in [
+            "git st",
+            "git see",
+            "git grep text",
+            "git add-text",
+            "git see && git add-text",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        git(root, &["aa"]);
+        let denied = shell(root, "git ci -m sample");
+        assert_eq!(denied.status.code(), Some(2), "{denied:?}");
+        assert!(stderr(&denied).contains("fresh.py"), "{denied:?}");
+        let allowed = shell(root, "git ci -m 'text only' -- 'notes and #text.txt'");
+        assert!(allowed.status.success(), "{allowed:?}");
+    }
+
+    #[test]
+    fn broad_index_only_restore_does_not_discard_worktree_edits() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("README.md"), "readme before\n");
+        git(root, &["add", "README.md"]);
+        git(root, &["commit", "-qm", "readme"]);
+        put(root.join("README.md"), "readme edited\n");
+        git(root, &["add", "README.md"]);
+        for command in [
+            "git restore --staged .",
+            "git restore -S -- .",
+            "git restore --sta --no-worktree .",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        for command in [
+            "git restore .",
+            "git restore --staged --worktree .",
+            "git restore -SW .",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("broad git checkout/restore"),
+                "{out:?}"
+            );
+        }
+        git(root, &["restore", "--staged", "."]);
+        let staged = git_output(root, &["diff", "--cached", "--name-only"]);
+        assert!(
+            staged.status.success() && staged.stdout.is_empty(),
+            "{staged:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "readme edited\n"
+        );
     }
 
     fn git_output(root: &Path, args: &[&str]) -> Output {
