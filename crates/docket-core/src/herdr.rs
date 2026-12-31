@@ -1096,7 +1096,7 @@ fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
         .collect();
     if !pid_targets.is_empty() {
         let root_pids: Vec<u32> = pid_targets.iter().map(|(_, pid)| *pid).collect();
-        let observed = docket_platform::gate_locks::inspect(&root_pids);
+        let observed = docket_platform::gate_processes::inspect(&root_pids);
         for (address, pid) in pid_targets {
             if let Some(activity) = observed.get(&pid).cloned() {
                 result.gate_activities.insert(

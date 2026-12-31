@@ -1,6 +1,6 @@
 //! docket-n0r.14: a build that skipped review as not risky must run it once its pull request
-//! turns out risky. Reads the build's stage log; the rule matches `closeout.py`'s
-//! `review_due_at_pull` (sk-04s.10), where no approval overrides it.
+//! turns out risky. Reads the build's stage log; no approval overrides the review
+//! requirement (sk-04s.10).
 use super::merge_types::{local_record, records_copy};
 use serde::Deserialize;
 use std::path::Path;

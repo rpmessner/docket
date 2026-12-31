@@ -1437,7 +1437,7 @@ x-house:
     }
 
     // docket-n0r.14: review skipped as not risky, then review applies at the pull request.
-    // Matches skills' sk-04s.10 (`closeout.py approved`): the owner's Approve does not override it.
+    // Matches skills' sk-04s.10: the owner's Approve does not override it.
     #[test]
     fn a_review_skipped_as_risky_refuses_when_review_applies_at_the_pull_request() {
         let dir = typed_setup("personal");

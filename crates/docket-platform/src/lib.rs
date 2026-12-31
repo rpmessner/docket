@@ -8,7 +8,7 @@ mod chrome;
 #[cfg(all(test, feature = "client"))]
 mod executable_fixture;
 #[cfg(feature = "client")]
-pub mod gate_locks;
+pub mod gate_processes;
 #[cfg(feature = "client")]
 pub mod herdr;
 #[cfg(feature = "client")]
