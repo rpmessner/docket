@@ -491,39 +491,16 @@ The runner records an outcome once with `docket instruction outcome ID --accepta
 --detail TEXT`, using the question ID and `acceptance` from the list. Docket does not retire
 the build. Stop and ordinary instructions still use dispatch.
 
-### Machines follow desktop installs
+### Retire automatic updates
 
-An enrolled machine builds the desktop's last good install on its own. Every five minutes it
-checks which revision the desktop installed, builds that exact revision in the background and
-stages it. If no docket window is open on that machine, the new build is used the next time
-docket opens. If one is open, its update pill reads **Relaunch to update**; click it to switch.
-Open windows and drafts are kept.
+Run the [normal install](#set-up-this-checkout) on a machine that used automatic updates. The install removes
+its old enrollment and schedule and leaves your settings and projects alone. On macOS, run
+`task docket:install` explicitly if you use the dotfiles tasks; `task sync` skips Docket there.
+If Docket is open, use **Relaunch to update** after installing.
 
-**Enroll** from a docket checkout:
-
-    scripts/bootstrap --enroll --desktop NAME
-
-The script prints what it will change and asks you to type `enroll`, so run it in a terminal.
-`--desktop` pins the desktop by its Herdr ID. Then run `scripts/bootstrap --check`. It prints
-**Enrolled for automatic updates** or **Automatic updates not enabled**. Only the owner enrolls
-work_mac, and only when work policy allows it.
-
-**Revoke** with `scripts/bootstrap --revoke`. It removes the enrollment and the schedule, so the
-machine stops polling. The installed docket stays. To remove the installed files too, quit docket
-and run `scripts/bootstrap --remove`, then type `remove`.
-
-To drop a machine that no longer checks in from the enrolled list, run on the desktop
-`docket updater check-in-forget NAME --json`. It refuses a machine that checked in within the last
-15 minutes. A machine that is still enrolled returns at its next check-in, so revoke it there first.
-
-If an enrolled install is stuck, check the updater on that host:
-
-- `scripts/bootstrap --check` shows whether it is enrolled.
-- `~/.local/share/docket/updater/schedule-status.json` holds the last result in `status`, such as
-  `offline`, `rejected`, `replayed`, `incompatible updater` or `ready`.
-- On macOS, `schedule.out.log` and `schedule.err.log` in the same folder hold the scheduled runs.
-  On Linux, run `journalctl --user -u docket-updater.service` and
-  `systemctl --user list-timers docket-updater.timer`.
+To stop polling without reinstalling, run `scripts/bootstrap --revoke` on that machine.
+To drop a machine from the desktop's check-in list, run `docket updater check-in-forget NAME --json`
+on the desktop. It refuses if the machine checked in within the last 15 minutes.
 
 ### Start a coordinator
 

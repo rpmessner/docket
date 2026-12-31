@@ -8,8 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from enrollment import identity, read, write
-from mac.install import check_destination
+from enrollment import identity, read, validate, write
 
 
 def inventory(folder, *, generation=True):
@@ -39,6 +38,19 @@ def manifest(root):
     if data['version'] != 1 or any(not re.fullmatch('build-[a-f0-9]{32}', name) for name in data['builds']):
         raise ValueError('invalid install manifest')
     return data
+
+
+def managed_update_link(path, root, component):
+    """Only the exact entry points recorded by the legacy updater can be replaced."""
+    target = root / 'current' / component
+    if path.parent.resolve() != path.parent or not path.is_symlink() or path.readlink() != target:
+        return False
+    try:
+        validate(root)
+        bindings = manifest(root)['bindings']
+        return bindings is not None and bindings['links'].get(str(path)) == str(target)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def register(folder):
@@ -96,6 +108,8 @@ def require_legacy_ancestor(source, installed, target):
 
 
 def legacy(root, source, target_revision):
+    from mac.install import check_destination
+
     destinations = links()
     for path in destinations.values():
         safe_parent(path)
@@ -128,8 +142,8 @@ def legacy(root, source, target_revision):
             if not binary_identity or binary_identity[1:] != cli_identity[1:]:
                 raise unmanaged(cli)
             revision = info['DocketCommit']
-            guidance = (f'Found a hand install at {revision}. Run scripts/bootstrap --revoke '
-                        'and enroll again to hand it back to the updater.')
+            guidance = (f'Found a hand install at {revision}. '
+                        'Run a normal Docket install to retire automatic updates.')
             try:
                 require_legacy_ancestor(source, revision, target_revision)
             except LegacyHistoryError as error:

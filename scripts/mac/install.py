@@ -14,6 +14,8 @@ if not __package__:
     # The paired installer also runs as a script beside the standalone launch check.
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 from consumer_contract import ROOT, add_override, check_manual
+from enrollment import retire_automatic_updates, update_root
+from managed import managed_update_link
 
 APP = Path.home() / 'Applications/Docket.app'
 CARGO_ROOT = Path.home() / '.cargo'
@@ -24,8 +26,11 @@ def command(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
-def check_destination(app):
-    if not app.is_symlink():
+def check_destination(app, *, updater_root=None):
+    if app.is_symlink():
+        if updater_root is not None and managed_update_link(app, updater_root, 'Docket.app'):
+            return
+    else:
         if not app.exists():
             return
         contents = app / 'Contents'
@@ -49,26 +54,27 @@ def install_lock(directory):
 
 
 @contextmanager
-def installed_cli(cli, run, *, cargo='cargo'):
+def installed_cli(cli, run, *, cargo='cargo', updater_root=None):
     # Serialize paired installs and restore the previous executable if signing fails.
-    with install_lock(cli.parent):
+    with install_lock(cli.parent), tempfile.TemporaryDirectory(dir=cli.parent) as folder:
+        backup = Path(folder) / 'previous'
         if cli.is_symlink():
-            raise ValueError(f'Refusing to replace linked {cli}')
-        with tempfile.TemporaryDirectory(dir=cli.parent) as folder:
-            backup = Path(folder) / 'previous'
-            if cli.exists():
-                shutil.copy2(cli, backup)
+            if updater_root is None or not managed_update_link(cli, updater_root, 'bin/docket'):
+                raise ValueError(f'Refusing to replace linked {cli}')
+            backup.symlink_to(cli.readlink())
+        elif cli.exists():
+            shutil.copy2(cli, backup)
+        try:
             # Explicit root: version managers can otherwise redirect the install.
             run(cargo, 'install', '--path', 'crates/docket-cli', '--locked',
                 '--root', cli.parent.parent, '--force')
-            try:
-                yield
-            except BaseException:
-                if backup.exists():
-                    backup.replace(cli)
-                else:
-                    cli.unlink(missing_ok=True)
-                raise
+            yield
+        except BaseException:
+            if backup.is_symlink() or backup.exists():
+                backup.replace(cli)
+            else:
+                cli.unlink(missing_ok=True)
+            raise
 
 
 def revision(run):
@@ -79,16 +85,18 @@ def revision(run):
 
 def install(app, cargo_root, run=command, *, accept_behind=()):
     check_manual(accept_behind)
-    return stage_bundle(app, cargo_root, run, Path(__file__).with_name('Docket.icns'))
+    retire_automatic_updates(platform='darwin')
+    return stage_bundle(app, cargo_root, run, Path(__file__).with_name('Docket.icns'), updater_root=update_root())
 
 
-def stage_bundle(app, cargo_root, run, icon, *, cargo='cargo'):
+def stage_bundle(app, cargo_root, run, icon, *, cargo='cargo', updater_root=None):
     """Build a pair at the supplied destinations; the updater passes private staging paths."""
-    check_destination(app)
+    check_destination(app, updater_root=updater_root)
     cli = cargo_root / 'bin/docket'
     commit = revision(run)
     app.parent.mkdir(parents=True, exist_ok=True)
-    with installed_cli(cli, run, cargo=cargo), tempfile.TemporaryDirectory(dir=app.parent) as folder:
+    with (installed_cli(cli, run, cargo=cargo, updater_root=updater_root),
+          tempfile.TemporaryDirectory(dir=app.parent) as folder):
         if revision(run) != commit:
             raise ValueError('Checkout changed during install')
         version = run(cli, '--version')
@@ -110,9 +118,9 @@ def stage_bundle(app, cargo_root, run, icon, *, cargo='cargo'):
         run('/usr/bin/codesign', '--force', '--sign', '-', stage)
         if run(binary, '--version') != version:
             raise ValueError('Docket versions differ')
-        check_destination(app)
+        check_destination(app, updater_root=updater_root)
         previous = Path(folder) / 'previous'
-        if app.exists():
+        if app.exists() or app.is_symlink():
             app.rename(previous)
         try:
             stage.rename(app)
@@ -121,7 +129,7 @@ def stage_bundle(app, cargo_root, run, icon, *, cargo='cargo'):
         except BaseException:
             if app.exists():
                 app.rename(stage)
-            if previous.exists():
+            if previous.exists() or previous.is_symlink():
                 previous.rename(app)
             raise
     return f'{commit}\n{cli}\n{app}'

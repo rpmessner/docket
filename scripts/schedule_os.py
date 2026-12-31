@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import pwd
+import stat
 import subprocess
 import sys
 import tempfile
@@ -84,11 +85,12 @@ def _atomic_write_bytes(path, data):
     os.replace(handle.name, path)
 
 
-def _run_os(argv, runner):
+def _run_os(argv, runner, *, check=False):
     if runner is not None:
         runner(argv)
     elif is_real_home():
-        subprocess.run(argv, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(argv, check=check, timeout=15 if check else None,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _systemd_quote(value):
@@ -211,37 +213,58 @@ def install(root, *, script=None, python_exe=None, platform=None, runner=None):
     return written
 
 
-def _is_managed_file(path, plat):
-    if path.is_symlink() or not path.is_file():
-        return False
+def _is_managed_file(path, plat, *, check):
     try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return False
         if plat == 'darwin':
             data = plistlib.loads(path.read_bytes())
             return isinstance(data, dict) and data.get('Label') == LABEL
         return path.read_text().startswith(MARKER + '\n')
-    except (OSError, ValueError, plistlib.InvalidFileException, UnicodeError):
+    except FileNotFoundError:
+        return False
+    except OSError:
+        if check:
+            raise
+        return False
+    except (ValueError, plistlib.InvalidFileException):
         return False
 
 
-def withdraw(*, platform=None, runner=None):
+def _bootout(plist_path, runner, *, check):
+    domain = f'gui/{os.getuid()}'
+    try:
+        _run_os(['launchctl', 'bootout', domain, str(plist_path)], runner, check=check)
+    except subprocess.CalledProcessError:
+        # An agent registered on disk may not be loaded in this session.
+        try:
+            _run_os(['launchctl', 'print', f'{domain}/{LABEL}'], runner, check=True)
+        except subprocess.CalledProcessError as probe:
+            if probe.returncode in (3, 113):  # No such process / service.
+                return
+        raise
+
+
+def withdraw(*, platform=None, runner=None, check=False):
     plat = _platform(platform)
-    removed = []
+    paths = job_paths(platform=plat)
+    directory = paths[0].parent
+    redirected = directory.resolve() != directory
+    if redirected and not check:
+        return []
+    managed = [path for path in paths if _is_managed_file(path, plat, check=check)]
+    if not managed:
+        return []
+    if redirected:
+        raise ValueError(f'redirected schedule directory: {directory}')
     if plat == 'darwin':
-        plist_path = _launch_agent_path()
-        if plist_path.parent.exists() and plist_path.parent.resolve() == plist_path.parent:
-            if _is_managed_file(plist_path, plat):
-                domain = f'gui/{os.getuid()}'
-                _run_os(['launchctl', 'bootout', domain, str(plist_path)], runner)
-                plist_path.unlink(missing_ok=True)
-                removed.append(plist_path)
-        return removed
-    directory = _systemd_dir()
-    if directory.exists() and directory.resolve() == directory:
-        managed = [directory / name for name in LINUX_UNITS if _is_managed_file(directory / name, plat)]
-        if managed:
-            _run_os(['systemctl', '--user', 'disable', '--now', *LINUX_ENABLED], runner)
-            for path in managed:
-                path.unlink(missing_ok=True)
-                removed.append(path)
-            _run_os(['systemctl', '--user', 'daemon-reload'], runner)
-    return removed
+        _bootout(managed[0], runner, check=check)
+    else:
+        enabled = [path.name for path in managed if path.name in LINUX_ENABLED]
+        if enabled:
+            _run_os(['systemctl', '--user', 'disable', '--now', *enabled], runner, check=check)
+    for path in managed:
+        path.unlink(missing_ok=True)
+    if plat != 'darwin':
+        _run_os(['systemctl', '--user', 'daemon-reload'], runner, check=check)
+    return managed

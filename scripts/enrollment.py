@@ -10,13 +10,11 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
 
-from mac.install import install_lock
 import schedule_os
 
 
@@ -24,7 +22,7 @@ SOURCE = 'github.com/rpmessner/docket'
 SOURCE_URL = f'https://{SOURCE}.git'
 SOURCE_REFS = '+refs/heads/*:refs/heads/*'
 MISSING_CARGO_RECORD = ('This enrollment predates the recorded Cargo path. '
-                        'Run scripts/bootstrap --revoke and enroll again.')
+                        'Run a normal Docket install to retire automatic updates.')
 
 
 def valid_desktop(desktop):
@@ -93,6 +91,8 @@ def consent_lock(root):
 
 @contextmanager
 def locked_install():
+    from mac.install import install_lock
+
     # Mac manual installs lock bin. Raw Linux cargo install locks crate metadata.
     directory = Path.home() / '.cargo/bin'
     if directory.resolve() != directory:
@@ -117,48 +117,10 @@ def valid_alias(alias):
             and not alias.startswith('.'))
 
 
-SCHEDULER_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'  # launchd's default.
-
-
 def toolchain_path(cargo, path):
     """Search path for a build: the recorded toolchain folder first, so cargo finds its own rustc."""
     cargo = str(cargo)
     return f'{os.path.dirname(cargo)}:{path}' if os.path.isabs(cargo) else path
-
-
-def runs(cargo, tool=None):
-    """Whether `tool` (default cargo) starts under the scheduler's PATH with cargo's folder first."""
-    env = dict(os.environ, PATH=toolchain_path(cargo, SCHEDULER_PATH))
-    try:
-        return subprocess.run([str(tool or cargo), '--version'], env=env, capture_output=True,
-                              timeout=60).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def resolve_toolchain(cargo):
-    """Return the real cargo behind a version manager's shim, or refuse if it cannot build unattended.
-
-    The shim needs the manager on PATH, which launchd lacks. Ask rustc for its sysroot (the shim
-    resolves that for us) and use the toolchain's own binaries, then run both under launchd's PATH.
-    """
-    cargo = Path(cargo)
-    rustc = shutil.which('rustc')
-    if rustc is not None and not runs(cargo):
-        try:
-            sysroot = subprocess.run([rustc, '--print', 'sysroot'], text=True, capture_output=True,
-                                     timeout=60).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            sysroot = ''
-        real = Path(sysroot) / 'bin' / 'cargo'
-        if sysroot and real.is_file() and os.access(real, os.X_OK) and (real.parent / 'rustc').is_file():
-            cargo = real
-    for tool in (cargo, 'rustc'):
-        if not runs(cargo, tool):
-            raise ValueError(f"Cannot enroll: {Path(tool).name} does not run under the scheduler's PATH "
-                             f'({SCHEDULER_PATH}). '
-                             'Install a Rust toolchain that does not depend on a shell-only version manager.')
-    return cargo
 
 
 def require_distinct_alias(alias, desktop):
@@ -275,8 +237,21 @@ def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, cargo=None
             write(path, record)
 
 
-def revoke(root):
-    if root.exists():
+def revoke(root, *, platform=None, check=False):
+    record = root / 'enrollment.json'
+    try:
+        record.lstat()
+    except FileNotFoundError:
+        pass
+    else:
         with consent_lock(root):
-            (root / 'enrollment.json').unlink(missing_ok=True)
-    schedule_os.withdraw()
+            record.unlink(missing_ok=True)
+    finally:
+        schedule_os.withdraw(platform=platform, check=check)
+
+
+def retire_automatic_updates(*, platform):
+    try:
+        revoke(update_root(), platform=platform, check=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'Warning: could not fully remove automatic Docket updates: {error}', file=sys.stderr)
