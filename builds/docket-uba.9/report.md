@@ -1,0 +1,7 @@
+# docket-uba.9 — paused
+
+WIP commit `2d382343` on `feat/docket-uba.9-graph`. Worktree is clean; nothing pushed, and `91c8cb0a` was not merged.
+
+- Added six window tests. On `aadc6789`, `cargo +stable test -p docket-window --locked -j4 graph_dependencies -- --test-threads=1` gave five expected failures (unlinked card drawn, missing transitive count, mouse and keyboard highlight missing, and Epic: all forced to an epic) and one pass (the explicit-epic round trip). Log: `/tmp/docket-uba9.UqPXh2/red.log`.
+- Drafted the dependency-only layout and canvas: linked cards, transitive counts, chain focus, and the Board link. **The WIP is not compile-ready.** The new canvas is not wired into the shell, shared header, or epic picker. Paint still targets the old diagram. Old map/counter code and tests remain. Finish those integrations and verify the existing reader links and camera gestures before running fmt, clippy and the window suite. The commit hook’s ticket check reported `valid: true`.
+- `cargo build -p docket-cli --locked -j4` built the baseline and launched against scratch Harbor data. Hyprland reported the requested size on the hidden workspace, but GPUI's capture remained 2536×1392; it was moved out of evidence. No required before/after screenshots were collected or compared. Scratch fixture, baseline binary and wrong-size capture are in `/tmp/docket-uba9.UqPXh2/`. I closed the scratch window and stopped my scratch compositor.
