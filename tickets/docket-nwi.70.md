@@ -2,7 +2,7 @@
 id: docket-nwi.70
 title: "Read a ticket's live slot grant without side effects"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-30
+close_reason: "Dropped by the owner, not delivered"
 stage: "build"
 ---
 
