@@ -539,12 +539,12 @@ impl Ledger {
         self.save()
     }
 
-    pub(super) fn poll(&mut self, refresh: bool) -> io::Result<Vec<FromDocket>> {
+    pub(super) fn poll(&mut self, refresh: bool) -> io::Result<actions::Scheduled> {
         self.owner_events(refresh)?;
         if refresh {
             actions::schedule(self)
         } else {
-            Ok(Vec::new())
+            Ok(actions::Scheduled::default())
         }
     }
 

@@ -1558,8 +1558,9 @@ impl ManagedRuns<'_> {
 /// to its existing launcher even before Herdr can see it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LegacyStart {
-    Grant(usize),
-    InFlight,
+    Waiting(JobKind),
+    Grant { id: usize, job: JobKind },
+    InFlight(JobKind),
 }
 
 #[must_use]
@@ -1569,11 +1570,14 @@ pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
         .into_iter()
         .filter_map(|(id, record)| {
             let launch = match record.state {
-                State::Granted => LegacyStart::Grant(record.grant_id?),
-                State::Launching => LegacyStart::InFlight,
-                State::Running if record.holds_self() => LegacyStart::InFlight,
+                State::Waiting => LegacyStart::Waiting(record.job),
+                State::Granted => LegacyStart::Grant {
+                    id: record.grant_id?,
+                    job: record.job,
+                },
+                State::Launching => LegacyStart::InFlight(record.job),
+                State::Running if record.holds_self() => LegacyStart::InFlight(record.job),
                 State::NotStartable
-                | State::Waiting
                 | State::Starting
                 | State::Running
                 | State::Stopped

@@ -19,7 +19,7 @@ use docket_core::{
     work_approval::{self, Visual},
 };
 use evidence::Facts;
-pub(super) use evidence::ready_card;
+pub(super) use evidence::{foreman_card, ready_card};
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
 #[cfg(test)]
@@ -381,6 +381,34 @@ impl Machine {
             Reader::Coordinator(action),
             pull_source,
         )
+    }
+
+    /// Keep explicit legacy finishing jobs moving until the slot commands retire.
+    pub(super) fn poll_legacy(reader: &Repository, config: &Config) -> io::Result<()> {
+        let limits = Limits::read(&docket_platform::window_config()?)?;
+        if limits.global.is_none() {
+            return Ok(());
+        }
+        let machine = Self::load(reader, config)?;
+        let settings = BuildSettings::new(&limits, config, machine.caps(reader));
+        let settings = machine.rank_settings(reader, &settings)?;
+        let (_, slots) = machine.read_slots(
+            reader,
+            config,
+            &settings,
+            Reader::Coordinator(None),
+            |root| {
+                if config.collision_enforce.is_empty() {
+                    Pulls::default()
+                } else {
+                    pull_source(root)
+                }
+            },
+        )?;
+        match slots {
+            Slots::Paused(error) => Err(error),
+            Slots::Unranked | Slots::Refused(_) | Slots::Ranked(_) => Ok(()),
+        }
     }
 
     fn read_slots(

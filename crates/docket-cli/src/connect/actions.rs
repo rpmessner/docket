@@ -12,7 +12,7 @@ use docket_core::{
     },
     slots::{
         history::History,
-        reading::{LegacyStart, legacy_starts},
+        reading::{LegacyStart, foreman_start, legacy_starts},
     },
     status::{Event, today},
 };
@@ -28,12 +28,19 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<FromDocket>> {
+#[derive(Default)]
+pub(super) struct Scheduled {
+    pub(super) diagnostics: Vec<FromDocket>,
+    pub(super) legacy: Option<(Repository, Config)>,
+}
+
+pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     let config = Config::read()?;
     let mut seen = BTreeSet::new();
     let repos: Vec<_> = config
         .repos
-        .into_iter()
+        .iter()
+        .cloned()
         .filter_map(|root| {
             let Ok(root) = Repository::main_checkout(&docket_platform::expand_home(root)) else {
                 return None;
@@ -73,13 +80,16 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<FromDocket>> {
             .iter()
             .any(|ticket| crate::slots::ready_card(repo, ticket) && ready_attempt(ledger, ticket))
     }) {
-        return Ok(diagnostics);
+        return Ok(Scheduled {
+            diagnostics,
+            legacy: None,
+        });
     }
 
     // Just a cutover interlock with the legacy launcher, not a slot read or rank.
     // A legacy redeem and a Foreman offer for the same card cannot pass each other.
     let history = History::new(&docket_platform::data_dir()?);
-    let _lock = history.lock(crate::slots::LOCK_WAIT)?;
+    let lock = history.lock(crate::slots::LOCK_WAIT)?;
     let live = docket_core::herdr::snapshot()?.live_build_turns();
     let legacy = legacy_starts(&history.read_replay()?);
     for repo in &projects {
@@ -101,7 +111,8 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<FromDocket>> {
             .into_iter()
             .filter(|ticket| {
                 !live.contains_key(&ticket.id)
-                    && legacy.get(&ticket.id) != Some(&LegacyStart::InFlight)
+                    && !matches!(legacy.get(&ticket.id), Some(LegacyStart::InFlight(_)))
+                    && !legacy_finishing(ledger, ticket, legacy.get(&ticket.id))
                     && ready_attempt(ledger, ticket)
             })
             .collect::<Vec<_>>();
@@ -110,7 +121,28 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<FromDocket>> {
         }
         offer_project(ledger, repo, project, &tickets, &legacy, &mut diagnostics)?;
     }
-    Ok(diagnostics)
+    drop(lock);
+
+    // A queued legacy fix still uses its coordinator and its old launcher.
+    let legacy = projects
+        .into_iter()
+        .find(|repo| {
+            repo.list(None, None).iter().any(|ticket| {
+                crate::slots::ready_card(repo, ticket)
+                    && legacy_finishing(ledger, ticket, legacy.get(&ticket.id))
+            })
+        })
+        .map(|reader| (reader, config));
+    Ok(Scheduled {
+        diagnostics,
+        legacy,
+    })
+}
+
+fn legacy_finishing(ledger: &Ledger, ticket: &Ticket, start: Option<&LegacyStart>) -> bool {
+    matches!(start,
+        Some(LegacyStart::Waiting(job) | LegacyStart::Grant { job, .. } | LegacyStart::InFlight(job))
+            if !foreman_start(*job, ledger.resumable().any(|id| id == ticket.id)))
 }
 
 fn ready_attempt(ledger: &Ledger, ticket: &Ticket) -> bool {
@@ -146,8 +178,8 @@ fn offer_project(
     };
     for ticket in tickets {
         let grant = match legacy.get(&ticket.id) {
-            Some(LegacyStart::Grant(id)) => Some(*id),
-            Some(LegacyStart::InFlight) | None => None,
+            Some(LegacyStart::Grant { id, .. }) => Some(*id),
+            Some(LegacyStart::Waiting(_) | LegacyStart::InFlight(_)) | None => None,
         };
         ledger.offer(repo, project, ticket, &pin, grant)?;
     }
@@ -177,7 +209,7 @@ pub(super) fn claim(run: &Run) -> Result<(), Refused> {
     let mut card = crate::board_events::Card::from_repo(&run.root, &repo, &run.ticket)
         .filter(|_| {
             repo.get(&run.ticket)
-                .is_some_and(|ticket| crate::slots::ready_card(&repo, ticket))
+                .is_some_and(|ticket| crate::slots::foreman_card(&repo, ticket))
         })
         .ok_or_else(|| {
             Refused::new(

@@ -1380,6 +1380,95 @@ fn a_legacy_fix_round_still_notifies_the_coordinator_with_foreman_connected() {
     peer.disconnect();
 }
 
+fn legacy_fix_in_review(machine: &Machine) -> String {
+    use docket_core::column::{Actor, Change, Event, Run};
+    machine.coordinator();
+    let ticket = machine.ticket("Fix an existing review");
+    schedule_card(machine, &ticket);
+    machine.exec(&["capacity", "--json"]);
+    machine.exec(&["slot", "self", &ticket]);
+    let review = move_card(
+        machine,
+        &ticket,
+        Change {
+            cause: Event::HandOff,
+            actor: Actor::Worker,
+            run: Run::HandedOff,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    );
+    assert_eq!(review.column(), Column::Review);
+    put(&machine.home.join("legacy-build"), &format!("{ticket}\n"));
+    ticket
+}
+
+#[test]
+fn a_queued_legacy_fix_gets_its_grant_without_a_capacity_command() {
+    let machine = Machine::new();
+    let fix = legacy_fix_in_review(&machine);
+    let occupying = machine.ticket("Keep the old slot occupied");
+    schedule_card(&machine, &occupying);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, ticket, _) = start(&offer);
+    assert_eq!(ticket, occupying);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    let notice = format!("t42 [docket] Slot granted: {fix}, fix round.");
+    machine.exec(&["slot", "ask", &fix, "fix_round", "--json"]);
+    assert_eq!(card(&machine, &fix).column(), Column::Ready);
+    assert!(!machine.messages().contains(&notice));
+
+    peer.apply(&finish(run, "f1", FinishOutcome::Done, None), "f1");
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing legacy fix grant notice"
+        );
+        assert!(
+            matches!(
+                peer.output.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "Foreman should not receive the legacy fix"
+        );
+    }
+    peer.disconnect();
+}
+
+#[test]
+fn a_queued_legacy_fix_is_not_offered_to_foreman_when_its_terminal_exits() {
+    let machine = Machine::new();
+    let fix = legacy_fix_in_review(&machine);
+    machine.exec(&["slot", "ask", &fix, "fix_round", "--json"]);
+    assert_eq!(card(&machine, &fix).column(), Column::Ready);
+    assert!(
+        machine
+            .messages()
+            .contains(&format!("t42 [docket] Slot granted: {fix}, fix round."))
+    );
+    fs::remove_file(machine.home.join("legacy-build")).expect("legacy terminal exits");
+    let ready = machine.ticket("An unrelated new card");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, ticket, _) = start(&offer);
+    assert_eq!(ticket, ready);
+    peer.ack(id);
+    assert!(
+        matches!(
+            peer.output.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "Foreman should not receive the legacy fix"
+    );
+    peer.disconnect();
+}
+
 #[test]
 fn a_disconnect_warns_the_coordinator_about_an_unclaimed_offer() {
     let machine = Machine::new();

@@ -25,9 +25,16 @@ pub(crate) fn ready_card(repo: &Repository, ticket: &Ticket) -> bool {
     ticket.column() == Column::Ready && buildable_card(repo, ticket)
 }
 
+pub(crate) fn foreman_card(repo: &Repository, ticket: &Ticket) -> bool {
+    ready_card(repo, ticket)
+        && ticket
+            .column_move()
+            .is_some_and(|moved| moved.cause() != docket_core::column::Event::QueueFix)
+}
+
 pub(crate) fn ready_for_foreman(repo: &Repository) -> io::Result<Vec<&Ticket>> {
     let mut ready = repo.list(None, None);
-    ready.retain(|ticket| ready_card(repo, ticket));
+    ready.retain(|ticket| foreman_card(repo, ticket));
     if !ready.is_empty() {
         let facts = Facts::read(repo)?;
         ready.retain(|ticket| facts.design(ticket).is_none() || facts.design_round(ticket));

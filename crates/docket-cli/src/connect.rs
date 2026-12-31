@@ -252,19 +252,26 @@ fn run_session(
         }
         if polled.elapsed() >= POLL {
             let refresh = refreshed.is_none_or(|at| at.elapsed() >= REFRESH);
-            match ledger.poll(refresh) {
-                Ok(diagnostics) => {
-                    for diagnostic in diagnostics {
+            let legacy = match ledger.poll(refresh) {
+                Ok(scheduled) => {
+                    for diagnostic in scheduled.diagnostics {
                         output.send(&diagnostic)?;
                     }
+                    scheduled.legacy
                 }
                 Err(error) => {
                     // A failed write might have renamed the ledger already.
                     *ledger = Ledger::read()?;
                     output.send(&refusal(None, RefusalCode::Unavailable, error.to_string()))?;
+                    None
                 }
-            }
+            };
             output.flush_pending(ledger)?;
+            if let Some((reader, config)) = legacy
+                && let Err(error) = crate::slots::Machine::poll_legacy(&reader, &config)
+            {
+                output.send(&refusal(None, RefusalCode::Unavailable, error.to_string()))?;
+            }
             polled = Instant::now();
             if refresh {
                 refreshed = Some(polled);
