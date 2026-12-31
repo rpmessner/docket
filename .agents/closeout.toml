@@ -1,2 +1,2 @@
 target = "main"
-install = '''sha=$(git rev-parse HEAD) && RUSTC_WRAPPER= DOCKET_SOURCE_SHA="$sha" CARGO_BUILD_JOBS=4 nice -n 19 python3 scripts/install.py && "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/docket" ui relaunch "$sha"'''
+install = '''sha=$(git rev-parse HEAD) && RUSTC_WRAPPER= DOCKET_SOURCE_SHA="$sha" CARGO_BUILD_JOBS=4 nice -n 19 cargo run --locked -p docket-cli --no-default-features -- install && "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/docket" ui relaunch "$sha"'''

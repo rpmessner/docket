@@ -8,18 +8,25 @@ or `docket --skill` for the agent workflow.
 
 ## Set up this checkout
 
-With Python 3.11+, Rust stable, and Cargo's bin directory (normally `~/.cargo/bin`) on `PATH`,
-run from the repo root:
+With Rust stable and Cargo's bin directory (normally `~/.cargo/bin`) on `PATH`, run from the
+repo root:
 
 ```sh
-python3 scripts/install.py
+cargo run --locked -p docket-cli --no-default-features -- install
 docket --version
 git config --local core.hooksPath .foreman/hooks
 docket check
 ```
 
 For the paired macOS app and CLI, use `scripts/mac/install.sh` instead of the first command.
-Both installers check the [consumer contract](#consumer-contract) before replacing Docket.
+Both routes build the installer from this checkout and check the [consumer contract](#consumer-contract)
+before replacing Docket. Python is not required for these installs. To install only the CLI on
+Linux, append `--no-default-features` after `install`.
+
+On Linux, update Docket and the dotfiles Taskfile together before running `task docket:install`.
+The old task calls the removed Python installer. If you've updated only Docket, use the Cargo
+command above until your dotfiles checkout is updated too.
+
 The hook setting applies to all worktrees of this clone. Its pre-commit hook runs `docket check`.
 
 ### Consumer contract

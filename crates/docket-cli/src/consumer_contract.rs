@@ -4,6 +4,7 @@ use docket_core::{
 };
 use serde::Deserialize;
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -40,6 +41,61 @@ fn declared(path: &Path) -> Option<u64> {
     (declaration.version > 0).then_some(declaration.version)
 }
 
+pub(super) fn check_install(home: &Path, accepted: &[&str]) -> io::Result<()> {
+    let contract: Contract = serde_json::from_reader(fs::File::open(
+        "crates/docket-core/src/consumer_contract.json",
+    )?)?;
+    if contract.version == 0 {
+        return Err(io::Error::other("invalid Docket consumer contract version"));
+    }
+    let known: BTreeSet<_> = contract.consumers.iter().map(|c| c.id.as_str()).collect();
+    let unknown: BTreeSet<_> = accepted
+        .iter()
+        .copied()
+        .filter(|id| !known.contains(id))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(crate::usage(&format!(
+            "unknown consumer: {}; choose {}",
+            unknown.into_iter().collect::<Vec<_>>().join(", "),
+            known.into_iter().collect::<Vec<_>>().join(", "),
+        )));
+    }
+    let mut blocked = Vec::new();
+    for consumer in &contract.consumers {
+        let version = declared_for(home, consumer);
+        if version.is_some_and(|version| version >= contract.version) {
+            continue;
+        }
+        let detail = behind(consumer, contract.version, version);
+        if accepted.contains(&consumer.id.as_str()) {
+            writeln!(
+                io::stderr().lock(),
+                "WARNING: --accept-behind {}: {detail}",
+                consumer.id
+            )?;
+        } else {
+            blocked.push(detail);
+        }
+    }
+    if !blocked.is_empty() {
+        return Err(io::Error::other(format!(
+            "Docket install refused:\n{}",
+            blocked.join("\n")
+        )));
+    }
+    Ok(())
+}
+
+fn declared_for(home: &Path, consumer: &Consumer) -> Option<u64> {
+    let path = home.join(&consumer.declaration);
+    if path.file_name().is_some_and(|name| name == "launcher.json") {
+        return docket_core::consumer_contract::LauncherDeclaration::read(&path)
+            .map(|d| d.version());
+    }
+    declared(&path)
+}
+
 pub(super) fn warn_once() {
     let Ok(contract) = serde_json::from_str::<Contract>(JSON) else {
         return;
@@ -67,7 +123,7 @@ fn warning(
     required: u64,
     day: &str,
 ) -> Option<String> {
-    let version = declared(&home.join(&consumer.declaration));
+    let version = declared_for(home, consumer);
     if version.is_some_and(|v| v >= required) {
         return None;
     }
@@ -78,14 +134,18 @@ fn warning(
     if !claim_warning(state, &stamp, day).unwrap_or(true) {
         return None;
     }
+    Some(format!("warning: {}", behind(consumer, required, version)))
+}
+
+fn behind(consumer: &Consumer, required: u64, version: Option<u64>) -> String {
     let declared = version.map_or_else(
         || "declares no version".into(),
         |v| format!("declares version {v}"),
     );
-    Some(format!(
-        "warning: {} {declared}; Docket needs consumer contract version {required}. Update it to support {}, then have its installer write {{\"version\":{required}}} to ~/{}.",
+    format!(
+        "{} {declared}; Docket needs consumer contract version {required}. Update it to support {}, then have its installer write {{\"version\":{required}}} to ~/{}.",
         consumer.name, consumer.must_learn, consumer.declaration,
-    ))
+    )
 }
 
 fn claim_warning(state: &Path, stamp: &Path, day: &str) -> io::Result<bool> {

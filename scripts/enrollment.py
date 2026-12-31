@@ -91,7 +91,7 @@ def consent_lock(root):
 
 @contextmanager
 def locked_install():
-    from mac.install import install_lock
+    from mac.bundle import install_lock
 
     # Mac manual installs lock bin. Raw Linux cargo install locks crate metadata.
     directory = Path.home() / '.cargo/bin'
@@ -256,10 +256,3 @@ def revoke(root, *, platform=None, check=False, clear_status=True):
         finally:
             if clear_status:
                 _discard_record(root, 'schedule-status.json')
-
-
-def retire_automatic_updates(*, platform):
-    try:
-        revoke(update_root(), platform=platform, check=True)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'Warning: could not fully remove automatic Docket updates: {error}', file=sys.stderr)

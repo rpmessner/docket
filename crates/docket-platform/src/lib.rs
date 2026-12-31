@@ -13,6 +13,8 @@ pub mod gate_processes;
 pub mod herdr;
 #[cfg(feature = "client")]
 pub mod https;
+#[cfg(feature = "install")]
+pub mod install;
 #[cfg(feature = "client")]
 pub mod op;
 #[cfg(feature = "client")]

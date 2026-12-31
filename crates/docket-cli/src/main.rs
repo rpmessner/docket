@@ -154,6 +154,7 @@ fn warns_about_window(path: &str) -> bool {
         "ui" | "inbox"
             | "repo review-routing"
             | "contract"
+            | "install"
             | "ticket-state"
             | "connect"
             | "connect end"
@@ -299,6 +300,12 @@ fn command_error(cmd: &catalog::Command, needs_setup: bool, error: CliError) -> 
 /// After ticket writes or checks, score Ready work for opted-in projects.
 /// The command has already completed; scoring does not change its result.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    if args.cmd.path == "install" {
+        return Ok(docket_platform::install::run(
+            args.options.contains_key("--no-default-features"),
+            |home| consumer_contract::check_install(home, &args.accept_behind),
+        )?);
+    }
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);
     }

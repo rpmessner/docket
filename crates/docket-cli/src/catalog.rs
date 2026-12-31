@@ -403,6 +403,27 @@ pub(crate) static COMMANDS: &[Command] = &[
         "The installed Docket's contract as JSON."
     ),
     command!(
+        Write,
+        "install",
+        "Install Docket from this checkout after checking its consumers.",
+        "[--no-default-features] [--accept-behind CONSUMER]",
+        "Run from the Docket checkout root. On macOS, install the app and CLI together.",
+        &[
+            (
+                "--no-default-features",
+                "",
+                "On Linux, install the CLI without the window."
+            ),
+            (
+                "--accept-behind",
+                "CONSUMER",
+                "Warn instead of refusing for this consumer (repeatable)."
+            ),
+        ],
+        ["install", "install --no-default-features"],
+        "Cargo install output; on macOS, the commit and both install paths."
+    ),
+    command!(
         Read,
         "ready",
         "Read the Ready column in priority order.",
