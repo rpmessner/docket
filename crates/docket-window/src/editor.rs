@@ -293,7 +293,7 @@ impl Editor {
                         )))
                         .child(hint.placeholder),
                 )
-                .when(!focused, |row| {
+                .when(!focused && !hint.shortcut.is_empty(), |row| {
                     row.child(
                         div()
                             .flex_none()
@@ -574,7 +574,18 @@ impl Render for Editor {
             .absolute()
             .inset_0(),
         );
+        self.field_role(field)
+    }
+}
+
+impl Editor {
+    fn field_role(&self, field: gpui::Div) -> gpui::AnyElement {
         match self.mode {
+            Mode::Search if self.hint.is_some() => field
+                .id(&self.focus)
+                .role(gpui::Role::TextInput)
+                .aria_label(self.hint.map_or("Search", |hint| hint.placeholder))
+                .into_any_element(),
             Mode::PullReason => field
                 .id("pull-reason-field")
                 .role(gpui::Role::TextInput)

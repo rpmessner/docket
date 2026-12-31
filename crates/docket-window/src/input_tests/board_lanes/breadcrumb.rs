@@ -1,5 +1,6 @@
 use super::*;
 use crate::input_tests::kit::key;
+use std::path::PathBuf;
 
 fn graph(width: f32) -> Session {
     let mut data = DATA;
@@ -25,7 +26,7 @@ fn reload_graph(s: &mut Session) {
 }
 
 #[test]
-fn jump_to_epic() {
+fn epic_menu_stays_open_through_graph_frames_and_reload() {
     let mut s = graph(1198.);
     let root = s.dir.path().join("docket");
     assert!(
@@ -36,8 +37,7 @@ fn jump_to_epic() {
             .unwrap()
             .success()
     );
-    // The jump menu travels within one category. Keep all six epics active
-    // after reload, while only the first epic supplies the live animation.
+    // Only the first epic supplies the live animation.
     for id in [
         "docket-q4a.18",
         "docket-dnc.37.18",
@@ -55,12 +55,12 @@ fn jump_to_epic() {
         shell.graph.invalidate();
     });
     s.draw();
-    let p = s.bounds("1 of 6").center();
+    let p = s.bounds("Epic filter").center();
     s.press(p.x.into(), p.y.into());
     s.wait(80);
     s.draw();
     s.release(p.x.into(), p.y.into());
-    assert!(s.visible("Epic menu"));
+    assert!(s.visible("All epics"));
     for frame in 1..=24 {
         assert!(
             s.shell
@@ -75,85 +75,30 @@ fn jump_to_epic() {
         }
         s.wait(70);
         s.draw();
-        assert!(s.visible("Epic menu"), "menu gone at frame {frame}");
+        assert!(s.visible("All epics"), "menu gone at frame {frame}");
     }
-    s.hit("Jump to docket-dnc.37");
-    assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
-    assert!(s.visible("2 of 6"));
-    assert!(!s.visible("Epic menu"));
+    key(&mut s, "down");
     key(&mut s, "enter");
-    assert!(s.visible("Epic menu"));
+    assert!(s.visible("Clear epic filter"));
+    assert!(!s.visible("All epics"));
+    key(&mut s, "enter");
+    assert!(s.visible("All epics"));
     key(&mut s, "escape");
-    s.copy_number("docket-dnc.37");
 }
 
 #[test]
-fn jump_follows_the_highlighted_epic_across_refresh() {
-    let mut s = graph(658.);
-    s.hit("1 of 6");
-    key(&mut s, "down");
-    key(&mut s, "down");
-    // Remove the second epic while the third is highlighted.
-    for entry in fs::read_dir(s.dir.path().join("docket/tickets")).unwrap() {
-        let file = entry.unwrap();
-        if file
-            .file_name()
-            .to_string_lossy()
-            .starts_with("docket-dnc.37.")
-        {
-            fs::rename(file.path(), s.dir.path().join(file.file_name())).unwrap();
-        }
-    }
-    reload_graph(&mut s);
-    assert!(s.visible("1 of 5"));
-    key(&mut s, "enter");
-    assert!(s.visible("2 of 5"));
-    assert!(!s.visible("Epic menu"));
-}
-
-#[test]
-fn jump_ends_on_outside_press_tab_or_project_change() {
+fn epic_menu_ends_on_outside_press_and_tab_change() {
     let mut s = Session::open();
     s.graph();
-    s.hit("1 of 1");
-    assert!(s.visible("Epic menu"));
+    s.hit("Epic filter");
+    assert!(s.visible("Epic menu rows"));
     let p = s.bounds("List").center();
     s.press(p.x.into(), p.y.into());
     s.draw();
-    assert!(!s.visible("Epic menu"));
+    assert!(!s.visible("Epic menu rows"));
     s.release(p.x.into(), p.y.into());
     s.graph();
-    assert!(!s.visible("Epic menu"));
-    s.hit("1 of 1");
-    assert!(s.visible("Epic menu"));
-    s.hit("beta");
-    s.hit("alpha");
-    assert!(s.visible("1 of 1"));
-    assert!(!s.visible("Epic menu"));
-}
-
-#[test]
-fn keyboard_jump_and_escape() {
-    let mut s = graph(658.);
-    s.hit("1 of 6");
-    key(&mut s, "down");
-    key(&mut s, "escape");
-    assert!(!s.visible("Jump to docket-dnc.37"));
-    key(&mut s, "enter");
-    assert!(s.visible("Jump to docket-dnc.37"));
-    key(&mut s, "down");
-    key(&mut s, "enter");
-    assert!(!s.visible("Jump to docket-dnc.37"));
-    assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
-    s.hit("Next epic");
-    key(&mut s, "shift-tab");
-    key(&mut s, "space");
-    assert!(s.visible("Jump to docket-dnc.37"));
-    key(&mut s, "up");
-    key(&mut s, "enter");
-    assert!(s.visible("2 of 6"));
-    s.hit("Previous epic");
-    assert!(s.visible("1 of 6"));
+    assert!(!s.visible("Epic menu rows"));
 }
 
 #[test]
@@ -198,15 +143,9 @@ fn graph_control_geometry() {
         let mut s = sample(width, false, &[(id, long, "bwbrd", [long; 5])], 760.);
         s.graph();
         check_row(&mut s);
-        s.hit("1 of 1");
-        let item = s.bounds("Jump to docket-dnc.37");
+        s.hit("Epic filter");
+        let item = s.bounds(long);
         assert!(item.left() >= px(0.) && item.right() <= px(width));
-        let number = s.bounds("Menu number docket-dnc.37");
-        let name = s.bounds("Menu title docket-dnc.37");
-        let chips = s.bounds("Menu counts docket-dnc.37");
-        assert!(number.top() >= item.top() && number.bottom() <= name.top());
-        assert!(name.bottom() <= item.bottom() && name.left() >= item.left());
-        assert!(name.right() <= chips.left() && chips.right() <= item.right());
         key(&mut s, "escape");
         // A normal click replaces the whole Graph with the reader at narrow widths.
         s.shell.update(&mut s.app, |shell, _| {
@@ -224,27 +163,26 @@ fn graph_control_geometry() {
 fn check_row(s: &mut Session) {
     let title = s.bounds("Graph title");
     let counts = s.bounds("Graph counts");
-    let nav = s.bounds("Graph navigation");
+    let epic = s.bounds("Epic filter");
     let zoom = s.bounds("Graph zoom");
     let pane = s.bounds("Graph surface");
     assert!(s.bounds("Epic map").left() >= pane.left());
     assert!(s.bounds("Epic map").right() <= title.left());
-    assert!(title.right() <= nav.left() && nav.right() <= pane.right());
+    assert!(title.right() <= pane.right());
     let header = s.bounds("Ticket header");
-    assert!(counts.right() <= pane.right() && nav.bottom() <= counts.top());
-    assert!(zoom.right() <= header.right());
+    assert!(counts.right() <= pane.right() && title.bottom() <= counts.top());
+    assert!(s.bounds("Graph").right() <= epic.left() && epic.right() <= zoom.left());
+    assert!(
+        zoom.right() <= header.right(),
+        "{zoom:?} outside {header:?}"
+    );
     assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
-    for (group, buttons) in [
-        (nav, ["Previous epic", "1 of 1", "Next epic"]),
-        (zoom, ["Zoom out", "Zoom in", "Fit"]),
-    ] {
-        let mut end = group.left();
-        for label in buttons {
-            let b = s.bounds(label);
-            assert!(end <= b.left() && b.right() <= group.right());
-            assert!(group.top() <= b.top() && b.bottom() <= group.bottom());
-            end = b.right();
-        }
+    let mut end = zoom.left();
+    for label in ["Zoom out", "Zoom in", "Fit"] {
+        let b = s.bounds(label);
+        assert!(end <= b.left() && b.right() <= zoom.right());
+        assert!(zoom.top() <= b.top() && b.bottom() <= zoom.bottom());
+        end = b.right();
     }
     s.app.update(|cx| {
         let (label, cell) = cx
@@ -258,7 +196,7 @@ fn check_row(s: &mut Session) {
             cell.top() >= title.top() && cell.bottom() <= title.bottom(),
             "{title:?} {cell:?}"
         );
-        assert!(label.ends_with('…'), "{label} {cell:?}");
+        assert!(label.len() > "Graph text ".len(), "{label} {cell:?}");
     });
 }
 
@@ -267,48 +205,107 @@ fn long_menu_scrolls_to_keyboard_choice() {
     let ids: Vec<_> = (1..=18).map(|i| format!("a{i:02}")).collect();
     let data: Vec<_> = ids
         .iter()
-        .map(|id| (id.as_str(), "A long project", "bwbrd", ["Ticket"; 5]))
+        .map(|id| (id.as_str(), id.as_str(), "bwbrd", ["Ticket"; 5]))
         .collect();
     let mut s = sample(658., false, &data, 760.);
     s.graph();
-    s.hit("1 of 18");
-    key(&mut s, "up");
-    s.draw();
-    let last = s.bounds("Jump to docket-a18");
-    let panel = s.bounds("Epic menu");
-    assert!(last.bottom() <= panel.bottom() && last.top() >= panel.top());
+    s.hit("Epic filter");
+    for _ in 0..18 {
+        key(&mut s, "down");
+    }
+    let last = s.bounds("a18");
+    let panel = s.bounds("Epic menu rows");
     key(&mut s, "enter");
-    assert!(s.visible("18 of 18"));
+    assert!(s.visible("Epic filter: a18"));
+    assert!(
+        last.bottom() <= panel.bottom() && last.top() >= panel.top(),
+        "{last:?} outside {panel:?}"
+    );
     assert_eq!(s.state().epic.as_deref(), Some("docket-a18"));
 }
 
 #[test]
-fn graph_capture() {
-    let temporary = tempfile::tempdir().unwrap();
-    let output = std::env::var_os("DOCKET_GRAPH_SHOTS")
-        .map_or_else(|| temporary.path().to_path_buf(), std::path::PathBuf::from);
-    for width in [658_u16, 1198] {
-        let mut s = graph(f32::from(width));
-        s.hit("Next epic");
-        assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
-        let dir = output.join(format!("graph-{width}"));
-        fs::create_dir_all(&dir).unwrap();
-        for name in ["after.png", "menu.png"] {
-            if name == "menu.png" {
-                s.hit("2 of 6");
+fn epic_menu_evidence() {
+    use docket_core::column::{Actor, Change, Event, Run};
+    let Some(out) = std::env::var_os("DOCKET_EPIC_SHOTS").map(PathBuf::from) else {
+        return;
+    };
+    let data = [0, 1, 2, 3, 5].map(|i| DATA.get(i).copied().unwrap());
+    let data = data
+        .into_iter()
+        .zip([
+            ("Keep decision history in sync", "rwdrd"),
+            ("Make offline search work", "rrddd"),
+            ("Recover interrupted imports", "wwwdd"),
+            ("Review notifications and quiet hours", "brrdd"),
+            ("Keyboard navigation", "ddddd"),
+        ])
+        .map(|((key, _, _, names), (title, states))| (key, title, states, names))
+        .collect::<Vec<_>>();
+    for width in [658_u16, 1400] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("docket");
+        let seed: Vec<_> = data
+            .iter()
+            .map(|(key, title, _, names)| (*key, *title, "rrrrr", *names))
+            .collect();
+        seed_board(&root, &seed, |_, text| text, |_| {});
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for (key, _, states, _) in &data {
+            for (i, lane) in (17..).zip(states.chars()) {
+                let id = format!("docket-{key}.{i}");
+                match lane {
+                    'w' => start_card(&root, &id),
+                    'b' => block_card(
+                        &root,
+                        &id,
+                        "Waiting for the notification review",
+                        &format!("docket-{key}.18"),
+                    ),
+                    'd' => {
+                        let ready = schedule_card(&root, &id);
+                        Repository::move_column(
+                            &root,
+                            &id,
+                            Some(&ready),
+                            Change {
+                                actor: Actor::Owner,
+                                cause: Event::CloseWithoutDelivery,
+                                run: Run::Idle,
+                                public_reason: Some("Verified"),
+                                at: jiff::Timestamp::now(),
+                            },
+                        )
+                        .unwrap();
+                    }
+                    _ => {
+                        schedule_card(&root, &id);
+                    }
+                }
             }
-            let png = s
-                .shell
-                .update(&mut s.app, |shell, _| {
-                    shell.scale = 1.;
-                    shell.graph.capture_motion = Some(false);
-                    let result = shell.shot();
-                    shell.graph.capture_motion = None;
-                    result
-                })
-                .unwrap();
-            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
-            docket_platform::save_capture(&dir.join(name), &png).unwrap();
+        }
+        let mut s = session(dir, f32::from(width), 720., false);
+        s.shell.update(&mut s.app, |shell, _| shell.scale = 1.);
+        for (tab, name) in [
+            ("Board", "board-epic-menu"),
+            ("List", "list-epic-picked"),
+            ("Graph", "graph-epic-picked"),
+        ] {
+            s.hit(tab);
+            if tab == "Board" {
+                s.hit("Epic filter");
+            }
+            s.save_offscreen_fixture(&out, &format!("{name}-{width}"));
+            if tab == "Board" {
+                s.hit("Make offline search work");
+            }
         }
     }
 }
@@ -344,7 +341,7 @@ fn graph_toolbar_capture() {
         return;
     };
     let prefix = std::env::var("DOCKET_TOOLBAR_PREFIX").unwrap_or_else(|_| "after".into());
-    let root = std::path::PathBuf::from(dir);
+    let root = PathBuf::from(dir);
     fs::create_dir_all(&root).unwrap();
     for (width, layout, name) in [
         (
@@ -386,22 +383,6 @@ fn graph_toolbar_capture() {
                 })
                 .unwrap();
             docket_platform::save_capture(&folder.join(format!("{prefix}.png")), &png).unwrap();
-            if name == "graph-1400" {
-                s.hit("1 of 6");
-                let png = s
-                    .shell
-                    .update(&mut s.app, |shell, _| {
-                        shell.scale = 1.;
-                        shell.graph.capture_motion = Some(false);
-                        let result = shell.shot();
-                        shell.graph.capture_motion = None;
-                        result
-                    })
-                    .unwrap();
-                let folder = root.join("jump-menu-1400-dark");
-                fs::create_dir_all(&folder).unwrap();
-                docket_platform::save_capture(&folder.join(format!("{prefix}.png")), &png).unwrap();
-            }
         }
     }
 }

@@ -124,15 +124,13 @@ impl Shell {
                             ))
                         })
                         .on_click(cx.listener(move |s, click: &gpui::ClickEvent, w, cx| {
-                            s.dismiss_board_epics(cx);
+                            s.dismiss_epics(cx);
                             if !click.is_keyboard()
                                 && let Some(focus) = &s.desk_focus
                             {
                                 focus.focus(w, cx);
                             }
-                            if event == Event::Home && !s.home_finder() && s.home_epic().is_some() {
-                                s.home_epic_tab(cx);
-                            } else if event != Event::Home || !s.board_page() {
+                            if event != Event::Home || !s.board_page() {
                                 s.navigate(event, cx);
                             }
                         }))
@@ -159,7 +157,13 @@ impl Shell {
             )
         };
         crate::home::board_control(t, "header-projects", project.clone(), t.foreground, true)
-            .when(compact, |button| button.max_w(gpui::px(96.)))
+            .when(compact, |button| {
+                button
+                    .px_1()
+                    .min_w(gpui::px(26.))
+                    .max_w(gpui::px(96.))
+                    .flex_shrink(1.)
+            })
             .aria_label(format!("Projects: {project}"))
             .map(crate::hit!("Project picker"))
             .tooltip(move |_, cx| {
@@ -167,7 +171,7 @@ impl Shell {
                     .into()
             })
             .on_click(cx.listener(|s, _, w, cx| {
-                s.dismiss_board_epics(cx);
+                s.dismiss_epics(cx);
                 s.open_picker(Vec::new(), w, cx);
             }))
     }
@@ -181,7 +185,7 @@ impl Shell {
         crate::home::board_control(
             t,
             "header-needs-you",
-            label,
+            label.clone(),
             if pending {
                 t.color(docket_core::graph::State::Ready)
             } else {
@@ -189,9 +193,14 @@ impl Shell {
             },
             false,
         )
+        .when(self.compact_bar(), Styled::px_1)
+        .when(self.single_width() < 546, |button| {
+            button.max_w(gpui::px(70.))
+        })
         .map(crate::hit!("Open Review desk"))
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(label.clone(), t)).into())
         .on_click(cx.listener(|s, _, w, cx| {
-            s.dismiss_board_epics(cx);
+            s.dismiss_epics(cx);
             s.cancel_board_move(cx);
             if let Some(focus) = s.desk_focus.clone() {
                 focus.focus(w, cx);
@@ -205,6 +214,7 @@ impl Shell {
         let board = self.board_page();
         let tools = row()
             .min_w_0()
+            .when(compact && self.screen.graph(), Styled::flex_none)
             .ml_auto()
             .gap_1()
             .children(
@@ -229,11 +239,13 @@ impl Shell {
             .bg(rgb(t.chrome))
             .map(crate::hit!("Ticket header"))
             .child(self.header_tabs(t, cx))
+            .child(self.epic_control(t, compact, cx))
             .child(self.header_project(t, compact, cx))
             .child(
                 div()
                     .relative()
-                    .flex_none()
+                    .when(compact, |group| group.min_w(gpui::px(44.)))
+                    .when(!compact, Styled::flex_none)
                     .child(self.header_needs_you(t, cx))
                     .children(self.revision_marker(t, cx))
                     .children(self.revision_card(t, cx)),
@@ -241,7 +253,6 @@ impl Shell {
             .children(self.request_control_in_header(t, compact, cx))
             .children(self.update_pill_in_header(t, compact, cx))
             .children(self.board_pull_notice(t, compact, cx))
-            .children(board.then(|| self.board_epic_control(t, compact, cx)))
             .child(tools)
             .on_key_down(crate::kit::tab_key)
     }

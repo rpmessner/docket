@@ -134,9 +134,7 @@ impl Shell {
             filter: self.graph.map.filter,
             highlight: self.graph.highlighted_epic(),
             home_epic: self
-                .home_finder()
-                .then(|| self.home_epic())
-                .flatten()
+                .home_epic()
                 .map(|(repo, epic)| (repo.root.clone(), epic.id.clone())),
             step_page: self.desk.step_preview.name().map(str::to_owned),
             step_focus: self.steps.focus.clone(),
@@ -324,8 +322,8 @@ impl Shell {
             self.filters.insert(p.root.clone(), entry.filters.clone());
         }
         self.search = None;
-        self.restore_finder(p)?;
         self.restore_home_epic(p.home_epic.as_ref());
+        self.restore_finder(p)?;
         self.graph.restore_map(&entry.map);
         if p.finder.graph() {
             self.selected = self.graph.current_epic();

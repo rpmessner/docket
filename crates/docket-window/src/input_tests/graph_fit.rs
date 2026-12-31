@@ -121,11 +121,10 @@ fn large_graph_caption_strip_keeps_the_full_title_above_the_controls() {
             "title cut at {width}px"
         );
         let title = s.bounds("Graph title");
-        let pager = s.bounds("Graph navigation");
         let counts = s.bounds("Graph counts");
         let zoom = s.bounds("Graph zoom");
-        assert!(s.bounds("Epic map").right() <= title.left() && title.right() <= pager.left());
-        assert!(pager.bottom() <= counts.top());
+        assert!(s.bounds("Epic map").right() <= title.left());
+        assert!(title.bottom() <= counts.top());
         let header = s.bounds("Ticket header");
         assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
         assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Project picker").right());
@@ -153,14 +152,16 @@ fn large_graph_fit_shows_every_ticket_by_id() {
             assert!(s.visible(&format!("node {id} mark")));
             assert!(!s.visible(&format!("node {id} title")));
         }
-        s.hit("Next epic");
+        s.hit("Epic filter");
+        s.hit("Survey the tide gauge");
         assert_eq!(s.state().epic.as_deref(), Some("bay-200"));
         assert_eq!(s.state().zoom, Some(100));
         s.side(gpui::NavigationDirection::Back);
         assert_eq!(s.state().epic.as_deref(), Some("bay-100"));
         assert_eq!((s.state().zoom, s.state().pan), (Some(zoom), fitted));
         s.side(gpui::NavigationDirection::Forward);
-        s.hit("Previous epic");
+        s.hit("Epic filter");
+        s.hit(TITLE);
         assert_eq!(s.state().zoom, Some(65));
         s.hit("Zoom out");
         assert_eq!(s.state().zoom, Some(55));
