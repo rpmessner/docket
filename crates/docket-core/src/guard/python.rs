@@ -1,4 +1,5 @@
 mod move_paths;
+mod patch;
 
 use crate::{Repository, config};
 use std::{
@@ -211,39 +212,80 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         }
         return Ok(true);
     }
-    if subcommand == "mv" {
-        return move_paths::check(cwd, &root, args);
+    match subcommand {
+        "mv" => move_paths::check(cwd, &root, args),
+        "apply" => patch::check(cwd, &root, args),
+        _ => check_add(cwd, &root, args),
     }
-    check_add(cwd, &root, args)
 }
 
 fn check_add(cwd: &Path, root: &Path, args: &[&str]) -> Result<bool, String> {
     let mut specs = Vec::new();
     let (mut force, mut all, mut update, mut positional, mut dry_run) =
         (false, false, false, false, false);
-    for arg in args {
-        match *arg {
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
             path if positional => specs.push(path),
             "--" => positional = true,
             "--dry-run" => dry_run = true,
             flag if flag.starts_with("--no-d") && "--no-dry-run".starts_with(flag) => {
                 dry_run = false;
             }
-            "--update" | "--edit" | "--patch" => update = true,
+            "--update" | "--edit" | "--patch" | "--renormalize" | "--resolved" => update = true,
+            "--no-edit" | "--no-patch" | "--no-renormalize" | "--no-resolved" => update = false,
             flag if flag.starts_with("--no-u") && "--no-update".starts_with(flag) => update = false,
             "--force" => force = true,
+            "--no-force" => force = false,
             "--all" | "--no-ignore-removal" | "--interactive" => all = true,
             flag if flag.starts_with("--pathspec-from-file") => {
                 return Err(
                     "use explicit git add paths so docket can check for new .py files".into(),
                 );
             }
-            flag if flag.starts_with("--") => {}
+            "--verbose"
+            | "--no-verbose"
+            | "--no-interactive"
+            | "--auto-advance"
+            | "--no-auto-advance"
+            | "--intent-to-add"
+            | "--no-intent-to-add"
+            | "--no-all"
+            | "--ignore-removal"
+            | "--refresh"
+            | "--no-refresh"
+            | "--ignore-errors"
+            | "--no-ignore-errors"
+            | "--ignore-missing"
+            | "--no-ignore-missing"
+            | "--sparse"
+            | "--no-sparse"
+            | "--no-chmod" => {}
+            "--chmod" | "--unified" | "--inter-hunk-context" => {
+                args.next();
+            }
+            flag if flag.split_once('=').is_some_and(|(name, _)| {
+                matches!(name, "--chmod" | "--unified" | "--inter-hunk-context")
+            }) => {}
             flag if flag.starts_with('-') && flag != "-" => {
-                dry_run |= flag.contains('n');
-                update |= flag.contains(['u', 'e', 'p']);
-                force |= flag.contains('f');
-                all |= flag.contains(['A', 'i']);
+                let letters = flag.strip_prefix('-').unwrap_or(flag);
+                let (options, context) = letters
+                    .split_once('U')
+                    .map_or((letters, None), |(opts, n)| (opts, Some(n)));
+                if !options.bytes().all(|byte| b"nvipefuNA".contains(&byte))
+                    || context.is_some_and(|n| !n.bytes().all(|byte| byte.is_ascii_digit()))
+                {
+                    return Err(format!(
+                        "docket cannot check git add option {flag}; use unabbreviated options and explicit paths"
+                    ));
+                }
+                if context == Some("") {
+                    args.next();
+                }
+                dry_run |= options.contains('n');
+                update |= options.contains(['u', 'e', 'p']);
+                force |= options.contains('f');
+                all |= options.contains(['A', 'i']);
             }
             path => specs.push(path),
         }

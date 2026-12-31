@@ -44,10 +44,10 @@ pub(super) fn check(source: &str, cwd: &Path) -> Result<(), String> {
     let mut batch = Batch::default();
     syntax::inspect(source, &mut cwd.to_owned(), 0, &mut batch)?;
     if batch.git_writes != GitWrites::None && batch.ambiguous_checkout {
-        return Err("the checkout is ambiguous after a shell directory change; run git -C <checkout> add/mv/commit in a separate call".into());
+        return Err("the checkout is ambiguous after a shell directory change; run the Git write separately with git -C <checkout>".into());
     }
     if batch.git_writes == GitWrites::WithIndexCheck && batch.unchecked_effects {
-        return Err("run git add/mv/commit separately from commands that might change files or Git state; docket checks the current checkout and index".into());
+        return Err("run Git writes separately from commands that might change files or Git state; docket checks the current checkout and index".into());
     }
     Ok(())
 }
@@ -368,7 +368,7 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "checkout" | "restore" if broad || computed => RESTORE,
         "push" => return push(args),
-        "add" | "mv" | "commit" => {
+        "add" | "apply" | "mv" | "commit" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout
                 || dir.as_os_str().as_encoded_bytes().contains(&0)
@@ -378,8 +378,12 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
             }
             if python::git_write(&dir, verb, args)? {
                 batch.git_writes = GitWrites::WithIndexCheck;
-            } else if batch.git_writes == GitWrites::None {
-                batch.git_writes = GitWrites::WithoutIndexCheck;
+            } else {
+                if batch.git_writes == GitWrites::None {
+                    batch.git_writes = GitWrites::WithoutIndexCheck;
+                }
+                // Worktree-only and opted-in patches can change what a later Git write selects.
+                batch.unchecked_effects |= verb == "apply";
             }
             return Ok(());
         }

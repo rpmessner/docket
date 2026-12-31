@@ -234,7 +234,7 @@ mod tests {
             let out = shell(root, command);
             assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
             assert!(
-                stderr(&out).contains("run git add/mv/commit separately"),
+                stderr(&out).contains("run Git writes separately"),
                 "{out:?}"
             );
         }
@@ -487,6 +487,92 @@ mod tests {
         let out = shell(root, "git commit -m sample --dry-run --no-dry-run");
         assert_eq!(out.status.code(), Some(2), "{out:?}");
         assert!(stderr(&out).contains("new.py"), "{out:?}");
+    }
+
+    #[test]
+    fn git_add_cannot_skip_the_python_check_by_abbreviating_all() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("new.py"), "# new\n");
+        let out = shell(root, "git add --al");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("--al"), "{out:?}");
+        git(root, &["add", "--al"]);
+        let out = docket(root).args(["check", "--json"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(
+            std::str::from_utf8(&out.stdout).unwrap().contains("new.py"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn indexed_patches_cannot_introduce_python_without_opt_in() {
+        let dir = repo();
+        let root = dir.path();
+        put(
+            root.join("new.patch"),
+            concat!(
+                "diff --git a/new.py b/new.py\nnew file mode 100644\n",
+                "--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+# new\n",
+            ),
+        );
+        put(
+            root.join("edit.patch"),
+            concat!(
+                "diff --git a/existing.py b/existing.py\n",
+                "--- a/existing.py\n+++ b/existing.py\n@@ -1 +1 @@\n-# preexisting\n+# edited\n",
+            ),
+        );
+        for command in [
+            "git apply --cached new.patch",
+            "git apply --index new.patch",
+            "git apply --3way new.patch",
+            "git apply -N new.patch",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("new.py"), "{command}: {out:?}");
+        }
+        let prefixed = shell(root, "git apply --cached --directory=scripts new.patch");
+        assert_eq!(prefixed.status.code(), Some(2), "{prefixed:?}");
+        assert!(stderr(&prefixed).contains("scripts/new.py"), "{prefixed:?}");
+        let stdin = shell(root, "git apply --cached < new.patch");
+        assert_eq!(stdin.status.code(), Some(2), "{stdin:?}");
+        assert!(stderr(&stdin).contains("patch file"), "{stdin:?}");
+        let batched = shell(root, "git apply new.patch && git add .");
+        assert_eq!(batched.status.code(), Some(2), "{batched:?}");
+        assert!(
+            stderr(&batched).contains("run Git writes separately"),
+            "{batched:?}"
+        );
+        for command in [
+            "git apply new.patch",
+            "git apply --check --cached new.patch",
+            "git apply --cached edit.patch",
+            "git apply --cached --exclude=new.py new.patch edit.patch",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        git(root, &["apply", "--cached", "edit.patch"]);
+        git(root, &["apply", "--cached", "new.patch"]);
+        let status = docket(root).args(["check", "--json"]).output().unwrap();
+        let reply: Report = serde_json::from_slice(&status.stdout).unwrap();
+        assert_eq!(
+            reply
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["new.py"],
+            "{status:?}"
+        );
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        assert!(shell(root, "git apply --cached new.patch").status.success());
     }
 
     fn git(root: &Path, args: &[&str]) {

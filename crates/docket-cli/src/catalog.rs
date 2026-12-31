@@ -509,7 +509,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "guard",
         "Check a PreToolUse hook payload for destructive commands or new Python files.",
         "",
-        "Reads one JSON payload from stdin. Supports Claude Code, Codex, Pi and\nAntigravity. New .py paths in Git checkouts require allow_python = true\nin docket.toml. Existing committed .py files can be edited.\nRun git add, mv or commit separately from commands that might change files or Git\nstate. The hook checks the tool call and current index without running shell\ncode or inspecting scripts on disk.",
+        "Reads one JSON payload from stdin. Supports Claude Code, Codex, Pi and\nAntigravity. New .py paths in Git checkouts require allow_python = true\nin docket.toml. Existing committed .py files can be edited.\nRun Git writes separately from commands that might change files or Git state.\nUse an explicit patch file for indexed git apply. The hook checks the tool call\nand current index without running shell code or inspecting scripts on disk.",
         &[],
         ["guard < pre-tool-use.json", "guard paths --json"],
         "Claude Code, Codex and Pi: exit 0 to allow, exit 2 with stderr to refuse.\nAntigravity: JSON decision and optional reason on stdout."
