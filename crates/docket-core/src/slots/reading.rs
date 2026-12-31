@@ -1607,17 +1607,18 @@ fn project_legacy_starts(records: Records) -> BTreeMap<String, LegacyStart> {
 #[derive(Debug)]
 pub struct LegacyPickups {
     pub starts: BTreeMap<String, LegacyStart>,
-    pub pickups: BTreeSet<String>,
+    pub pickups: BTreeMap<String, Timestamp>,
     pub lines: Vec<WaitLine>,
 }
 
 /// Record the pickups seen by the first Herdr scan, under the launch lock.
 /// Use the same launch proof and lifecycle as a slot read, without ranking or
-/// making any decisions about missing terminals or new admissions.
+/// making any decisions about missing terminals or new admissions. A Started
+/// receipt for the same Ready move also repairs an interrupted board pickup.
 #[must_use]
 pub fn legacy_positive_pickups(
     history: &[WaitLine],
-    ready: &BTreeSet<String>,
+    ready: &BTreeMap<String, Timestamp>,
     live: &BTreeMap<String, Option<BuildObservation>>,
     working: &BTreeSet<String>,
     at: Timestamp,
@@ -1628,14 +1629,27 @@ pub fn legacy_positive_pickups(
         mut pauses,
         ..
     } = replay(history);
-    let mut pickups = BTreeSet::new();
+    let mut pickups: BTreeMap<_, _> = history
+        .iter()
+        .filter_map(|line| {
+            let revision = *ready.get(&line.ticket)?;
+            (line.event == Line::Started && line.scheduled_at == Some(revision))
+                .then(|| (line.ticket.clone(), revision))
+        })
+        .collect();
     let mut lines = Vec::new();
-    for id in ready {
+    for (id, revision) in ready {
+        if *revision > at
+            || pickups.contains_key(id)
+            || !(live.contains_key(id) || working.contains(id))
+        {
+            continue;
+        }
         let record = records.entry(id.clone()).or_insert_with(|| Record::new(id));
         let working = working.contains(id);
         let turn = turn_evidence(record, live.get(id), working, false);
         if record.state == State::Running && working {
-            pickups.insert(id.clone());
+            pickups.insert(id.clone(), *revision);
             continue;
         }
         let observed = Now {
@@ -1658,16 +1672,12 @@ pub fn legacy_positive_pickups(
             } else {
                 None
             };
-            pickups.insert(id.clone());
-            lines.extend(apply(
-                record,
-                id,
-                &step,
-                at,
-                startup,
-                &mut starts,
-                &mut pauses,
-            ));
+            pickups.insert(id.clone(), *revision);
+            let mut pickup = apply(record, id, &step, at, startup, &mut starts, &mut pauses);
+            for line in pickup.iter_mut().filter(|line| line.event == Line::Started) {
+                line.scheduled_at = Some(*revision);
+            }
+            lines.extend(pickup);
         }
     }
     LegacyPickups {

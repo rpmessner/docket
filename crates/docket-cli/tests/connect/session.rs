@@ -1882,6 +1882,11 @@ fn a_matching_redeemed_startup_is_recorded_even_if_its_terminal_exits_between_sc
 }
 
 #[test]
+fn a_legacy_pickup_receipt_repairs_the_same_ready_move_after_reconnect() {
+    check_legacy_pickup_between_scans(LegacyGrant::LostPickup);
+}
+
+#[test]
 fn a_working_terminal_without_the_launch_id_does_not_claim_a_redeemed_card() {
     check_legacy_pickup_between_scans(LegacyGrant::MissingLaunchId);
 }
@@ -1892,6 +1897,7 @@ enum LegacyGrant {
     Unused,
     Redeemed,
     Startup,
+    LostPickup,
     MissingLaunchId,
 }
 
@@ -1899,7 +1905,7 @@ fn check_legacy_pickup_between_scans(route: LegacyGrant) {
     use docket_core::slots::history::{Event, History};
     let machine = Machine::new();
     let legacy = machine.ticket("Already working in a labelled terminal");
-    schedule_card(&machine, &legacy);
+    let original = schedule_card(&machine, &legacy);
     let launch = if matches!(route, LegacyGrant::None) {
         None
     } else {
@@ -1910,7 +1916,10 @@ fn check_legacy_pickup_between_scans(route: LegacyGrant) {
         assert_eq!(grant.ticket, legacy);
         if matches!(
             route,
-            LegacyGrant::Redeemed | LegacyGrant::Startup | LegacyGrant::MissingLaunchId
+            LegacyGrant::Redeemed
+                | LegacyGrant::Startup
+                | LegacyGrant::LostPickup
+                | LegacyGrant::MissingLaunchId
         ) {
             machine.exec(&[
                 "slot",
@@ -1959,12 +1968,20 @@ fn check_legacy_pickup_between_scans(route: LegacyGrant) {
         Column::Ready
     } else {
         let started = started.expect("recorded the first scan as a legacy start");
+        assert_eq!(started.scheduled_at, Some(original.at()));
         if let Some(launch) = launch {
             assert_eq!(started.grant_id, Some(launch));
             assert!(!started.ungranted);
         }
         Column::InProgress
     };
+    if matches!(route, LegacyGrant::LostPickup) {
+        // Simulate an interrupted Board write after the Started receipt was saved.
+        put(
+            &machine.root.join(format!("tickets/{legacy}.column.json")),
+            &serde_json::to_string(&original).expect("original Ready revision"),
+        );
+    }
     let next = machine.ticket("Ready after the legacy terminal exits");
     schedule_card(&machine, &next);
     let mut peer = machine.session();
@@ -1981,6 +1998,82 @@ fn check_legacy_pickup_between_scans(route: LegacyGrant) {
         "the legacy card must not be offered again"
     );
     assert_eq!(card(&machine, &legacy).column(), expected);
+    peer.disconnect();
+    if matches!(route, LegacyGrant::LostPickup) {
+        expect_offer_after_reschedule(&machine, &legacy);
+    }
+}
+
+fn expect_offer_after_reschedule(machine: &Machine, ticket: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    for cause in [Event::PutAside, Event::Schedule] {
+        move_card(
+            machine,
+            ticket,
+            Change {
+                cause,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        );
+    }
+    let mut peer = machine.session();
+    assert_eq!(
+        peer.hello(&[]).len(),
+        2,
+        "only the unrelated runs survived the restart"
+    );
+    assert_eq!(start(&peer.next()).2, ticket);
+    peer.disconnect();
+}
+
+#[test]
+fn a_blocker_saved_during_the_herdr_scan_prevents_the_offer_until_it_closes() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Ready before getting a blocker");
+    let blocker = machine.ticket("Open blocker");
+    let unrelated = machine.ticket("Still ready after the scan");
+    schedule_card(&machine, &ticket);
+    schedule_card(&machine, &unrelated);
+    super::executable::install(
+        &machine.home.join("bin/hc"),
+        &format!(
+            r#"#!/bin/sh
+[ "$1" = ls ] || exit 1
+if [ ! -f "$HOME/dep-added" ]; then
+    (cd '{root}' && '{docket}' dep add '{ticket}' '{blocker}') >&2 || exit 1
+    : > "$HOME/dep-added"
+fi
+printf '%s\n' '{{"terminals":[]}}'
+"#,
+            root = machine.root.display(),
+            docket = env!("CARGO_BIN_EXE_docket")
+        ),
+        0o700,
+    );
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, offered, _) = start(&offer);
+    assert!(machine.home.join("dep-added").is_file());
+    assert_eq!(
+        offered, unrelated,
+        "the blocker must prevent the first offer"
+    );
+    peer.ack(id);
+    let frame = peer.output.recv_timeout(Duration::from_secs(3));
+    assert!(
+        matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+        "unexpected offer while blocked: {frame:?}"
+    );
+    peer.disconnect();
+
+    machine.exec(&["close", &blocker, "--reason", "Blocker done"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &unrelated, RunState::Offered));
+    assert_eq!(start(&peer.next()).2, ticket);
     peer.disconnect();
 }
 

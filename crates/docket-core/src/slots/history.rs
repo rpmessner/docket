@@ -87,7 +87,7 @@ pub struct WaitLine {
     /// The Go clock the job ranked with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go_at: Option<Timestamp>,
-    /// Saved scheduling move that authorized this unused start grant.
+    /// Saved Ready move for revalidating a grant or reconciling a pickup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_at: Option<Timestamp>,
     /// A start seen with no grant.

@@ -136,6 +136,9 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     }
     let snapshot = herdr::snapshot()?;
     let observed_at = Timestamp::now();
+    // Ticket text can change without a column move, including dependencies
+    // saved while Herdr was being read. Use a fresh repository for offers.
+    let projects = read_projects(&config, &mut diagnostics);
     let (observed, live) = observe_legacy_pickups(
         &projects,
         ledger,
@@ -169,7 +172,9 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
             .into_iter()
             .filter(|ticket| {
                 !live.contains(&ticket.id)
-                    && !observed.pickups.contains(&ticket.id)
+                    && ticket
+                        .column_move()
+                        .is_none_or(|moved| observed.pickups.get(&ticket.id) != Some(&moved.at()))
                     && !matches!(legacy.get(&ticket.id), Some(LegacyStart::InFlight(_)))
                     && legacy_finishing(ledger, ticket, legacy.get(&ticket.id)).is_none()
                     && ready_attempt(ledger, ticket)
@@ -202,22 +207,19 @@ fn observe_legacy_pickups(
     let ready = projects
         .iter()
         .flat_map(|repo| repo.list(None, None))
-        .filter(|ticket| {
-            ticket.column() == Column::Ready
-                && (live.contains_key(&ticket.id) || working.contains(&ticket.id))
-                && ready_attempt(ledger, ticket)
-        })
-        .map(|ticket| ticket.id.clone())
+        .filter(|ticket| ticket.column() == Column::Ready && ready_attempt(ledger, ticket))
+        .filter_map(|ticket| Some((ticket.id.clone(), ticket.column_move()?.at())))
         .collect();
     let observed = legacy_positive_pickups(journal, &ready, &live, &working, at);
     history.append(&observed.lines)?;
     Ok((observed, live.into_keys().collect()))
 }
 
-fn record_legacy_pickups(repo: &Repository, pickups: &BTreeSet<String>, at: Timestamp) {
-    for id in pickups {
+fn record_legacy_pickups(repo: &Repository, pickups: &BTreeMap<String, Timestamp>, at: Timestamp) {
+    for (id, revision) in pickups {
         if let Some(mut card) = crate::board_events::Card::from_repo(&repo.root, repo, id)
             && card.last().column() == Column::Ready
+            && card.last().at() == *revision
         {
             crate::board_events::warn(id, card.pickup(Actor::Coordinator, at));
         }
