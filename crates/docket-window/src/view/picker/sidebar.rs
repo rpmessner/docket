@@ -155,11 +155,10 @@ impl Shell {
             )),
         };
         let choice = choice.clone();
-        kit::flat_button(t, ("sidebar-project", pos), &label, face)
+        let button = kit::flat_button(t, ("sidebar-project", pos), &label, face);
+        kit::list_tab(button, current)
             .relative()
             .children(project_menu)
-            .role(gpui::Role::Tab)
-            .aria_selected(current)
             .tab_stop(tabbable)
             .when_some(
                 self.picker.project_focus.as_ref().filter(|_| tabbable),
