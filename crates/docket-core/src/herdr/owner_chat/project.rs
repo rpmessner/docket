@@ -1,8 +1,8 @@
 use super::{
     BUDGET, Catalog, Client, Kind, LaunchReply, PROMPT, Repository, Role, Store, Terminal, belongs,
     chat_in_space, focus, fs, interrupted_chat, io, live_chat, new_claude_session, prepare_agy,
-    project_name, scan_deadline, snapshot_client, snapshot_query, start_agy, terminal,
-    terminal_args, valid_session, workspace,
+    scan_deadline, snapshot_client, snapshot_query, start_agy, terminal, terminal_args,
+    valid_session, workspace,
 };
 use std::path::Path;
 
@@ -130,7 +130,7 @@ fn start_legacy(
         None
     };
     let previous = restored.or(history.as_ref());
-    let mut args = terminal_args(Role::OwnerChat, main, space, &project_name(main), "chat");
+    let mut args = terminal_args(Role::OwnerChat, main, space);
     // Pi is not a project chat default, but Automatic can resume a legacy Pi chat.
     let pi = automatic
         && previous.is_some_and(|labels| labels.session_agent.as_deref() == Some("pi"))

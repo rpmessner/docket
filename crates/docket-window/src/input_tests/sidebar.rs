@@ -256,7 +256,7 @@ case "$*" in
   'get t66 --json')
     labels='{"role":"owner-chat","herdr.space":"beta","session-agent":"pi","session-model":"provider/model","session":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}'
     if test ! -f "$TMPDIR/restored" || test -f "$TMPDIR/closed"; then
-      printf '{"address":"t66","state":"finished","cwd":"%s","exit_code":129,"finished_ms":123,"labels":%s}\n' "$repo" "$labels"
+      printf '{"address":"t66","state":"finished","cwd":"%s","signal":1,"exit_code":null,"finished_ms":123,"labels":%s}\n' "$repo" "$labels"
     elif test -f "$TMPDIR/busy-on-recheck" && test -f "$TMPDIR/stale-read"; then
       printf '{"address":"t66","state":"live","cwd":"%s","labels":%s,"argv":["zsh"],"foreground":{"name":"vim","argv":["vim"]}}\n' "$repo" "$labels"
     else
@@ -280,6 +280,90 @@ esac"#,
 printf '%s\n' "$*" >> "$TMPDIR/focus""#,
     );
     fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
+}
+
+#[test]
+fn project_chat_starts_separate_chats_for_checkouts_with_the_same_name() {
+    use crate::pulls::tests::stub;
+    use std::{env, process::Command};
+    if !isolated_herdr_case(
+        "same-project-name-chat",
+        "input_tests::sidebar::project_chat_starts_separate_chats_for_checkouts_with_the_same_name",
+    ) {
+        return;
+    }
+    let bin = env::temp_dir().canonicalize().unwrap();
+    let left = bin.join("left/docket");
+    let right = bin.join("right/docket");
+    for root in [&left, &right] {
+        fs::create_dir_all(root).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    stub(&bin, "exit 0");
+    fs::rename(bin.join("gh"), bin.join("claude")).unwrap();
+    stub(
+        &bin,
+        r#"
+case "$*" in
+  'ls --all --label role=owner-chat --json') echo '{"terminals":[]}' ;;
+  'ls --label role=owner-chat --json')
+    printf '{"terminals":['
+    sep=''
+    for address in t77 t78; do
+      test -f "$TMPDIR/$address" || continue
+      printf '%s{"address":"%s","state":"live"}' "$sep" "$address"
+      sep=,
+    done
+    echo ']}' ;;
+  'get t77 --json'|'get t78 --json')
+    cwd=$(/bin/cat "$TMPDIR/$2")
+    printf '{"address":"%s","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"docket"}}\n' "$2" "$cwd" ;;
+  run\ *)
+    shift
+    cwd='' name=''
+    while test "$#" -gt 0; do
+      case "$1" in
+        --cwd) cwd=$2; shift ;;
+        --name) name=$2; shift ;;
+        --) break ;;
+      esac
+      shift
+    done
+    if test -n "$name"; then
+      test ! -e "$TMPDIR/name-$name" || { echo '{"error":"name_taken"}'; exit 1; }
+      : > "$TMPDIR/name-$name"
+    fi
+    case "$cwd" in
+      */left/docket) address=t77 ;;
+      */right/docket) address=t78 ;;
+      *) exit 1 ;;
+    esac
+    printf '%s' "$cwd" > "$TMPDIR/$address"
+    printf '{"address":"%s"}\n' "$address" ;;
+  *) exit 1 ;;
+esac"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("hc")).unwrap();
+    stub(
+        &bin,
+        r#"case "$*" in 'do agent.focus --terminal t77'|'do agent.focus --terminal t78') printf '%s\n' "$4" >> "$TMPDIR/focus" ;; *) exit 1 ;; esac"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
+
+    for root in [&left, &right, &left, &right] {
+        docket_core::herdr::owner_chat::open_project_chat(root).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(bin.join("focus")).unwrap(),
+        "t77\nt78\nt77\nt78\n"
+    );
 }
 
 #[test]

@@ -260,17 +260,7 @@ pub(super) fn agy_args(
     model: &str,
     (id, prompt): (Option<&str>, &str),
 ) -> io::Result<Vec<OsString>> {
-    let name = project_name(main);
-    let mut args = terminal_args(
-        role,
-        main,
-        space,
-        &name,
-        match role {
-            Role::OwnerChat => "agy-chat",
-            Role::Coordinator => "agy-coord",
-        },
-    );
+    let mut args = terminal_args(role, main, space);
     args.extend(["--label".into(), "session-agent=agy".into()]);
     if role == Role::Coordinator {
         args.extend(["--label".into(), format!("session-model={model}").into()]);
@@ -323,25 +313,18 @@ fn project_name(main: &Path) -> String {
     }
 }
 
-fn terminal_args(
-    role: Role,
-    main: &Path,
-    space: &str,
-    project: &str,
-    suffix: &str,
-) -> Vec<OsString> {
-    let mut args: Vec<OsString> = [
-        "run",
-        "--bg",
-        "--outlive-parent",
-        "--no-parent",
-        "--json",
-        "--name",
-    ]
-    .map(OsString::from)
-    .into();
+fn terminal_args(role: Role, main: &Path, space: &str) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["run", "--bg", "--outlive-parent", "--no-parent", "--json"]
+        .map(OsString::from)
+        .into();
+    // Herdr names are globally unique, but owner chat identity is the main checkout path.
+    if role == Role::Coordinator {
+        args.extend([
+            "--name".into(),
+            format!("{}-agy-coord", project_name(main)).into(),
+        ]);
+    }
     args.extend([
-        format!("{project}-{suffix}").into(),
         "--cwd".into(),
         main.as_os_str().into(),
         "--label".into(),
@@ -402,7 +385,7 @@ pub fn ensure_claude(main: &Path, coordinator: &str) -> io::Result<String> {
         Some(id) => id.clone(),
         None => new_claude_session()?,
     };
-    let mut args = terminal_args(Role::OwnerChat, main, space, &project_name(main), "chat");
+    let mut args = terminal_args(Role::OwnerChat, main, space);
     args.extend([
         "--label".into(),
         format!("session={session}").into(),
@@ -478,7 +461,9 @@ fn interrupted_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option
         }
     }
     Ok(recent
-        .filter(|row| matches!(row.exit_code, Some(129 | 143)))
+        .filter(|row| {
+            matches!(row.signal, Some(1 | 15)) || matches!(row.exit_code, Some(129 | 143))
+        })
         .and_then(|row| row.labels))
 }
 

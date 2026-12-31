@@ -51,6 +51,7 @@ pub(crate) struct Terminal {
     turn: Option<u64>,
     pub(crate) finished_ms: Option<u64>,
     pub(crate) exit_code: Option<i32>,
+    signal: Option<i32>,
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
