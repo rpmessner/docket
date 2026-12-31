@@ -1580,17 +1580,17 @@ pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
         .filter_map(|(id, record)| {
             let launch = match record.state {
                 State::Waiting => LegacyStart::Waiting(record.job),
+                // A finishing ask can rejoin after a wait made it leave the line.
+                State::NotStartable if record.job.finishing() => LegacyStart::Waiting(record.job),
+                // A clear owner wait lets the legacy reader requeue this as a resume.
+                State::Paused => LegacyStart::Waiting(JobKind::Resume),
                 State::Granted => LegacyStart::Grant {
                     id: record.grant_id?,
                     job: record.job,
                 },
                 State::Launching | State::Starting => LegacyStart::InFlight(record.job),
                 State::Running if record.holds_self() => LegacyStart::InFlight(record.job),
-                State::NotStartable
-                | State::Running
-                | State::Stopped
-                | State::Paused
-                | State::Done => return None,
+                State::NotStartable | State::Running | State::Stopped | State::Done => return None,
             };
             Some((id, launch))
         })

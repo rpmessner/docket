@@ -1345,6 +1345,64 @@ fn finish_stop_instruction(machine: &Machine, ticket: &str, instruction: &str) {
 }
 
 #[test]
+fn a_paused_legacy_build_resumes_through_its_coordinator_on_the_first_connect_poll() {
+    let machine = Machine::new();
+    machine.coordinator();
+    let ticket = machine.ticket("Resume a stopped legacy build with no terminal");
+    schedule_card(&machine, &ticket);
+    machine.exec(&["capacity", "--json"]);
+    machine.exec(&["slot", "self", &ticket]);
+    let stop: HasId = machine.read(&[
+        "instruction",
+        "new",
+        &ticket,
+        "--stop",
+        "--round",
+        "1",
+        "--terminal",
+        "t42",
+        "--text",
+        "Wait here",
+        "--json",
+    ]);
+    machine.exec(&[
+        "column",
+        "wait",
+        &ticket,
+        "--waits-on",
+        &format!("instruction:{}", stop.id),
+        "--reason",
+        "Wait here",
+    ]);
+    machine.exec(&["capacity", "--json"]);
+    finish_stop_instruction(&machine, &ticket, &stop.id);
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+
+    // Connect must recover the legacy resume without a capacity read after clearing the wait.
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let notice = format!("t42 [docket] Slot granted: {ticket}, resume.");
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing legacy resume grant notice"
+        );
+        let frame = peer.output.recv_timeout(Duration::from_millis(100));
+        assert!(
+            matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+            "unexpected Foreman frame: {frame:?}"
+        );
+    }
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
+    peer.disconnect();
+}
+
+#[test]
 fn capacity_does_not_send_a_start_notice_for_a_connected_foreman_offer() {
     let machine = Machine::new();
     machine.coordinator();
@@ -1451,6 +1509,46 @@ fn a_queued_legacy_step_up_in_review_advances_without_any_ready_cards() {
         );
     }
     assert_eq!(card(&machine, &step_up), review);
+    peer.disconnect();
+}
+
+#[test]
+fn a_legacy_finishing_request_keeps_its_route_after_a_wait_clears() {
+    let machine = Machine::new();
+    let ticket = legacy_fix_in_review(&machine);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n[builds]\nglobal = 0\n", machine.root),
+    );
+    machine.exec(&["slot", "ask", &ticket, "step_up", "--json"]);
+    machine.exec(&[
+        "column",
+        "wait",
+        &ticket,
+        "--reason",
+        "Wait for the design owner",
+    ]);
+    // An old reader sees the card leave the line while blocked.
+    machine.exec(&["capacity", "--json"]);
+    machine.exec(&["column", "clear", &ticket]);
+    fs::remove_file(machine.home.join("legacy-build")).expect("old terminal exits while waiting");
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let notice = format!("t42 [docket] Slot granted: {ticket}, step-up.");
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing legacy step-up grant notice"
+        );
+        let frame = peer.output.recv_timeout(Duration::from_millis(100));
+        assert!(
+            matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+            "unexpected Foreman frame: {frame:?}"
+        );
+    }
     peer.disconnect();
 }
 
