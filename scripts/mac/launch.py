@@ -9,10 +9,16 @@ import tempfile
 import time
 
 from checks import visit
-from install import APP, CARGO_ROOT, IDENTIFIER, command, install
 from run import Failed, interrupted
 
-CLI = CARGO_ROOT / 'bin/docket'
+ROOT = Path(__file__).resolve().parents[2]
+APP = Path.home() / 'Applications/Docket.app'
+CLI = Path.home() / '.cargo/bin/docket'
+IDENTIFIER = 'org.docketapp.Docket'
+
+
+def command(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
 def retained(before, after, front, count):
@@ -209,7 +215,7 @@ def main():
             print('Keep this terminal and Docket on the same desktop, neither in full screen. '
                   'When Graph appears, click back into this terminal before pressing Return.', flush=True)
             for stage in ('install', 'reinstall-1', 'reinstall-2'):
-                print(install(APP, CARGO_ROOT), flush=True)
+                subprocess.run(['scripts/mac/install.sh'], cwd=ROOT, check=True)
             stage = 'launch'
             exercise(root, probe, trace)
     except Failed as error:

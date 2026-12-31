@@ -128,6 +128,11 @@ impl LauncherDeclaration {
         (declaration.version > 0).then_some(declaration)
     }
 
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
     pub(crate) fn issue_chat_executable(self) -> Option<PathBuf> {
         let path = self.executable?;
         if !self.issue_chat || !path.is_absolute() || !path.is_file() {

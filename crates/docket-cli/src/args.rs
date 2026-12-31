@@ -16,6 +16,7 @@ pub(super) struct Args<'a> {
     pub explicit_json: bool,
     pub words: Vec<&'a str>,
     pub pictures: Vec<&'a str>,
+    pub accept_behind: Vec<&'a str>,
     pub step_evidence: Vec<String>,
     pub step_fields: Vec<(&'a str, &'a str)>,
     pub options: BTreeMap<&'a str, &'a str>,
@@ -145,6 +146,7 @@ fn options<'a>(
         words: Vec::new(),
         options: BTreeMap::new(),
         pictures: vec![],
+        accept_behind: vec![],
         step_evidence: vec![],
         step_fields: vec![],
     };
@@ -216,17 +218,14 @@ fn options<'a>(
                     }
                 } else if cmd.path == "step create" && grouped_step_field(key) {
                     result.step_fields.push((key, value));
+                } else if key == "--accept-behind" {
+                    result.accept_behind.push(value);
                 } else if key == "--picture" {
                     result.pictures.push(value);
                 } else if key == "--evidence" && !cmd.path.starts_with("instruction ") {
                     result.step_evidence.push(value.to_owned());
-                } else if result
-                    .options
-                    .insert(key, option_value(key, value))
-                    .is_some()
-                    && cmd.job == Job::Write
-                {
-                    return Err(help::error(current, &format!("duplicate option {key}")));
+                } else {
+                    result.set_option(key, value)?;
                 }
             }
             _ if cmd.job == Job::Read && arg.starts_with('-') => {
@@ -239,6 +238,18 @@ fn options<'a>(
 }
 
 impl<'a> Args<'a> {
+    fn set_option(&mut self, key: &'a str, value: &'a str) -> io::Result<()> {
+        if self.options.insert(key, option_value(key, value)).is_some()
+            && self.cmd.job == Job::Write
+        {
+            return Err(help::error(
+                Some(self.cmd),
+                &format!("duplicate option {key}"),
+            ));
+        }
+        Ok(())
+    }
+
     fn finish(mut self) -> io::Result<Request<'a>> {
         self.json = self.explicit_json
             || (!matches!(self.cmd.job, Job::Documents | Job::Window | Job::Inbox)
@@ -255,6 +266,7 @@ impl<'a> Args<'a> {
             | "repo status"
             | "repo withdraw"
             | "init"
+            | "install"
             | "branch"
             | "capacity"
             | "stalled"

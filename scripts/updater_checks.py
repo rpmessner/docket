@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from enrollment import enroll, grant, review_cli, revoke, update_root
-from mac.install import install_lock
+from mac.bundle import install_lock
 from managed import bind, check_bindings, prepare, rollback_bindings
 import schedule_os
 from updater import RollbackFailed, Target, Updater, Waiting

@@ -20,7 +20,7 @@ window = ["dep:docket-window"]
 scratch-owner = []
 
 [dependencies]
-docket-platform = { version = "0.1.0", path = "../docket-platform", features = ["client"] }
+docket-platform = { version = "0.1.0", path = "../docket-platform", features = ["install"] }
 docket-wire = { version = "0.1.0", path = "../docket-wire" }
 docket-window = { version = "0.1.0", path = "../docket-window", optional = true }
 docket-core = { version = "0.1.0", path = "../docket-core" }

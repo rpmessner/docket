@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from enrollment import consent_lock, grant, identity, locked_install, read, revoke, validate
-from mac.install import install_lock
+from mac.bundle import install_lock
 from managed import inventory, links, manifest, menu_path, original_identity
 
 

@@ -1,22 +1,18 @@
-import json
 import plistlib
 from pathlib import Path
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
-from install import install
-from consumer_contract import CONTRACT, ROOT
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from mac.bundle import stage_bundle
 
 
-class Install(unittest.TestCase):
-    def setUp(self):
-        home = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict('os.environ', HOME=home))
-        declarations = Path(home) / '.config/docket/consumer-contract'
-        declarations.mkdir(parents=True)
-        version = json.loads((ROOT / CONTRACT).read_text())['version']
-        (declarations / 'guard-hook.json').write_text(json.dumps({'version': version}))
+def stage(app, cargo_root, run):
+    return stage_bundle(app, cargo_root, run, Path(__file__).with_name('Docket.icns'))
+
+
+class Bundle(unittest.TestCase):
 
     def test_icon_contains_normal_and_retina_artwork(self):
         folder = Path(__file__).resolve().parents[2] / 'crates/docket-platform/icons'
@@ -46,7 +42,7 @@ class Install(unittest.TestCase):
                     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({
                         'CFBundleIdentifier': 'org.docketapp.Docket'}))
                 with self.assertRaisesRegex(ValueError, 'unmanaged'):
-                    install(app, home, lambda *args: self.fail(str(args)))
+                    stage(app, home, lambda *args: self.fail(str(args)))
 
     def test_failed_signing_does_not_leave_a_mismatched_cli(self):
         with tempfile.TemporaryDirectory() as root:
@@ -63,7 +59,7 @@ class Install(unittest.TestCase):
                 return '' if args[:2] == ('git', 'status') else 'docket 1.2.3'
 
             with self.assertRaisesRegex(OSError, 'signature'):
-                install(home / 'Docket.app', home, run)
+                stage(home / 'Docket.app', home, run)
             self.assertEqual(cli.read_bytes(), b'old')
 
     def test_locked_build_supplies_both_entries(self):
@@ -85,7 +81,7 @@ class Install(unittest.TestCase):
 
             for _ in range(3):
                 commands.clear()
-                install(app, home / '.cargo', run)
+                stage(app, home / '.cargo', run)
                 self.assertEqual([c for c in commands if c[0] == 'cargo'], [
                     ('cargo', 'install', '--path', 'crates/docket-cli', '--locked',
                      '--root', home / '.cargo', '--force')])

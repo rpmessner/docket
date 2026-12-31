@@ -108,7 +108,7 @@ def require_legacy_ancestor(source, installed, target):
 
 
 def legacy(root, source, target_revision):
-    from mac.install import check_destination
+    from mac.bundle import check_destination
 
     destinations = links()
     for path in destinations.values():

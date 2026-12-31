@@ -18,7 +18,6 @@ import subprocess
 import sys
 import time
 
-from consumer_contract import CONTRACT, behind
 from enrollment import (
     MISSING_CARGO_RECORD, SOURCE, canonical_build_source, consent_lock, grant, read, registration,
     update_root, valid_desktop, validate, write,
@@ -633,6 +632,64 @@ def watch_linux(on_trigger, root, *, debounce_seconds=2.0):
     finally:
         for proc in procs.values():
             proc.terminate()
+
+
+CONTRACT = Path('crates/docket-core/src/consumer_contract.json')
+
+
+def valid_version(version):
+    return type(version) is int and 0 < version < 2**64
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate declaration field')
+    return fields
+
+
+def declaration_version(path):
+    # Also supports older staged contracts that still required a launcher declaration.
+    launcher = path.name == 'launcher.json'
+    limit = 8192 if launcher else 256
+    try:
+        if not path.is_file():
+            return None
+        with path.open('rb') as source:
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        fields = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields)
+        if not isinstance(fields, dict) or not valid_version(fields.get('version')):
+            return None
+        if launcher:
+            if fields.keys() - {'version', 'issue_chat', 'executable'}:
+                return None
+            if type(fields.get('issue_chat', False)) is not bool:
+                return None
+            executable = fields.get('executable')
+            if executable is not None and not isinstance(executable, str):
+                return None
+        elif fields.keys() != {'version'}:
+            return None
+        return fields['version']
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def behind(contract):
+    required = contract['version']
+    if not valid_version(required):
+        raise ValueError('invalid Docket consumer contract version')
+    for consumer in contract['consumers']:
+        declared = declaration_version(Path.home() / consumer['declaration'])
+        if declared is not None and declared >= required:
+            continue
+        version = 'declares no version' if declared is None else f'declares version {declared}'
+        message = (f"{consumer['name']} {version}; Docket needs consumer contract version {required}. "
+                   f"Update it to support {consumer['must_learn']}, then have its installer write "
+                   f'{{"version":{required}}} to ~/{consumer["declaration"]}.')
+        yield consumer, message
 
 
 class ConsumerComponents:

@@ -49,6 +49,24 @@ mod tests {
         assert_eq!(contract.pickup_values, Vec::<String>::new());
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn install_refuses_before_cargo_when_the_guard_declaration_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let contract = dir.path().join("crates/docket-core/src");
+        std::fs::create_dir_all(&contract).unwrap();
+        std::fs::File::create(contract.join("consumer_contract.json"))
+            .unwrap()
+            .write_all(docket_core::consumer_contract::JSON.as_bytes())
+            .unwrap();
+        let out = run(dir.path(), &["install"]);
+        assert!(!out.status.success(), "{out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("Docket install refused:"), "{error}");
+        assert!(error.contains("guard hook declares no version"), "{error}");
+        assert!(error.contains("guard-hook.json"), "{error}");
+    }
+
     #[test]
     fn contract_lists_the_ask_filing_verbs_and_the_reused_field() {
         let dir = tempfile::tempdir().unwrap();

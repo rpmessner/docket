@@ -23,7 +23,7 @@ import tempfile
 import uuid
 
 from enrollment import consent_lock, toolchain_path, grant, identity, locked_install, read, registration, validate, write
-from mac.install import installed_cli, stage_bundle
+from mac.bundle import installed_cli, stage_bundle
 from managed import bind, check_bindings, inventory, legacy, manifest, prepare, register, rollback_bindings
 
 
