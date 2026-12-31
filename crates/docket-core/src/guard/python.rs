@@ -278,7 +278,9 @@ fn selects_config(
 
 fn check_commit(root: &Path, cwd: &Path, args: &[&str]) -> Result<GitPreflight, String> {
     use PolicyInput::{Head, Index, Worktree};
-    let (allowed, selection) = match commit_paths(args) {
+    let mode = commit_paths(args);
+    let can_add_untracked = matches!(mode, CommitPaths::Unresolved);
+    let (allowed, selection) = match mode {
         CommitPaths::DryRun => return Ok(GitPreflight::Skipped),
         CommitPaths::Staged => (policy(root, Index)?, None),
         CommitPaths::All => {
@@ -313,10 +315,14 @@ fn check_commit(root: &Path, cwd: &Path, args: &[&str]) -> Result<GitPreflight, 
     if allowed {
         return Ok(GitPreflight::OptedInCommit);
     }
-    let paths = match selection {
+    let mut paths = match selection {
         Some(specs) => staged(cwd, &specs)?,
         None => staged(root, &[])?,
     };
+    // Interactive commit can run add's menu and stage files not yet in the index.
+    if can_add_untracked {
+        paths.extend(new_untracked(root, root, false, &[])?);
+    }
     first_denial(paths)?;
     Ok(GitPreflight::Checked)
 }

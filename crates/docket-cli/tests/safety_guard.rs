@@ -1178,6 +1178,32 @@ mod tests {
         assert!(out.status.success(), "{out:?}");
     }
 
+    #[test]
+    fn interactive_commit_checks_paths_not_yet_in_the_index() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("new.py"), "# untracked before the menu opens\n");
+        put(root.join("readme.txt"), "text to commit\n");
+        git(root, &["add", "readme.txt"]);
+        for command in ["git commit --interactive", "git commit --interact"] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("new.py"), "{out:?}");
+        }
+        let allowed = shell(root, "git commit -m 'only staged text'");
+        assert!(allowed.status.success(), "{allowed:?}");
+        git(root, &["commit", "-qm", "only staged text"]);
+        assert!(
+            !git_output(root, &["cat-file", "-e", "HEAD:new.py"])
+                .status
+                .success()
+        );
+        assert!(root.join("new.py").is_file());
+        fs::remove_file(root.join("new.py")).unwrap();
+        let allowed = shell(root, "git commit --interactive");
+        assert!(allowed.status.success(), "{allowed:?}");
+    }
+
     fn git_output(root: &Path, args: &[&str]) -> Output {
         Command::new("git")
             .current_dir(root)
