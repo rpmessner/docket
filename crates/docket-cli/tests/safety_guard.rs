@@ -1082,6 +1082,102 @@ mod tests {
         git(root, &["cherry-pick", "--abort"]);
     }
 
+    #[test]
+    fn restoring_a_stash_cannot_introduce_new_python_without_opt_in() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("existing.py"), "# stashed edit\n");
+        git(root, &["add", "existing.py"]);
+        git(root, &["stash", "push", "-m", "edit existing Python"]);
+        put(root.join("new.py"), "# stashed addition\n");
+        git(root, &["add", "new.py"]);
+        git(root, &["stash", "push", "-m", "new Python"]);
+        for command in [
+            "git stash apply --index",
+            "git stash pop --index 0",
+            "git stash branch recovery",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("new.py"), "{out:?}");
+        }
+        for command in [
+            "git stash list",
+            "git stash show 'stash@{0}'",
+            "git stash apply --index 'stash@{1}'",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        git(root, &["stash", "apply", "--index"]);
+        let out = docket(root).args(["check", "--json"]).output().unwrap();
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["new.py"],
+            "{out:?}"
+        );
+        git(root, &["restore", "--staged", "--", "new.py"]);
+        fs::remove_file(root.join("new.py")).unwrap();
+        put(root.join("untracked.py"), "# keep in stash\n");
+        git(
+            root,
+            &[
+                "stash",
+                "push",
+                "--include-untracked",
+                "-m",
+                "untracked Python",
+            ],
+        );
+        let out = shell(root, "git stash apply");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("untracked.py"), "{out:?}");
+    }
+
+    #[test]
+    fn pull_requires_opt_in_before_fetch_and_merge_can_commit_new_python() {
+        let source = repo();
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        git(root, &["clone", source.path().to_str().unwrap(), "."]);
+        put(source.path().join("new.py"), "# from remote\n");
+        git(source.path(), &["add", "new.py"]);
+        git(source.path(), &["commit", "-qm", "remote Python"]);
+        put(root.join("ours.txt"), "# local divergence\n");
+        git(root, &["add", "ours.txt"]);
+        git(root, &["commit", "-qm", "ours"]);
+        let command = "git pull --no-rebase --no-ff --no-edit";
+        let out = shell(root, command);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("git fetch"), "{out:?}");
+        assert!(shell(root, "git pull --dry-run").status.success());
+        let out = shell(root, "git pull --dry-run --no-dry-run");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        let out = shell(root, command);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        git(root, &["restore", "--", "docket.toml"]);
+        git(root, &["pull", "--no-rebase", "--no-ff", "--no-edit"]);
+        git(root, &["cat-file", "-e", "HEAD:new.py"]);
+        git(root, &["rev-parse", "--verify", "HEAD^2"]);
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        git(root, &["add", "docket.toml"]);
+        git(root, &["commit", "-qm", "explicit Python opt-in"]);
+        let out = shell(root, command);
+        assert!(out.status.success(), "{out:?}");
+    }
+
     fn git_output(root: &Path, args: &[&str]) -> Output {
         Command::new("git")
             .current_dir(root)
