@@ -575,6 +575,78 @@ mod tests {
         assert!(shell(root, "git apply --cached new.patch").status.success());
     }
 
+    #[test]
+    fn git_add_resolves_home_relative_paths_without_expanding_literals() {
+        let dir = repo();
+        let root = dir.path();
+        fs::create_dir_all(root.join("project/scripts")).unwrap();
+        put(root.join("project/scripts/new.py"), "# new\n");
+        fs::create_dir_all(root.join("~/project/scripts")).unwrap();
+        put(root.join("~/project/scripts/known.txt"), "literal tilde\n");
+        let dry_run = Command::new("bash")
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .args(["-c", "git add --dry-run ~/project/scripts"])
+            .output()
+            .unwrap();
+        assert!(dry_run.status.success(), "{dry_run:?}");
+        assert!(
+            std::str::from_utf8(&dry_run.stdout)
+                .unwrap()
+                .contains("project/scripts/new.py"),
+            "{dry_run:?}"
+        );
+        for command in [
+            "git add ~/project/scripts",
+            "git add ~/project/'scripts'",
+            "git add ~/project/scripts/new.py",
+            "git -C ~/project add scripts",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("project/scripts/new.py"), "{out:?}");
+        }
+        let unresolved = shell(root, "git add ~another-user/project/scripts");
+        assert_eq!(unresolved.status.code(), Some(2), "{unresolved:?}");
+        assert!(
+            stderr(&unresolved).contains("literal paths"),
+            "{unresolved:?}"
+        );
+        for command in [
+            "git add '~/project/scripts'",
+            "git -C '~/project' add scripts",
+            "git add \\~/project/scripts",
+            "git add ~/'~/project/scripts'",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn destructive_git_long_option_abbreviations_are_blocked() {
+        let dir = tempfile::tempdir().unwrap();
+        for (command, reason) in [
+            ("git reset --har", "git reset --hard"),
+            ("git clean --for", "git clean with force"),
+            ("git branch --del --for old", "git branch -D"),
+            ("git branch --del -f old", "git branch -D"),
+        ] {
+            let out = shell(dir.path(), command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains(reason), "{out:?}");
+        }
+        for command in [
+            "git reset --sof HEAD",
+            "git clean --dry-r",
+            "git branch --del old",
+            "git branch --for topic",
+        ] {
+            let out = shell(dir.path(), command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
     fn git(root: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(root)

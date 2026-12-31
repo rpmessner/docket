@@ -99,7 +99,7 @@ fn invocation(
                 _ => args
                     .iter()
                     .rfind(|arg| !arg.starts_with('-'))
-                    .map(|path| directory(cwd, path)),
+                    .map(|path| cwd.join(path)),
             };
             if let Some(path) = path
                 && (path.is_dir() || path.as_os_str().as_encoded_bytes().contains(&0))
@@ -141,15 +141,6 @@ fn invocation(
             Ok(())
         }
     }
-}
-
-fn directory(cwd: &Path, path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = std::env::home_dir()
-    {
-        return home.join(rest);
-    }
-    cwd.join(path)
 }
 
 fn shell_args(
@@ -228,12 +219,12 @@ fn wrapper(
                 );
             }
             if let Some(dir) = arg.strip_prefix("--chdir=") {
-                cwd = directory(&cwd, dir);
+                cwd = cwd.join(dir);
                 continue;
             }
             if matches!(arg, "-C" | "--chdir") {
                 let (dir, tail) = rest.split_first().ok_or("missing env --chdir directory")?;
-                cwd = directory(&cwd, dir);
+                cwd = cwd.join(dir);
                 remaining = tail;
                 continue;
             }
@@ -303,6 +294,10 @@ fn short(flag: &str, letter: char) -> bool {
     })
 }
 
+fn long_git_option(flag: &str, full: &str) -> bool {
+    flag.starts_with("--") && flag.len() > 2 && full.starts_with(flag)
+}
+
 fn changes_git_env(assignment: &str) -> bool {
     let key = assignment
         .split_once('=')
@@ -333,7 +328,7 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                 args = rest;
                 if flag == "-C" {
                     if !value.is_empty() {
-                        dir = directory(&dir, value);
+                        dir = dir.join(value);
                     }
                 } else if flag != "-c" || !value.starts_with("user.") {
                     other_checkout = true;
@@ -347,13 +342,16 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
     let Some((&verb, args)) = args.split_first() else {
         return Ok(());
     };
-    let has = |long, letter| flags(args).any(|arg| arg == long || short(arg, letter));
+    let has =
+        |long, letter| flags(args).any(|arg| long_git_option(arg, long) || short(arg, letter));
     let broad = args
         .iter()
         .any(|arg| matches!(*arg, "." | "./" | ":/" | ":(top)" | ":(top)."));
     let computed = args.iter().any(|arg| arg.contains(COMPUTED));
     let refusal = match verb {
-        "reset" if flags(args).any(|arg| arg == "--hard" || arg.contains(COMPUTED)) => {
+        "reset"
+            if flags(args).any(|arg| long_git_option(arg, "--hard") || arg.contains(COMPUTED)) =>
+        {
             "git reset --hard destroys worktree state."
         }
         "clean" if has("--force", 'f') || computed => {

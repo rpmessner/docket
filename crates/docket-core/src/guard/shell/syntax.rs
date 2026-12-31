@@ -307,7 +307,7 @@ fn literal_words(
 
 fn literal(word: &Node, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<String, String> {
     visit(word, &mut cwd.to_owned(), depth, batch)?;
-    let Kind::Word { parts, .. } = &word.kind else {
+    let Kind::Word { parts, value, .. } = &word.kind else {
         return Ok(COMPUTED.to_string());
     };
     // Rable separates expansions but keeps the original quotes in literal pieces.
@@ -322,10 +322,27 @@ fn literal(word: &Node, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<S
         }
     }
     match shlex::split(&quoted).as_deref() {
-        Some([value]) => Ok(value.clone()),
+        Some([decoded]) => Ok(resolve_tilde(value, decoded)),
         Some([]) if quoted.is_empty() => Ok(String::new()),
         _ => Err("could not resolve a shell word for guard checks".into()),
     }
+}
+
+fn resolve_tilde(raw: &str, decoded: &str) -> String {
+    let prefix = raw.split_once('/').map_or(raw, |(prefix, _)| prefix);
+    // Shells expand only an unquoted tilde prefix, not a quoted or escaped literal.
+    if !prefix.starts_with('~') || prefix.contains(['\'', '"', '\\']) {
+        return decoded.to_owned();
+    }
+    if prefix == "~"
+        && let Some(home) = std::env::home_dir()
+        && let Some(home) = home.to_str()
+        && let Some(suffix) = decoded.strip_prefix('~')
+    {
+        return format!("{home}{suffix}");
+    }
+    // Other users' homes and directory-stack expansions aren't available to the hook.
+    COMPUTED.to_string()
 }
 
 fn reads_shell_stdin(name: &str, args: &[String]) -> bool {
