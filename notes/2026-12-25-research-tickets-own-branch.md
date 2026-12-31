@@ -2,7 +2,7 @@
 
 Date: 2026-12-25. Ticket: docket-5qz (decision). Agreed in docket-q-491c792d846b3215.
 Marks: **[V]** verified today in a file or command named beside it. **[I]** inferred, not checked directly.
-Nothing real moved: the trial ran in a scratch repository (`scripts/tickets-branch-trial.sh`).
+Nothing real moved: the trial ran in a scratch repository.
 
 ## Recommendation
 
@@ -74,7 +74,7 @@ Pick A with the filed fixes plus `records_merge = true`; reopen B if records sti
 
 ## Trial
 
-Rerun: `scripts/tickets-branch-trial.sh [scratch-dir]` (default: a `mktemp -d` under `$TMPDIR`). It builds a bare origin, two clones (A, B) each with `tickets/` as a worktree of an orphan `records` branch, a build worktree and a code branch, and touches no real repository. Output of the run on 2026-12-25:
+The trial used a bare origin and two clones (A, B), each with `tickets/` checked out from an orphan `records` branch. It also used a build worktree and a code branch. The one-off script has been removed. Output from 2026-12-25:
 
 ```
 == 1. Set up: origin with code on main, tickets on an orphan branch 'records' (its root is the tickets folder)
