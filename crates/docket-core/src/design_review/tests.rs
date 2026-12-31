@@ -59,9 +59,7 @@ fn specified_requires_the_same_named_pairs_for_publication_and_screen() {
     assert_eq!(result.images.len(), 2);
     for bad in [
         format!("{source}\n{ID}/extra | before | after"),
-        source.replace("Visual change:", "Example:"),
         source.replace("/badge |", "/extra |"),
-        source.replace("Design:", "Example:"),
         source.replace(
             "Design:",
             "Design: Specified: the owner described the look\nDesign:",
@@ -71,6 +69,26 @@ fn specified_requires_the_same_named_pairs_for_publication_and_screen() {
     ] {
         assert!(!check(&bad).gaps.is_empty(), "{bad}");
     }
+    // Docket knows the look was described, and the table names the change.
+    let plain = source
+        .replace("Design: Specified: the owner described the look\n", "")
+        .replace(
+            &format!("Visual change: {ID}/badge: Change the badge\n"),
+            "",
+        );
+    let states = format!(
+        "{}\n{ID}/badge (List, 901px) | ![base]({}) | ![head]({})",
+        plain.replace("/badge |", "/badge (List, wide) |"),
+        image("before-901"),
+        image("after-901")
+    );
+    for (good, images) in [(&plain, 2), (&states, 4)] {
+        let result = check(good);
+        assert_eq!(result.gaps, [], "{good}");
+        assert_eq!(result.images.len(), images);
+    }
+    let bare = plain.split("Change | Before").next().unwrap();
+    assert_ne!(check(bare).gaps, []);
     for invalid in [
         fixture(),
         Designs {
