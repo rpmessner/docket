@@ -47,3 +47,5 @@ No
 - 2026-12-29 user: [instruction de6961a68c60] From owner-chat: please withdraw step docket-s-2d5a791bc047ac28. The owner should not have to click through this; owner-chat already told them there is nothing for them to do. Leave docket-uba.8 as it is, do not start it and let its slot offers lapse. Make sure the docket-uba.7 move puts docket-uba.8 in Backlog rather than Ready, despite its Go: it is only a bookmark for the design page.
 - 2026-12-30 user: [instruction de6961a68c60 acting] Withdrew step docket-s-2d5a791bc047ac28; told the docket-uba.7 builder the move puts docket-uba.8 in Backlog and decision tickets never get Ready or a slot
 - 2026-12-30 user: [instruction d48158f657ac] From owner-chat: docs/specs/idea-to-done.md changed again. The owner settled how designs are brought to them and when cards appear. Please include it in your next records commit. Nothing to build from it yet.
+- 2026-12-30 user: [instruction d48158f657ac acting] docs/specs/idea-to-done.md staged in records branch chore/records-2026-12-30c
+- 2026-12-30 user: [instruction d48158f657ac done] idea-to-done.md and its pictures merged in #711 (363dadd8)
