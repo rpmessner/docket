@@ -25,6 +25,16 @@ fn ready_card(repo: &Repository, ticket: &Ticket) -> bool {
     ticket.column() == Column::Ready && buildable_card(repo, ticket)
 }
 
+pub(crate) fn owner_stop_card(ticket: &Ticket) -> bool {
+    ticket.column() == Column::Blocked
+        && ticket
+            .column_move()
+            .and_then(docket_core::column::Move::wait_target)
+            .is_some_and(|target| {
+                docket_core::instruction::binding_stop_target(ticket, target) == Ok(true)
+            })
+}
+
 pub(crate) fn legacy_finishing_card(repo: &Repository, ticket: &Ticket) -> bool {
     matches!(
         ticket.column(),

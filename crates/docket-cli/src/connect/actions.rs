@@ -108,7 +108,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
         && !projects.iter().any(|repo| {
             repo.list(None, None)
                 .iter()
-                .any(|ticket| legacy_candidate(ledger, repo, ticket))
+                .any(|ticket| legacy_candidate(ledger, repo, ticket) || legacy_stop(ledger, ticket))
         })
     {
         return Ok(Scheduled {
@@ -185,9 +185,10 @@ fn pending_legacy(
     for repo in &projects {
         for ticket in repo.list(None, None) {
             let start = legacy.get(&ticket.id);
-            reconcile |= ticket.column() == Column::Ready
+            reconcile |= (ticket.column() == Column::Ready
                 && (matches!(start, Some(LegacyStart::InFlight(_)))
-                    || live.contains(&ticket.id) && ready_attempt(ledger, ticket));
+                    || live.contains(&ticket.id) && ready_attempt(ledger, ticket)))
+                || (start != Some(&LegacyStart::Paused) && legacy_stop(ledger, ticket));
             if legacy_candidate(ledger, repo, ticket)
                 && let Some(job) = legacy_finishing(ledger, ticket, start)
             {
@@ -211,14 +212,22 @@ fn legacy_candidate(ledger: &Ledger, repo: &Repository, ticket: &Ticket) -> bool
         && !ledger.active().any(|(id, _)| id == ticket.id)
 }
 
+fn legacy_stop(ledger: &Ledger, ticket: &Ticket) -> bool {
+    crate::slots::owner_stop_card(ticket) && !ledger.active().any(|(id, _)| id == ticket.id)
+}
+
 fn legacy_finishing(
     ledger: &Ledger,
     ticket: &Ticket,
     start: Option<&LegacyStart>,
 ) -> Option<JobKind> {
-    let (LegacyStart::Waiting(job) | LegacyStart::Grant { job, .. } | LegacyStart::InFlight(job)) =
-        start?;
-    (!foreman_start(*job, ledger.resumable().any(|id| id == ticket.id))).then_some(*job)
+    let job = match *start? {
+        LegacyStart::Waiting(job) | LegacyStart::Grant { job, .. } | LegacyStart::InFlight(job) => {
+            job
+        }
+        LegacyStart::Paused => JobKind::Resume,
+    };
+    (!foreman_start(job, ledger.resumable().any(|id| id == ticket.id))).then_some(job)
 }
 
 fn ready_attempt(ledger: &Ledger, ticket: &Ticket) -> bool {
@@ -255,7 +264,8 @@ fn offer_project(
     for ticket in tickets {
         let grant = match legacy.get(&ticket.id) {
             Some(LegacyStart::Grant { id, .. }) => Some(*id),
-            Some(LegacyStart::Waiting(_) | LegacyStart::InFlight(_)) | None => None,
+            Some(LegacyStart::Waiting(_) | LegacyStart::InFlight(_) | LegacyStart::Paused)
+            | None => None,
         };
         ledger.offer(repo, project, ticket, &pin, grant)?;
     }

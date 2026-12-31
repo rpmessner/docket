@@ -19,7 +19,7 @@ use docket_core::{
     work_approval::{self, Visual},
 };
 use evidence::Facts;
-pub(super) use evidence::{foreman_card, legacy_finishing_card};
+pub(super) use evidence::{foreman_card, legacy_finishing_card, owner_stop_card};
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
 #[cfg(test)]
@@ -919,15 +919,7 @@ impl RankInput {
     fn board_jobs(&mut self, project: &Project<'_>, zone: &TimeZone) {
         for ticket in project.repo.list(None, None) {
             let id = &ticket.id;
-            if ticket.column() == Column::Blocked
-                && project.facts.ended_or_absent(id)
-                && ticket
-                    .column_move()
-                    .and_then(docket_core::column::Move::wait_target)
-                    .is_some_and(|target| {
-                        docket_core::instruction::binding_stop_target(ticket, target) == Ok(true)
-                    })
-            {
+            if project.facts.ended_or_absent(id) && owner_stop_card(ticket) {
                 self.owner_stopped.insert(id.clone());
             }
             if project.facts.terminal(ticket) {

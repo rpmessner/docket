@@ -1568,8 +1568,13 @@ impl ManagedRuns<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LegacyStart {
     Waiting(JobKind),
-    Grant { id: usize, job: JobKind },
+    Grant {
+        id: usize,
+        job: JobKind,
+    },
     InFlight(JobKind),
+    /// An owner stop was observed; clearing it allows a resume.
+    Paused,
 }
 
 #[must_use]
@@ -1582,8 +1587,7 @@ pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
                 State::Waiting => LegacyStart::Waiting(record.job),
                 // A finishing ask can rejoin after a wait made it leave the line.
                 State::NotStartable if record.job.finishing() => LegacyStart::Waiting(record.job),
-                // A clear owner wait lets the legacy reader requeue this as a resume.
-                State::Paused => LegacyStart::Waiting(JobKind::Resume),
+                State::Paused => LegacyStart::Paused,
                 State::Granted => LegacyStart::Grant {
                     id: record.grant_id?,
                     job: record.job,
