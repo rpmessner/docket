@@ -1277,6 +1277,7 @@ dependencies = [
  "image",
  "jiff",
  "pulldown-cmark",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -87,7 +87,7 @@ mod tests {
     }
 
     fn assert_owner_surface(facts: &Facts) {
-        // commands.py checks the deprecated spelling alongside its parser behavior.
+        // commands/read.rs checks the deprecated spelling alongside its parser behavior.
         assert!(facts.owner_flags.iter().any(|flag| flag == "--owner"));
         assert_eq!(
             facts.owner_commands,

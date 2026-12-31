@@ -4,28 +4,6 @@ mod tests {
     use std::{fs, io::Write, process::Command};
 
     #[test]
-    fn command_line_contracts() {
-        let config = tempfile::tempdir().expect("scratch config");
-        // Resolve the gate's Python 3.11+ on the caller's PATH, not Apple's
-        // /usr/bin/python3. Commands.setUp restricts PATH before running docket.
-        let output = Command::new("python3")
-            .envs(
-                super::support::sandbox(config.path())
-                    .into_iter()
-                    .filter(|(key, _)| *key != "PATH"),
-            )
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/commands.py"))
-            .arg(env!("CARGO_BIN_EXE_docket"))
-            .output()
-            .expect("Python 3.11+ (also required by the gate)");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8(output.stderr).expect("UTF-8")
-        );
-    }
-
-    #[test]
     fn show_reads_a_ticket_from_the_current_checkout_without_config() {
         let repo = std::env::temp_dir().join(format!("docket-read-{}", std::process::id()));
         fs::create_dir_all(repo.join("tickets")).expect("fixture directory");
