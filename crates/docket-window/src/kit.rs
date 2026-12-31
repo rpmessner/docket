@@ -538,27 +538,12 @@ pub(crate) fn menu_item(face: Div, id: impl Into<ElementId>, caption: String) ->
 }
 
 pub(crate) fn menu_choice(
-    t: Theme,
-    label: &'static str,
-    highlighted: bool,
-    checked: bool,
+    face: Div,
+    id: impl Into<ElementId>,
+    caption: String,
+    chosen: bool,
 ) -> Button {
-    let face = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .h(px(32.))
-        .rounded_md()
-        .cursor_pointer()
-        .when(highlighted, |d| d.bg(rgb(t.wash(t.accent, 15))))
-        .child(
-            div()
-                .w(px(16.))
-                .when(checked, |d| d.child(Icon::Check.draw(16., t.accent))),
-        )
-        .child(label);
-    menu_item(face, label, label.into())
+    menu_item(face.cursor_pointer(), id, caption).aria_selected(chosen)
 }
 
 pub(crate) fn menu_panel(t: Theme) -> Div {

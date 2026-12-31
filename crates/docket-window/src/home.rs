@@ -1,10 +1,11 @@
 //! Home. Supplemental reads are passive and run only while Home is open.
 mod board;
+mod epics;
 mod landed;
 mod status;
 mod work;
 
-pub(crate) use board::{COLUMNS as BOARD_COLUMNS, board_control, column_ink};
+pub(crate) use board::{COLUMNS as BOARD_COLUMNS, column_ink};
 
 use crate::{Event, Shell, State};
 use docket_core::{Repository, TicketType};
@@ -28,6 +29,7 @@ pub enum Link {
 #[derive(Default)]
 pub(super) struct Home {
     board: board::Board,
+    picker: epics::Picker,
     landed: BTreeMap<PathBuf, landed::Reading>,
     scope: Vec<PathBuf>,
     pub(super) clock: Option<jiff::Timestamp>,
@@ -38,6 +40,7 @@ impl Home {
     pub(super) fn board_snapshot(&self) -> Self {
         Self {
             board: self.board.snapshot(),
+            picker: self.picker.snapshot(),
             epic: self.epic.as_ref().map(|epic| EpicFilter {
                 root: epic.root.clone(),
                 id: epic.id.clone(),
@@ -66,17 +69,14 @@ impl Shell {
     }
 
     pub(super) fn select_home(&mut self) -> Result<(), String> {
-        let epic = self.home.epic.take();
-        let result = self.transition(Event::Home, None);
-        self.home.epic = epic;
-        result?;
+        self.transition(Event::Home, None)?;
         self.pane(crate::desk::Event::Tickets)?;
         Ok(())
     }
 
     pub(super) fn home_from_footer(&mut self, cx: &mut Context<Self>) {
         self.begin_visit();
-        self.home.epic = None;
+        self.dismiss_epics(cx);
         self.home.board.reset_scroll();
         if self.select_home().is_ok() {
             cx.notify();
@@ -84,16 +84,14 @@ impl Shell {
     }
 
     fn open_home_epic(&mut self, root: PathBuf, id: String, cx: &mut Context<Self>) {
-        self.flush_wheel();
-        if self.uncover().is_err() {
-            return;
-        }
-        self.begin_visit();
-        self.restore_home_epic(Some(&(root, id)));
-        cx.notify();
+        self.change_epic(Some((root, id)), cx);
     }
 
     pub(super) fn restore_home_epic(&mut self, epic: Option<&(PathBuf, String)>) {
+        if self.home.epic.as_ref().map(|e| (&e.root, &e.id)) == epic.map(|(root, id)| (root, id)) {
+            return;
+        }
+        self.graph.invalidate();
         self.home.epic = epic.map(|(root, id)| EpicFilter {
             root: root.clone(),
             id: id.clone(),
@@ -113,21 +111,44 @@ impl Shell {
         (ticket.ticket_type == TicketType::Epic).then_some((repo, ticket))
     }
 
+    pub(super) fn epic_includes(
+        filter: Option<(&Repository, &docket_core::Ticket)>,
+        repo: &Repository,
+        ticket: &docket_core::Ticket,
+    ) -> bool {
+        filter.is_none_or(|(project, epic)| {
+            project.root == repo.root && work::parents(repo, ticket).any(|p| p.id == epic.id)
+        })
+    }
+
     fn return_home_epic(&mut self, cx: &mut Context<Self>) {
+        self.change_epic(None, cx);
+    }
+
+    fn change_epic(&mut self, choice: Option<(PathBuf, String)>, cx: &mut Context<Self>) {
+        if self.home.epic.as_ref().map(|e| (&e.root, &e.id))
+            == choice.as_ref().map(|(root, id)| (root, id))
+        {
+            return;
+        }
+        self.flush_wheel();
         if self.uncover().is_err() {
             return;
         }
         self.begin_visit();
-        self.home.epic = None;
-        cx.notify();
-    }
-
-    pub(super) fn home_epic_tab(&mut self, cx: &mut Context<Self>) {
-        if self.home_finder() {
-            self.return_home_epic(cx);
-        } else if self.select_home().is_ok() {
-            cx.notify();
+        self.restore_home_epic(choice.as_ref());
+        self.list_scroll = gpui::UniformListScrollHandle::default();
+        self.graph.reset_epic_filter(choice.is_some());
+        if self.screen.graph() {
+            if let Some((root, id)) = choice {
+                self.target_project(&root);
+                self.selected = Some(id);
+            } else {
+                self.selected = None;
+            }
+            self.prepare();
         }
+        cx.notify();
     }
 
     pub(super) fn home_epic_escape(

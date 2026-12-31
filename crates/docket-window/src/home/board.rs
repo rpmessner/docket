@@ -1,7 +1,6 @@
 mod card;
 mod moves;
 
-use super::work::parents;
 use crate::{
     Shell,
     theme::{Icon, Theme},
@@ -28,8 +27,6 @@ pub(super) struct Board {
     open_edge: Option<Column>,
     edge_focus: [Option<FocusHandle>; 6],
     scroll: [ScrollHandle; 6],
-    epic_menu: bool,
-    epic_scroll: ScrollHandle,
     keyboard: Option<moves::Keyboard>,
     reason: Option<moves::Reason>,
     pending: Option<(std::path::PathBuf, String)>,
@@ -47,8 +44,6 @@ impl Board {
         Self {
             open_edge: self.open_edge,
             scroll: self.scroll.each_ref().map(super::snapshot_scroll),
-            epic_menu: self.epic_menu,
-            epic_scroll: super::snapshot_scroll(&self.epic_scroll),
             message: self.message.clone(),
             ..Self::default()
         }
@@ -177,95 +172,6 @@ impl Shell {
         )
     }
 
-    pub(crate) fn board_epic_control(&self, t: Theme, compact: bool, cx: &Context<Self>) -> Div {
-        let label = self
-            .home_epic()
-            .map_or_else(|| "Epic: all".into(), |(_, e)| format!("Epic: {}", e.title));
-        div()
-            .relative()
-            .flex_none()
-            .child(
-                board_control(t, "board-epic", label, t.foreground, true)
-                    .when(compact, |button| button.max_w(px(132.)))
-                    .map(crate::hit!("Epic filter"))
-                    .aria_expanded(self.home.board.epic_menu)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.home.board.epic_menu = !s.home.board.epic_menu;
-                        s.home.board.epic_scroll = ScrollHandle::new();
-                        cx.notify();
-                    })),
-            )
-            .children(self.epic_picker(t, cx))
-    }
-
-    pub(crate) fn dismiss_board_epics(&mut self, cx: &mut Context<Self>) -> bool {
-        if !std::mem::take(&mut self.home.board.epic_menu) {
-            return false;
-        }
-        cx.notify();
-        true
-    }
-
-    fn epic_picker(&self, t: Theme, cx: &Context<Self>) -> Option<impl IntoElement> {
-        if !self.home.board.epic_menu {
-            return None;
-        }
-        let options = self.ticket_repos().into_iter().flat_map(|repo| {
-            repo.list(None, Some("epic"))
-                .into_iter()
-                .map(move |e| (repo, e))
-        });
-        let all = crate::kit::secondary(
-            t,
-            "epic-all",
-            "All tickets".into(),
-            (self.home_epic().is_none()).into(),
-        )
-        .on_click(cx.listener(|s, _, _, cx| {
-            s.dismiss_board_epics(cx);
-            s.return_home_epic(cx);
-        }));
-        let menu = stack()
-            .id("epic-filter-menu")
-            .occlude()
-            .absolute()
-            .top_full()
-            .mt_1()
-            .right_0()
-            .w(px(288.))
-            .max_h(px(290.))
-            .p(px(6.))
-            .gap(px(4.))
-            .overflow_y_scroll()
-            .track_scroll(&self.home.board.epic_scroll)
-            .rounded(px(6.))
-            .shadow_lg()
-            .border_1()
-            .border_color(rgb(t.border))
-            .bg(rgb(t.chrome))
-            .child(all)
-            .children(options.map(|(repo, epic)| {
-                let root = repo.root.clone();
-                let id = epic.id.clone();
-                let current = self
-                    .home_epic()
-                    .is_some_and(|(r, e)| r.root == root && e.id == id);
-                crate::kit::secondary(
-                    t,
-                    gpui::SharedString::from(format!("{}/{id}", root.display())),
-                    epic.title.clone(),
-                    current.into(),
-                )
-                .justify_start()
-                .overflow_hidden()
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.dismiss_board_epics(cx);
-                    s.open_home_epic(root.clone(), id.clone(), cx);
-                }))
-            }));
-        Some(gpui::deferred(menu))
-    }
-
     pub(crate) fn board_view(&mut self, t: Theme, cx: &mut Context<Self>) -> Div {
         for (col, focus) in COLUMNS.into_iter().zip(&mut self.home.board.edge_focus) {
             if matches!(col, Column::Done | Column::Backlog) && focus.is_none() {
@@ -284,9 +190,7 @@ impl Shell {
                 .into_iter()
                 .filter(|ticket| ticket.on_board())
             {
-                if epic.is_some_and(|(project, epic)| {
-                    project.root != repo.root || !parents(repo, ticket).any(|p| p.id == epic.id)
-                }) {
+                if !Self::epic_includes(epic, repo, ticket) {
                     continue;
                 }
                 if let Some(index) = COLUMNS.iter().position(|&col| col == ticket.column())

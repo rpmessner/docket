@@ -18,6 +18,14 @@ pub(super) struct Cell {
     pub marked_new: bool,
 }
 
+/// A row may say which state it shows after the name: `ID/sidebar (List, wide)`.
+fn change_name(cell: &str) -> &str {
+    let cell = cell.trim();
+    cell.strip_suffix(')')
+        .and_then(|rest| rest.split_once(" ("))
+        .map_or(cell, |(name, _)| name.trim_end())
+}
+
 impl Body {
     fn line(&mut self, section: &str, line: &str) {
         let Some((label, value)) = line.trim().split_once(':') else {
@@ -146,7 +154,7 @@ impl Body {
                         <[Cell; 3]>::try_from(std::mem::take(&mut cells))
                 {
                     body.rows
-                        .entry(key.text.trim().into())
+                        .entry(change_name(&key.text).into())
                         .or_default()
                         .push([before, after]);
                 }

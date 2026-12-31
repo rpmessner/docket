@@ -121,21 +121,20 @@ fn large_graph_caption_strip_keeps_the_full_title_above_the_controls() {
             "title cut at {width}px"
         );
         let title = s.bounds("Graph title");
-        let pager = s.bounds("Graph navigation");
         let counts = s.bounds("Graph counts");
         let zoom = s.bounds("Graph zoom");
-        assert!(s.bounds("Epic map").right() <= title.left() && title.right() <= pager.left());
-        assert!(pager.bottom() <= counts.top());
+        assert!(s.bounds("Epic map").right() <= title.left());
+        assert!(title.bottom() <= counts.top());
         let header = s.bounds("Ticket header");
         assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
-        assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Project picker").right());
+        assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Graph").right());
         assert!(s.visible("65%"));
     }
 }
 
 #[test]
 fn large_graph_fit_shows_every_ticket_by_id() {
-    for (width, zoom) in [(658., 39), (1198., 47)] {
+    for (width, zoom) in [(658., 39), (1198., 34)] {
         let mut s = harbor(width);
         assert!(s.visible("Fit"), "Fit control missing at {width}px");
         s.hit("Fit");
@@ -153,14 +152,16 @@ fn large_graph_fit_shows_every_ticket_by_id() {
             assert!(s.visible(&format!("node {id} mark")));
             assert!(!s.visible(&format!("node {id} title")));
         }
-        s.hit("Next epic");
+        s.hit("Epic filter");
+        s.hit("Survey the tide gauge");
         assert_eq!(s.state().epic.as_deref(), Some("bay-200"));
         assert_eq!(s.state().zoom, Some(100));
         s.side(gpui::NavigationDirection::Back);
         assert_eq!(s.state().epic.as_deref(), Some("bay-100"));
         assert_eq!((s.state().zoom, s.state().pan), (Some(zoom), fitted));
         s.side(gpui::NavigationDirection::Forward);
-        s.hit("Previous epic");
+        s.hit("Epic filter");
+        s.hit(TITLE);
         assert_eq!(s.state().zoom, Some(65));
         s.hit("Zoom out");
         assert_eq!(s.state().zoom, Some(55));

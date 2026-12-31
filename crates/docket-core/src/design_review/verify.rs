@@ -92,7 +92,7 @@ impl Designs {
         for id in body.designs.keys().filter(|id| !self.requires_review(id)) {
             result.gap(id, "Design", "unexpected");
         }
-        result.check_rows(&body);
+        result.check_rows(&body, self.picked(&result));
         if self.source.is_local()
             && let Some(root) = &self.root
         {

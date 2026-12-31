@@ -1,6 +1,7 @@
 //! Layout is orthogonal to navigation: shrinking never sends a view-change event.
 use crate::{Shell, navigation, theme::Theme};
-use gpui::px;
+
+const SPLIT_MIN_WIDTH: u32 = 860;
 
 docket_fsm::machine! {
     states { SplitTickets, SplitDecisions, Focused, NarrowTickets, NarrowDecisions, NarrowFocused, SplitReading, ReadingFromFocus, NarrowReading, NarrowReadingFromFocus }
@@ -501,11 +502,15 @@ impl Shell {
         }
     }
     pub(super) fn resize_desk(&mut self) {
-        self.layout(if self.narrow_window() {
-            Event::Narrow
+        let sidebar = if self.watched() {
+            0
         } else {
-            Event::Wide
-        });
+            self.sidebar_inset()
+        };
+        let narrow = u32::from(self.size.width).saturating_sub(sidebar) < SPLIT_MIN_WIDTH;
+        if self.desk.layout.narrow() != narrow {
+            self.layout(if narrow { Event::Narrow } else { Event::Wide });
+        }
     }
     pub(super) fn board_page(&self) -> bool {
         !self.watched() && self.settings.is_none() && self.home_finder()
@@ -525,7 +530,7 @@ impl Shell {
         !self.watched() && self.desk.layout != State::NarrowDecisions
     }
     pub(super) fn narrow_window(&self) -> bool {
-        self.size.width < px(860.)
+        self.size.width < gpui::Pixels::from(SPLIT_MIN_WIDTH)
     }
     pub(super) fn split_visible(&self) -> bool {
         !self.watched() && !self.board_page() && self.desk.layout.split()
@@ -539,13 +544,18 @@ impl Shell {
     }
     /// Window-relative drag coordinate, independent of panel decoration.
     pub(super) fn split_x(&self) -> u32 {
-        self.divider.width(u32::from(self.size.width))
+        self.divider
+            .width(u32::from(self.size.width), self.sidebar_inset())
     }
     pub(super) fn single_width(&self) -> u32 {
-        u32::from(self.size.width).saturating_sub(Theme::SINGLE_TRIM)
+        u32::from(self.size.width)
+            .saturating_sub(self.sidebar_inset())
+            .saturating_sub(Theme::SINGLE_TRIM)
     }
     pub(super) fn ticket_frame_width(&self) -> u32 {
-        self.split_x().saturating_sub(Theme::SPLIT_TRIM)
+        self.split_x()
+            .saturating_sub(self.sidebar_inset())
+            .saturating_sub(Theme::SPLIT_TRIM)
     }
     pub(super) fn ticket_width(&self) -> u32 {
         if self.split_visible() {

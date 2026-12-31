@@ -146,7 +146,7 @@ fn native_review_desk_pictures() {
             cx.notify();
         });
         empty.draw();
-        empty.click_target("Open Review desk");
+        empty.open_global_review_desk();
         shot(&mut empty, &format!("{size}/empty"), &side);
     }
 }

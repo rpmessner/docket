@@ -1,5 +1,4 @@
 //! Graph’s epic map, filter and return position.
-mod filter;
 use crate::{Shell, theme::Theme};
 use docket_core::graph::EpicGroup;
 use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, rgb};
@@ -51,7 +50,6 @@ pub(crate) struct Overview {
     hovered: Option<String>,
     focused: Option<String>,
     pub history: Vec<Origin>,
-    picker: filter::Picker,
     tiles: BTreeMap<String, FocusHandle>,
 }
 
@@ -94,7 +92,6 @@ impl Overview {
             mode: self.mode,
             filter: self.filter,
             scroll,
-            picker: filter::Picker::default(),
             expanded: self.expanded.clone(),
             highlight: self.highlight.clone(),
             hovered: self.hovered.clone(),

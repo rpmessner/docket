@@ -2279,6 +2279,39 @@ fn list_open_work(machine: &Machine, pull: &ForgePull<'_>) {
 }
 
 #[test]
+fn a_build_can_ask_the_owner_while_its_pull_is_open() {
+    let machine = Machine::new();
+    allow_records_merges(&machine);
+    let ticket = machine.ticket("Ask during review");
+    let (mut peer, run) = start_work_pull(&machine, &ticket);
+    let branch = format!("feat/{ticket}-work");
+    let mut work = ForgePull::open(
+        "https://github.com/demo/app/pull/43",
+        NEW_HEAD,
+        &branch,
+        &machine.base,
+    );
+    let body = format!("## Summary\n\nTickets: {ticket}\n");
+    work.body = Some(&body);
+    list_open_work(&machine, &work);
+    let ask = FromForeman::Ask {
+        id: "q1".into(),
+        run: run.as_str().into(),
+        ask: "words".into(),
+        request: Request::Question(Question {
+            title: "Wording".into(),
+            text: "What should the button say?".into(),
+            options: vec![],
+            evidence: vec![],
+            recommendation: None,
+        }),
+    };
+    peer.apply(&ask, "q1");
+    let [_]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    peer.disconnect();
+}
+
+#[test]
 fn a_records_merge_does_not_move_the_card_or_spend_the_work_approval() {
     const WORK_PULL: &str = "https://github.com/demo/app/pull/43";
     let machine = Machine::new();

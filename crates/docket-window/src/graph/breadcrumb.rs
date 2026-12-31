@@ -1,13 +1,10 @@
-//! Controls for one focused epic. The map has its own filter bar.
+//! Breadcrumb and zoom controls for Graph.
 use super::*;
 use crate::{
     connection::Tip,
     kit::{self, Kind, State},
     theme::Icon,
 };
-mod jump;
-
-pub(super) use jump::Jump;
 
 fn counts(t: Theme, d: &Diagram, shell: &Shell) -> Div {
     let mut chips = div()
@@ -264,15 +261,6 @@ impl Viewport {
             cx.notify();
         }));
         let tight = width < 630;
-        let arrow = if tight { 32. } else { 40. };
-        let nav = kit::group(t)
-            .flex_none()
-            .relative()
-            .map(crate::hit!("Graph navigation"))
-            .child(self.tool(t, Nav::Previous, "Previous epic", Icon::Left, arrow, cx))
-            .child(self.trigger(t, d, cx))
-            .child(self.tool(t, Nav::Next, "Next epic", Icon::Right, arrow, cx))
-            .children(self.menu(t, d, width, shell, cx));
         let selected = d
             .cards
             .iter()
@@ -289,8 +277,9 @@ impl Viewport {
             .flex_1()
             .min_w_0()
             .when(tight, Styled::gap_1)
-            .child(map)
-            .child(Icon::Right.draw(14., t.muted))
+            .when(shell.home_epic().is_none(), |path| {
+                path.child(map).child(Icon::Right.draw(14., t.muted))
+            })
             .child(title);
         let row = || {
             div()
@@ -306,7 +295,7 @@ impl Viewport {
             .border_b_1()
             .border_color(rgb(t.border))
             .mb_1()
-            .child(row().gap_2().pt(px(6.)).child(path).child(nav))
+            .child(row().gap_2().pt(px(6.)).child(path))
             .child(
                 row()
                     .gap_3()

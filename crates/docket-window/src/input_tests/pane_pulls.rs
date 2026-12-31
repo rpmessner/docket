@@ -159,7 +159,7 @@ fn graph_camera_returns_after_changing_ticket_tabs() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.graph.controls = docket_platform::graph_input::Controls::Trackpad;
     });
-    s.wheel(210.);
+    s.wheel_graph_at(210);
     s.draw();
     let before = s.state();
     assert_ne!(before.zoom, initial);

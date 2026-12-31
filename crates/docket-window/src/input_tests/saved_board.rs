@@ -185,7 +185,7 @@ fn scrolling_one_long_column_does_not_move_the_board() {
     let viewport = s.bounds("Column Backlog");
     let other = s.bounds("Column Ready");
     let card = s.bounds("Board card test-29");
-    s.scroll_at(60., -230.);
+    s.scroll_at(viewport.center().x.into(), -230.);
     s.draw();
     assert!(s.bounds("Board card test-29").top() < card.top());
     assert_eq!(s.bounds("Column Backlog"), viewport);
@@ -225,7 +225,7 @@ fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
         list
     });
     s.hit("Graph");
-    assert!(s.visible("Graph legend Ready") || s.visible("Epic status: All"));
+    assert!(s.visible("Graph legend Ready") || s.visible("Epic filter: All epics"));
     let graph_state = s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().expect("project");
         shell

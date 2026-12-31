@@ -22,16 +22,18 @@ fn trackpad() -> Session {
     s.shell.update(&mut s.app, |shell, _| {
         shell.graph.controls = docket_platform::graph_input::Controls::Trackpad;
     });
+    let position = s.bounds("Graph surface").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position: point(px(210.), px(350.)),
+        position,
         ..Default::default()
     }));
     s
 }
 
 fn pinch(s: &mut Session, delta: f32) {
+    let position = s.bounds("Graph surface").center();
     s.dispatch(PlatformInput::Pinch(gpui::PinchEvent {
-        position: point(px(210.), px(350.)),
+        position,
         delta,
         ..Default::default()
     }));
@@ -41,8 +43,9 @@ fn pinch(s: &mut Session, delta: f32) {
 fn graph_pinch_matches_pointer_anchored_line_zoom_and_stops_at_limits() {
     let mut s = trackpad();
     let before = s.state();
+    let position = s.bounds("Graph surface").center();
     s.dispatch(PlatformInput::Scroll(ScrollEvent {
-        position: point(px(210.), px(350.)),
+        position,
         delta: ScrollDelta::Lines(point(0., 1.)),
         ..Default::default()
     }));
@@ -72,6 +75,7 @@ fn graph_pan_follows_signed_pixels_including_momentum_without_travel() {
     let mut s = trackpad();
     let before = s.state();
     let [x, y] = before.pan.expect("camera");
+    let position = s.bounds("Graph surface").center();
     for (dx, dy, phase, expected) in [
         (
             -12.5,
@@ -97,7 +101,7 @@ fn graph_pan_follows_signed_pixels_including_momentum_without_travel() {
         ),
     ] {
         s.dispatch(PlatformInput::Scroll(ScrollEvent {
-            position: point(px(210.), px(350.)),
+            position,
             delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
             touch_phase: phase,
             ..Default::default()

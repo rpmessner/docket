@@ -597,6 +597,7 @@ mod reader_park;
 mod requests;
 mod results;
 mod scroll_padding;
+mod sidebar;
 mod stale_focus;
 mod stalled_asks;
 mod stalled_display;
@@ -688,7 +689,7 @@ fn proposed_task(
 
 impl Session {
     fn open() -> Self {
-        Self::sized(1000., 720.)
+        Self::sized(1210., 720.)
     }
     fn on_list(mut self) -> Self {
         self.hit("List");
@@ -893,26 +894,49 @@ impl Session {
         self.draw();
     }
     fn filter_fixture_graph(&mut self, label: &str) {
-        let selected = self
-            .shell
-            .update(&mut self.app, |shell, _| shell.graph.map.filter());
-        self.hit(&format!("Epic status: {selected}"));
-        self.hit(label);
+        let reply = self.shell.update(&mut self.app, |shell, _| {
+            shell
+                .request(Request::Send(docket_wire::Action::EpicMap(Some(
+                    label.into(),
+                ))))
+                .0
+        });
+        assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
+        self.draw();
     }
     fn row_action(&mut self, id: &str, label: &str) {
         self.hit(&format!("More actions for {id}"));
         self.hit(&format!("{label} {id}"));
     }
+    fn show_project_sidebar(&mut self) {
+        if self.visible("Open project sidebar") && !self.visible("Project sidebar") {
+            self.click_target("Open project sidebar");
+        }
+    }
+    fn open_project_picker(&mut self) {
+        self.show_project_sidebar();
+        self.click_target("Project picker");
+    }
+    fn open_global_review_desk(&mut self) {
+        self.show_project_sidebar();
+        self.click_target("Open Review desk");
+    }
     fn hit_project_target(&mut self, label: &str) -> bool {
+        if label == "Project picker" {
+            self.open_project_picker();
+            return true;
+        }
         if label == "All projects" && self.visible("Choose All projects") {
             self.click_target("Choose All projects");
             return true;
         }
-        if self.visible(label) || !self.visible("Project picker") {
+        let sidebar = self.visible("Project sidebar") || self.visible("Open project sidebar");
+        let sidebar_all = sidebar && matches!(label, "All projects" | "All projects tab");
+        if !sidebar_all && self.visible(label) || !sidebar && !self.visible("Project picker") {
             return false;
         }
         if let Some(name) = label.strip_prefix("needs you ") {
-            self.click_target("Project picker");
+            self.open_project_picker();
             self.click_project_badge(name);
             return true;
         }
@@ -920,7 +944,7 @@ impl Session {
         let name = badge.map_or(label, |(name, _)| name);
         let target = match label {
             "Projects" => None,
-            "All projects tab" => Some("Choose All projects".into()),
+            "All projects" | "All projects tab" => Some("Choose All projects".into()),
             _ if self.shell.read_with(&self.app, |shell, _| {
                 shell.model.as_ref().is_some_and(|model| {
                     model
@@ -938,7 +962,7 @@ impl Session {
             }
             _ => return false,
         };
-        self.click_target("Project picker");
+        self.open_project_picker();
         if let Some(target) = target {
             self.click_target(&target);
         }
@@ -961,7 +985,7 @@ impl Session {
         // Needs you button (which switches to All projects).
         if (matches!(label, "Needs you" | "Decisions") || decision_route(label).is_some())
             && !self.visible("Review desk")
-            && self.visible("Open Review desk")
+            && (self.visible("Open Review desk") || self.visible("Open project sidebar"))
         {
             let reply = self.shell.update(&mut self.app, |shell, _| {
                 shell
@@ -1093,7 +1117,12 @@ impl Session {
     // Complete a page only if the scroll reaches the root tracker.
     fn swipe(&mut self, direction: gpui::NavigationDirection) {
         self.app.update(|cx| cx.set_global(Page(direction)));
-        let position = point(px(210.), px(350.));
+        let left = if self.visible("Ticket header") {
+            u32::from(self.bounds("Ticket header").left())
+        } else {
+            0
+        };
+        let position = point(gpui::Pixels::from(left.saturating_add(210)), px(350.));
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
             ..Default::default()
@@ -1146,8 +1175,12 @@ impl Session {
     fn state(&mut self) -> docket_wire::WindowState {
         self.shell.update(&mut self.app, |s, _| s.state())
     }
-    fn wheel(&mut self, x: f32) {
-        self.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
+    fn wheel_graph_at(&mut self, inset: u32) {
+        let x = u32::from(self.bounds("Graph surface").left()).saturating_add(inset);
+        self.scroll_delta_at(
+            f32::from(gpui::Pixels::from(x)),
+            ScrollDelta::Lines(point(0., 1.)),
+        );
     }
     fn reveal_work_target(&mut self, label: &str) {
         let top = self.bounds("Decision strip").bottom();
@@ -3242,15 +3275,16 @@ fn small_pointer_motion_still_selects_a_graph_card() {
 fn pan_is_one_press_and_one_end_with_the_final_pan() {
     let mut test = Session::open();
     test.graph();
-    test.press(200., 300.);
-    for x in [210., 220., 230.] {
+    let x = u32::from(test.bounds("Graph surface").center().x);
+    test.press(gpui::Pixels::from(x).into(), 300.);
+    for dx in [10, 20, 30] {
         test.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position: point(px(x), px(315.)),
+            position: point(gpui::Pixels::from(x.saturating_add(dx)), px(315.)),
             pressed_button: Some(MouseButton::Left),
             ..Default::default()
         }));
     }
-    test.release(230., 315.);
+    test.release(gpui::Pixels::from(x.saturating_add(30)).into(), 315.);
     let records = test.records();
     let pan = test.state().pan;
     assert!(
@@ -3304,13 +3338,13 @@ fn scroll_burst_sums_deltas_and_keeps_last_position() {
 fn graph_wheel_logs_one_zoom_per_burst_and_no_tick_navigation() {
     let mut test = Session::open();
     test.graph();
-    for x in [200., 210., 220.] {
-        test.wheel(x);
+    for inset in [200, 210, 220] {
+        test.wheel_graph_at(inset);
         test.wait(75);
     }
     test.wait(151);
     let first = test.state();
-    test.wheel(240.);
+    test.wheel_graph_at(240);
     test.wait(151);
     let last = test.state();
     assert_eq!((first.zoom, last.zoom), (Some(130), Some(140)));

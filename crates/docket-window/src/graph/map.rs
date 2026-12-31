@@ -233,7 +233,11 @@ impl Shell {
                 .flex_col()
                 .size_full()
                 .child(
-                    map.map_bar(t, cx)
+                    div()
+                        .flex()
+                        .justify_end()
+                        .px_4()
+                        .py_1()
                         .child(super::factory::toggle(false, t, cx)),
                 )
                 .child(crate::scroll_cue::wrap(
@@ -252,6 +256,9 @@ impl Shell {
     ) -> Result<(), String> {
         if !self.screen.graph() || !self.finder_visible() {
             return Err("Open Graph first.".into());
+        }
+        if self.home_epic().is_some() {
+            return Err("Clear the epic filter first.".into());
         }
         let g = &mut self.graph;
         let index = epic

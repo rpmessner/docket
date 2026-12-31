@@ -37,6 +37,49 @@ fn card_opens_from_the_marker_and_only_when_marked() {
 }
 
 #[test]
+fn revision_marker_and_card_have_their_own_header_space() {
+    for width in [1390., 760.] {
+        let mut s = Session::sized(width, 720.);
+        set_mark(&mut s, Some(Relation::CliNewer));
+        for view in ["Board", "List", "Graph"] {
+            s.click_target(view);
+            let marker = s.bounds("Revision mismatch");
+            assert!(s.bounds("Ticket header").contains(&marker.center()));
+            for control in [
+                "Board",
+                "List",
+                "Graph",
+                "Open project sidebar",
+                "Epic filter",
+                "List status menu",
+                "Graph zoom",
+            ] {
+                if s.visible(control) {
+                    let button = s.bounds(control);
+                    assert!(
+                        marker.right() <= button.left() || marker.left() >= button.right(),
+                        "{width} {view}: revision marker overlaps {control}"
+                    );
+                }
+            }
+            s.click_target("Revision mismatch");
+            let card = s
+                .shell
+                .read_with(&s.app, |shell, _| shell.revision.card_bounds)
+                .expect("revision card bounds");
+            assert!(card.top() >= s.bounds("Ticket header").bottom());
+            assert!(u32::from(marker.left()).abs_diff(u32::from(card.left())) <= 12);
+            if view == "Graph"
+                && let Some(dir) = std::env::var_os("DOCKET_SIDEBAR_SHOTS")
+            {
+                s.save_offscreen_fixture(dir, &format!("revision-{width}"));
+            }
+            s.list_key("escape");
+        }
+    }
+}
+
+#[test]
 fn clearing_the_mark_closes_the_card() {
     let mut s = Session::sized(1200., 800.);
     set_mark(&mut s, Some(Relation::WindowNewer));

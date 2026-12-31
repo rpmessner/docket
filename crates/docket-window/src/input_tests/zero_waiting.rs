@@ -90,7 +90,6 @@ fn open_harbour_pulls(width: f32, appearance: Appearance) -> (Session, std::path
         s.hit("Decisions");
         s.draw();
     }
-    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.app.run_until_parked();
     (s, repo_root)

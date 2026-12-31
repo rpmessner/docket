@@ -55,17 +55,13 @@ struct ChangedFile {
 pub(super) fn open_review(ticket: &str) -> Result<Option<String>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = Repository::discover(&cwd).map_err(|e| e.to_string())?;
-    open_review_at(&root, ticket)
-}
-
-pub(super) fn open_review_at(root: &Path, ticket: &str) -> Result<Option<String>, String> {
-    let Some(remote) = Repository::code_remote(root) else {
+    let Some(remote) = Repository::code_remote(&root) else {
         return Ok(None);
     };
     let Some(repo) = remote.repo() else {
         return Ok(None);
     };
-    let index = pull_index(root).ok_or_else(|| "Pull request read skipped.".to_owned())?;
+    let index = pull_index(&root).ok_or_else(|| "Pull request read skipped.".to_owned())?;
     Ok(index.mentions.get(ticket).map(|number| repo.pull(*number)))
 }
 

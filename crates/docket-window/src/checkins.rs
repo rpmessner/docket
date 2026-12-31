@@ -511,7 +511,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if self.single_width() < 360 {
+        if self.footer_room() < 360 {
             return None;
         }
         let model = self.model.as_ref()?;
@@ -519,12 +519,12 @@ impl Shell {
         let (summary, kind, icon) = summarize(&model.checkins.registry, now);
         let legacy_warning = matches!(fit.density, crate::view::FooterDensity::Legacy)
             && !self.all_projects()
-            && self.single_width() < 1060
+            && self.footer_room() < 1060
             && self
                 .checkout_root()
                 .is_some_and(|root| self.coordinator_warning(root).is_some());
         let icon_only = self.compact_footer() || fit.checkins_icon() || legacy_warning;
-        let narrow = self.single_width() < 760;
+        let narrow = self.footer_room() < 760;
         let aria = format!("Check-ins: {summary}");
         let label = if narrow { summary } else { aria.clone() };
         let pad_x = if icon_only {
@@ -586,7 +586,7 @@ impl Shell {
         let model = self.model.as_ref()?;
         let now = self.checkins.current_time();
         let mono_font = mono(cx);
-        let single = self.single_width();
+        let single = self.footer_room();
         let width = single.saturating_sub(12).min(480);
         let right = if single >= 760 {
             px(232.)

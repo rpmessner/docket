@@ -126,10 +126,13 @@ impl Shell {
         );
         self.inbox.pending = Some(id);
     }
-    /// Settle a delivery without Herdr, for screenshots of a delivered receipt.
+    /// Settle a test delivery without Herdr, retrying if the live send already failed.
     #[cfg(test)]
     pub(crate) fn settle_notice(&mut self, id: &str, result: Result<(), String>) {
         if let Some(notice) = self.inbox.notices.get_mut(id) {
+            if result.is_ok() {
+                notice.resend();
+            }
             notice.settle(result);
         }
         self.inbox.pending = None;

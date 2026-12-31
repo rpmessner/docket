@@ -225,16 +225,131 @@ fn all_projects_epic_filter_narrows_cards_and_survives_graph_handoff() {
     assert!(s.visible("Board card test-1.1"));
     assert!(s.visible("Board card test-2.1"));
     s.hit("Epic filter");
-    s.hit("Winter crossings");
+    assert!(s.visible("Read me · alpha") && s.visible("Read me · beta"));
+    s.hit("Winter crossings · beta");
     assert!(s.visible("Board card test-2.1"));
     assert!(!s.visible("Board card test-1.1"));
+    s.hit("List");
+    assert!(s.visible("List test-2.1 Ready"));
+    assert!(!s.visible("List test-1.1 Ready"));
     s.hit("Graph");
+    assert!(s.state().all_projects);
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    assert!(s.visible("test-2.1") && !s.visible("test-1.1"));
+    assert!(!s.visible("Next epic") && !s.visible("Epic status: All"));
+    s.list_key("right");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.hit("Clear epic filter");
+    s.hit("List");
+    assert!(s.visible("List test-2.1 Ready") && s.visible("List test-1.1 Ready"));
+    s.hit("Board");
+    assert!(s.visible("Board card test-1.1") && s.visible("Board card test-2.1"));
+    s.hit("Epic filter");
+    s.hit("Winter crossings · beta");
+    s.hit("List");
     send(&mut s, Action::Home);
     assert!(s.state().all_projects);
     assert!(s.visible("Board card test-2.1"));
     assert!(!s.visible("Board card test-1.1"));
-    super::kit::key(&mut s, "escape");
+    send(&mut s, Action::Repo("alpha".into()));
+    assert!(s.visible("Epic filter: All epics"));
     assert!(s.visible("Board card test-1.1"));
-    assert!(s.visible("Board card test-2.1"));
+}
+
+#[test]
+fn epic_menu_search_keyboard_and_empty_project() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let empty = dir.path().join("empty");
+    std::fs::create_dir_all(empty.join("tickets")).unwrap();
+    shell
+        .model
+        .as_mut()
+        .unwrap()
+        .add_repo(Repository::load(&empty).unwrap());
+    let mut s = Session::with_shell(shell, dir, 1198., 760.);
+    send(&mut s, Action::Home);
+    s.hit("Epic filter");
+    assert!(s.visible("Search placeholder Find an epic"));
+    s.list_key("down");
+    s.list_key("up");
+    s.list_key("enter");
+    assert!(s.visible("Epic filter: All epics"));
+    super::kit::key(&mut s, "enter");
+    assert!(s.visible("Epic menu rows"));
+    s.app.update(|cx| docket_platform::copy_text(cx, "missing"));
+    s.list_key("ctrl-v");
+    assert!(s.visible("No epics match"));
+    s.list_key("ctrl-a");
+    s.app.update(|cx| docket_platform::copy_text(cx, "eAd M"));
+    s.list_key("ctrl-v");
+    assert!(s.visible("Read me") && !s.visible("No epics match"));
+    s.list_key("enter");
+    assert!(s.visible("Epic filter: Read me"));
+    s.hit("Epic filter");
+    s.list_key("escape");
+    assert!(s.visible("Epic filter: Read me") && !s.visible("All epics"));
+    send(&mut s, Action::Repo("empty".into()));
+    s.hit("Epic filter");
+    assert!(s.visible("No epics yet"));
+}
+
+#[test]
+fn epic_menu_keeps_a_finished_epic_selected_after_reload() {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    write_ticket(&root, "test-2", "Still open", "epic", "null");
+    write_ticket(&root, "test-2.1", "Other work", "task", "test-2");
+    let move_to = |id, from, cause| {
+        Repository::move_column(
+            &root,
+            id,
+            from,
+            Change {
+                actor: Actor::Owner,
+                cause,
+                run: Run::Idle,
+                public_reason: (cause == Event::CloseWithoutDelivery).then_some("Fixture finished"),
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap()
+    };
+    let ready = move_to("test-1.1", None, Event::Schedule);
+    let mut model = crate::model::Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    let mut s = Session::with_shell(shell, dir, 1198., 760.);
+    send(&mut s, Action::Home);
+    s.hit("Epic filter");
+    s.hit("Read me");
+    s.hit("Graph");
+    assert!(s.visible("test-1.1"));
+    move_to("test-1.1", Some(&ready), Event::CloseWithoutDelivery);
+    Repository::write(&root, |repo| {
+        let mut epic = repo.get("test-1").unwrap().clone();
+        epic.transition(docket_core::status::Event::Close, "2026-12-30");
+        epic.close_reason = Some("Fixture finished".into());
+        Ok(epic)
+    })
+    .unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        let mut model = crate::model::Model::default();
+        model.add_repo(Repository::load(&root).unwrap());
+        assert!(shell.install(model, std::time::Instant::now(), cx));
+    });
+    s.draw();
+    assert!(s.visible("Epic filter: Read me"));
+    assert!(s.visible("test-1.1") && !s.visible("test-2.1"));
+    s.hit("List");
+    assert!(s.visible("List test-1.1 Done") && !s.visible("List test-2.1 Backlog"));
+    s.hit("Clear epic filter");
+    s.hit("Epic filter");
+    assert!(!s.visible("Read me"));
+    s.hit("Show 1 finished");
+    assert!(s.visible("Read me"));
+    s.hit("Read me");
+    assert!(s.visible("Epic filter: Read me"));
+    s.hit("Graph");
+    s.hit("Clear epic filter");
+    assert!(s.visible("tile-test-1") && s.visible("tile-test-2"));
 }
