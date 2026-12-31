@@ -61,3 +61,6 @@ None: the frontier is empty. Remaining details (window display of a blocked or c
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
 - 2026-12-19 user: Owner, 2026-12-19 (docket-q-07c4dc907d74a354): accepted the merge-strategy spec and design pack (docs/specs/merge-strategy.md, docs/specs/merge-strategy.design.md).
+- 2026-12-30 user: [instruction a50e832c6f2c] The owner agreed in chat on 2026-12-30 (Backlog grooming, answer "yes"): close docket-p9m.12 without doing it, because foreman does the merging now and the week would measure the old way. Then close the epic docket-p9m, after checking that no other child is open; if one is, leave the epic and tell owner chat (t109n). Reason to record: dropped by the owner, not delivered.
+- 2026-12-30 user: [instruction a50e832c6f2c acting] closing p9m.12, then epic
+- 2026-12-30 user: [instruction a50e832c6f2c paused] docket refuses: docket-p9m.12 is research (wayfinder:research) and closes only when the owner accepts results in the window; epic docket-p9m left open; told owner chat
