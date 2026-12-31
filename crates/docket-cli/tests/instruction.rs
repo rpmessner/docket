@@ -333,25 +333,12 @@ mod tests {
 
     #[test]
     fn question_reader_ignores_abandonment_sidecar() {
-        #[derive(Deserialize)]
-        struct Identity {
-            revision: String,
-        }
         let dir = scratch();
         let root = dir.path();
         let previous = std::env::var_os("DOCKET_COMPAT_READER");
-        let binary = if let Some(reader) = &previous {
-            let binary = Path::new(reader);
-            let identity: Identity =
-                json(&run_with(binary, root, &["updater", "identity", "--json"]));
-            assert_eq!(
-                identity.revision,
-                "55b1b39a69c76835d2183edd9acc6d1a406de80d"
-            );
-            binary
-        } else {
-            Path::new(env!("CARGO_BIN_EXE_docket"))
-        };
+        let binary = previous
+            .as_deref()
+            .map_or_else(|| Path::new(env!("CARGO_BIN_EXE_docket")), Path::new);
         build(root, "brief.md", "t2");
         let id = request(root);
         let sidecar = root.join(format!(".git/docket/questions/{id}.abandonment.json"));

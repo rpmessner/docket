@@ -64,7 +64,6 @@ mod shot;
 mod slot_observation;
 mod steps;
 mod theme;
-mod update;
 mod view;
 mod viewer;
 mod wake;
@@ -149,9 +148,8 @@ struct Shell {
     wakes: wake::Ledger,
     connections: connection::Actions,
     installed: Option<Instant>,
-    update: update::UpdatePill,
     revision: revision::Mark,
-    pending_session: Option<update::RelaunchSession>,
+    pending_session: Option<revision::RelaunchSession>,
 }
 impl Shell {
     fn owner_name(&self) -> Option<&str> {
@@ -232,7 +230,6 @@ impl Shell {
             shell.active = window.is_window_active();
             if shell.active {
                 shell.activate_pulls(cx);
-                shell.refresh_update_status(cx);
                 shell.refresh_revision_mark(cx);
             } else {
                 shell.cancel_divider();
@@ -283,7 +280,7 @@ impl Shell {
         let picker = view::Picker::load(journal.as_ref());
         let divider = divider::Divider::load(journal.as_ref());
         let screenshot_mode = paired::mode::load(journal.as_ref());
-        let pending_session = update::RelaunchSession::take(journal.as_ref());
+        let pending_session = revision::RelaunchSession::take(journal.as_ref());
         Self {
             model: None,
             scope: scope::Scope::Project,
@@ -350,7 +347,6 @@ impl Shell {
             connections: connection::Actions::default(),
             installed: None,
             pending_session,
-            update: update::UpdatePill::default(),
             revision: revision::Mark::default(),
         }
     }
@@ -397,7 +393,6 @@ impl Shell {
         }
         if startup {
             self.restore_relaunch_session(cx);
-            self.refresh_update_status(cx);
             self.refresh_revision_mark(cx);
         }
         self.check_alerts(cx);
@@ -618,30 +613,28 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
-                let (config, ids, (claimed, terminals), update_root, slot_input) = match this
-                    .update(cx, |shell, _| {
-                        let root = shell.update_root();
+                let (config, ids, (claimed, terminals), slot_input) =
+                    match this.update(cx, |shell, cx| {
+                        shell.refresh_revision_mark(cx);
                         shell.model.as_ref().map(|m| {
                             (
                                 m.routing.clone(),
                                 m.initiative_ids.clone(),
                                 (m.claimed.clone(), m.status_terminals()),
-                                root,
                                 read_slots.as_ref().and_then(|_| shell.slot_input()),
                             )
                         })
                     }) {
-                    Ok(Some(config)) => config,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
+                        Ok(Some(config)) => config,
+                        Ok(None) => continue,
+                        Err(_) => break,
+                    };
                 let (
                     routes,
                     initiatives,
                     scopes,
                     watched_contacts,
                     builds,
-                    observed_update,
                     (slots, status_slots),
                     next_reader,
                 ) = cx
@@ -650,16 +643,12 @@ impl Shell {
                             SlotReading::observe(read_slots.as_mut().zip(slot_input));
                         let status_slots = display_state::Slots::read(&slots);
                         claimed.observe_window(&mut snapshot);
-                        let observed_update = update_root
-                            .as_deref()
-                            .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));
                         (
                             config.links(&snapshot),
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
                             open_build::Observation::read(snapshot, &terminals),
-                            observed_update,
                             (slots, status_slots),
                             read_slots,
                         )
@@ -668,21 +657,12 @@ impl Shell {
                 read_slots = next_reader;
                 if this
                     .update(cx, |shell, cx| {
-                        let update_changed = observed_update.is_some_and(|observed| {
-                            let now = shell.update.now();
-                            let busy = shell.update_write_in_flight();
-                            shell.update.apply(observed, now, busy)
-                        });
                         if shell.installed.is_some_and(|t| t > started) {
-                            if update_changed {
-                                cx.notify();
-                            }
                             return;
                         }
                         let changed = shell.apply_ticket_observations(builds, slots, status_slots);
                         if let Some(model) = &mut shell.model
                             && (changed
-                                || update_changed
                                 || model.routes != routes
                                 || model.initiatives != initiatives
                                 || model.scopes != scopes
@@ -695,10 +675,7 @@ impl Shell {
                             shell.refresh_notices(cx);
                             shell.check_ended(cx);
                             cx.notify();
-                        } else if update_changed
-                            || !shell.wakes.is_empty()
-                            || shell.needs_time_refresh()
-                        {
+                        } else if !shell.wakes.is_empty() || shell.needs_time_refresh() {
                             // Warnings and relative times can change without a route change.
                             cx.notify();
                         }

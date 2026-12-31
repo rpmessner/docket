@@ -387,7 +387,6 @@ impl Render for Shell {
         self.appearance = docket_platform::THEME_SOURCE.appearance(window.appearance());
         self.picker.prepare_tabs(cx);
         self.prepare_request_menu(window, cx);
-        self.sync_update_saving(cx);
         let t = self
             .model
             .as_ref()

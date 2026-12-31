@@ -12,14 +12,15 @@ mod host;
 pub fn run(
     cli_only: bool,
     preflight: impl FnOnce(&Path) -> io::Result<()>,
+    record_install: impl FnOnce(&str) -> io::Result<()>,
 ) -> io::Result<ExitCode> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        host::run(cli_only, preflight)
+        host::run(cli_only, preflight, record_install)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        drop((cli_only, preflight));
+        drop((cli_only, preflight, record_install));
         Err(io::Error::other("Docket installer requires Linux or macOS"))
     }
 }

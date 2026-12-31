@@ -19,18 +19,7 @@ DEFAULT = [
     'target/debug/docket show docket-lqi',
     'cargo build --locked -p docket-cli --no-default-features --target-dir target/cli',
     'target/cli/debug/docket show docket-lqi',
-    'python3 -B -m unittest discover -s scripts -p test_enrollment.py',
-    'python3 -B scripts/updater_checks.py'
-    ' ScheduleRollout.test_enrolled_launch_agent_checks_in_under_default_path'
-    ' ScheduleRollout.test_launch_agent_reaches_cargo_under_default_path'
-    ' ScheduleRollout.test_failed_scheduled_build_logs_the_command_and_safe_diagnostics'
-    ' ScheduleRollout.test_legacy_mac_enrollment_without_cargo_explains_how_to_recover'
-    ' ScheduleRollout.test_scheduled_poll_explains_missing_enrollment_prerequisites'
-    ' ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected'
-    ' Rollout.test_mac_refuses_ancestor_even_when_installed_cli_was_reviewed'
-    ' Rollout.test_mac_accepts_a_descendant_of_the_reviewed_install'
-    ' Rollout.test_mac_refuses_when_installed_history_is_unavailable'
-    ' Rollout.test_mac_reports_a_hand_install_once_without_running_or_replacing_it',
+    'cargo test --locked -p docket-cli --test install',
     'cargo test --workspace --locked --no-run',
     'cargo test --locked -p docket-platform --features window',
     'cargo test --locked -p docket-core --test herdr_snapshot',
@@ -49,15 +38,12 @@ class MacCheck(unittest.TestCase):
             script = root / 'scripts/mac/check.sh'
             script.parent.mkdir(parents=True)
             shutil.copy(Path(__file__).with_name('check.sh'), script)
-            for name in ('cargo', 'rustup', 'rustc', 'xcodebuild', 'xcrun', 'python3',
+            for name in ('cargo', 'rustup', 'rustc', 'xcodebuild', 'xcrun',
                          'target/debug/docket', 'target/cli/debug/docket'):
                 tool = root / name
                 tool.parent.mkdir(parents=True, exist_ok=True)
                 tool.write_text('''#!/bin/sh
 [ "$CARGO_BUILD_WARNINGS" = deny ] || exit 2
-if [ "$2" = scripts/updater_checks.py ]; then
-    [ "$DOCKET_TEST_CLI" = "$PWD/target/cli/debug/docket" ] || exit 2
-fi
 cmd="${0#"$ROOT/"} $*"
 echo "$cmd" >> "$ROOT/log"
 [ "$cmd" != "$FAIL" ]

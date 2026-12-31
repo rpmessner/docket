@@ -278,16 +278,8 @@ impl Shell {
         let count = self.local_requests().len();
         (count > 0).then(|| request_trigger(t, count, false))
     }
-    /// Needs you and the update pill: the top bar's leading cluster.
-    fn top_bar_leading(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let decisions = self.local_decisions(t, cx);
-        match self.update_pill(t, cx) {
-            Some(pill) => row().min_w_0().max_w_full().child(decisions).child(pill),
-            None => decisions,
-        }
-    }
     fn top_bar_row(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let left = self.top_bar_leading(t, cx);
+        let left = self.local_decisions(t, cx);
         let empty_repos = self.model.as_ref().is_none_or(|m| m.repos.is_empty());
         if (self.picker.wrapped || empty_repos)
             && let Some(requests) = self.request_control(t, cx)
@@ -312,7 +304,7 @@ impl Shell {
         let mut room = self.single_width().saturating_sub(2 * Theme::HEADER_GUTTER);
         if !self.picker.wrapped {
             room = room
-                .saturating_sub(width(self.top_bar_leading(t, cx), window, cx))
+                .saturating_sub(width(self.local_decisions(t, cx), window, cx))
                 .saturating_sub(8);
             if let Some(requests) = self.measure_requests(t) {
                 let request_cluster = row().child(requests).child(top_bar_divider(t));
@@ -363,9 +355,7 @@ impl Shell {
         if model.repos.len() > 5 || !model.requests.is_empty() {
             return true;
         }
-        let mut line = row()
-            .child(self.local_decisions(t, cx))
-            .children(self.update_pill(t, cx));
+        let mut line = row().child(self.local_decisions(t, cx));
         let mut tabs = kit::group(t).children(self.project_tab(model, None, t, cx));
         let mut active = model.active_projects().peekable();
         if active.peek().is_some() {

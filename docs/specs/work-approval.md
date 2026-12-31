@@ -20,7 +20,6 @@ Each project shows how many questions need your answer. Click the count to open 
 Two builds paused yesterday. You had to open six projects to find them.
 ## Touches
 - Project buttons and the question list order
-- The last check-in time for remote projects
 ## Leaves alone
 - Warning colours and build status dots
 - Pull request and step counts

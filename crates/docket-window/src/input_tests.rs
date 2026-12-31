@@ -36,13 +36,13 @@ mod needs_you;
 mod open_build;
 mod pane_pulls;
 mod projects;
+mod relaunch_session;
 mod reveal_bounds;
 mod revision_mark;
 mod saved_board;
 mod scroll_cue;
 mod selection;
 mod topbar;
-mod update_pill;
 mod visual_system;
 
 pub(super) fn isolate_herdr() {
