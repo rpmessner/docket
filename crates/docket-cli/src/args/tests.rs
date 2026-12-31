@@ -22,6 +22,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "tree"),
         (Read, "graph"),
         (Read, "check"),
+        (Read, "guard"),
         (Read, "check --all"),
         (Write, "repo add --owner"),
         (Write, "repo request"),

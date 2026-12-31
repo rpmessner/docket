@@ -1,33 +1,59 @@
 //! `PreToolUse` hook output and the existing machine path contract.
 use crate::{CliError, args, catalog, output, ui};
 use docket_core::store_paths as stores;
-use serde::Serialize;
-use std::{env, io, path::PathBuf, process::ExitCode};
+use serde::{Deserialize, Serialize};
+use std::{
+    env,
+    io::{self, Read as _},
+    path::PathBuf,
+    process::ExitCode,
+};
 
-pub(super) fn pre_tool_use() -> Result<ExitCode, CliError> {
+#[derive(Deserialize)]
+struct HookEnvelope {
+    #[serde(rename = "toolCall")]
+    _antigravity: serde::de::IgnoredAny,
+}
+
+fn agy_reply(reason: Option<String>) -> Result<ExitCode, CliError> {
     #[derive(Serialize)]
     struct Reply {
         decision: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     }
-    let payload: docket_core::guard::HookEvent = serde_json::from_reader(io::stdin().lock())
-        .map_err(|err| crate::usage(&format!("invalid PreToolUse JSON: {err}")))?;
+    output::json(&Reply {
+        decision: if reason.is_some() { "deny" } else { "allow" },
+        reason,
+    })
+    .map_err(CliError::Stdout)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn pre_tool_use() -> Result<ExitCode, CliError> {
+    let mut body = Vec::new();
+    io::stdin().lock().read_to_end(&mut body)?;
+    let payload: docket_core::guard::HookEvent = match serde_json::from_slice(&body) {
+        Ok(payload) => payload,
+        Err(err) => {
+            let reason = format!("invalid PreToolUse JSON: {err}");
+            return invalid_hook(&body, reason);
+        }
+    };
     let decision = payload.evaluate(&env::current_dir()?);
     if decision.antigravity {
-        output::json(&Reply {
-            decision: if decision.refusal.is_some() {
-                "deny"
-            } else {
-                "allow"
-            },
-            reason: decision.refusal,
-        })
-        .map_err(CliError::Stdout)?;
+        return agy_reply(decision.refusal);
     } else if let Some(reason) = decision.refusal {
-        return Err(crate::usage(&reason).into());
+        return invalid_hook(&body, reason);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn invalid_hook(body: &[u8], reason: String) -> Result<ExitCode, CliError> {
+    if serde_json::from_slice::<HookEnvelope>(body).is_ok() {
+        return agy_reply(Some(reason));
+    }
+    Err(crate::usage(&reason).into())
 }
 
 #[derive(Serialize)]

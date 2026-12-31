@@ -221,6 +221,102 @@ mod tests {
         assert!(stderr(&out).contains("new.py"), "{out:?}");
     }
 
+    #[test]
+    fn git_writes_cannot_share_a_batch_with_unchecked_file_creation() {
+        let dir = repo();
+        let root = dir.path();
+        for command in [
+            "touch fresh.py && git add . && git commit -m mixed",
+            "printf x > fresh.py; git add -A",
+            "bash -c 'touch fresh.py'; git add .",
+            "git add . >fresh.py",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("run git add/commit separately"),
+                "{out:?}"
+            );
+        }
+        let allowed = shell(
+            root,
+            "cd . && git status --short && git add . && git commit -m staged 2>&1",
+        );
+        assert!(allowed.status.success(), "{allowed:?}");
+    }
+
+    #[test]
+    fn a_path_limited_commit_does_not_record_unselected_staged_python() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("known.txt"), "known\n");
+        git(root, &["add", "known.txt"]);
+        git(root, &["commit", "-qm", "known file"]);
+        put(root.join("known.txt"), "edited\n");
+        put(root.join("new.py"), "new\n");
+        git(root, &["add", "new.py"]);
+        for command in [
+            "git commit -m 'only a text file' -- known.txt",
+            "git commit -omtext known.txt",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        for command in [
+            "git commit -m 'no paths'",
+            "git commit -m --dry-run",
+            "git commit -m includes --include known.txt",
+            "git commit -m selects -- new.py",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("new.py"), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn shell_text_piped_to_an_interpreter_is_checked_as_code() {
+        let dir = tempfile::tempdir().unwrap();
+        for command in [
+            "echo git push origin main:main | bash",
+            "echo 'git reset --hard' | sh",
+            "printf 'git clean -fd\\n' | zsh",
+            "printf -- '%s\\n' 'git reset --hard' | bash -s",
+            "echo 'git push origin master' | bash",
+            "sh -s <<< ' git clean -fd'",
+        ] {
+            let out = shell(dir.path(), command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("git ") || stderr(&out).contains("protected"),
+                "{out:?}"
+            );
+        }
+        for command in [
+            "echo 'git reset --hard' | head",
+            "printf '%s\\n' 'echo hello' | sh",
+        ] {
+            let out = shell(dir.path(), command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn malformed_antigravity_events_still_get_a_json_denial() {
+        let dir = tempfile::tempdir().unwrap();
+        for payload in [
+            r#"{"cwd":42,"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}"#,
+            r#"{"toolCall":42}"#,
+            r#"{"toolCall":null}"#,
+        ] {
+            let out = hook(dir.path(), payload);
+            assert!(out.status.success(), "{out:?}");
+            let reply: Reply = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(reply.decision, "deny", "{out:?}");
+            assert!(reply.reason.is_some(), "{out:?}");
+        }
+    }
+
     fn git(root: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(root)
@@ -355,7 +451,11 @@ mod tests {
         );
         assert!(write_hook(root, "new.py").status.success());
         put(root.join("new.py"), "# new\n");
-        assert!(shell(root, "git add .").status.success());
+        assert!(
+            shell(root, "touch new.py && git add . && git commit -m python")
+                .status
+                .success()
+        );
         git(root, &["add", "new.py"]);
         assert!(shell(root, "git commit -m message").status.success());
         let out = docket(root).args(["check", "--all"]).output().unwrap();

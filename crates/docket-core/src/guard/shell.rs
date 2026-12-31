@@ -12,8 +12,19 @@ const PUSH_FORM: &str = "push a named feature branch with its destination spelle
 const PROTECTED_PUSH: &str =
     "main and master are protected; push a feature branch and open a pull request.";
 
+#[derive(Default)]
+struct Batch {
+    checked_git_write: bool,
+    unchecked_effects: bool,
+}
+
 pub(super) fn check(source: &str, cwd: &Path) -> Result<(), String> {
-    syntax::inspect(source, &mut cwd.to_owned(), 0)
+    let mut batch = Batch::default();
+    syntax::inspect(source, &mut cwd.to_owned(), 0, &mut batch)?;
+    if batch.checked_git_write && batch.unchecked_effects {
+        return Err("run git add/commit separately from commands that might change files or Git state; docket checks the current checkout and index".into());
+    }
+    Ok(())
 }
 
 fn limit(depth: usize) -> Result<(), String> {
@@ -23,7 +34,13 @@ fn limit(depth: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn invocation(name: &str, args: &[&str], cwd: &mut PathBuf, depth: usize) -> Result<(), String> {
+fn invocation(
+    name: &str,
+    args: &[&str],
+    cwd: &mut PathBuf,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<(), String> {
     limit(depth)?;
     if name.contains(COMPUTED) {
         return Err("use a literal executable name so docket can check the command".into());
@@ -45,7 +62,7 @@ fn invocation(name: &str, args: &[&str], cwd: &mut PathBuf, depth: usize) -> Res
         {
             Err(PROCESS_KILL.into())
         }
-        "git" => git(args, cwd),
+        "git" => git(args, cwd, batch),
         "cd" if name == "cd" => {
             let path = match args {
                 [] => std::env::home_dir(),
@@ -62,9 +79,10 @@ fn invocation(name: &str, args: &[&str], cwd: &mut PathBuf, depth: usize) -> Res
             }
             Ok(())
         }
-        "bash" | "sh" | "dash" | "zsh" | "ksh" => shell_args(args, cwd, depth),
-        "eval" => inline(&args.join(" "), cwd, depth),
+        "bash" | "sh" | "dash" | "zsh" | "ksh" => shell_args(args, cwd, depth, batch),
+        "eval" => inline(&args.join(" "), cwd, depth, batch),
         "find" => {
+            batch.unchecked_effects = true;
             for (i, _) in args
                 .iter()
                 .enumerate()
@@ -76,14 +94,18 @@ fn invocation(name: &str, args: &[&str], cwd: &mut PathBuf, depth: usize) -> Res
                     .take_while(|arg| !matches!(**arg, ";" | "+"))
                     .count();
                 if let Some((cmd, args)) = words.get(..len).and_then(<[_]>::split_first) {
-                    invocation(cmd, args, &mut cwd.clone(), depth)?;
+                    invocation(cmd, args, &mut cwd.clone(), depth, batch)?;
                 }
             }
             Ok(())
         }
         "command" | "exec" | "env" | "sudo" | "doas" | "nice" | "nohup" | "setsid" | "stdbuf"
-        | "xargs" => wrapper(program, args, cwd, depth),
-        _ => Ok(()),
+        | "xargs" => wrapper(program, args, cwd, depth, batch),
+        ":" | "true" | "false" | "pwd" | "printf" | "echo" | "cat" => Ok(()),
+        _ => {
+            batch.unchecked_effects = true;
+            Ok(())
+        }
     }
 }
 
@@ -96,13 +118,23 @@ fn directory(cwd: &Path, path: &str) -> PathBuf {
     cwd.join(path)
 }
 
-fn shell_args(mut args: &[&str], cwd: &Path, depth: usize) -> Result<(), String> {
+fn shell_args(
+    mut args: &[&str],
+    cwd: &Path,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<(), String> {
     while let Some((&flag, tail)) = args.split_first() {
         if flag == "--" || !flag.starts_with('-') {
             break;
         }
         if short(flag, 'c') {
-            return inline(tail.first().ok_or("missing shell -c command")?, cwd, depth);
+            return inline(
+                tail.first().ok_or("missing shell -c command")?,
+                cwd,
+                depth,
+                batch,
+            );
         }
         args = if matches!(flag, "-o" | "-O" | "--rcfile" | "--init-file") {
             tail.get(1..).unwrap_or_default()
@@ -110,23 +142,33 @@ fn shell_args(mut args: &[&str], cwd: &Path, depth: usize) -> Result<(), String>
             tail
         };
     }
+    batch.unchecked_effects = true; // A shell can read code from stdin or an on-disk script.
     Ok(())
 }
 
-fn inline(source: &str, cwd: &Path, depth: usize) -> Result<(), String> {
+fn inline(source: &str, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(), String> {
     if source.contains(COMPUTED) {
         return Err("use literal shell text so docket can check the command".into());
     }
-    syntax::inspect(source, &mut cwd.to_owned(), depth)
+    syntax::inspect(source, &mut cwd.to_owned(), depth, batch)
 }
 
-fn wrapper(program: &str, args: &[&str], cwd: &Path, depth: usize) -> Result<(), String> {
+fn wrapper(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<(), String> {
     if program == "command"
         && flags(args)
             .take_while(|a| a.starts_with('-'))
             .any(|arg| matches!(arg, "-v" | "-V"))
     {
         return Ok(());
+    }
+    if program == "xargs" {
+        batch.unchecked_effects = true;
     }
     let mut cwd = cwd.to_owned();
     let mut remaining = args;
@@ -140,13 +182,14 @@ fn wrapper(program: &str, args: &[&str], cwd: &Path, depth: usize) -> Result<(),
                 .strip_prefix("--split-string=")
                 .or_else(|| arg.strip_prefix("-S").filter(|rest| !rest.is_empty()))
             {
-                return inline(script, &cwd, depth);
+                return inline(script, &cwd, depth, batch);
             }
             if matches!(arg, "-S" | "--split-string") {
                 return inline(
                     rest.first().ok_or("missing env --split-string value")?,
                     &cwd,
                     depth,
+                    batch,
                 );
             }
             if let Some(dir) = arg.strip_prefix("--chdir=") {
@@ -160,11 +203,12 @@ fn wrapper(program: &str, args: &[&str], cwd: &Path, depth: usize) -> Result<(),
                 continue;
             }
             if arg.contains('=') && !arg.starts_with('-') {
+                batch.unchecked_effects |= changes_git_env(arg);
                 continue;
             }
         }
         if !arg.starts_with('-') {
-            return invocation(arg, rest, &mut cwd, depth);
+            return invocation(arg, rest, &mut cwd, depth, batch);
         }
         let takes_value = match program {
             "env" => matches!(arg, "-u" | "--unset"),
@@ -180,7 +224,7 @@ fn wrapper(program: &str, args: &[&str], cwd: &Path, depth: usize) -> Result<(),
         }
     }
     if let Some((&cmd, args)) = remaining.split_first() {
-        return invocation(cmd, args, &mut cwd, depth);
+        return invocation(cmd, args, &mut cwd, depth, batch);
     }
     Ok(())
 }
@@ -195,7 +239,23 @@ fn short(flag: &str, letter: char) -> bool {
     })
 }
 
-fn git(mut args: &[&str], cwd: &Path) -> Result<(), String> {
+fn changes_git_env(assignment: &str) -> bool {
+    let key = assignment
+        .split_once('=')
+        .map_or(assignment, |(key, _)| key);
+    matches!(
+        key,
+        "GIT_DIR"
+            | "GIT_INDEX_FILE"
+            | "GIT_WORK_TREE"
+            | "GIT_COMMON_DIR"
+            | "GIT_CONFIG"
+            | "GIT_CONFIG_COUNT"
+    ) || key.starts_with("GIT_CONFIG_KEY_")
+        || key.starts_with("GIT_CONFIG_VALUE_")
+}
+
+fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
     let mut dir = cwd.to_owned();
     let mut other_checkout = false;
     while let Some((&flag, tail)) = args.split_first() {
@@ -252,12 +312,17 @@ fn git(mut args: &[&str], cwd: &Path) -> Result<(), String> {
             {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
-            return python::git_write(&dir, verb, args);
+            batch.checked_git_write |= python::git_write(&dir, verb, args)?;
+            return Ok(());
         }
         _ if verb.contains(COMPUTED) => {
             "use a literal Git subcommand so docket can check the command."
         }
-        _ => return Ok(()),
+        "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" => return Ok(()),
+        _ => {
+            batch.unchecked_effects = true;
+            return Ok(());
+        }
     };
     Err(refusal.into())
 }

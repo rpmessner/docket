@@ -1,18 +1,25 @@
-use super::{COMPUTED, invocation, limit};
+mod pipe;
+
+use super::{Batch, COMPUTED, invocation, limit};
 use rable::{ListOperator, Node, NodeKind as Kind};
 use std::path::{Path, PathBuf};
 
-pub(super) fn inspect(source: &str, cwd: &mut PathBuf, depth: usize) -> Result<(), String> {
+pub(super) fn inspect(
+    source: &str,
+    cwd: &mut PathBuf,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<(), String> {
     limit(depth)?;
     let nodes = rable::parse(source, false)
         .map_err(|err| format!("could not parse shell command for guard checks: {err}"))?;
     for node in &nodes {
-        visit(node, cwd, depth)?;
+        visit(node, cwd, depth, batch)?;
     }
     Ok(())
 }
 
-fn visit(node: &Node, cwd: &mut PathBuf, depth: usize) -> Result<(), String> {
+fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Result<(), String> {
     limit(depth)?;
     let depth = depth.saturating_add(1);
     if let Kind::Command {
@@ -21,33 +28,45 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize) -> Result<(), String> {
         redirects,
     } = &node.kind
     {
-        isolated(assignments.iter().chain(redirects), cwd, depth)?;
-        let args = words
-            .iter()
-            .map(|word| literal(word, cwd, depth))
-            .collect::<Result<Vec<_>, _>>()?;
+        for assignment in assignments {
+            if let Kind::Word { value, .. } = &assignment.kind {
+                batch.unchecked_effects |= super::changes_git_env(value);
+            }
+        }
+        isolated(assignments.iter().chain(redirects), cwd, depth, batch)?;
+        let args = literal_words(words, cwd, depth, batch)?;
         if let Some((name, args)) = args.split_first() {
-            shell_stdin(name, args, redirects, cwd, depth)?;
+            shell_stdin(name, args, redirects, cwd, depth, batch)?;
             invocation(
                 name,
                 &args.iter().map(String::as_str).collect::<Vec<_>>(),
                 cwd,
                 depth,
+                batch,
             )?;
         }
     } else if let Kind::List { items } = &node.kind {
         for item in items {
             if item.operator == Some(ListOperator::Background) {
-                visit(&item.command, &mut cwd.clone(), depth)?;
+                visit(&item.command, &mut cwd.clone(), depth, batch)?;
             } else {
-                visit(&item.command, cwd, depth)?;
+                visit(&item.command, cwd, depth, batch)?;
             }
         }
     } else if let Kind::BraceGroup { body, redirects } = &node.kind {
-        isolated(redirects, cwd, depth)?;
-        visit(body, cwd, depth)?;
+        isolated(redirects, cwd, depth, batch)?;
+        visit(body, cwd, depth, batch)?;
+    } else if let Kind::Pipeline { commands, .. } = &node.kind {
+        pipe::check(commands, cwd, depth, batch)?;
+        isolated(commands, cwd, depth, batch)?;
+    } else if let Kind::Redirect { op, target, .. } = &node.kind {
+        let descriptor_only = op == ">&"
+            && matches!(&target.kind, Kind::Word { value, .. }
+            if value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())));
+        batch.unchecked_effects |= op.contains('>') && !descriptor_only;
+        isolated([target.as_ref()], cwd, depth, batch)?;
     } else {
-        scoped_children(&node.kind, cwd, depth)?;
+        scoped_children(&node.kind, cwd, depth, batch)?;
     }
     Ok(())
 }
@@ -56,14 +75,15 @@ fn isolated<'a>(
     nodes: impl IntoIterator<Item = &'a Node>,
     cwd: &Path,
     depth: usize,
+    batch: &mut Batch,
 ) -> Result<(), String> {
     for node in nodes {
-        visit(node, &mut cwd.to_owned(), depth)?;
+        visit(node, &mut cwd.to_owned(), depth, batch)?;
     }
     Ok(())
 }
 
-fn branch_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> {
+fn branch_children(kind: &Kind, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(), String> {
     if let Kind::If {
         condition,
         then_body,
@@ -71,13 +91,14 @@ fn branch_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
         redirects,
     } = kind
     {
-        isolated(redirects, cwd, depth)?;
+        isolated(redirects, cwd, depth, batch)?;
         let mut branch = cwd.to_owned();
-        visit(condition, &mut branch, depth)?;
+        visit(condition, &mut branch, depth, batch)?;
         isolated(
             [then_body.as_ref()].into_iter().chain(else_body.as_deref()),
             &branch,
             depth,
+            batch,
         )
     } else if let Kind::While {
         condition,
@@ -90,10 +111,10 @@ fn branch_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
         redirects,
     } = kind
     {
-        isolated(redirects, cwd, depth)?;
+        isolated(redirects, cwd, depth, batch)?;
         let mut branch = cwd.to_owned();
-        visit(condition, &mut branch, depth)?;
-        visit(body, &mut branch, depth)
+        visit(condition, &mut branch, depth, batch)?;
+        visit(body, &mut branch, depth, batch)
     } else if let Kind::For {
         words,
         body,
@@ -114,6 +135,7 @@ fn branch_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
                 .chain([body.as_ref()]),
             cwd,
             depth,
+            batch,
         )
     } else if let Kind::Case {
         word,
@@ -128,38 +150,34 @@ fn branch_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
             redirects.iter().chain([word.as_ref()]).chain(branches),
             cwd,
             depth,
+            batch,
         )
     } else {
         Ok(())
     }
 }
 
-fn scoped_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> {
-    let one = |node: &Node| isolated([node], cwd, depth);
+fn scoped_children(kind: &Kind, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(), String> {
     match kind {
         Kind::If { .. }
         | Kind::While { .. }
         | Kind::Until { .. }
         | Kind::For { .. }
         | Kind::Select { .. }
-        | Kind::Case { .. } => branch_children(kind, cwd, depth),
+        | Kind::Case { .. } => branch_children(kind, cwd, depth, batch),
         Kind::Subshell { body, redirects }
         | Kind::ForArith {
             body, redirects, ..
         }
         | Kind::ConditionalExpr { body, redirects } => {
-            isolated(redirects.iter().chain([body.as_ref()]), cwd, depth)
+            isolated(redirects.iter().chain([body.as_ref()]), cwd, depth, batch)
         }
-        Kind::Pipeline { commands, .. }
-        | Kind::Array { elements: commands }
+        Kind::Array { elements: commands }
         | Kind::Word {
             parts: commands, ..
         }
-        | Kind::ArithConcat { parts: commands } => isolated(commands, cwd, depth),
-        Kind::Redirect {
-            target: command, ..
-        }
-        | Kind::Function { body: command, .. }
+        | Kind::ArithConcat { parts: commands } => isolated(commands, cwd, depth, batch),
+        Kind::Function { body: command, .. }
         | Kind::Coproc { command, .. }
         | Kind::CommandSubstitution { command, .. }
         | Kind::ProcessSubstitution { command, .. }
@@ -179,7 +197,9 @@ fn scoped_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
         | Kind::ArithPostIncr { operand: command }
         | Kind::ArithPreDecr { operand: command }
         | Kind::ArithPostDecr { operand: command }
-        | Kind::ArithSubscript { index: command, .. } => one(command),
+        | Kind::ArithSubscript { index: command, .. } => {
+            isolated([command.as_ref()], cwd, depth, batch)
+        }
         Kind::BinaryTest { left, right, .. }
         | Kind::CondAnd { left, right }
         | Kind::CondOr { left, right }
@@ -189,13 +209,20 @@ fn scoped_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
             target: left,
             value: right,
             ..
-        } => isolated([left.as_ref(), right.as_ref()], cwd, depth),
-        Kind::ArithmeticExpansion { expression } => isolated(expression.as_deref(), cwd, depth),
+        } => isolated([left.as_ref(), right.as_ref()], cwd, depth, batch),
+        Kind::ArithmeticExpansion { expression } => {
+            isolated(expression.as_deref(), cwd, depth, batch)
+        }
         Kind::ArithmeticCommand {
             expression,
             redirects,
             ..
-        } => isolated(redirects.iter().chain(expression.as_deref()), cwd, depth),
+        } => isolated(
+            redirects.iter().chain(expression.as_deref()),
+            cwd,
+            depth,
+            batch,
+        ),
         Kind::ArithTernary {
             condition,
             if_true,
@@ -207,10 +234,13 @@ fn scoped_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
                 .chain(if_false.as_deref()),
             cwd,
             depth,
+            batch,
         ),
         Kind::Command { .. }
         | Kind::List { .. }
         | Kind::BraceGroup { .. }
+        | Kind::Pipeline { .. }
+        | Kind::Redirect { .. }
         | Kind::WordLiteral { .. }
         | Kind::HereDoc { .. }
         | Kind::ParamExpansion { .. }
@@ -230,8 +260,20 @@ fn scoped_children(kind: &Kind, cwd: &Path, depth: usize) -> Result<(), String> 
     }
 }
 
-fn literal(word: &Node, cwd: &Path, depth: usize) -> Result<String, String> {
-    visit(word, &mut cwd.to_owned(), depth)?;
+fn literal_words(
+    words: &[Node],
+    cwd: &Path,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<Vec<String>, String> {
+    words
+        .iter()
+        .map(|word| literal(word, cwd, depth, batch))
+        .collect()
+}
+
+fn literal(word: &Node, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<String, String> {
+    visit(word, &mut cwd.to_owned(), depth, batch)?;
     let Kind::Word { parts, .. } = &word.kind else {
         return Ok(COMPUTED.to_string());
     };
@@ -253,31 +295,38 @@ fn literal(word: &Node, cwd: &Path, depth: usize) -> Result<String, String> {
     }
 }
 
+fn reads_shell_stdin(name: &str, args: &[String]) -> bool {
+    Path::new(name)
+        .file_name()
+        .and_then(|part| part.to_str())
+        .is_some_and(|name| matches!(name, "sh" | "bash" | "dash" | "ksh" | "zsh"))
+        && args.iter().all(|arg| {
+            matches!(arg.as_str(), "-" | "--" | "--noprofile" | "--norc")
+                || (arg.starts_with('-') && !arg.starts_with("--") && !super::short(arg, 'c'))
+        })
+}
+
 fn shell_stdin(
     name: &str,
     args: &[String],
     redirects: &[Node],
     cwd: &Path,
     depth: usize,
+    batch: &mut Batch,
 ) -> Result<(), String> {
-    if !Path::new(name)
-        .file_name()
-        .and_then(|part| part.to_str())
-        .is_some_and(|name| matches!(name, "sh" | "bash" | "dash" | "ksh" | "zsh"))
-        || !(args.is_empty() || matches!(args, [arg] if arg == "-s"))
-    {
+    if !reads_shell_stdin(name, args) {
         return Ok(());
     }
     for redirect in redirects {
         if let Kind::HereDoc { fd, content, .. } = &redirect.kind
             && *fd <= 0
         {
-            super::inline(content, cwd, depth)?;
+            super::inline(content, cwd, depth, batch)?;
         } else if let Kind::Redirect { fd, op, target, .. } = &redirect.kind
             && *fd <= 0
             && op == "<<<"
         {
-            super::inline(&literal(target, cwd, depth)?, cwd, depth)?;
+            super::inline(&literal(target, cwd, depth, batch)?, cwd, depth, batch)?;
         }
     }
     Ok(())

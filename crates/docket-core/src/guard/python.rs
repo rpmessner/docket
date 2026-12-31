@@ -100,30 +100,122 @@ fn first_denial(paths: BTreeSet<String>) -> Result<(), String> {
         .map_or(Ok(()), |path| Err(format!("{path}: {NEW_PYTHON}")))
 }
 
-pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<(), String> {
+enum CommitPaths<'a> {
+    DryRun,
+    Staged,
+    Only(Vec<&'a str>),
+}
+
+fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
+    // An unquoted expansion can supply options as well as path arguments.
+    if args.iter().any(|arg| arg.as_bytes().contains(&0)) {
+        return CommitPaths::Staged;
+    }
+    let mut args = args.iter().copied();
+    let mut paths = Vec::new();
+    let mut include_staged = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--" => {
+                paths.extend(args);
+                break;
+            }
+            "--dry-run" => return CommitPaths::DryRun,
+            "--include" | "--all" | "--patch" | "--interactive" => include_staged = true,
+            "--message" | "--file" | "--reuse-message" | "--reedit-message" | "--template"
+            | "--author" | "--date" | "--fixup" | "--squash" | "--cleanup" | "--trailer" => {
+                args.next();
+            }
+            "--only"
+            | "--amend"
+            | "--edit"
+            | "--no-edit"
+            | "--signoff"
+            | "--no-signoff"
+            | "--quiet"
+            | "--verbose"
+            | "--no-verify"
+            | "--no-gpg-sign"
+            | "--allow-empty"
+            | "--allow-empty-message"
+            | "--gpg-sign" => {}
+            long if long.starts_with("--") => {
+                let key = long.split_once('=').map(|(key, _)| key);
+                if !matches!(
+                    key,
+                    Some(
+                        "--message"
+                            | "--file"
+                            | "--reuse-message"
+                            | "--reedit-message"
+                            | "--template"
+                            | "--author"
+                            | "--date"
+                            | "--fixup"
+                            | "--squash"
+                            | "--cleanup"
+                            | "--trailer"
+                            | "--gpg-sign"
+                    )
+                ) {
+                    return CommitPaths::Staged;
+                }
+            }
+            short if short.starts_with('-') && short != "-" => {
+                let mut letters = short.chars().skip(1).peekable();
+                while let Some(letter) = letters.next() {
+                    match letter {
+                        'a' | 'i' | 'p' => include_staged = true,
+                        'e' | 'n' | 'o' | 'q' | 's' | 'v' => {}
+                        'm' | 'F' | 'C' | 'c' | 't' => {
+                            if letters.peek().is_none() {
+                                args.next();
+                            }
+                            break;
+                        }
+                        'S' => break, // An optional key ID is attached, never a separate argument.
+                        _ => return CommitPaths::Staged,
+                    }
+                }
+            }
+            path => paths.push(path),
+        }
+    }
+    if paths.is_empty() || include_staged {
+        CommitPaths::Staged
+    } else {
+        CommitPaths::Only(paths)
+    }
+}
+
+// True means the shell call must keep the index check valid until Git writes.
+pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<bool, String> {
     let Ok(root) = Repository::discover(cwd) else {
-        return Ok(()); // Git cannot stage or commit files outside a checkout.
+        // Git will fail here unless an earlier command changes the checkout.
+        return Ok(true);
     };
     if opted_in(&root)? {
-        return Ok(());
+        return Ok(false);
     }
     if subcommand == "commit" {
-        if args
-            .iter()
-            .take_while(|arg| **arg != "--")
-            .any(|arg| *arg == "--dry-run")
-        {
-            return Ok(());
+        match commit_paths(args) {
+            CommitPaths::DryRun => return Ok(false),
+            CommitPaths::Staged => first_denial(staged(&root, &[])?)?,
+            CommitPaths::Only(paths) => first_denial(staged(cwd, &paths)?)?,
         }
-        return first_denial(staged(&root, &[])?);
+        return Ok(true);
     }
+    check_add(cwd, &root, args)
+}
+
+fn check_add(cwd: &Path, root: &Path, args: &[&str]) -> Result<bool, String> {
     let mut specs = Vec::new();
     let (mut force, mut all, mut update, mut positional) = (false, false, false, false);
     for arg in args {
         match *arg {
             path if positional => specs.push(path),
             "--" => positional = true,
-            "--dry-run" => return Ok(()),
+            "--dry-run" => return Ok(false),
             "--update" | "--edit" | "--patch" => update = true,
             "--force" => force = true,
             "--all" | "--no-ignore-removal" | "--interactive" => all = true,
@@ -135,7 +227,7 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<(
             flag if flag.starts_with("--") => {}
             flag if flag.starts_with('-') && flag != "-" => {
                 if flag.contains('n') {
-                    return Ok(());
+                    return Ok(false);
                 }
                 update |= flag.contains(['u', 'e', 'p']);
                 force |= flag.contains('f');
@@ -145,16 +237,12 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<(
         }
     }
     if specs.is_empty() && !all && !update {
-        return Ok(());
+        return Ok(true);
     }
-    let dir = if specs.is_empty() {
-        root.as_path()
-    } else {
-        cwd
-    };
+    let dir = if specs.is_empty() { root } else { cwd };
     first_denial(staged(dir, &specs)?)?;
     if !update || all {
-        first_denial(new_untracked(&root, dir, force, &specs)?)?;
+        first_denial(new_untracked(root, dir, force, &specs)?)?;
         // An explicit filename can be created earlier in the same shell call.
         for spec in specs {
             if python_suffix(spec.as_bytes())
@@ -169,7 +257,7 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<(
             }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn resolve_path(cwd: &Path, raw: &str) -> Result<PathBuf, String> {
