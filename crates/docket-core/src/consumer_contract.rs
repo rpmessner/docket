@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The same table is read by the installer and staged by the updater.
+/// The installer reads the same table from the candidate checkout.
 pub const JSON: &str = include_str!("consumer_contract.json");
 
 /// Stable wire codes, independent of the wording of a CLI diagnostic.

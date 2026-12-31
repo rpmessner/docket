@@ -219,28 +219,6 @@ fn selected_pid() -> io::Result<Option<u32>> {
         .transpose()
 }
 
-/// Whether a window answers, and the build SHA it reports (absent in builds without one).
-pub(super) enum Window {
-    Closed,
-    Open(Option<String>),
-}
-
-impl Window {
-    pub(super) fn sha(&self) -> Option<&str> {
-        match self {
-            Self::Closed | Self::Open(None) => None,
-            Self::Open(Some(sha)) => Some(sha),
-        }
-    }
-}
-
-pub(super) fn running_sha() -> io::Result<Window> {
-    Ok(match answering_window(selected_pid()?)? {
-        None => Window::Closed,
-        Some(state) => Window::Open(state.source_sha),
-    })
-}
-
 /// The running window's state for the CLI's revision warning: bounded to a
 /// short wait, and `None` when no window socket exists.
 pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>> {
@@ -255,6 +233,7 @@ pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>>
     }
 }
 
+#[cfg(feature = "window")]
 fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {
     let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
         return Ok(None);

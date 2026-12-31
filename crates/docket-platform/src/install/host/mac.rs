@@ -46,7 +46,7 @@ impl Drop for Interrupt {
     }
 }
 
-pub(super) fn install(home: &Path, cargo_root: &Path, updater: &Path) -> io::Result<()> {
+pub(super) fn install(home: &Path, cargo_root: &Path, updater: &Path) -> io::Result<String> {
     let apps = home.join("Applications");
     let app = apps.join("Docket.app");
     destination(&app, updater)?;
@@ -87,7 +87,8 @@ pub(super) fn install(home: &Path, cargo_root: &Path, updater: &Path) -> io::Res
         "{commit}\n{}\n{}",
         cli.display(),
         app.display()
-    )
+    )?;
+    Ok(commit)
 }
 
 fn backup_cli(cli: &Path, previous: &Path, updater: &Path) -> io::Result<bool> {
@@ -118,7 +119,7 @@ fn build_pair(
     interrupt: &Interrupt,
 ) -> io::Result<()> {
     interrupt.check()?;
-    let mut cargo = super::cargo();
+    let mut cargo = super::cargo(commit);
     cargo.arg("--root").arg(cargo_root).arg("--force");
     let status = cargo.status()?;
     interrupt.check()?;
@@ -126,7 +127,7 @@ fn build_pair(
     if revision()? != commit {
         return Err(io::Error::other("Checkout changed during install"));
     }
-    let version = text(Command::new(cli).arg("--version"))?;
+    let version = super::text(Command::new(cli).arg("--version"))?;
     let number = version
         .strip_prefix("docket ")
         .filter(|value| {
@@ -156,7 +157,7 @@ fn build_pair(
             .args(["--force", "--sign", "-"])
             .arg(&stage),
     )?;
-    if text(Command::new(&binary).arg("--version"))? != version {
+    if super::text(Command::new(&binary).arg("--version"))? != version {
         return Err(io::Error::other("Docket versions differ"));
     }
     destination(app, updater)?;
@@ -241,7 +242,7 @@ pub(super) fn plist_equals(path: &Path, key: &str, kind: &str, value: &str) -> b
 }
 
 fn revision() -> io::Result<String> {
-    if !text(Command::new("git").args([
+    if !super::text(Command::new("git").args([
         "status",
         "--porcelain",
         "--",
@@ -254,19 +255,7 @@ fn revision() -> io::Result<String> {
     {
         return Err(io::Error::other("Commit source changes before installing"));
     }
-    let commit = text(Command::new("git").args(["rev-parse", "HEAD"]))?;
-    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(io::Error::other("invalid Git revision"));
-    }
-    Ok(commit)
-}
-
-fn text(command: &mut Command) -> io::Result<String> {
-    let output = command.output()?;
-    super::check(command, output.status)?;
-    String::from_utf8(output.stdout)
-        .map(|text| text.trim().into())
-        .map_err(io::Error::other)
+    super::revision()
 }
 
 fn plist(commit: &str, number: &str) -> String {
