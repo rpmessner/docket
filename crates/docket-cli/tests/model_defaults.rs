@@ -19,6 +19,7 @@ mod tests {
 
     #[derive(Debug, Deserialize, Eq, PartialEq)]
     struct Next {
+        builds: Resolution,
         coordinators: Resolution,
         owner_chat: Resolution,
         issue_chat: Resolution,
@@ -97,6 +98,41 @@ mod tests {
         assert_eq!(ok::<Shown>(&result), out);
         assert_eq!(out.next.owner_chat.model.unwrap().id, SONNET);
         assert_eq!(out.next.issue_chat.model.unwrap().id, SONNET);
+    }
+
+    #[test]
+    fn discovers_guarded_build_models_from_the_dispatch_skill() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let install = |name: &str, text: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            docket_platform::save_capture(&path, text.as_bytes()).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        fs::create_dir_all(root.join(".agents/skills")).unwrap();
+        let dispatch = root.join("shared/skills/dispatch");
+        fs::create_dir_all(&dispatch).unwrap();
+        std::os::unix::fs::symlink(dispatch, root.join(".agents/skills/dispatch")).unwrap();
+        install(
+            "agy",
+            "#!/bin/sh\nprintf 'gemini-4-neon\\tGemini Neon\\n'\n",
+        );
+        install(
+            "codex",
+            "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"gpt-6.2-sol\",\"visibility\":\"list\"}]}'\n",
+        );
+        for (harness, id) in [("agy", "agy:gemini-4-neon"), ("codex", "codex:gpt-6.2-sol")] {
+            let choice = format!("builds={id}");
+            let args = ["model-defaults", "set", &choice, "--owner", "--json"];
+            assert!(!run(&home, &args).status.success());
+            install(
+                &format!("shared/pi/house-guard/{harness}-hook.py"),
+                "fixture",
+            );
+            let out: Shown = ok(&run(&home, &args));
+            assert_eq!(out.next.builds.model.unwrap().id, id);
+        }
     }
 
     #[test]

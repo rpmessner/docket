@@ -10,12 +10,11 @@ use std::{
 
 const HAIKU: &str = "claude:claude-haiku-5-5";
 const CLAUDE: [&str; 3] = [OPUS, SONNET, HAIKU];
-// Standalone Docket has no factory checkout. With dispatch installed the live factory rules win.
 const BUILD_FALLBACK: [&str; 6] = [
+    SOL,
     "anthropic/claude-haiku-5-5",
     "anthropic/claude-sonnet-5-5",
     "anthropic/claude-opus-5-5",
-    SOL,
     HAIKU,
     SONNET,
 ];
@@ -139,7 +138,6 @@ impl Catalog {
     #[must_use]
     pub fn discover() -> Self {
         let home = docket_platform::expand_home("~".into());
-        let skills = home.join(".agents/skills/dispatch/scripts/model_fallback.py");
         let mut listed = BTreeSet::new();
         if let Some(rows) = probe(&home, "pi", &["--list-models"]) {
             listed.extend(rows.lines().filter_map(|line| {
@@ -152,13 +150,11 @@ impl Catalog {
         if docket_platform::checkout::installed_command("claude").is_some() {
             listed.extend(CLAUDE.map(str::to_owned));
         }
-        let guard = if let Ok(file) = skills.canonicalize() {
-            file.ancestors()
-                .nth(4)
-                .map(|root| root.join("pi/house-guard"))
-        } else {
-            None
-        };
+        let guard = home
+            .join(".agents/skills/dispatch")
+            .canonicalize()
+            .ok()
+            .and_then(|dispatch| Some(dispatch.ancestors().nth(2)?.join("pi/house-guard")));
         let build_agy = guard
             .as_ref()
             .is_some_and(|dir| dir.join("agy-hook.py").is_file());
@@ -196,20 +192,9 @@ impl Catalog {
                     .map(|row| format!("codex:{}", row.slug)),
             );
         }
-        let order = skills
-            .to_str()
-            .filter(|_| skills.is_file())
-            .and_then(|path| {
-                let json = probe(&home, "python3", &["-IB", "-c", FACTORY_ORDER, path])?;
-                let Ok(order) = serde_json::from_str::<Vec<String>>(&json) else {
-                    return None;
-                };
-                Some(order)
-            })
-            .unwrap_or_else(|| BUILD_FALLBACK.map(str::to_owned).to_vec());
         let limited = dispatch_limits();
         listed.retain(|id| valid_choice(Kind::Builds, id));
-        let mut catalog = Self::new(listed, limited, order);
+        let mut catalog = Self::new(listed, limited, BUILD_FALLBACK.map(str::to_owned).to_vec());
         catalog.agy_coordinators = if coordinator_agy {
             agy_models.clone()
         } else {
@@ -316,9 +301,6 @@ impl Catalog {
     }
 }
 
-const FACTORY_ORDER: &str =
-    "import runpy,sys,json; print(json.dumps(runpy.run_path(sys.argv[1])['order']()))";
-
 #[derive(Deserialize)]
 struct CodexCatalog {
     models: Vec<CodexModel>,
@@ -365,5 +347,30 @@ fn probe(home: &Path, name: &str, args: &[&str]) -> Option<String> {
         Some(text)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILD_FALLBACK, Catalog, Kind};
+
+    #[test]
+    fn a_limited_unranked_build_falls_back_to_pi_before_claude() {
+        let saved = "codex:gpt-6.2-sol";
+        let pi = "openai-codex/gpt-6.2-sol";
+        let catalog = Catalog::new(
+            [
+                saved,
+                pi,
+                "anthropic/claude-haiku-5-5",
+                "claude:claude-haiku-5-5",
+            ]
+            .map(str::to_owned)
+            .into(),
+            [saved.to_owned()].into(),
+            BUILD_FALLBACK.map(str::to_owned).to_vec(),
+        );
+        let next = catalog.resolve(Kind::Builds, saved, false);
+        assert_eq!(next.model.unwrap().id, pi);
     }
 }
