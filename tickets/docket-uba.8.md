@@ -49,3 +49,4 @@ No
 - 2026-12-30 user: [instruction d48158f657ac] From owner-chat: docs/specs/idea-to-done.md changed again. The owner settled how designs are brought to them and when cards appear. Please include it in your next records commit. Nothing to build from it yet.
 - 2026-12-30 user: [instruction d48158f657ac acting] docs/specs/idea-to-done.md staged in records branch chore/records-2026-12-30c
 - 2026-12-30 user: [instruction d48158f657ac done] idea-to-done.md and its pictures merged in #711 (363dadd8)
+- 2026-12-30 user: [instruction de6961a68c60 done] after the v5 migration docket-uba.8 has no Ready move (stays Backlog); ready --json is empty

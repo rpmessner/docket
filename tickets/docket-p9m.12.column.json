@@ -1,0 +1,1 @@
+{"from":"in_progress","column":"blocked","cause":"pull_wait","actor":"docket","at":"2026-12-31T17:26:46.838406773Z","public_reason":"Waiting for approval of the current pull request commit.","pull":"https://github.com/rpmessner/docket/pull/729"}
