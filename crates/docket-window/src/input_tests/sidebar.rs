@@ -106,6 +106,29 @@ fn sidebar_keeps_pinned_waiting_and_current_projects() {
 }
 
 #[test]
+fn sidebar_shows_a_parked_project_only_while_it_is_current() {
+    let mut s = Session::open();
+    let beta = s.dir.path().join("beta");
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.model.as_mut().unwrap().parked.insert(beta);
+        cx.notify();
+    });
+    s.draw();
+    assert!(!s.visible("Sidebar project beta"));
+    s.open_project_picker();
+    s.click_target("Choose beta");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    assert!(!s.state().all_projects);
+    s.bounds("Sidebar project beta");
+    if let Some(dir) = std::env::var_os("DOCKET_SIDEBAR_SHOTS") {
+        s.save_offscreen_fixture(dir, "parked-current");
+    }
+    s.click_target("All projects tab");
+    assert!(s.state().all_projects);
+    assert!(!s.visible("Sidebar project beta"));
+}
+
+#[test]
 fn sidebar_lists_a_project_with_only_a_failed_delivery() {
     let mut s = needs_you::local_count_fixture();
     let (store, id) = s.ask(None);

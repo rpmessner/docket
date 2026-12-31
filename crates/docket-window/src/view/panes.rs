@@ -181,13 +181,17 @@ impl Shell {
             } else {
                 row().child(self.header_tabs(t, cx))
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .children(self.revision_marker(t, cx))
-                    .children(self.revision_card(t, cx)),
-            )
+            .when_some(self.revision_marker(t, cx), |header, marker| {
+                header.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(gpui::px(24.))
+                        .h(gpui::px(14.))
+                        .child(marker)
+                        .children(self.revision_card(t, cx)),
+                )
+            })
             .children(self.request_control_in_header(t, compact, cx))
             .children(self.update_pill_in_header(t, compact, cx))
             .children(

@@ -1051,7 +1051,11 @@ impl Shell {
             .child(frame)
             .children(self.bottom_panels(t, cx))
             .child(Self::monitor(cx.entity(), start))
-            .children((!shared).then(|| self.project_menu(t, cx)).flatten())
+            .children(
+                (!shared)
+                    .then(|| self.project_menu(t, px(0.), cx))
+                    .flatten(),
+            )
             .children(self.context_menu(t, cx))
     }
 
@@ -1072,9 +1076,14 @@ impl Shell {
                     .child(footer)
                     .children(self.sidebar_footer_backdrop(cx))
             });
+        let bottom_gap = if footer.is_some() {
+            Theme::inset()
+        } else {
+            px(0.)
+        };
         let sidebar_menu = self
             .ticket_header_visible()
-            .then(|| self.project_menu(t, cx))
+            .then(|| self.project_menu(t, bottom_gap, cx))
             .flatten();
         stack()
             .flex_1()
@@ -1086,12 +1095,13 @@ impl Shell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .children(
-                        (self.sidebar_inset() > 0)
-                            .then(|| self.project_sidebar(t, cx).ml(Theme::inset())),
-                    )
+                    .children((self.sidebar_inset() > 0).then(|| {
+                        self.project_sidebar(t, cx)
+                            .ml(Theme::inset())
+                            .mb(bottom_gap)
+                    }))
                     .child(content)
-                    .children(self.project_sidebar_overlay(t, cx))
+                    .children(self.project_sidebar_overlay(t, bottom_gap, cx))
                     .children(sidebar_menu),
             )
             .children(footer)

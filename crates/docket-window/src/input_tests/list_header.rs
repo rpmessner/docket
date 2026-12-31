@@ -216,7 +216,11 @@ fn ticket_tabs_stay_put_when_switching_views() {
             assert_eq!(current.size.width, projects.size.width);
             if width >= 900. && view != "Board" {
                 let footer = s.bounds("footer panel");
-                assert!(current.bottom() <= footer.top());
+                let gap = u32::from(footer.top()).saturating_sub(u32::from(current.bottom()));
+                assert!(
+                    gap >= u32::from(crate::theme::Theme::inset()),
+                    "sidebar and footer borders touch on {view}"
+                );
                 assert_eq!(footer.left(), current.left());
                 assert_eq!(footer.right(), header.right());
             }

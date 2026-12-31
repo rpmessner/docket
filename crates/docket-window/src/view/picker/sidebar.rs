@@ -180,14 +180,19 @@ impl Shell {
         let mut choices = vec![(Choice::All, 0)];
         if let Some(model) = &self.model {
             let mut projects = model
-                .active_projects()
+                .repos
+                .iter()
+                .enumerate()
                 .filter_map(|(index, repo)| {
+                    let current = index == self.repo && !self.all_projects();
+                    if model.parked.contains(&repo.root) {
+                        return current.then_some((false, &repo.root, 0));
+                    }
                     let count = self
                         .needs_you(index)
                         .saturating_add(self.project_delivery_count(repo));
                     let pinned = self.picker.pins.contains(&repo.root);
-                    (pinned || count > 0 || index == self.repo && !self.all_projects())
-                        .then_some((pinned, &repo.root, count))
+                    (pinned || count > 0 || current).then_some((pinned, &repo.root, count))
                 })
                 .collect::<Vec<_>>();
             projects.sort_by_cached_key(|(pinned, root, _)| {
@@ -411,6 +416,7 @@ impl Shell {
     pub(in crate::view) fn project_sidebar_overlay(
         &self,
         t: Theme,
+        bottom_gap: gpui::Pixels,
         cx: &Context<Self>,
     ) -> Option<Div> {
         self.sidebar_overlay_open().then(|| {
@@ -430,7 +436,7 @@ impl Shell {
                         .absolute()
                         .left(Theme::inset())
                         .top_0()
-                        .bottom_0()
+                        .bottom(bottom_gap)
                         .max_w(gpui::Pixels::from(
                             u32::from(self.size.width)
                                 .saturating_sub(u32::from(Theme::inset()).saturating_mul(2)),

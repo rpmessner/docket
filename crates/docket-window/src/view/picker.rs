@@ -540,7 +540,12 @@ impl Shell {
         })
     }
 
-    pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn project_menu(
+        &self,
+        t: Theme,
+        bottom_gap: gpui::Pixels,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
         let model = self.model.as_ref()?;
         let choices = self.picker.choices(model, menu);
@@ -582,7 +587,7 @@ impl Shell {
             }
             list = list.child(line);
         }
-        Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
+        Some(self.picker_overlay(list, menu, model.repos.len(), t, bottom_gap, cx))
     }
     fn choose_menu_scope(&mut self, choice: &Choice, w: &mut Window, cx: &mut Context<Self>) {
         let folded = self.ticket_header_visible() && self.compact_bar();
@@ -634,6 +639,7 @@ impl Shell {
         menu: &Menu,
         total: usize,
         t: Theme,
+        bottom_gap: gpui::Pixels,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let sidebar = self.ticket_header_visible();
@@ -713,7 +719,9 @@ impl Shell {
                     .absolute()
                     .left_3()
                     .top_3()
-                    .bottom(px(50.))
+                    .bottom(gpui::Pixels::from(
+                        50_u32.saturating_add(u32::from(bottom_gap)),
+                    ))
                     .flex()
                     .items_end()
                     .child(panel.occlude())
