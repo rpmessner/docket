@@ -1,0 +1,6 @@
+# Tests must not spend the developer's GitHub allowance. A window test shows
+# sample projects, and each one it lists would otherwise ask GitHub for real.
+[env]
+GH_CONFIG_DIR = { value = ".cargo/no-github-sign-in", relative = true, force = true }
+GH_TOKEN = { value = "", force = true }
+GITHUB_TOKEN = { value = "", force = true }
