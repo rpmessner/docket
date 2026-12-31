@@ -39,5 +39,8 @@ unicode-width = "0.2.2"
 docket-core = { version = "0.1.0", path = "../docket-core", features = ["herdr-test"] }
 toml = "1.2"
 
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.6", features = ["event", "pty", "termios"] }
+
 [lints]
 workspace = true

@@ -177,7 +177,7 @@ mod tests {
             return;
         };
         let manifest = std::env::var_os("DOCKET_CANONICAL_FILES")
-            .expect("use tests/corpus.py for the independent oracle");
+            .expect("set DOCKET_CANONICAL_FILES to an independent manifest of canonical ticket paths, one per line");
         let expected = std::fs::read_to_string(manifest).expect("canonical manifest");
         let expected: std::collections::BTreeSet<_> = expected.lines().collect();
         let mut canonical = 0_usize;
