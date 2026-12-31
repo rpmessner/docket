@@ -324,6 +324,29 @@ impl Shell {
         }
     }
 
+    pub(in crate::home) fn prepare_backlog_move(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+    ) -> impl FnOnce() -> Result<Column, String> + use<> {
+        let card = self.move_card(repo, ticket);
+        let request = self.column_request(&card, Column::Ready);
+        move || {
+            let (event, run, reason) = request?;
+            card.save(event, run, reason.as_deref())
+                .map(|saved| saved.column())
+                .map_err(|error| {
+                    if matches!(&error, docket_core::RepositoryError::Invalid { reason, .. }
+                        if reason == "column changed since read or move time is not newer")
+                    {
+                        "The card changed. Check its current column.".into()
+                    } else {
+                        crate::model::approval_error(&error)
+                    }
+                })
+        }
+    }
+
     fn save_column(
         &mut self,
         card: &Card,
@@ -338,20 +361,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let key = card.key();
             let result = cx
-                .background_spawn(async move {
-                    Repository::move_column(
-                        &card.root,
-                        &card.id,
-                        card.expected.as_ref(),
-                        Change {
-                            cause,
-                            actor: Actor::Owner,
-                            run,
-                            public_reason: reason.as_deref(),
-                            at: jiff::Timestamp::now(),
-                        },
-                    )
-                })
+                .background_spawn(async move { card.save(cause, run, reason.as_deref()) })
                 .await;
             drop(this.update(cx, |s, cx| {
                 s.home.board.pending = None;
@@ -489,6 +499,26 @@ impl Keyboard {
     }
 }
 impl Card {
+    fn save(
+        &self,
+        cause: Event,
+        run: Run,
+        public_reason: Option<&str>,
+    ) -> Result<Move, docket_core::RepositoryError> {
+        Repository::move_column(
+            &self.root,
+            &self.id,
+            self.expected.as_ref(),
+            Change {
+                cause,
+                actor: Actor::Owner,
+                run,
+                public_reason,
+                at: jiff::Timestamp::now(),
+            },
+        )
+    }
+
     fn key(&self) -> (PathBuf, String) {
         (self.root.clone(), self.id.clone())
     }

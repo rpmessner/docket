@@ -155,14 +155,13 @@ pub fn foreman_registry_source_dir() -> Option<PathBuf> {
 }
 
 #[cfg(feature = "client")]
-use std::{fs, os::unix::fs::OpenOptionsExt, path::Path, process::Command};
+use std::{fs, os::unix::fs::OpenOptionsExt, path::Path};
 
-/// # Errors
-/// Returns a launch error, or no date if the local clock command failed.
+/// Today's date in the system time zone, formatted as `YYYY-MM-DD`.
 #[cfg(feature = "client")]
-pub fn local_date() -> io::Result<Option<Vec<u8>>> {
-    let date = Command::new("date").arg("+%F").output()?;
-    Ok(date.status.success().then_some(date.stdout))
+#[must_use]
+pub fn local_date() -> String {
+    jiff::Zoned::now().date().to_string()
 }
 
 /// # Errors
@@ -216,6 +215,16 @@ pub fn write_private_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn local_date_has_iso_calendar_format() {
+        let date = super::local_date();
+        assert!(matches!(
+            date.as_bytes(),
+            [year @ .., b'-', m1, m2, b'-', d1, d2] if year.len() == 4
+                && year.iter().chain([m1, m2, d1, d2]).all(u8::is_ascii_digit)
+        ));
+    }
 
     #[test]
     fn offscreen_fixture_files_are_private() {
