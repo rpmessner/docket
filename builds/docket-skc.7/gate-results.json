@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/737",
+      "head": "b03186c542c2cae240512f1dd0e664350ad17ebb",
+      "result": "pass",
+      "commands": [
+        "scripts/gate.sh",
+        "sh -n scripts/mac/install.sh"
+      ],
+      "at": "2026-12-31T18:17:19.065727252Z"
+    }
+  ]
+}
