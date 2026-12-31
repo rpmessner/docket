@@ -1553,6 +1553,38 @@ impl ManagedRuns<'_> {
     }
 }
 
+/// Legacy launch state that can still race a Foreman offer during the cutover.
+/// An unused grant may be taken over, but a redeemed launch or self build belongs
+/// to its existing launcher even before Herdr can see it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LegacyStart {
+    Grant(usize),
+    InFlight,
+}
+
+#[must_use]
+pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
+    replay(history)
+        .records
+        .into_iter()
+        .filter_map(|(id, record)| {
+            let launch = match record.state {
+                State::Granted => LegacyStart::Grant(record.grant_id?),
+                State::Launching => LegacyStart::InFlight,
+                State::Running if record.holds_self() => LegacyStart::InFlight,
+                State::NotStartable
+                | State::Waiting
+                | State::Starting
+                | State::Running
+                | State::Stopped
+                | State::Paused
+                | State::Done => return None,
+            };
+            Some((id, launch))
+        })
+        .collect()
+}
+
 /// Rank with durable foreman consumption receipts keyed by ticket and grant ID.
 /// The caller must have written those receipts after ranking under the same lock.
 /// # Errors

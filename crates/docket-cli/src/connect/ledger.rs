@@ -3,7 +3,7 @@ use super::{
     run::{self, Effect, Event, State},
 };
 use docket_core::{
-    Repository, foreman::LEDGER_FILE, question::delivery::ForemanOfferProblem, slots::reading::Live,
+    Repository, Ticket, foreman::LEDGER_FILE, question::delivery::ForemanOfferProblem,
 };
 use docket_wire::connect::{
     DeliveryRefusalReason, FinishOutcome, FromDocket, FromForeman, OpenRun, RefusalCode, Request,
@@ -54,7 +54,8 @@ pub(super) struct Run {
     pub(super) ticket: String,
     pub(super) project: String,
     pub(super) root: PathBuf,
-    pub(super) grant: usize,
+    /// A carried legacy grant ID; zero means no grant was needed.
+    grant: usize,
     #[serde(with = "run::StateName")]
     state: State,
     stage: Vec<String>,
@@ -209,8 +210,10 @@ impl Ledger {
     pub(crate) fn consumed(&self) -> BTreeMap<String, usize> {
         let mut grants = BTreeMap::<String, usize>::new();
         for run in self.records.runs.values() {
-            let grant = grants.entry(run.ticket.clone()).or_default();
-            *grant = (*grant).max(run.grant);
+            if run.grant != 0 {
+                let grant = grants.entry(run.ticket.clone()).or_default();
+                *grant = (*grant).max(run.grant);
+            }
         }
         grants
     }
@@ -274,6 +277,20 @@ impl Ledger {
         ended
     }
 
+    pub(super) fn available(&self, ticket: &str, scheduled: Timestamp) -> bool {
+        self.records
+            .runs
+            .values()
+            .filter(|run| run.ticket == ticket)
+            .all(|run| {
+                run.state.open().is_none()
+                    && run.finished.as_ref().is_none_or(|finish| {
+                        !(finish.ended_by.is_some() || finish.requires_reschedule())
+                            || scheduled > finish.at
+                    })
+            })
+    }
+
     pub(crate) fn stopped_since(&self, ticket: &str) -> Option<Timestamp> {
         self.records
             .runs
@@ -281,10 +298,7 @@ impl Ledger {
             .filter(|run| run.ticket == ticket)
             .filter_map(|run| {
                 let last = run.finished.as_ref()?;
-                (last.ended_by.is_none()
-                    && (last.outcome == FinishOutcome::Failed
-                        || last.outcome == FinishOutcome::Stopped && !last.owner_stopped))
-                    .then_some(last.at)
+                last.requires_reschedule().then_some(last.at)
             })
             .max()
     }
@@ -598,47 +612,15 @@ impl Ledger {
         Ok(())
     }
 
-    /// Called under the same machine lock as legacy slot redemption, after
-    /// the rank and its collision evidence have been saved.
+    /// Save each run and its outbox entry together before sending anything.
     pub(super) fn offer(
         &mut self,
         repo: &Repository,
-        grant: &Live,
-        diagnostics: &mut Vec<FromDocket>,
-    ) -> io::Result<bool> {
-        if grant.job == docket_core::slots::JobKind::Resume
-            && !self.resumable().any(|ticket| ticket == grant.ticket)
-        {
-            diagnostics.push(refusal(
-                None,
-                RefusalCode::NotAllowed,
-                format!(
-                    "{}: this resume belongs to the legacy build, not Foreman.",
-                    grant.ticket
-                ),
-            ));
-            return Ok(false);
-        }
-        let Some(ticket) = repo.get(&grant.ticket) else {
-            return Ok(false);
-        };
-        if self.active().any(|(id, _)| id == grant.ticket) {
-            return Ok(false);
-        }
-        let (checkout, base_commit) = match actions::checkout(repo, grant) {
-            Ok(pin) => pin,
-            Err(error) => {
-                diagnostics.push(refusal(
-                    None,
-                    RefusalCode::Unavailable,
-                    format!(
-                        "{}: cannot pin the checkout's work branch: {error}",
-                        grant.ticket
-                    ),
-                ));
-                return Ok(false);
-            }
-        };
+        project: &str,
+        ticket: &Ticket,
+        pin: &(PathBuf, String),
+        grant: Option<usize>,
+    ) -> io::Result<()> {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
         let random = u128::from_ne_bytes(random);
@@ -649,18 +631,18 @@ impl Ledger {
             ticket: ticket.id.clone(),
             title: ticket.title.clone(),
             body: ticket.body.clone(),
-            project: grant.project.clone(),
-            checkout,
-            base_commit,
+            project: project.to_owned(),
+            checkout: pin.0.clone(),
+            base_commit: pin.1.clone(),
         });
         self.records.runs.insert(
             id.clone(),
             Run {
                 id,
                 ticket: ticket.id.clone(),
-                project: grant.project.clone(),
+                project: project.to_owned(),
                 root: repo.root.clone(),
-                grant: grant.id,
+                grant: grant.unwrap_or_default(),
                 state: State::Offered,
                 stage: Vec::new(),
                 note: String::new(),
@@ -670,8 +652,15 @@ impl Ledger {
                 refusals: Vec::new(),
             },
         );
-        self.save()?;
-        Ok(true)
+        self.save()
+    }
+}
+
+impl Finished {
+    fn requires_reschedule(&self) -> bool {
+        self.ended_by.is_none()
+            && (self.outcome == FinishOutcome::Failed
+                || self.outcome == FinishOutcome::Stopped && !self.owner_stopped)
     }
 }
 

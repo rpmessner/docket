@@ -276,7 +276,7 @@ pub(super) fn start_replacement() -> io::Result<()> {
         .ok_or_else(|| usage("missing replacement handshake"))?;
     let mut file = std::fs::File::create_new(path)?;
     file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
-    docket_window::run_replacement(crate::slots::window::reader())
+    docket_window::run_replacement()
 }
 
 fn launch() -> Result<(), CliError> {
@@ -285,11 +285,7 @@ fn launch() -> Result<(), CliError> {
         use docket_platform::launcher;
         let claim = launcher::claim()?;
         let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
-            Launch::Start => {
-                return Ok(docket_window::run_with_slots(
-                    crate::slots::window::reader(),
-                )?);
-            }
+            Launch::Start => return Ok(docket_window::run()?),
             Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
             Launch::Reuse(_) => "A docket window is already open.",
             Launch::Opening => "A docket window is already opening.",

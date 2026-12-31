@@ -363,7 +363,7 @@ impl<'a> Card<'a> {
         Ok(Self::from_repo(root, &Repository::load(root)?, id))
     }
 
-    fn from_repo(root: &'a Path, repo: &Repository, id: &'a str) -> Option<Self> {
+    pub(super) fn from_repo(root: &'a Path, repo: &Repository, id: &'a str) -> Option<Self> {
         let ticket = repo.get(id)?;
         if !ticket.on_board() || matches!(ticket.column(), Column::Backlog | Column::Done) {
             return None;

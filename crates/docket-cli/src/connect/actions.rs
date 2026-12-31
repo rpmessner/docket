@@ -1,9 +1,8 @@
-//! Existing ticket, question, approval and slot operations used by the wire.
+//! Ticket, question and approval operations used by the wire.
 use super::ledger::{Filed, Ledger, Refused, Run};
 use docket_core::{
-    Repository, RepositoryError, Status,
+    Repository, RepositoryError, Status, Ticket,
     ask::{Outcome, Scope},
-    capacity::{BuildSettings, Limits},
     column::{Actor, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
     pull::sent_back,
@@ -11,43 +10,153 @@ use docket_core::{
         self, Action, DesignOptions, Draft, Kind, Questions,
         delivery::{self, ForemanOfferProblem},
     },
-    slots::reading::Live,
+    slots::{
+        history::History,
+        reading::{LegacyStart, legacy_starts},
+    },
     status::{Event, today},
 };
-use docket_wire::connect::{AnswerOutcome, FinishOutcome, Question, RefusalCode, Request};
+use docket_wire::connect::{
+    AnswerOutcome, FinishOutcome, FromDocket, Question, RefusalCode, Request,
+};
 use jiff::Timestamp;
-use std::{io, path::PathBuf, process::Command, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::PathBuf,
+    process::Command,
+    time::Duration,
+};
 
-pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<docket_wire::connect::FromDocket>> {
+pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Vec<FromDocket>> {
     let config = Config::read()?;
-    let limits = Limits::read(&docket_platform::window_config()?)?;
-    if limits.global.is_none() {
-        return Ok(Vec::new());
-    }
-    let Some(repo) = config.repos.iter().find_map(|root| {
-        let Ok(repo) = Repository::load(&docket_platform::expand_home(root.clone())) else {
-            return None;
-        };
-        repo.prefix()?;
-        Some(repo)
-    }) else {
-        return Ok(Vec::new());
-    };
-    let machine = crate::slots::Machine::load(&repo, &config)?;
-    let settings = BuildSettings::new(&limits, &config, machine.caps(&repo));
+    let mut seen = BTreeSet::new();
+    let repos: Vec<_> = config
+        .repos
+        .into_iter()
+        .filter_map(|root| {
+            let Ok(root) = Repository::main_checkout(&docket_platform::expand_home(root)) else {
+                return None;
+            };
+            if !seen.insert(root.clone()) {
+                return None;
+            }
+            let Ok(repo) = Repository::load(&root) else {
+                return None;
+            };
+            repo.prefix()?;
+            Some(repo)
+        })
+        .collect();
     let mut diagnostics = Vec::new();
-    machine.offer_to_foreman(&repo, &config, &settings, &mut |project, grant| {
-        ledger.offer(project, grant, &mut diagnostics)
-    })?;
+    let now = Timestamp::now();
+    let mut projects = Vec::new();
+    for repo in repos {
+        let result = crate::board_events::settle_waits(&repo, now).and_then(|()| {
+            if repo.columns_current()? {
+                Ok(repo)
+            } else {
+                Repository::load(&repo.root)
+            }
+        });
+        match result {
+            Ok(repo) => projects.push(repo),
+            Err(error) => diagnostics.push(super::refusal(
+                None,
+                RefusalCode::Unavailable,
+                error.to_string(),
+            )),
+        }
+    }
+    if !projects.iter().any(|repo| {
+        repo.list(None, None)
+            .iter()
+            .any(|ticket| crate::slots::ready_card(repo, ticket) && ready_attempt(ledger, ticket))
+    }) {
+        return Ok(diagnostics);
+    }
+
+    // Just a cutover interlock with the legacy launcher, not a slot read or rank.
+    // A legacy redeem and a Foreman offer for the same card cannot pass each other.
+    let history = History::new(&docket_platform::data_dir()?);
+    let _lock = history.lock(crate::slots::LOCK_WAIT)?;
+    let live = docket_core::herdr::snapshot()?.live_build_turns();
+    let legacy = legacy_starts(&history.read_replay()?);
+    for repo in &projects {
+        let Some(project) = repo.prefix() else {
+            continue;
+        };
+        let ready = match crate::slots::evidence::ready_for_foreman(repo) {
+            Ok(tickets) => tickets,
+            Err(error) => {
+                diagnostics.push(super::refusal(
+                    None,
+                    RefusalCode::Unavailable,
+                    format!("{project}: {error}"),
+                ));
+                continue;
+            }
+        };
+        let tickets = ready
+            .into_iter()
+            .filter(|ticket| {
+                !live.contains_key(&ticket.id)
+                    && legacy.get(&ticket.id) != Some(&LegacyStart::InFlight)
+                    && ready_attempt(ledger, ticket)
+            })
+            .collect::<Vec<_>>();
+        if tickets.is_empty() || !repo.columns_current().map_err(io::Error::other)? {
+            continue;
+        }
+        offer_project(ledger, repo, project, &tickets, &legacy, &mut diagnostics)?;
+    }
     Ok(diagnostics)
 }
 
-pub(super) fn checkout(repo: &Repository, grant: &Live) -> io::Result<(PathBuf, String)> {
+fn ready_attempt(ledger: &Ledger, ticket: &Ticket) -> bool {
+    let Some(moved) = ticket.column_move() else {
+        return false;
+    };
+    ledger.available(&ticket.id, moved.at())
+}
+
+fn offer_project(
+    ledger: &mut Ledger,
+    repo: &Repository,
+    project: &str,
+    tickets: &[&Ticket],
+    legacy: &BTreeMap<String, LegacyStart>,
+    diagnostics: &mut Vec<FromDocket>,
+) -> io::Result<()> {
+    let pin = match checkout(repo) {
+        Ok(pin) => pin,
+        Err(error) => {
+            diagnostics.extend(tickets.iter().map(|ticket| {
+                super::refusal(
+                    None,
+                    RefusalCode::Unavailable,
+                    format!(
+                        "{}: cannot pin the checkout's work branch: {error}",
+                        ticket.id
+                    ),
+                )
+            }));
+            return Ok(());
+        }
+    };
+    for ticket in tickets {
+        let grant = match legacy.get(&ticket.id) {
+            Some(LegacyStart::Grant(id)) => Some(*id),
+            Some(LegacyStart::InFlight) | None => None,
+        };
+        ledger.offer(repo, project, ticket, &pin, grant)?;
+    }
+    Ok(())
+}
+
+fn checkout(repo: &Repository) -> io::Result<(PathBuf, String)> {
     let branches = Repository::branches(&repo.root).map_err(io::Error::other)?;
     let checkout = branches.code_repo.unwrap_or_else(|| repo.root.clone());
-    if let Some(admission) = &grant.admission {
-        return Ok((checkout, admission.tip.clone()));
-    }
     let reference = format!("refs/remotes/origin/{}^{{commit}}", branches.work_branch);
     let git = docket_platform::checkout::run(&checkout, None, Duration::from_secs(3), 256, {
         let mut git = Command::new("git");
@@ -64,10 +173,12 @@ pub(super) fn checkout(repo: &Repository, grant: &Live) -> io::Result<(PathBuf, 
 }
 
 pub(super) fn claim(run: &Run) -> Result<(), Refused> {
-    Repository::load(&run.root).map_err(repo_refusal)?;
-    let mut card = crate::board_events::Card::load(&run.root, &run.ticket)
-        .map_err(board_refusal)?
-        .filter(|card| card.last().column() == docket_core::column::Column::Ready)
+    let repo = Repository::load(&run.root).map_err(repo_refusal)?;
+    let mut card = crate::board_events::Card::from_repo(&run.root, &repo, &run.ticket)
+        .filter(|_| {
+            repo.get(&run.ticket)
+                .is_some_and(|ticket| crate::slots::ready_card(&repo, ticket))
+        })
         .ok_or_else(|| {
             Refused::new(
                 RefusalCode::OutOfDate,
@@ -531,7 +642,7 @@ fn check_post_merge(
     });
     let required =
         required.map_err(|error| Refused::new(RefusalCode::Unavailable, error.to_string()))?;
-    let missing: std::collections::BTreeSet<_> = required
+    let missing: BTreeSet<_> = required
         .iter()
         .map(|cmd| cmd.trim())
         .filter(|required| {
@@ -554,7 +665,7 @@ fn check_post_merge(
 
 fn edit(
     run: &Run,
-    apply: impl FnOnce(&Repository, &mut docket_core::Ticket) -> io::Result<()>,
+    apply: impl FnOnce(&Repository, &mut Ticket) -> io::Result<()>,
 ) -> Result<(), Refused> {
     Repository::write(&run.root, |repo| {
         let mut ticket = repo

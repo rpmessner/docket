@@ -27,6 +27,10 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
+        Self::project("demo")
+    }
+
+    fn project(prefix: &str) -> Self {
         let dir = tempfile::tempdir().expect("scratch home");
         let home = dir.path().canonicalize().expect("canonical home");
         let root = home.join("project");
@@ -63,7 +67,7 @@ impl Machine {
             root,
             base,
         };
-        machine.exec(&["init", "--prefix", "demo"]);
+        machine.exec(&["init", "--prefix", prefix]);
         machine
     }
 
@@ -486,10 +490,102 @@ fn schedule_card(machine: &Machine, ticket: &str) -> Move {
 }
 
 #[test]
-fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
+fn all_ready_cards_are_offered_without_a_slot_limit() {
+    let machine = Machine::new();
+    let other = Machine::project("other");
+    let body = super::fixtures::proposal()
+        .replace("## Touches\n", "## Touches\nPaths:\n- `shared.rs`\n\n");
+    let mut tickets = BTreeMap::new();
+    for project in [&machine, &other] {
+        for n in 0..5 {
+            let title = format!("Ready {n}");
+            let ticket: HasId = project.read(&["new", &title, "--body", &body, "--json"]);
+            schedule_card(project, &ticket.id);
+            tickets.insert(ticket.id, &project.base);
+        }
+    }
+    let previous: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(previous.granted.len(), 1);
+    // Neither the old machine pause, project cap nor collision rule can delay these cards.
+    put(&other.root.join(".git/docket/build-limit"), "0\n");
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}, {:?}]\ncollision_enforce = ['demo']\n[builds]\nglobal = 0\norder = [{:?}]\n",
+            machine.root, other.root, other.root,
+        ),
+    );
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let mut pending = BTreeMap::new();
+    let mut remaining = tickets;
+    for n in 0..10 {
+        let frame = peer.next();
+        let (id, _, ticket, base) = start(&frame);
+        assert_eq!(remaining.remove(ticket).expect("new offer"), base);
+        if n < 5 {
+            peer.ack(id);
+        } else {
+            pending.insert(id.to_owned(), frame);
+        }
+    }
+    assert!(remaining.is_empty());
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]).len(), 10);
+    for _ in 0..5 {
+        let frame = peer.next();
+        let (id, _, _, _) = start(&frame);
+        assert_eq!(pending.remove(id).expect("original delivery ID"), frame);
+        peer.ack(id);
+    }
+    assert!(pending.is_empty());
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.disconnect();
+}
+
+#[test]
+fn a_failed_run_is_not_offered_again_until_its_card_returns_to_ready() {
+    let machine = Machine::new();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+    let ticket = machine.ticket("A run that will fail");
+    schedule_card(&machine, &ticket);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    peer.apply(&finish(run, "f1", FinishOutcome::Failed, None), "f1");
+    assert_eq!(card(&machine, &ticket).column(), Column::Blocked);
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    machine.exec(&["column", "clear", &ticket]);
+    let offer = peer.next();
+    let (_, new_run, new_ticket, _) = start(&offer);
+    assert_eq!(new_ticket, ticket);
+    assert_ne!(new_run, run);
+    peer.disconnect();
+}
+
+#[test]
+fn one_start_and_one_owner_answer_survive_restarts() {
     let machine = Machine::new();
     let first = machine.ticket("First");
     let second = machine.ticket("Next");
+    machine.exec(&["dep", "add", &second, &first]);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     schedule_card(&machine, &first);
@@ -510,7 +606,7 @@ fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
     peer.apply(&progress(run), "p1");
     let picked_up = card(&machine, &first);
     assert_eq!(picked_up.column(), Column::InProgress);
-    peer.disconnect(); // foreman disconnect: Docket must keep the slot
+    peer.disconnect(); // A disconnect must not end the run.
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 1);
     assert_eq!(capacity.granted.len(), 0);
@@ -1057,7 +1153,6 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
-    schedule_card(&machine, &next);
     let stop_instruction: HasId = machine.read(&[
         "instruction",
         "new",
@@ -1123,6 +1218,7 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
         card(&machine, &first).wait_target(),
         Some(wait_target.as_str())
     );
+    schedule_card(&machine, &next);
     let offer = peer.next();
     let (id, next_run, ticket, _) = start(&offer);
     assert_eq!(ticket, next);
@@ -1143,17 +1239,15 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
 }
 
 #[test]
-fn resuming_a_stop_does_not_release_a_foreman_slot_before_finish() {
+fn resuming_a_stop_does_not_offer_a_second_run_before_finish() {
     let machine = Machine::new();
     let first = machine.ticket("Stop this");
-    let next = machine.ticket("Next");
     schedule_card(&machine, &first);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
-    schedule_card(&machine, &next);
     let stop: HasId = machine.read(&[
         "instruction",
         "new",
@@ -1176,14 +1270,26 @@ fn resuming_a_stop_does_not_release_a_foreman_slot_before_finish() {
         "--reason",
         "Wait here",
     ]);
-    assert!(matches!(peer.next(), FromDocket::Stop { .. }));
+    let FromDocket::Stop { id, .. } = peer.next() else {
+        panic!("expected Stop");
+    };
+    peer.ack(&id);
     finish_stop_instruction(&machine, &first, &stop.id);
     assert_eq!(card(&machine, &first).wait_target(), None);
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 1);
     assert!(capacity.granted.is_empty());
+    peer.disconnect();
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Stopping));
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
     peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
-    assert!(matches!(peer.next(), FromDocket::Start { .. }));
+    let offer = peer.next();
+    assert_eq!(start(&offer).2, first);
+    assert_ne!(start(&offer).1, run);
     peer.disconnect();
 }
 
@@ -1337,6 +1443,13 @@ fn a_refused_offer_warns_the_coordinator_once() {
 fn offering_work_asks_github_nothing() {
     let machine = Machine::new();
     machine.forge();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}]\ncollision_enforce = ['demo']\n",
+            machine.root,
+        ),
+    );
     let ticket = machine.ticket("Start without the forge");
     schedule_card(&machine, &ticket);
     let calls = machine.home.join("gh-calls");
@@ -1348,6 +1461,38 @@ fn offering_work_asks_github_nothing() {
     assert_eq!(start(&peer.next()).2, ticket);
     peer.disconnect();
     assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+}
+
+#[test]
+fn a_redeemed_legacy_launch_is_not_offered_even_before_its_terminal_exists() {
+    let machine = Machine::new();
+    let launching = machine.ticket("Already redeemed by the legacy launcher");
+    schedule_card(&machine, &launching);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = capacity.granted.as_slice() else {
+        panic!("one legacy grant")
+    };
+    machine.exec(&[
+        "slot",
+        "redeem",
+        &launching,
+        "new",
+        &grant.id.to_string(),
+        "--json",
+    ]);
+    let ready = machine.ticket("Ready for Foreman");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, ticket, _) = start(&offer);
+    assert_eq!(ticket, ready);
+    peer.ack(id);
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.disconnect();
 }
 
 #[test]
@@ -1375,7 +1520,6 @@ fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
         "--json",
     ]);
     schedule_card(&machine, &first.id);
-    schedule_card(&machine, &second.id);
     let previous: Capacity = machine.read(&["capacity", "--json"]);
     let [grant] = previous.granted.as_slice() else {
         panic!("one grant for both overlapping tickets")
@@ -1426,6 +1570,7 @@ fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
     peer.ack(id);
     peer.apply(&progress(run), "p1");
     peer.apply(&finish(run, "f1", FinishOutcome::Done, None), "f1");
+    schedule_card(&machine, &second.id);
     let next = peer.next();
     assert_eq!(start(&next).2, second.id);
     peer.disconnect();
