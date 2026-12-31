@@ -215,7 +215,8 @@ fn file_question(
         evidence: question.evidence.clone(),
     };
     let store = Questions::open(&run.root).map_err(repo_refusal)?;
-    let lookup = || crate::stalled::open_review_at(&run.root, &run.ticket);
+    // A build's question is its own ask even while its pull request is open.
+    let lookup = || Ok(None);
     match store
         .file_for_connection(
             draft,
@@ -298,7 +299,23 @@ impl Answer {
     }
 }
 
-pub(super) fn answer(run: &Run, filed: &Filed, refresh: bool) -> Option<Answer> {
+/// What docket's own records say about a waiting merge ask.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Local {
+    pub(super) approved: bool,
+    pub(super) column: Option<docket_core::column::Column>,
+}
+
+pub(super) fn local(run: &Run, pull: &str, commit: &str) -> Local {
+    Local {
+        approved: crate::pull::saved_approval(pull, commit),
+        column: Repository::load(&run.root)
+            .into_iter()
+            .find_map(|repo| Some(repo.get(&run.ticket)?.column())),
+    }
+}
+
+pub(super) fn answer(run: &Run, filed: &Filed, read_forge: bool) -> Option<Answer> {
     match filed {
         Filed::Records => None, // Every records ask is answered when filed.
         Filed::Question(id) => {
@@ -317,7 +334,7 @@ pub(super) fn answer(run: &Run, filed: &Filed, refresh: bool) -> Option<Answer> 
         } => {
             // The saved request belongs to the ask's pin, even if the live pull has moved.
             match sent_back_answer(pull, commit) {
-                Ok(None) if refresh => {}
+                Ok(None) if read_forge => {}
                 Ok(answer) => return answer,
                 Err(_unreadable) => return None,
             }

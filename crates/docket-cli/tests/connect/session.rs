@@ -152,7 +152,7 @@ esac
         super::executable::install(
             &self.home.join("bin/gh"),
             concat!(
-                "#!/bin/sh\ncase \"$1 $2\" in\n",
+                "#!/bin/sh\necho \"$1 $2\" >> \"$HOME/gh-calls\"\ncase \"$1 $2\" in\n",
                 "'pr view') case \"$3\" in\n",
                 "*/43) /usr/bin/cat \"$HOME/work-pull.json\" ;;\n",
                 "*) /usr/bin/cat \"$HOME/pull.json\" ;;\nesac ;;\n",
@@ -1334,6 +1334,23 @@ fn a_refused_offer_warns_the_coordinator_once() {
 }
 
 #[test]
+fn offering_work_asks_github_nothing() {
+    let machine = Machine::new();
+    machine.forge();
+    let ticket = machine.ticket("Start without the forge");
+    schedule_card(&machine, &ticket);
+    let calls = machine.home.join("gh-calls");
+    if calls.exists() {
+        fs::remove_file(&calls).expect("forget the setup's reads");
+    }
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    assert_eq!(start(&peer.next()).2, ticket);
+    peer.disconnect();
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+}
+
+#[test]
 fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
     let machine = Machine::new();
     machine.forge();
@@ -2259,6 +2276,39 @@ fn list_open_work(machine: &Machine, pull: &ForgePull<'_>) {
         &serde_json::to_string(&[Listed { number: 43, pull }]).unwrap(),
     );
     pull.save(&machine.home.join("work-pull.json"));
+}
+
+#[test]
+fn a_build_can_ask_the_owner_while_its_pull_is_open() {
+    let machine = Machine::new();
+    allow_records_merges(&machine);
+    let ticket = machine.ticket("Ask during review");
+    let (mut peer, run) = start_work_pull(&machine, &ticket);
+    let branch = format!("feat/{ticket}-work");
+    let mut work = ForgePull::open(
+        "https://github.com/demo/app/pull/43",
+        NEW_HEAD,
+        &branch,
+        &machine.base,
+    );
+    let body = format!("## Summary\n\nTickets: {ticket}\n");
+    work.body = Some(&body);
+    list_open_work(&machine, &work);
+    let ask = FromForeman::Ask {
+        id: "q1".into(),
+        run: run.as_str().into(),
+        ask: "words".into(),
+        request: Request::Question(Question {
+            title: "Wording".into(),
+            text: "What should the button say?".into(),
+            options: vec![],
+            evidence: vec![],
+            recommendation: None,
+        }),
+    };
+    peer.apply(&ask, "q1");
+    let [_]: [HasId; 1] = machine.read(&["question", "ls", "--json"]);
+    peer.disconnect();
 }
 
 #[test]
