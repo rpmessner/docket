@@ -175,6 +175,56 @@ fn project_chat_launches_in_the_target_main_checkout_then_reuses_it() {
     ));
 }
 
+#[test]
+fn project_chat_recovers_a_restored_shell_but_does_not_close_one_that_is_in_use() {
+    use crate::pulls::tests::stub;
+    use std::{env, process::Command};
+    if !isolated_herdr_case(
+        "recover-project-chat",
+        "input_tests::sidebar::project_chat_recovers_a_restored_shell_but_does_not_close_one_that_is_in_use",
+    ) {
+        return;
+    }
+    let mut s = Session::open();
+    let bin = env::temp_dir();
+    let beta = s.dir.path().join("beta").canonicalize().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&beta)
+            .status()
+            .unwrap()
+            .success()
+    );
+    record_project_chat_commands(&bin, &beta);
+    stub(&bin, "exit 0");
+    fs::rename(bin.join("gh"), bin.join("pi")).unwrap();
+    fs::File::create_new(bin.join("restored")).unwrap();
+    fs::File::create_new(bin.join("busy-on-recheck")).unwrap();
+
+    s.open_project_picker();
+    s.hit("Chat beta");
+    s.bounds("The chat terminal changed or is in use. Try Chat again.");
+    assert!(!bin.join("closed").exists());
+    assert!(!bin.join("launch-args").exists());
+    assert!(!bin.join("focus").exists());
+
+    fs::remove_file(bin.join("busy-on-recheck")).unwrap();
+    s.hit("Chat beta");
+    assert!(
+        bin.join("closed").exists(),
+        "the verified bare shell should be replaced"
+    );
+    let args = fs::read_to_string(bin.join("launch-args")).unwrap();
+    assert!(args.contains(
+        "\npi\n--model\nprovider/model\n--session-id\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n"
+    ));
+    assert_eq!(
+        fs::read_to_string(bin.join("focus")).unwrap(),
+        "do agent.focus --terminal t77\n"
+    );
+}
+
 fn record_project_chat_commands(bin: &std::path::Path, beta: &std::path::Path) {
     use crate::pulls::tests::stub;
     use std::io::Write as _;
@@ -198,11 +248,22 @@ case "$*" in
   'ls --label role=owner-chat --json')
     if test -f "$TMPDIR/launched"; then
       echo '{"terminals":[{"address":"t77","state":"live"}]}'
+    elif test -f "$TMPDIR/restored" && test ! -f "$TMPDIR/closed"; then
+      echo '{"terminals":[{"address":"t66","state":"live"}]}'
     else
       echo '{"terminals":[]}'
     fi ;;
   'get t66 --json')
-    printf '{"address":"t66","state":"finished","cwd":"%s","exit_code":129,"finished_ms":123,"labels":{"role":"owner-chat","session-agent":"pi","session-model":"provider/model","session":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}\n' "$repo" ;;
+    labels='{"role":"owner-chat","herdr.space":"beta","session-agent":"pi","session-model":"provider/model","session":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}'
+    if test ! -f "$TMPDIR/restored" || test -f "$TMPDIR/closed"; then
+      printf '{"address":"t66","state":"finished","cwd":"%s","exit_code":129,"finished_ms":123,"labels":%s}\n' "$repo" "$labels"
+    elif test -f "$TMPDIR/busy-on-recheck" && test -f "$TMPDIR/stale-read"; then
+      printf '{"address":"t66","state":"live","cwd":"%s","labels":%s,"argv":["zsh"],"foreground":{"name":"vim","argv":["vim"]}}\n' "$repo" "$labels"
+    else
+      : > "$TMPDIR/stale-read"
+      printf '{"address":"t66","state":"live","cwd":"%s","labels":%s,"argv":["zsh"],"foreground":{"name":"zsh","argv":["zsh"]}}\n' "$repo" "$labels"
+    fi ;;
+  'kill t66 --json') : > "$TMPDIR/closed"; echo '{}' ;;
   'get t77 --json')
     printf '{"address":"t77","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"beta"}}\n' "$repo" ;;
   run\ *)

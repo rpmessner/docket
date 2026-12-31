@@ -571,19 +571,17 @@ pub fn ensure(
     }
     let model =
         model.ok_or_else(|| io::Error::other("The Antigravity chat is no longer running"))?;
-    start_agy(&hc, main, &work, &space, model)
+    let command = prepare_agy(main, &work, &space, model)?;
+    start_agy(&hc, main, &space, command)
 }
 
-fn start_agy(
-    hc: &Client,
-    main: &Path,
-    work: &Path,
-    space: &str,
-    model: &str,
-) -> io::Result<String> {
+fn prepare_agy(main: &Path, work: &Path, space: &str, model: &str) -> io::Result<Vec<OsString>> {
     install_guard(work, Role::OwnerChat)?;
     let id = session(work)?;
-    let command = start_command(main, work, space, model, id.as_deref())?;
+    start_command(main, work, space, model, id.as_deref())
+}
+
+fn start_agy(hc: &Client, main: &Path, space: &str, command: Vec<OsString>) -> io::Result<String> {
     let end = scan_deadline(BUDGET)?;
     let started: LaunchReply = super::run(hc.command()?.args(command), end)?;
     let new = terminal(hc, &started.address, end)?;
