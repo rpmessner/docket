@@ -317,6 +317,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn conditional_cd_does_not_hide_the_checkout_git_writes_to() {
+        let clean = repo();
+        let dirty = repo();
+        put(
+            clean.path().join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        put(dirty.path().join("new.py"), "# new\n");
+        let relative_path = |root: &Path| {
+            let name = root.file_name().unwrap().to_str().unwrap();
+            format!("../{name}")
+        };
+        let dirty_path = relative_path(dirty.path());
+        let clean_path = relative_path(clean.path());
+        for (cwd, command) in [
+            (
+                clean.path(),
+                format!("if true; then cd {dirty_path}; fi; git add ."),
+            ),
+            (dirty.path(), format!("true || cd {clean_path}; git add .")),
+            (dirty.path(), format!("false && cd {clean_path}\ngit add .")),
+        ] {
+            let out = shell(cwd, &command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("checkout is ambiguous"), "{out:?}");
+        }
+        let unsafe_add = shell(clean.path(), &format!("cd {dirty_path} && git add ."));
+        assert_eq!(unsafe_add.status.code(), Some(2), "{unsafe_add:?}");
+        let safe_add = shell(dirty.path(), &format!("cd {clean_path} && git add ."));
+        assert!(safe_add.status.success(), "{safe_add:?}");
+    }
+
+    #[test]
+    fn timeout_does_not_hide_the_wrapped_command() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("new.py"), "# new\n");
+        for (command, reason) in [
+            ("timeout 5 git add .", "new.py"),
+            (
+                "timeout --signal TERM 5 /usr/bin/git reset --hard",
+                "git reset --hard",
+            ),
+            (
+                "timeout --kill-after=1s 5s git push origin main:main",
+                "main and master",
+            ),
+            ("timeout -vk 1s -- 5s git add .", "new.py"),
+            ("timeout 2 'rm' junk", "use /usr/bin/rm"),
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains(reason), "{command}: {out:?}");
+        }
+        let allowed = shell(root, "timeout --foreground 5 git status");
+        assert!(allowed.status.success(), "{allowed:?}");
+    }
+
     fn git(root: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(root)

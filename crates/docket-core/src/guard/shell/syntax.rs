@@ -13,8 +13,16 @@ pub(super) fn inspect(
     limit(depth)?;
     let nodes = rable::parse(source, false)
         .map_err(|err| format!("could not parse shell command for guard checks: {err}"))?;
-    for node in &nodes {
-        visit(node, cwd, depth, batch)?;
+    let executable = nodes
+        .iter()
+        .filter(|node| !matches!(node.kind, Kind::Comment { .. } | Kind::Empty));
+    let mut executable = executable.peekable();
+    while let Some(node) = executable.next() {
+        if executable.peek().is_some() {
+            batch.checkout_boundary(|batch| visit(node, cwd, depth, batch))?;
+        } else {
+            visit(node, cwd, depth, batch)?;
+        }
     }
     Ok(())
 }
@@ -46,6 +54,34 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Res
             )?;
         }
     } else if let Kind::List { items } = &node.kind {
+        visit_list(items, cwd, depth, batch)?;
+    } else if let Kind::BraceGroup { body, redirects } = &node.kind {
+        isolated(redirects, cwd, depth, batch)?;
+        visit(body, cwd, depth, batch)?;
+    } else if let Kind::Pipeline { commands, .. } = &node.kind {
+        pipe::check(commands, cwd, depth, batch)?;
+        batch.checkout_boundary(|batch| isolated(commands, cwd, depth, batch))?;
+    } else if let Kind::Redirect { op, target, .. } = &node.kind {
+        let descriptor_only = op == ">&"
+            && matches!(&target.kind, Kind::Word { value, .. }
+            if value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())));
+        batch.unchecked_effects |= op.contains('>') && !descriptor_only;
+        isolated([target.as_ref()], cwd, depth, batch)?;
+    } else if let Kind::Subshell { body, redirects } = &node.kind {
+        isolated(redirects.iter().chain([body.as_ref()]), cwd, depth, batch)?;
+    } else {
+        batch.checkout_boundary(|batch| scoped_children(&node.kind, cwd, depth, batch))?;
+    }
+    Ok(())
+}
+
+fn visit_list(
+    items: &[rable::ListItem],
+    cwd: &mut PathBuf,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<(), String> {
+    let mut walk = |batch: &mut Batch| {
         for item in items {
             if item.operator == Some(ListOperator::Background) {
                 visit(&item.command, &mut cwd.clone(), depth, batch)?;
@@ -53,22 +89,19 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Res
                 visit(&item.command, cwd, depth, batch)?;
             }
         }
-    } else if let Kind::BraceGroup { body, redirects } = &node.kind {
-        isolated(redirects, cwd, depth, batch)?;
-        visit(body, cwd, depth, batch)?;
-    } else if let Kind::Pipeline { commands, .. } = &node.kind {
-        pipe::check(commands, cwd, depth, batch)?;
-        isolated(commands, cwd, depth, batch)?;
-    } else if let Kind::Redirect { op, target, .. } = &node.kind {
-        let descriptor_only = op == ">&"
-            && matches!(&target.kind, Kind::Word { value, .. }
-            if value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())));
-        batch.unchecked_effects |= op.contains('>') && !descriptor_only;
-        isolated([target.as_ref()], cwd, depth, batch)?;
+        Ok(())
+    };
+    // With && only, reaching Git implies that the preceding cd succeeded.
+    if items.iter().any(|item| {
+        matches!(
+            item.operator,
+            Some(ListOperator::Or | ListOperator::Semi | ListOperator::Background)
+        )
+    }) {
+        batch.checkout_boundary(walk)
     } else {
-        scoped_children(&node.kind, cwd, depth, batch)?;
+        walk(batch)
     }
-    Ok(())
 }
 
 fn isolated<'a>(
@@ -165,8 +198,7 @@ fn scoped_children(kind: &Kind, cwd: &Path, depth: usize, batch: &mut Batch) -> 
         | Kind::For { .. }
         | Kind::Select { .. }
         | Kind::Case { .. } => branch_children(kind, cwd, depth, batch),
-        Kind::Subshell { body, redirects }
-        | Kind::ForArith {
+        Kind::ForArith {
             body, redirects, ..
         }
         | Kind::ConditionalExpr { body, redirects } => {
@@ -240,6 +272,7 @@ fn scoped_children(kind: &Kind, cwd: &Path, depth: usize, batch: &mut Batch) -> 
         | Kind::List { .. }
         | Kind::BraceGroup { .. }
         | Kind::Pipeline { .. }
+        | Kind::Subshell { .. }
         | Kind::Redirect { .. }
         | Kind::WordLiteral { .. }
         | Kind::HereDoc { .. }

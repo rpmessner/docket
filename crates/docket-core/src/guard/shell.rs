@@ -12,16 +12,41 @@ const PUSH_FORM: &str = "push a named feature branch with its destination spelle
 const PROTECTED_PUSH: &str =
     "main and master are protected; push a feature branch and open a pull request.";
 
+#[derive(Default, PartialEq, Eq)]
+enum GitWrites {
+    #[default]
+    None,
+    WithoutIndexCheck,
+    WithIndexCheck,
+}
+
 #[derive(Default)]
 struct Batch {
-    checked_git_write: bool,
+    git_writes: GitWrites,
     unchecked_effects: bool,
+    directory_changes: usize,
+    ambiguous_checkout: bool,
+}
+
+impl Batch {
+    fn checkout_boundary(
+        &mut self,
+        inspect: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let before = self.directory_changes;
+        inspect(self)?;
+        self.ambiguous_checkout |= self.directory_changes != before;
+        Ok(())
+    }
 }
 
 pub(super) fn check(source: &str, cwd: &Path) -> Result<(), String> {
     let mut batch = Batch::default();
     syntax::inspect(source, &mut cwd.to_owned(), 0, &mut batch)?;
-    if batch.checked_git_write && batch.unchecked_effects {
+    if batch.git_writes != GitWrites::None && batch.ambiguous_checkout {
+        return Err("the checkout is ambiguous after a shell directory change; run git -C <checkout> add/commit in a separate call".into());
+    }
+    if batch.git_writes == GitWrites::WithIndexCheck && batch.unchecked_effects {
         return Err("run git add/commit separately from commands that might change files or Git state; docket checks the current checkout and index".into());
     }
     Ok(())
@@ -64,6 +89,10 @@ fn invocation(
         }
         "git" => git(args, cwd, batch),
         "cd" if name == "cd" => {
+            batch.directory_changes = batch.directory_changes.saturating_add(1);
+            batch.ambiguous_checkout |= args
+                .iter()
+                .any(|arg| *arg == "-" || arg.contains([COMPUTED, '*', '?', '[']));
             let path = match args {
                 [] => std::env::home_dir(),
                 ["-"] => std::env::var_os("OLDPWD").map(PathBuf::from),
@@ -80,7 +109,12 @@ fn invocation(
             Ok(())
         }
         "bash" | "sh" | "dash" | "zsh" | "ksh" => shell_args(args, cwd, depth, batch),
-        "eval" => inline(&args.join(" "), cwd, depth, batch),
+        "eval" => batch.checkout_boundary(|batch| inline(&args.join(" "), cwd, depth, batch)),
+        "pushd" | "popd" | "source" | "." => {
+            batch.ambiguous_checkout = true;
+            batch.unchecked_effects = true;
+            Ok(())
+        }
         "find" => {
             batch.unchecked_effects = true;
             for (i, _) in args
@@ -100,7 +134,7 @@ fn invocation(
             Ok(())
         }
         "command" | "exec" | "env" | "sudo" | "doas" | "nice" | "nohup" | "setsid" | "stdbuf"
-        | "xargs" => wrapper(program, args, cwd, depth, batch),
+        | "xargs" | "timeout" => wrapper(program, args, cwd, depth, batch),
         ":" | "true" | "false" | "pwd" | "printf" | "echo" | "cat" => Ok(()),
         _ => {
             batch.unchecked_effects = true;
@@ -173,6 +207,7 @@ fn wrapper(
     let mut cwd = cwd.to_owned();
     let mut remaining = args;
     while let Some((&arg, rest)) = remaining.split_first() {
+        let current = remaining;
         remaining = rest;
         if arg == "--" {
             break;
@@ -208,7 +243,8 @@ fn wrapper(
             }
         }
         if !arg.starts_with('-') {
-            return invocation(arg, rest, &mut cwd, depth, batch);
+            remaining = current;
+            break;
         }
         let takes_value = match program {
             "env" => matches!(arg, "-u" | "--unset"),
@@ -216,6 +252,7 @@ fn wrapper(
             "exec" => arg == "-a",
             "nice" => matches!(arg, "-n" | "--adjustment"),
             "stdbuf" => matches!(arg, "-i" | "-o" | "-e"),
+            "timeout" => timeout_option_value(arg),
             "xargs" => matches!(arg, "-a" | "-d" | "-E" | "-I" | "-L" | "-n" | "-P" | "-s"),
             _ => false,
         };
@@ -223,10 +260,37 @@ fn wrapper(
             remaining = tail;
         }
     }
+    if program == "timeout"
+        && let Some((&duration, tail)) = remaining.split_first()
+    {
+        if duration.contains(COMPUTED) {
+            return Err(
+                "use a literal timeout duration so docket can check the wrapped command".into(),
+            );
+        }
+        remaining = tail;
+    }
     if let Some((&cmd, args)) = remaining.split_first() {
+        if program == "command" && cmd == "cd" {
+            return batch.checkout_boundary(|batch| invocation(cmd, args, &mut cwd, depth, batch));
+        }
         return invocation(cmd, args, &mut cwd, depth, batch);
     }
     Ok(())
+}
+
+fn timeout_option_value(arg: &str) -> bool {
+    if let Some(option) = arg.strip_prefix("--") {
+        // GNU timeout also accepts unambiguous long option abbreviations.
+        !option.is_empty()
+            && ["kill-after", "signal"]
+                .iter()
+                .any(|name| name.starts_with(option))
+    } else {
+        arg.strip_prefix('-')
+            .and_then(|short| short.split_once(['k', 's']))
+            .is_some_and(|(_, attached)| attached.is_empty())
+    }
 }
 
 fn flags<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
@@ -312,7 +376,11 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
             {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
-            batch.checked_git_write |= python::git_write(&dir, verb, args)?;
+            if python::git_write(&dir, verb, args)? {
+                batch.git_writes = GitWrites::WithIndexCheck;
+            } else if batch.git_writes == GitWrites::None {
+                batch.git_writes = GitWrites::WithoutIndexCheck;
+            }
             return Ok(());
         }
         _ if verb.contains(COMPUTED) => {
