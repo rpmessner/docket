@@ -140,7 +140,9 @@ mod tests {
             r#"{"version":1,"generation":0,"source_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
             r#"{"version":1,"generation":1,"source_sha":"abc"}"#,
         ] {
-            fs::write(&path, invalid).expect("fixture");
+            File::create(&path)
+                .and_then(|mut file| file.write_all(invalid.as_bytes()))
+                .expect("fixture");
             assert!(record_verified(dir.path(), &path, &"b".repeat(40)).is_err());
             assert_eq!(fs::read_to_string(&path).expect("unchanged"), invalid);
         }
