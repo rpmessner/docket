@@ -2,7 +2,7 @@
 id: docket-nwi.71
 title: "Notes-only pull requests run document checks, not the full gate"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-30
+close_reason: "Dropped by the owner, not delivered"
 stage: "build"
 ---
 

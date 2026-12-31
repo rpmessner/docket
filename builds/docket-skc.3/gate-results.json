@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/733",
+      "head": "2ab412be191923477f43bdcd149c93d859a275b2",
+      "result": "pass",
+      "commands": [
+        "MISE_EXEC_AUTO_INSTALL=false scripts/gate.sh",
+        "docket check",
+        "git diff --check b1780c5657982069329452839a7bea7917adfb86...HEAD",
+        "if git grep -nE \"agent_user|agent-user-(check|setup|undo)|prove[_-]phone[_-]owner|tickets-branch-trial|check-herdr-no-autostart\" HEAD -- . \":!builds\" \":!tickets\"; then exit 1; else test \"$?\" -eq 1; fi"
+      ],
+      "at": "2026-12-31T18:12:34.45248873Z"
+    }
+  ]
+}
