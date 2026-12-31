@@ -1,13 +1,50 @@
 //! Publish one signed app and CLI, restoring the previous pair if install fails.
+use signal_hook::{SigId, consts::SIGINT, flag, low_level};
 use std::{
     fs::{self, File},
     io::{self, Write},
     path::Path,
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::SystemTime,
 };
 
 const IDENTIFIER: &str = "org.docketapp.Docket";
+
+#[cfg(test)]
+mod tests;
+
+struct Interrupt {
+    pending: Arc<AtomicBool>,
+    handler: SigId,
+}
+
+impl Interrupt {
+    fn register() -> io::Result<Self> {
+        let pending = Arc::new(AtomicBool::new(false));
+        let handler = flag::register(SIGINT, Arc::clone(&pending))?;
+        Ok(Self { pending, handler })
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.pending.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Docket install interrupted",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Interrupt {
+    fn drop(&mut self) {
+        low_level::unregister(self.handler);
+    }
+}
 
 pub(super) fn install(home: &Path, cargo_root: &Path, updater: &Path) -> io::Result<()> {
     let apps = home.join("Applications");
@@ -23,7 +60,10 @@ pub(super) fn install(home: &Path, cargo_root: &Path, updater: &Path) -> io::Res
     let rollback = tempfile::tempdir_in(&bin)?;
     let previous = rollback.path().join("previous");
     let had_cli = backup_cli(&cli, &previous, updater)?;
-    let result = build_pair(&cli, cargo_root, &app, &commit, updater);
+    // Turn Ctrl-C into a returned error so rollback runs even if Cargo already
+    // replaced the live CLI. Keep the handler active until rollback is finished.
+    let interrupt = Interrupt::register()?;
+    let result = build_pair(&cli, cargo_root, &app, &commit, updater, &interrupt);
     if let Err(error) = result {
         let restored = if had_cli {
             fs::rename(&previous, &cli)
@@ -75,10 +115,13 @@ fn build_pair(
     app: &Path,
     commit: &str,
     updater: &Path,
+    interrupt: &Interrupt,
 ) -> io::Result<()> {
+    interrupt.check()?;
     let mut cargo = super::cargo();
     cargo.arg("--root").arg(cargo_root).arg("--force");
     let status = cargo.status()?;
+    interrupt.check()?;
     super::check(&cargo, status)?;
     if revision()? != commit {
         return Err(io::Error::other("Checkout changed during install"));
@@ -117,13 +160,14 @@ fn build_pair(
         return Err(io::Error::other("Docket versions differ"));
     }
     destination(app, updater)?;
+    interrupt.check()?;
     let previous = temp.path().join("previous");
     let had_app = match fs::rename(app, &previous) {
         Ok(()) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
     };
-    if let Err(error) = publish(&stage, app) {
+    if let Err(error) = publish(&stage, app, interrupt) {
         if had_app && let Err(restore) = fs::rename(&previous, app) {
             let backup = temp.keep();
             return Err(io::Error::other(format!(
@@ -136,7 +180,7 @@ fn build_pair(
     Ok(())
 }
 
-fn publish(stage: &Path, app: &Path) -> io::Result<()> {
+fn publish(stage: &Path, app: &Path, interrupt: &Interrupt) -> io::Result<()> {
     fs::rename(stage, app)?;
     let verify = File::open(app)
         .and_then(|dir| dir.set_modified(SystemTime::now()))
@@ -146,7 +190,8 @@ fn publish(stage: &Path, app: &Path) -> io::Result<()> {
                     .args(["--verify", "--strict"])
                     .arg(app),
             )
-        });
+        })
+        .and_then(|()| interrupt.check());
     if let Err(error) = verify {
         fs::rename(app, stage)?;
         return Err(error);

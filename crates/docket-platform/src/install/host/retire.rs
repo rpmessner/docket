@@ -67,6 +67,19 @@ fn require_direct(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn managed_unit(path: &Path) -> io::Result<bool> {
+    if !managed_regular(path)? {
+        return Ok(false);
+    }
+    match fs::read_to_string(path) {
+        Ok(unit) => Ok(unit
+            .strip_prefix("# managed by docket updater schedule")
+            .is_some_and(|body| body.starts_with(['\n', '\r']))),
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn linux(home: &Path, live: bool) -> io::Result<()> {
     let dir = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -77,9 +90,7 @@ fn linux(home: &Path, live: bool) -> io::Result<()> {
     let mut files = Vec::new();
     for unit in ENABLED.into_iter().chain([SERVICE]) {
         let path = dir.join(unit);
-        if managed_regular(&path)?
-            && fs::read_to_string(&path)?.starts_with("# managed by docket updater schedule\n")
-        {
+        if managed_unit(&path)? {
             if unit != SERVICE {
                 enabled.push(unit);
             }

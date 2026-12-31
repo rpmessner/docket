@@ -22,6 +22,11 @@ For the paired macOS app and CLI, use `scripts/mac/install.sh` instead of the fi
 Both routes build the installer from this checkout and check the [consumer contract](#consumer-contract)
 before replacing Docket. Python is not required for these installs. To install only the CLI on
 Linux, append `--no-default-features` after `install`.
+
+On Linux, update Docket and the dotfiles Taskfile together before running `task docket:install`.
+The old task calls the removed Python installer. If you've updated only Docket, use the Cargo
+command above until your dotfiles checkout is updated too.
+
 The hook setting applies to all worktrees of this clone. Its pre-commit hook runs `docket check`.
 
 ### Consumer contract

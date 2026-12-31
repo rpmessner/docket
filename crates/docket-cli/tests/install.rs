@@ -206,6 +206,27 @@ mv "$6/bin/docket.new" "$6/bin/docket""#,
         assert_eq!(fs::read_to_string(previous).unwrap(), "previous docket");
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn managed_timer_with_crlf_is_retired_despite_an_undecodable_unrelated_unit() {
+        let f = Fixture::new();
+        let systemd = f.root.join("config/systemd/user");
+        fs::create_dir_all(&systemd).unwrap();
+        let timer = systemd.join("docket-updater.timer");
+        let unrelated = systemd.join("docket-updater-login.service");
+        write(
+            &timer,
+            "# managed by docket updater schedule\r\n[Timer]\r\n",
+        );
+        write(&unrelated, [0xff]);
+        f.stub_cargo("exit 0");
+        let out = f.install(&[]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(!timer.exists(), "managed timer was not retired: {out:?}");
+        assert_eq!(fs::read(unrelated).unwrap(), [0xff]);
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn mac_install_signs_the_same_binary_and_restores_it_after_a_failed_reinstall() {
