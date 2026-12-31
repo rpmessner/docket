@@ -200,15 +200,13 @@ fn first_read_has_no_local_actions() {
 fn check_labels(s: &mut Session, state: &str) {
     let (approval, extra) = match state {
         "approved" | "quiet" => ("Approved on Local", 20.),
-        "checking" => ("Checking…", 0.),
-        "trying" => ("Loading…", 0.),
         "saving" => ("Saving…", 0.),
         _ => ("Approve on Local", 0.),
     };
     let (send, icon) = match state {
         "sending" | "telling" => ("Sending…", 0.),
         "retry" => ("Send again", 0.),
-        "failed" | "conflict" | "missing" | "error" => ("Send back", 19.),
+        "failed" | "conflict" | "error" => ("Send back", 19.),
         _ => ("Send back", 0.),
     };
     for (slot, text, space) in [
@@ -291,6 +289,22 @@ fn check_disabled_approval(s: &mut Session, root: &std::path::Path, state: &str)
     assert_eq!(approvals(s), before, "{state}");
 }
 
+fn expected_approval(state: &str) -> bool {
+    matches!(
+        state,
+        "ready"
+            | "checking"
+            | "loading"
+            | "missing"
+            | "download"
+            | "outside"
+            | "trying"
+            | "unsaved"
+            | "draft"
+            | "pending"
+    )
+}
+
 #[test]
 fn stationary_actions_and_guarded_approval() {
     for width in [1000, 658, 1198] {
@@ -354,10 +368,7 @@ fn stationary_actions_and_guarded_approval() {
             }
             assert!(approve.bottom() <= note.top() && note.bottom() <= card.bottom());
             assert_eq!(note.size.height, gpui::px(18.));
-            if matches!(
-                state,
-                "failed" | "conflict" | "missing" | "download" | "outside" | "error"
-            ) {
+            if matches!(state, "failed" | "conflict" | "error") {
                 check_reason_layout(&mut s);
             } else {
                 assert!(
@@ -382,7 +393,7 @@ fn stationary_actions_and_guarded_approval() {
                     "{state} at {width}"
                 );
             }
-            let enabled = matches!(state, "ready" | "loading" | "unsaved" | "draft" | "pending");
+            let enabled = expected_approval(state);
             assert_eq!(s.visible("Approve"), enabled, "{state}");
             if !enabled {
                 check_disabled_approval(&mut s, &root, state);
@@ -409,34 +420,13 @@ fn delivered_receipt_sits_above_pictures_and_explains_disabled_approval() {
 }
 
 #[test]
-fn owner_unfixable_picture_offers_send_back() {
-    if !super::wake::isolated_case(
-        "pull_buttons::owner_unfixable_picture_offers_send_back",
-        "input_tests::pull_buttons::owner_unfixable_picture_offers_send_back",
-    ) {
-        return;
+fn picture_failures_and_retries_leave_approve_available() {
+    let mut s = fixture(1000, 900.);
+    for state in ["outside", "trying"] {
+        show(&mut s, &[state], false);
+        assert!(s.visible("Approve"), "{state}");
+        assert!(!s.visible("Send back for a fix"), "{state}");
     }
-    let mut s = fixture(1000, 900.);
-    let root = s.dir.path().join("alpha");
-    show(&mut s, &["outside"], false);
-    assert!(!s.visible("Approve"));
-    assert!(s.visible("Send back"));
-    s.reveal_work_target("send slot");
-    s.hit("Send back");
-    s.draw();
-    let (url, head) = s
-        .shell
-        .read_with(&s.app, |shell, _| buttons::first_key(&shell.pulls, &root));
-    let saved = docket_core::pull::sent_back::read(&url, &head).unwrap();
-    assert!(saved.is_some());
-}
-
-#[test]
-fn picture_still_loading_has_no_send_back() {
-    let mut s = fixture(1000, 900.);
-    show(&mut s, &["trying"], false);
-    assert!(s.visible("Loading…"));
-    assert!(!s.visible("Send back"));
 }
 
 #[test]
@@ -445,8 +435,6 @@ fn kit_busy_buttons_override_labels_and_stop_motion() {
     for (state, slot, label) in [
         ("saving", "approval slot", "Saving…"),
         ("sending", "send slot", "Sending…"),
-        ("checking", "approval slot", "Checking…"),
-        ("trying", "approval slot", "Loading…"),
     ] {
         for reduced in [false, true] {
             s.app.update(|cx| cx.set_reduce_motion(reduced));

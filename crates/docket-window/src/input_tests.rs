@@ -1186,23 +1186,6 @@ impl Session {
             })
             .unwrap()
     }
-    fn reveal_work_target(&mut self, label: &str) {
-        let top = self.bounds("Decision strip").bottom();
-        let bottom = self.viewport_bottom();
-        for _ in 0..20 {
-            let target = self.bounds(label);
-            let scroll = if target.top() < top {
-                120.
-            } else if target.bottom() > bottom {
-                -120.
-            } else {
-                return;
-            };
-            self.scroll_at(target.center().x.into(), scroll);
-            self.draw();
-        }
-        panic!("not scrolled into view: {label}");
-    }
     fn scroll_at(&mut self, x: f32, delta: f32) {
         self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
     }

@@ -207,6 +207,22 @@ fn approving_a_saves_that_exact_head_and_nothing_else() {
 }
 
 #[test]
+fn a_marked_pull_with_design_gaps_can_be_approved() {
+    let fx = Fixture::new();
+    put(
+        fx.root.join("tickets/atlas-42.md"),
+        "---\nid: atlas-42\ntitle: Add the export\nstatus: open\ntype: task\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: [design]\ncreated: 2026-12-20\nclosed: null\nclose_reason: null\n---\n",
+    )
+    .unwrap();
+    let details = fx.details();
+    assert!(matches!(details.review.gaps.as_slice(), [_, ..]));
+    let outcome = fx.save(&details, true);
+    assert!(matches!(outcome, Outcome::Saved { .. }), "{outcome:?}");
+    assert_eq!(fx.store().check(A), Verdict::OwnerApproved);
+    assert_eq!(fx.store().check(B), Verdict::Stale);
+}
+
+#[test]
 fn a_head_that_moved_before_confirmation_writes_no_receipt_for_a_or_b() {
     let fx = Fixture::new();
     let details = fx.details();

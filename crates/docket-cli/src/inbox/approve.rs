@@ -1,13 +1,9 @@
 //! Phone Approve: the window's shared operation, pinned to the head the owner reviewed.
-use super::{
-    data::{Details, picture},
-    write::Boundary,
-};
+use super::{data::Details, write::Boundary};
 use docket_core::{
     coordinator::Config,
-    evidence::{self, Source},
     forge,
-    owner_ops::pull::{Approval, ApprovalError, Pictures},
+    owner_ops::pull::{Approval, ApprovalError},
 };
 use std::{ffi::OsStr, path::Path};
 
@@ -19,30 +15,6 @@ pub(super) enum Outcome {
     Moved,
     /// Nothing was approved, for a reason that does not claim movement.
     Refused(String),
-}
-
-struct Shown;
-impl Pictures for Shown {
-    fn visible(&self, body: &str, source: Source) -> Vec<String> {
-        let links = pulldown_cmark::Parser::new_ext(body, pulldown_cmark::Options::ENABLE_TABLES)
-            .filter_map(|event| {
-                if let pulldown_cmark::Event::Start(
-                    pulldown_cmark::Tag::Link { dest_url, .. }
-                    | pulldown_cmark::Tag::Image { dest_url, .. },
-                ) = event
-                {
-                    Some(dest_url.into_string())
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        evidence::picture_order(links.iter().map(String::as_str), source)
-    }
-
-    fn readable(&self, root: &Path, url: &str, source: Source) -> bool {
-        picture(root, url, source).unwrap_or(false)
-    }
 }
 
 /// Publish an approval for exactly `d.head`. At most one write; the shared operation
@@ -60,7 +32,7 @@ pub(super) fn save(
     else {
         return Outcome::Refused("Approve is not available for this pull request.".into());
     };
-    match approval.live().publish(root, false, path, &Shown) {
+    match approval.live().publish(root, false, path) {
         Ok(notice) => {
             let ticket = single(forge::review_tickets(&d.metadata.head_ref_name, &d.body));
             Outcome::Saved {

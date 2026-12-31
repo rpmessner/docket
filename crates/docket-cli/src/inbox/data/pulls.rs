@@ -2,7 +2,6 @@
 use docket_core::{
     Repository,
     design_review::{Designs, Review},
-    evidence::{self, Source},
     forge::{self, Repo},
     owner_ops::{
         pull::{self, DesignEvidence, Event},
@@ -15,7 +14,6 @@ use docket_core::{
 };
 use docket_platform::checkout;
 use std::{
-    io::{Cursor, Read},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -49,89 +47,6 @@ impl PartialEq for Details {
 }
 impl Eq for Details {}
 
-const PICTURE_BYTES: u64 = 8 * 1024 * 1024;
-
-pub(in crate::inbox) fn picture(root: &Path, url: &str, source: Source) -> Result<bool, ()> {
-    let bytes = match source {
-        Source::Local => {
-            let file = match evidence::open_local(root, url) {
-                Ok(file) => file,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(_) => return Err(()),
-            };
-            let mut bytes = Vec::new();
-            file.take(PICTURE_BYTES.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(|_error| ())?;
-            bytes
-        }
-        Source::PrAssets => {
-            let command = forge::picture_command(url).ok_or(())?;
-            forge::response(checkout::run(
-                root,
-                None,
-                Duration::from_secs(12),
-                PICTURE_BYTES.saturating_add(1),
-                command,
-            ))
-            .map_err(|_error| ())?
-        }
-    };
-    Ok(readable_picture(&bytes))
-}
-
-fn readable_picture(bytes: &[u8]) -> bool {
-    use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
-    if u64::try_from(bytes.len()).map_or(true, |len| len > PICTURE_BYTES) {
-        return false;
-    }
-    let Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)) =
-        image::guess_format(bytes)
-    else {
-        return false;
-    };
-    // Same size and decode bounds as the desktop picture viewer, without caching images.
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    reader.limits(limits);
-    let Ok(decoder) = reader.into_decoder() else {
-        return false;
-    };
-    let (w, h) = decoder.dimensions();
-    matches!(w.saturating_mul(h), 1..=9_000_000)
-        && image::DynamicImage::from_decoder(decoder).is_ok()
-}
-
-fn evidence(
-    row: &OpenPull,
-    designs: &Designs,
-    repo: &Repo,
-    root: &Path,
-) -> Result<Option<Review>, ()> {
-    let review = match pull::design_evidence(&row.metadata, &row.body, designs, repo) {
-        DesignEvidence::Unmarked => return Ok(Some(Review::default())),
-        DesignEvidence::Unreadable(_) | DesignEvidence::WrongOrigin(_) => return Err(()),
-        DesignEvidence::Checked(review) | DesignEvidence::NeedsPictures(review)
-            if !review.gaps.is_empty() =>
-        {
-            return Ok(None);
-        }
-        DesignEvidence::NeedsPictures(review) => {
-            for image in &review.images {
-                if !picture(root, &image.url, review.source)? {
-                    return Ok(None);
-                }
-            }
-            review
-        }
-        DesignEvidence::Checked(review) => review,
-    };
-    Ok(Some(review))
-}
-
 fn candidate(
     row: OpenPull,
     repo: &Repo,
@@ -164,8 +79,10 @@ fn candidate(
     if !crate::pull::inbox_needs_approval(&store, p).map_err(|_reason| ())? {
         return Ok(None);
     }
-    let Some(review) = evidence(&row, designs, repo, root)? else {
-        return Ok(None);
+    let review = match pull::design_evidence(p, &row.body, designs, repo) {
+        DesignEvidence::Unmarked => Review::default(),
+        DesignEvidence::Checked(review) | DesignEvidence::NeedsPictures(review) => review,
+        DesignEvidence::Unreadable(_) | DesignEvidence::WrongOrigin(_) => return Err(()),
     };
     let links = pulldown_cmark::Parser::new_ext(&row.body, pulldown_cmark::Options::ENABLE_TABLES)
         .filter_map(|event| {
@@ -189,7 +106,7 @@ fn candidate(
     let evidence = if review == Review::default() {
         pull::DisplayedEvidence::Unmarked
     } else {
-        pull::DisplayedEvidence::Checked
+        pull::DisplayedEvidence::Marked
     };
     let state = row.metadata.readiness().decision();
     let p = row.metadata;
