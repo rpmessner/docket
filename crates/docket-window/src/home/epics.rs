@@ -479,12 +479,10 @@ impl Shell {
                             };
                             let chosen = choice == selected;
                             let face = face
-                                .cursor_pointer()
                                 .when(Some(i) == active, |d| d.bg(rgb(t.wash(t.accent, 13))))
                                 .when(chosen, |d| d.text_color(rgb(t.accent)))
                                 .hover(|d| d.bg(rgb(t.wash(t.accent, 19))));
-                            kit::menu_item(face, ("epic-option", i), label)
-                                .aria_selected(chosen)
+                            kit::menu_choice(face, ("epic-option", i), label, chosen)
                                 .when(choice == Choice::Finished, |i| {
                                     i.aria_expanded(menu.finished)
                                 })

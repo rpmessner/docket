@@ -26,12 +26,17 @@ struct Run {
 #[derive(Deserialize)]
 enum Ask {
     Question(serde::de::IgnoredAny),
+    Records,
     Merge { pull: String },
 }
 
 impl Ledger {
     fn read() -> io::Result<Self> {
-        match fs::read(docket_platform::data_dir()?.join(LEDGER_FILE)) {
+        Self::read_in(&docket_platform::data_dir()?)
+    }
+
+    fn read_in(data: &Path) -> io::Result<Self> {
+        match fs::read(data.join(LEDGER_FILE)) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
@@ -76,4 +81,45 @@ pub fn owns_pull(root: &Path, url: &str, branch: Option<&str>) -> io::Result<boo
 
 fn same_checkout(a: &Path, b: &Path) -> bool {
     Repository::main_checkout(a).is_ok_and(|a| Repository::main_checkout(b).is_ok_and(|b| a == b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_ask_preserves_notice_ownership() {
+        let data = tempfile::tempdir().unwrap();
+        docket_platform::write_private_atomic(
+            data.path(),
+            &data.path().join(LEDGER_FILE),
+            br#"{
+                "runs": {
+                    "run-1": {
+                        "ticket": "demo-1",
+                        "project": "demo",
+                        "root": "/demo",
+                        "state": "waiting",
+                        "asks": {
+                            "question": {"Question": "q-1"},
+                            "records": "Records",
+                            "merge": {"Merge": {
+                                "pull": "https://example.com/demo/pull/1",
+                                "commit": "abc",
+                                "approved": false
+                            }}
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let ledger = Ledger::read_in(data.path()).unwrap();
+        assert!(
+            ledger
+                .open_runs()
+                .any(|run| run.matches_ticket(Path::new("/demo"), "demo-1"))
+        );
+    }
 }
