@@ -243,6 +243,10 @@ mod tests {
             "cd . && git status --short && git add . && git commit -m staged 2>&1",
         );
         assert!(allowed.status.success(), "{allowed:?}");
+        git(root, &["rm", "--cached", "existing.py"]);
+        let out = shell(root, "git commit -m removal && git add existing.py");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("change HEAD"), "{out:?}");
     }
 
     #[test]
@@ -809,6 +813,59 @@ mod tests {
                 .status
                 .success()
         );
+    }
+
+    #[test]
+    fn cherry_pick_cannot_stage_or_commit_new_python_without_opt_in() {
+        let dir = repo();
+        let root = dir.path();
+        git(root, &["switch", "-c", "edits"]);
+        put(root.join("existing.py"), "# edit to a tracked script\n");
+        git(root, &["add", "existing.py"]);
+        git(root, &["commit", "-qm", "edit existing script"]);
+        git(root, &["switch", "--detach", "HEAD^"]);
+        git(root, &["switch", "-c", "imported"]);
+        put(root.join("fixture.py"), "# Python to import\n");
+        git(root, &["add", "fixture.py"]);
+        git(root, &["commit", "-qm", "add script"]);
+        git(root, &["switch", "--detach", "HEAD^"]);
+        for command in [
+            "git cherry-pick --no-commit imported",
+            "git cherry-pick imported",
+            "git cherry-pick -n imported^..imported",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("fixture.py"), "{command}: {out:?}");
+        }
+        for command in ["git cherry-pick edits", "git cherry-pick --abort"] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        git(root, &["cherry-pick", "--no-commit", "imported"]);
+        let out = docket(root).args(["check", "--json"]).output().unwrap();
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["fixture.py"],
+            "{out:?}"
+        );
+        git(root, &["restore", "--staged", "--", "fixture.py"]);
+        fs::remove_file(root.join("fixture.py")).unwrap();
+        git(root, &["cherry-pick", "imported"]);
+        git(root, &["cat-file", "-e", "HEAD:fixture.py"]);
+        let out = docket(root).arg("check").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        git(root, &["switch", "--detach", "HEAD^"]);
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        assert!(shell(root, "git cherry-pick imported").status.success());
     }
 
     fn git(root: &Path, args: &[&str]) {

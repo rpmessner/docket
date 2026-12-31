@@ -24,6 +24,7 @@ enum GitWrites {
 struct Batch {
     git_writes: GitWrites,
     unchecked_effects: bool,
+    head_may_change: bool,
     directory_changes: usize,
     ambiguous_checkout: bool,
 }
@@ -367,8 +368,8 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "checkout" | "restore" if broad || computed => RESTORE,
         "push" => return push(args),
-        "add" | "am" | "apply" | "checkout" | "commit" | "mv" | "reset" | "restore"
-        | "update-index" => {
+        "add" | "am" | "apply" | "checkout" | "cherry-pick" | "commit" | "mv" | "reset"
+        | "restore" | "update-index" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout
                 || dir.as_os_str().as_encoded_bytes().contains(&0)
@@ -377,6 +378,9 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
             if python::git_write(&dir, verb, args)? {
+                if batch.head_may_change {
+                    return Err("run further Git writes in a separate call after commands that may change HEAD".into());
+                }
                 batch.git_writes = GitWrites::WithIndexCheck;
             } else {
                 if batch.git_writes == GitWrites::None {
@@ -385,9 +389,15 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                 // These forms can change what a later Git write selects, without a path preflight.
                 batch.unchecked_effects |= matches!(
                     verb,
-                    "am" | "apply" | "checkout" | "reset" | "restore" | "update-index"
+                    "am" | "apply"
+                        | "checkout"
+                        | "cherry-pick"
+                        | "reset"
+                        | "restore"
+                        | "update-index"
                 );
             }
+            batch.head_may_change |= matches!(verb, "am" | "cherry-pick" | "commit");
             return Ok(());
         }
         _ if verb.contains(COMPUTED) => {

@@ -1,3 +1,4 @@
+mod cherry_pick;
 mod move_paths;
 mod patch;
 mod tree_paths;
@@ -218,6 +219,7 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         "update-index" => direct_index_write(args),
         "mv" => move_paths::check(cwd, &root, args),
         "apply" => patch::check(cwd, &root, args),
+        "cherry-pick" => cherry_pick::check(&root, args),
         "checkout" | "reset" | "restore" => tree_paths::check(cwd, subcommand, args),
         _ => check_add(cwd, &root, args),
     }

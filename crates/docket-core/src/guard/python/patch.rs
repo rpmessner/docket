@@ -116,8 +116,6 @@ fn long_option<'a>(
         | "--no-cached"
         | "--no-3way"
         | "--no-intent-to-add"
-        | "--unsafe-paths"
-        | "--no-unsafe-paths"
         | "--ours"
         | "--theirs"
         | "--union"
