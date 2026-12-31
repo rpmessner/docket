@@ -346,6 +346,30 @@ fn count_scene(width: f32, appearance: Appearance, with_question: bool) -> Scene
 }
 
 #[test]
+fn results_chat_and_the_long_decision_fit_the_review_pane() {
+    let Scene { mut s, review, .. } = scene(1198., Light, View::Review);
+    for (share, name) in [(50, "results-wide"), (99, "results-narrow")] {
+        s.shell
+            .update(&mut s.app, |shell, _| shell.set_split(Some(share)).unwrap());
+        s.draw();
+        if let Some(dir) = std::env::var_os("U0H_SHOTS") {
+            s.save_offscreen_fixture(dir, name);
+        }
+        let chat = s.bounds("Chat about this");
+        let menu = s.bounds(&format!("More actions for {review}"));
+        let send = s.bounds("Send back with your comments");
+        let pane = s.bounds("Results header");
+        assert!(chat.right() < menu.left() && send.right() <= pane.right());
+        if share == 99 {
+            assert!(menu.bottom() <= send.top());
+        } else {
+            assert!(menu.right() < send.left());
+            assert!(chat.top() < send.center().y && send.center().y < chat.bottom());
+        }
+    }
+}
+
+#[test]
 fn waiting_review_counts_in_the_project_and_decisions_badges() {
     let mut c = count_scene(658., Dark, true);
     c.s.click_target("Back to list");

@@ -110,11 +110,7 @@ fn unsupported_launcher_hides_chat_on_the_review_cards() {
 
     for page in ["pull-1198", "question-1198", "step-1198"] {
         let mut s = fixture(page, 1198, 900.);
-        let chat = if page == "question-1198" {
-            "Open chat"
-        } else {
-            "Chat about this"
-        };
+        let chat = "Chat about this";
         s.bounds(chat);
         s.shell.update(&mut s.app, |shell, cx| {
             let model = shell.model.as_mut().unwrap();
@@ -212,6 +208,55 @@ fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile:
     });
     save(declaration, r#"{"version":1}"#).unwrap();
     home
+}
+
+#[test]
+fn review_question_labels_chat_before_and_after_opening_it() {
+    if !super::wake::isolated_case(
+        "review_question_labels_chat_before_and_after_opening_it",
+        "input_tests::chat::review_question_labels_chat_before_and_after_opening_it",
+    ) {
+        return;
+    }
+    let mut s = fixture("question-1198", 1198, 960.);
+    s.shell
+        .update(&mut s.app, |shell, _| shell.set_split(Some(99)).unwrap());
+    s.draw();
+    let bin = std::env::temp_dir();
+    let root = s.dir.path().join("alpha");
+    save(bin.join("root"), root.to_str().unwrap()).unwrap();
+    install_chat_stubs(&bin);
+    let _home = install_chat_declaration(&mut s, &bin);
+    s.draw();
+
+    let captures = std::env::var_os("CHAT_SHOTS");
+    if let Some(dir) = &captures {
+        s.save_offscreen_fixture(dir, "question-narrow");
+    }
+    let menu = "More actions for docket-q-c98388d8c306c4a1";
+    let trigger = s.bounds(menu);
+    let accept = s.bounds("Accept");
+    let start = s.bounds("Chat about this");
+    assert!(start.size.width > gpui::px(32.));
+    assert!(start.right() < trigger.left() && trigger.right() < accept.left());
+    assert!(start.top() < accept.center().y && accept.center().y < start.bottom());
+    s.click_target("Chat about this");
+    s.draw();
+    assert!(!s.visible("Chat about this"));
+    let open = s.bounds("Open chat");
+    assert!(open.size.width > gpui::px(32.));
+    assert!(open.right() < s.bounds(menu).left());
+    let accept = s.bounds("Accept");
+    assert!(open.top() < accept.center().y && accept.center().y < open.bottom());
+    if let Some(dir) = &captures {
+        s.save_offscreen_fixture(dir, "question-narrow-running");
+    }
+    s.click_target("Open chat");
+    s.draw();
+    assert_eq!(
+        fs::read_to_string(bin.join("calls")).unwrap(),
+        "start\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\n"
+    );
 }
 
 #[test]

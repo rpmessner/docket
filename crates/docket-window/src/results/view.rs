@@ -448,12 +448,22 @@ impl Shell {
                 ));
             }
         }
+        let chat = shown.question.header.ticket.as_deref().and_then(|ticket| {
+            let repo = self
+                .model
+                .as_ref()?
+                .repos
+                .iter()
+                .find(|repo| repo.root == shown.root)?
+                .readable()?;
+            self.desk_chat_for(repo, ticket, t, cx)
+        });
         let footer = desk_footer(
             "results",
             &shown.question.header.id,
             primary,
             items,
-            None,
+            chat,
             t,
             cx.weak_entity(),
         );
