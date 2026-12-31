@@ -39,7 +39,6 @@ pub(super) enum Pane {
     Title,
     List,
     Answers,
-    Coordinator,
     Status,
     Notices,
     PullCard,
@@ -585,7 +584,7 @@ impl Shell {
             Pane::Preview => &self.scroll.preview,
             Pane::List => &self.list_scroll.0.borrow().base_handle,
             Pane::Notices => &self.scroll.notices,
-            Pane::Answers | Pane::Title | Pane::Status | Pane::Coordinator => return,
+            Pane::Answers | Pane::Title | Pane::Status => return,
         };
         let bounds = scroll.bounds();
         let mut offset = scroll.offset();

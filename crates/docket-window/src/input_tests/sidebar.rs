@@ -70,6 +70,218 @@ fn sidebar_narrow_toggle_dismissal_resize_and_keyboard() {
 }
 
 #[test]
+fn projects_menu_offers_chat_for_each_project_without_switching_scope() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 720.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.builds = Some(vec!["test-1".into(), "other-1".into()]);
+        });
+        s.open_project_picker();
+        s.list_key("down");
+        assert!(s.bounds("Settings alpha").right() <= s.bounds("Pin alpha").left());
+        assert!(s.bounds("Pin alpha").right() <= s.bounds("Chat alpha").left());
+        s.bounds("Chat beta");
+        assert!(s.bounds("Menu keys").bottom() < s.bounds("2 building").top());
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        if let Some(dir) = std::env::var_os("DOCKET_PROJECT_CHAT_SHOTS") {
+            s.save_offscreen_fixture(&dir, &format!("project-chat-menu-{width}"));
+            s.list_key("escape");
+            s.hit("List");
+            s.show_project_sidebar();
+            s.save_offscreen_fixture(&dir, &format!("no-bottom-bar-{width}"));
+        }
+    }
+}
+
+#[test]
+fn project_chat_launches_in_the_target_main_checkout_then_reuses_it() {
+    use crate::pulls::tests::stub;
+    use std::{env, process::Command};
+    if !isolated_herdr_case(
+        "project-chat",
+        "input_tests::sidebar::project_chat_launches_in_the_target_main_checkout_then_reuses_it",
+    ) {
+        return;
+    }
+    let mut s = Session::open();
+    let bin = env::temp_dir();
+    let beta = s.dir.path().join("beta").canonicalize().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&beta)
+            .status()
+            .unwrap()
+            .success()
+    );
+    record_project_chat_commands(&bin, &beta);
+    let store = docket_core::model_defaults::Store::open().unwrap();
+    let current = store.read().unwrap();
+    let mut next = current.clone();
+    next.chats = docket_core::model_defaults::SONNET.into();
+    store
+        .save(
+            &current,
+            &next,
+            &docket_core::model_defaults::Catalog::discover(),
+        )
+        .unwrap();
+
+    // A second window cannot launch while the first holds the main-checkout lock.
+    let lock = fs::File::open(&beta).unwrap();
+    lock.try_lock().unwrap();
+    s.open_project_picker();
+    s.hit("Chat beta");
+    s.bounds("This project’s chat is already opening.");
+    assert!(!bin.join("launch-args").exists());
+    drop(lock);
+
+    s.hit("Chat beta");
+    s.hit("Chat beta");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    let args = fs::read_to_string(bin.join("launch-args")).unwrap();
+    assert_eq!(args.lines().filter(|line| *line == "run").count(), 1);
+    assert!(args.contains(&format!(
+        "--cwd\n{}\n--label\nrole=owner-chat\n",
+        beta.display()
+    )));
+    assert!(args.contains("\nclaude\n--model\nclaude-sonnet-5-5\n"));
+    assert!(args.contains("You are owner-chat."));
+    assert_eq!(
+        fs::read_to_string(bin.join("focus"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+
+    fs::remove_file(bin.join("launched")).unwrap();
+    fs::remove_file(bin.join("launch-args")).unwrap();
+    fs::File::create_new(bin.join("old-pi")).unwrap();
+    stub(&bin, "exit 0");
+    fs::rename(bin.join("gh"), bin.join("pi")).unwrap();
+    store
+        .save(
+            &next,
+            &current,
+            &docket_core::model_defaults::Catalog::discover(),
+        )
+        .unwrap();
+    s.hit("Chat beta");
+    let args = fs::read_to_string(bin.join("launch-args")).unwrap();
+    assert!(args.contains("\n--label\nsession-agent=pi\n"));
+    assert!(args.contains(
+        "\npi\n--model\nprovider/model\n--session-id\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n"
+    ));
+}
+
+fn record_project_chat_commands(bin: &std::path::Path, beta: &std::path::Path) {
+    use crate::pulls::tests::stub;
+    use std::io::Write as _;
+    fs::File::create_new(bin.join("project"))
+        .unwrap()
+        .write_all(beta.as_os_str().as_encoded_bytes())
+        .unwrap();
+    stub(bin, "exit 0");
+    fs::rename(bin.join("gh"), bin.join("claude")).unwrap();
+    stub(
+        bin,
+        r#"
+repo=$(/bin/cat "$TMPDIR/project")
+case "$*" in
+  'ls --all --label role=owner-chat --json')
+    if test -f "$TMPDIR/old-pi"; then
+      echo '{"terminals":[{"address":"t66","state":"finished"}]}'
+    else
+      echo '{"terminals":[]}'
+    fi ;;
+  'ls --label role=owner-chat --json')
+    if test -f "$TMPDIR/launched"; then
+      echo '{"terminals":[{"address":"t77","state":"live"}]}'
+    else
+      echo '{"terminals":[]}'
+    fi ;;
+  'get t66 --json')
+    printf '{"address":"t66","state":"finished","cwd":"%s","exit_code":129,"finished_ms":123,"labels":{"role":"owner-chat","session-agent":"pi","session-model":"provider/model","session":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}\n' "$repo" ;;
+  'get t77 --json')
+    printf '{"address":"t77","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"beta"}}\n' "$repo" ;;
+  run\ *)
+    printf '%s\n' "$@" >> "$TMPDIR/launch-args"
+    : > "$TMPDIR/launched"
+    echo '{"address":"t77"}' ;;
+  *) exit 1 ;;
+esac"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("hc")).unwrap();
+    stub(
+        bin,
+        r#"test "$*" = 'do agent.focus --terminal t77' || exit 1
+printf '%s\n' "$*" >> "$TMPDIR/focus""#,
+    );
+    fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
+}
+
+#[test]
+fn project_chat_reports_unreachable_herdr_without_switching_projects() {
+    let mut s = Session::open();
+    let beta = s.dir.path().join("beta");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&beta)
+            .status()
+            .unwrap()
+            .success()
+    );
+    s.open_project_picker();
+    s.hit("Chat beta");
+    assert!(s.app.update(|cx| {
+        cx.global::<Targets>()
+            .0
+            .keys()
+            .any(|label| label.starts_with("Cannot reach Herdr to open Chat:"))
+    }));
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    s.hit("Choose beta");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+}
+
+#[test]
+fn live_build_count_and_no_bottom_bar_on_any_tab() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 720.);
+        for labels in [
+            vec![],
+            vec!["test-1,test-2", "other-1"],
+            vec!["other-1"],
+            vec![],
+        ] {
+            let mut snapshot = docket_core::herdr::Snapshot::default();
+            snapshot.builds = labels.iter().map(|label| (*label).to_owned()).collect();
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.set_builds(Ok(snapshot));
+                cx.notify();
+            });
+            s.draw();
+            for tab in ["Board", "List", "Graph"] {
+                s.hit(tab);
+                assert!(!s.visible("footer panel"));
+                s.show_project_sidebar();
+                if labels.is_empty() {
+                    assert!(!s.visible("Building count"));
+                } else {
+                    let count = s.bounds(&format!("{} building", labels.len()));
+                    assert!(count.bottom() <= s.bounds("Project picker").top());
+                }
+                if width < 900. {
+                    s.list_key("escape");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn sidebar_opens_needs_you_when_the_count_is_zero() {
     let mut s = needs_you::local_count_fixture();
     assert_eq!(s.bounds("Needs you"), s.bounds("Open Review desk"));

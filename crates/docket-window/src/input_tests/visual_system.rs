@@ -420,7 +420,7 @@ fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, temp
 fn status_vocabulary_graph_uses_board_columns_including_for_stuck_work() {
     let mut s = atlas_status_fixture(1642.);
     go_action(&mut s, Action::Graph(Some(ATLAS.into())));
-    s.bounds("1 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 1);
     for prefix in ["Graph count", "Graph legend"] {
         let mut left = gpui::px(0.);
         for word in [
@@ -487,7 +487,7 @@ fn status_vocabulary_list_words_and_filter_order() {
     assert!(!s.visible(CLAIM));
     s.click_target("List status In progress");
     assert!(s.visible(CLAIM));
-    s.bounds("1 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 1);
 }
 
 #[test]

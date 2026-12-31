@@ -85,7 +85,7 @@ icons! {
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",
     Archive => "archive", Settings => "settings", Grip => "grip-vertical",
-    Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
+    Monitor => "monitor", Refresh => "refresh-cw", Square => "square",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
     Plus => "plus", Minus => "minus",

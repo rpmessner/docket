@@ -179,7 +179,6 @@ fn tickets(root: &Path) {
         }
     }
 }
-mod footer;
 
 pub(super) fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();

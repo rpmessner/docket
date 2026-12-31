@@ -265,7 +265,9 @@ fn message_measurements() {
             let actions = s.bounds("message actions");
             let heading = s.bounds("message heading");
             assert!(heading.origin.x >= row.origin.x && heading.right() <= row.right());
-            assert!(actions.bottom() <= px(916.) && actions.origin.y >= heading.bottom());
+            assert!(
+                actions.bottom() <= s.viewport_bottom() && actions.origin.y >= heading.bottom()
+            );
         }
     }
 }

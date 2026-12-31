@@ -1,8 +1,6 @@
 //! Native Docket window and shell.
 mod alerts;
 mod answered;
-mod builds;
-mod checkins;
 mod connection;
 mod control;
 mod issue_chat;
@@ -63,6 +61,7 @@ mod scroll_cue;
 mod selection;
 mod server;
 mod shot;
+mod slot_observation;
 mod steps;
 mod theme;
 mod update;
@@ -145,13 +144,7 @@ struct Shell {
     status_slots: display_state::Slots,
     builds: Option<Vec<String>>,
     slots: Option<SlotReading>,
-    allocation: Option<docket_core::slots::reading::Allocation>,
     chats: issue_chat::Chats,
-    limits: builds::State,
-    limit_error: Option<(Option<String>, String)>,
-    limit_edges: builds::Edges,
-    limit_focus: Option<gpui::FocusHandle>,
-    checkins: checkins::Panel,
     wakes: wake::Ledger,
     connections: connection::Actions,
     installed: Option<Instant>,
@@ -350,13 +343,7 @@ impl Shell {
             builds: None,
             open_build: open_build::Builds::default(),
             slots: None,
-            allocation: None,
             chats: issue_chat::Chats::for_empty_shell(),
-            limits: builds::State::Closed,
-            limit_error: None,
-            limit_edges: builds::Edges::default(),
-            limit_focus: None,
-            checkins: checkins::Panel::default(),
             wakes: wake::Ledger::default(),
             connections: connection::Actions::default(),
             installed: None,
@@ -397,7 +384,6 @@ impl Shell {
         if current.is_none() {
             self.save_view();
         }
-        self.connections.observe(&model.routes);
         self.chats.configure(&model, cx);
         self.model = Some(model);
         self.refresh_scope();
@@ -643,7 +629,6 @@ impl Shell {
                     Err(_) => break,
                 };
                 let (
-                    global,
                     routes,
                     initiatives,
                     scopes,
@@ -656,20 +641,19 @@ impl Shell {
                     .background_spawn(async move {
                         let (mut snapshot, slots) =
                             SlotReading::observe(read_slots.as_mut().zip(slot_input));
-                        let slots = (display_state::Slots::read(&slots.0), slots);
+                        let status_slots = display_state::Slots::read(&slots);
                         claimed.observe_window(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
                             .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));
                         (
-                            config.global_link(&snapshot),
                             config.links(&snapshot),
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
                             open_build::Observation::read(snapshot, &terminals),
                             observed_update,
-                            (slots.1, slots.0),
+                            (slots, status_slots),
                             read_slots,
                         )
                     })
@@ -688,18 +672,15 @@ impl Shell {
                             }
                             return;
                         }
-                        let cleared = shell.connections.observe(&routes);
                         let changed = shell.apply_ticket_observations(builds, slots, status_slots);
                         if let Some(model) = &mut shell.model
                             && (changed
                                 || update_changed
-                                || model.global != global
                                 || model.routes != routes
                                 || model.initiatives != initiatives
                                 || model.scopes != scopes
                                 || model.watched_contacts != watched_contacts)
                         {
-                            model.global = global;
                             model.routes = routes;
                             model.initiatives = initiatives;
                             model.scopes = scopes;
@@ -707,8 +688,7 @@ impl Shell {
                             shell.refresh_notices(cx);
                             shell.check_ended(cx);
                             cx.notify();
-                        } else if cleared
-                            || update_changed
+                        } else if update_changed
                             || !shell.wakes.is_empty()
                             || shell.needs_time_refresh()
                         {
@@ -726,7 +706,7 @@ impl Shell {
     fn apply_ticket_observations(
         &mut self,
         builds: open_build::Observation,
-        slots: (SlotReading, Option<docket_core::slots::reading::Allocation>),
+        slots: SlotReading,
         status_slots: display_state::Slots,
     ) -> bool {
         let status_changed = self.status_slots != status_slots;
@@ -738,14 +718,10 @@ impl Shell {
         (self.home_finder() && self.finder_visible())
             || (self.live.is_some() && self.repo().is_some())
             || self.model.as_ref().is_some_and(|m| {
-                m.checkins
-                    .registry
-                    .as_ref()
-                    .is_ok_and(|r| !r.machines.is_empty())
-                    || m.routes
-                        .values()
-                        .chain(m.initiatives.values().flat_map(|links| links.values()))
-                        .any(|l| l.ended.is_some())
+                m.routes
+                    .values()
+                    .chain(m.initiatives.values().flat_map(|links| links.values()))
+                    .any(|l| l.ended.is_some())
             })
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -753,7 +729,7 @@ impl Shell {
     }
 }
 
-pub use builds::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
+pub use slot_observation::{SlotInput, SlotObservation, SlotReader, SlotReading};
 
 /// Launch the native user interface without requiring a repository in the current directory.
 /// # Errors

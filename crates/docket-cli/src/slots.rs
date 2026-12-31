@@ -3,8 +3,6 @@
 //! reader reads Herdr and the wait history, ranks, and appends the new lines.
 mod evidence;
 use docket_core::question::delivery::Wake;
-#[cfg(feature = "window")]
-use docket_core::slots::reading::{Allocation, Usage};
 use docket_core::{
     Repository,
     capacity::{BuildSettings, Limits},
@@ -56,31 +54,6 @@ enum Reader<'a> {
     Foreman(&'a mut Offer<'a>),
     #[cfg(feature = "window")]
     Window,
-}
-
-#[cfg(feature = "window")]
-fn allocation_usage(limits: &Limits, snapshot: &Snapshot, reading: &Reading) -> Option<Usage> {
-    let counted = crate::capacity::counted(&snapshot.builds, Some(reading));
-    Some(Usage {
-        running: limits.capacity(None, None, Some(&counted)).running?,
-        granted: reading.granted.len(),
-        waiting: reading.waiting.len(),
-        lent: reading.lent,
-    })
-}
-
-#[cfg(feature = "window")]
-fn allocation_of(total: u32, settings: SlotSettings, usage: Option<Usage>) -> Allocation {
-    Allocation {
-        total,
-        projects: settings
-            .projects
-            .into_iter()
-            .filter(|p| !p.parked)
-            .map(|p| p.name)
-            .collect(),
-        usage,
-    }
 }
 
 /// What this read did with slots.

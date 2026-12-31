@@ -406,7 +406,7 @@ fn offline_receipt_leaves_connection_detail_to_footer() {
     s.assert_ink("1 result not delivered", |t| t.colors[2]);
     s.shell.update(&mut s.app, |shell, _| {
         let root = shell.checkout_root().unwrap();
-        assert!(shell.connection_text(root, false).is_some());
+        assert!(shell.connection_text(root).is_some());
     });
     assert_eq!(store.list().unwrap()[0].state, State::Done);
     assert_eq!(messages(), "");

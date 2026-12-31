@@ -162,7 +162,7 @@ fn review_diagnostics_are_identical_in_list_and_detail() {
 }
 
 #[test]
-fn stuck_chip_remembers_a_live_diagnostic_after_herdr_fails() {
+fn stalled_summary_remembers_a_live_diagnostic_after_herdr_fails() {
     use docket_core::herdr::{Build, Turn};
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
@@ -183,13 +183,13 @@ fn stuck_chip_remembers_a_live_diagnostic_after_herdr_fails() {
     shell.remember_status_builds();
     let mut s = Session::with_shell(shell, dir, 1198., 685.);
     send(&mut s, Action::List);
-    assert!(s.visible("1 stuck"));
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 1);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
         cx.notify();
     });
     s.draw();
-    assert!(s.visible("1 stuck"));
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 1);
 }
 
 #[test]

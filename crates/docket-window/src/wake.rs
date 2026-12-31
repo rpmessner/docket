@@ -177,16 +177,6 @@ impl Shell {
             .flatten()
     }
 
-    pub(super) fn answer_names(&self, root: &Path, name: &str) -> bool {
-        let answers = self.undelivered(root);
-        let [one] = answers.as_slice() else {
-            return false;
-        };
-        one.target == name
-            || one.target.starts_with(&format!("{name} ("))
-            || one.target.ends_with(&format!("({name})"))
-    }
-
     pub(super) fn resume_sent_back(&mut self, root: &Path, cx: &Context<Self>) {
         let Some(model) = &self.model else { return };
         let Some(repo) = model
@@ -197,12 +187,9 @@ impl Shell {
         else {
             return;
         };
-        let silent = self.silent(model, root);
         let receipts = self.wakes.entry(root.to_path_buf()).or_default();
         receipts.reload_other(root);
-        if !silent {
-            receipts.resume(repo, model, &self.pulls, BACKOFF, cx);
-        }
+        receipts.resume(repo, model, &self.pulls, BACKOFF, cx);
     }
 
     pub(super) fn refresh_notices(&mut self, cx: &Context<Self>) {
@@ -213,13 +200,6 @@ impl Shell {
         for root in roots {
             self.resume_sent_back(&root, cx);
         }
-    }
-
-    fn silent(&self, model: &model::Model, root: &Path) -> bool {
-        model
-            .routes
-            .get(root)
-            .is_some_and(|link| self.starting(link))
     }
 
     pub(super) fn wake(root: &Path, address: Option<&str>, notice: Wake, cx: &Context<Self>) {

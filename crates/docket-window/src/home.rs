@@ -74,15 +74,6 @@ impl Shell {
         Ok(())
     }
 
-    pub(super) fn home_from_footer(&mut self, cx: &mut Context<Self>) {
-        self.begin_visit();
-        self.dismiss_epics(cx);
-        self.home.board.reset_scroll();
-        if self.select_home().is_ok() {
-            cx.notify();
-        }
-    }
-
     fn open_home_epic(&mut self, root: PathBuf, id: String, cx: &mut Context<Self>) {
         self.change_epic(Some((root, id)), cx);
     }

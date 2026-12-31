@@ -505,7 +505,6 @@ impl Receipts {
                     return;
                 }
                 if let Some(model) = &shell.model
-                    && !shell.silent(model, &root)
                     && let Some(repo) = model
                         .repos
                         .iter()

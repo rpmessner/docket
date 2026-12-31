@@ -1,6 +1,6 @@
-use super::{Session, sample_with};
+use super::sample_with;
 use crate::pulls::tests::stub;
-use std::{env, fs, io::Write, path::PathBuf, time::SystemTime};
+use std::{env, fs, io::Write, time::SystemTime};
 
 const DATA: [super::Epic<'static>; 6] = {
     let mut data = super::DATA;
@@ -89,37 +89,16 @@ echo "$3" > "$TMPDIR/started""#,
     fs::rename(dir.join("gh"), dir.join("launcher")).unwrap();
 }
 
-fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
-    fixture_with(DATA, view, width, selection, before)
-}
-
-fn fixture_with(
-    mut data: [super::Epic<'static>; 6],
-    view: &str,
-    width: f32,
-    selection: usize,
-    before: bool,
-) -> Session {
-    let height = match (view, width, before) {
-        ("line", 658., false) => 1040.,
-        ("line", 658., true) => 914.,
-        ("line", _, false) => 1025.,
-        ("line", _, true) => 955.,
-        ("compact" | "lanes", _, _) => 800.,
-        _ => 900.,
-    };
-    data.swap(1, 4);
-    let rows = view == "lanes";
-    let mut s = sample_with(
-        width,
-        rows,
-        if rows { &data[..2] } else { &data },
-        height,
-        proposal,
-    );
-    s.app
-        .simulate_window_scale_factor_change(s.handle.into(), 1.);
-    s.graph();
+#[test]
+fn board_epic_coordinator_still_starts_resumes_and_focuses() {
+    if !crate::input_tests::wake::isolated_case(
+        "board-epic-coordinator",
+        "input_tests::board_lanes::initline::board_epic_coordinator_still_starts_resumes_and_focuses",
+    ) {
+        return;
+    }
+    fakes();
+    let mut s = sample_with(1198., false, &DATA, 900., proposal);
     let root = s.dir.path().join("docket");
     assert!(
         std::process::Command::new("git")
@@ -135,263 +114,33 @@ fn fixture_with(
         root.display()
     )
     .unwrap();
-    if view == "absent" {
-        fs::File::create(env::temp_dir().join("absent")).unwrap();
-    }
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().unwrap();
         model.routing.repos = vec![root.clone()];
         model.routing.coordinator_start = Some("launcher".into());
         model.refresh_routes().unwrap();
-        assert_eq!(model.routes[&root].chat.as_deref(), Some("t44"));
-        model.routes.get_mut(&root).unwrap().name = Some("docket".into());
-        if before {
-            model.initiatives.clear();
-        }
-        model.limits.global = Some(8);
-        shell.builds = Some(vec![
-            "docket-dnc.37.21".into(),
-            "docket-q4a.19".into(),
-            "docket-h3j.19".into(),
-            "docket-m8p.17".into(),
-        ]);
-        if !rows {
-            let repo = model.repos[0].readable().unwrap();
-            shell.live = Some(
-                repo.list(Some("in_progress"), None)
-                    .into_iter()
-                    .map(|t| t.id.clone())
-                    .collect(),
-            );
-            for id in [
-                "docket-q4a.18",
-                "docket-k6f.18",
-                "docket-m8p.18",
-                "docket-v2z.17",
-            ] {
-                shell.terminals.insert(
-                    id.into(),
-                    docket_core::herdr::Build {
-                        terminal: "t42".into(),
-                        turn: docket_core::herdr::Turn::Blocked,
-                        gate: None,
-                        usage_limit: None,
-                    },
-                );
-            }
-            let epic = format!("docket-{}", DATA[selection].0);
-            shell
-                .transition(crate::Event::ShowGraph, Some(epic.clone()))
-                .unwrap();
-            shell.graph.map.highlight = Some(epic);
-        }
+        shell.select_home().unwrap();
     });
-    s.draw();
-    s
-}
-
-fn shot(s: &mut Session, name: &str, width: f32) {
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
-        shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
-        let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-        shell.graph.capture_motion = None;
-        assert!(!bytes.is_empty(), "{reply:?}");
-        bytes
-    });
-    assert_eq!(
-        f32::from(u16::try_from(image::load_from_memory(&bytes).unwrap().width()).unwrap()),
-        width
-    );
-    if let Some(dir) = env::var_os("INITLINE_OUT") {
-        let file = PathBuf::from(dir).join(format!("{name}.png"));
-        docket_platform::save_capture(&file, &bytes).unwrap();
-    }
-}
-
-#[test]
-fn selection_and_progress() {
-    if !crate::input_tests::wake::isolated_case(
-        "initline-selection",
-        "input_tests::board_lanes::initline::selection_and_progress",
-    ) {
-        return;
-    }
-    fakes();
-    let mut s = fixture("coverage", 658., 3, false);
-    s.draw();
-    assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
-    s.bounds(&format!("Start {} coordinator", DATA[3].1));
-    s.shell
-        .update(&mut s.app, |shell, _| shell.start_in_flight());
-    s.draw();
-    s.bounds(&format!("Starting {} coordinator…", DATA[3].1));
-    s.bounds("Focus repo coordinator + chat");
-    assert!(!s.visible("scope action"));
-    shot(&mut s, "starting-658", 658.);
-    s.hit("List");
-    s.draw();
-    assert!(!s.visible("scope action"));
-    s.shell.update(&mut s.app, |shell, _| {
-        shell
-            .transition(crate::Event::ShowGraph, Some("docket-dnc.37".into()))
-            .unwrap();
-        shell.graph.map.highlight = Some("docket-dnc.37".into());
-    });
-    s.draw();
-    s.bounds("Focus Search archived projects coordinator");
-    fs::File::create_new(env::temp_dir().join("lost")).unwrap();
-    s.hit("scope action");
-    s.draw();
-    s.bounds("Coordinator changed. Check Herdr.");
-    assert!(!env::temp_dir().join("action").exists());
-}
-
-#[test]
-fn captures() {
-    if !crate::input_tests::wake::isolated_case(
-        "initline",
-        "input_tests::board_lanes::initline::captures",
-    ) {
-        return;
-    }
-    fakes();
-    for (view, width, i) in [
-        ("line", 658., 1),
-        ("line", 1198., 2),
-        ("coverage", 658., 3),
-        ("coverage", 1198., 4),
-        ("line", 658., 2),
-        ("line", 1198., 1),
-        ("coverage", 658., 4),
-        ("coverage", 1198., 3),
-        ("absent", 658., 3),
+    for (id, verb, expect) in [
+        ("docket-dnc.37", "Focus", " --expect t41"),
+        ("docket-k6f", "Resume", ""),
+        ("docket-v2z", "Start", ""),
     ] {
-        let name = match (view, width, i) {
-            ("line", 658., 2) => "ended",
-            ("line", 1198., 1) => "live",
-            ("coverage", 658., 4) => "conflict",
-            ("coverage", 1198., 3) => "start",
-            _ => view,
-        };
-        if env::var_os("INITLINE_OUT").is_some() {
-            let mut before = fixture(view, width, i, true);
-            shot(&mut before, &format!("{name}-{width}-before"), width);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.restore_home_epic(Some(&(root.clone(), id.into())));
+            shell.model.as_mut().unwrap().refresh_routes().unwrap();
+        });
+        s.draw();
+        s.bounds(&format!("{verb} epic coordinator"));
+        s.hit("scope action");
+        s.draw();
+        assert_eq!(
+            fs::read_to_string(env::temp_dir().join("action")).unwrap(),
+            format!("{} --scope {id} --focus{expect}\n", root.display())
+        );
+        s.bounds("Focus epic coordinator");
+        if verb != "Focus" {
+            fs::remove_file(env::temp_dir().join("started")).unwrap();
         }
-        let mut s = fixture(view, width, i, false);
-        shot(&mut s, &format!("{name}-{width}-after"), width);
-        if view == "compact" {
-            for label in ["Own coordinator", "Ended", "Two coordinators", "Covered"] {
-                s.bounds(&format!("shown {label}"));
-            }
-        }
-        let footer = s.bounds("footer panel");
-        if view == "lanes" {
-            s.bounds("cover docket-m8p");
-        } else {
-            let repo = s.bounds(if view == "absent" {
-                "Start repo coordinator + chat"
-            } else {
-                "Focus repo coordinator + chat"
-            });
-            let chip = s.bounds("4 stuck");
-            let indicator = s.bounds("build indicator");
-            assert!(chip.right() <= indicator.left() || chip.bottom() <= indicator.top());
-            assert!(indicator.right() <= footer.right());
-            let scope = if i == 4 {
-                assert!(!s.visible("scope action"));
-                s.bounds("scope summary")
-            } else {
-                s.bounds("scope action")
-            };
-            assert!(repo.right() <= scope.left() || repo.bottom() <= scope.top());
-            assert!(scope.right() <= chip.left() || scope.bottom() <= chip.top());
-        }
-        if view == "absent" {
-            s.bounds(&format!("Start {} coordinator", DATA[i].1));
-        }
-        if matches!(view, "line" | "coverage") && i != 4 {
-            verify_action(&mut s, i);
-        }
-    }
-}
-
-fn verify_action(s: &mut Session, i: usize) {
-    s.hit("scope action");
-    s.draw();
-    let root = s.dir.path().join("docket");
-    let expect = if i == 1 { " --expect t41" } else { "" };
-    assert_eq!(
-        fs::read_to_string(env::temp_dir().join("action")).unwrap(),
-        format!(
-            "{} --scope docket-{} --focus{expect}\n",
-            root.display(),
-            DATA[i].0
-        )
-    );
-    s.bounds(&format!("Focus {} coordinator", DATA[i].1));
-    if i != 1 {
-        fs::remove_file(env::temp_dir().join("started")).unwrap();
-    }
-}
-
-const LONG: [super::Epic<'static>; 6] = {
-    let mut data = DATA;
-    data[1].1 = "Search archived projects across every remote workspace";
-    data[3].1 = "Review notifications and quiet hours for shared workspaces";
-    data
-};
-
-// Where the epic title does not fit the footer row the button says "epic"; where
-// not even that fits the footer stacks and shows the title. Never a clipped title.
-// The label is only ever the whole title or the word, so no ellipsis or doubled space.
-#[test]
-fn epic_button_says_epic_when_the_title_does_not_fit() {
-    if !crate::input_tests::wake::isolated_case(
-        "initline-epic-word",
-        "input_tests::board_lanes::initline::epic_button_says_epic_when_the_title_does_not_fit",
-    ) {
-        return;
-    }
-    fakes();
-    let mut seen = std::collections::BTreeSet::new();
-    for (verb, i) in [("Focus", 1usize), ("Start", 3)] {
-        let title = LONG[i].1;
-        for width in [480., 600., 620., 640., 658., 660., 1198.] {
-            let mut s = fixture_with(LONG, "coverage", width, i, false);
-            s.shell.update(&mut s.app, |shell, _| {
-                let epic = format!("docket-{}", LONG[i].0);
-                shell.transition(crate::Event::ShowGraph, None).unwrap();
-                shell.selected = Some(epic.clone());
-                shell.graph.map.highlight = Some(epic);
-            });
-            s.draw();
-            let footer = s.bounds("footer panel");
-            let word = s.visible(&format!("{verb} epic coordinator"));
-            let how = if word {
-                "epic"
-            } else if footer.size.height > gpui::px(60.) {
-                // Stacked: the plain button carries the whole title on its own.
-                "stacked"
-            } else {
-                // Roomy: the plain button already holds the whole title.
-                assert!(width > 1000., "{verb} {width}: {footer:?}");
-                "plain"
-            };
-            let button = s.bounds(
-                if word {
-                    format!("{verb} epic coordinator")
-                } else {
-                    format!("{verb} {title} coordinator")
-                }
-                .as_str(),
-            );
-            assert!(button.right() <= footer.right() && button.left() >= footer.left());
-            seen.insert((verb, how));
-        }
-    }
-    // The rule is exercised on every branch for both verbs.
-    for (verb, how) in [("Focus", "epic"), ("Focus", "stacked"), ("Start", "epic")] {
-        assert!(seen.contains(&(verb, how)), "{verb} never {how}");
     }
 }

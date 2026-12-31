@@ -136,7 +136,7 @@ fn narrow_grid_keeps_before_beside_each_option() {
     card.click("Previous option");
     card.s.scroll_at(1100., -200.);
     card.s.draw();
-    assert!(card.s.bounds("Pick B").bottom() < card.s.bounds("build indicator").top());
+    assert!(card.s.bounds("Pick B").bottom() < card.s.viewport_bottom());
     card.click("Pick B");
     card.check(Some(BARS));
 }

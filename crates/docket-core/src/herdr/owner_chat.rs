@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod project;
+pub use project::open_project_chat;
+
 const BUDGET: Duration = Duration::from_secs(4);
 const PROMPT: &str = "You are owner-chat. Read and follow ~/.agents/skills/dispatch/chat.md. Run orient read-only. Answer the owner from docket, pull requests and build documents. Record requests as tickets and instructions; file questions from this conversation. Never launch or steer builds, publish, merge or close work. Record those requests for the coordinator instead.";
 pub const SESSION_HOOK: &str = "agy-chat-session-hook";
@@ -351,9 +354,13 @@ fn terminal_args(
 
 fn live_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<Terminal>> {
     let list: super::Listing =
-        snapshot_query(hc, &["ls", "--label", "role=owner-chat", "--json"], end)?;
+        snapshot_query(hc, &["ls", "--label", "role=owner-chat", "--json"], end)
+            .map_err(|error| project::unreachable(&error))?;
     let mut chat = None;
-    for row in list.local_terminals() {
+    for row in list
+        .local_terminals()
+        .filter(|row| matches!(row.state, super::State::Live))
+    {
         let t = terminal(hc, &row.address, end)?;
         if belongs(&t, main, "owner-chat") && chat.replace(t).is_some() {
             return Err(io::Error::other("More than one live project chat in Herdr"));
@@ -437,6 +444,18 @@ fn chat_in_space(chat: &Terminal, main: &Path, space: &str) -> io::Result<String
 }
 
 fn claude_history(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<String>> {
+    Ok(interrupted_chat(hc, main, end)?
+        .filter(|labels| {
+            labels
+                .session_agent
+                .as_deref()
+                .is_none_or(|agent| agent == "claude")
+        })
+        .and_then(|labels| labels.session)
+        .filter(|id| valid_session(id)))
+}
+
+fn interrupted_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<super::Labels>> {
     let list: super::Listing = snapshot_query(
         hc,
         &["ls", "--all", "--label", "role=owner-chat", "--json"],
@@ -458,18 +477,9 @@ fn claude_history(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<S
             recent = Some(row);
         }
     }
-    let session = recent
+    Ok(recent
         .filter(|row| matches!(row.exit_code, Some(129 | 143)))
-        .and_then(|row| row.labels)
-        .filter(|labels| {
-            labels
-                .session_agent
-                .as_deref()
-                .is_none_or(|agent| agent == "claude")
-        })
-        .and_then(|labels| labels.session)
-        .filter(|id| valid_session(id));
-    Ok(session)
+        .and_then(|row| row.labels))
 }
 
 fn new_claude_session() -> io::Result<String> {
@@ -561,20 +571,28 @@ pub fn ensure(
     }
     let model =
         model.ok_or_else(|| io::Error::other("The Antigravity chat is no longer running"))?;
-    install_guard(&work, Role::OwnerChat)?;
-    let id = session(&work)?;
-    let command = start_command(main, &work, &space, model, id.as_deref())?;
+    start_agy(&hc, main, &work, &space, model)
+}
+
+fn start_agy(
+    hc: &Client,
+    main: &Path,
+    work: &Path,
+    space: &str,
+    model: &str,
+) -> io::Result<String> {
+    install_guard(work, Role::OwnerChat)?;
+    let id = session(work)?;
+    let command = start_command(main, work, space, model, id.as_deref())?;
+    let end = scan_deadline(BUDGET)?;
     let started: LaunchReply = super::run(hc.command()?.args(command), end)?;
-    let new = terminal(&hc, &started.address, end)?;
-    if !belongs(&new, main, "owner-chat")
-        || !managed(&new)
-        || new.labels.as_ref().and_then(|l| l.space.as_deref()) != Some(space.as_str())
-    {
+    let new = terminal(hc, &started.address, end)?;
+    if !managed(&new) {
         return Err(io::Error::other(
             "Herdr did not confirm the Antigravity chat",
         ));
     }
-    Ok(started.address)
+    chat_in_space(&new, main, space)
 }
 
 /// Focus a verified live chat in the desktop app, allowing time for terminal adoption.

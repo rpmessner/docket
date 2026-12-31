@@ -212,25 +212,11 @@ fn ticket_tabs_stay_put_when_switching_views() {
             assert_eq!(tabs.map(|tab| s.bounds(tab)), board, "{view} at {width}");
             assert_eq!(s.bounds("Ticket header"), header);
             let current = s.bounds(sidebar);
-            assert_eq!(current.origin, projects.origin);
-            assert_eq!(current.size.width, projects.size.width);
-            if width >= 900. && view != "Board" {
-                let footer = s.bounds("footer panel");
-                let gap = u32::from(footer.top()).saturating_sub(u32::from(current.bottom()));
-                assert!(
-                    gap >= u32::from(crate::theme::Theme::inset()),
-                    "sidebar and footer borders touch on {view}"
-                );
-                assert_eq!(footer.left(), current.left());
-                assert_eq!(footer.right(), header.right());
-            }
+            assert_eq!(current, projects);
             assert!(!s.visible("Project scroller"));
             s.open_project_picker();
             let projects = s.bounds("Project picker");
             assert!(s.bounds("Projects filter").bottom() < projects.top());
-            if view != "Board" {
-                assert!(projects.bottom() <= s.bounds("footer panel").top());
-            }
             assert!(s.visible("Choose beta"));
             s.list_key("escape");
             s.open_global_review_desk();

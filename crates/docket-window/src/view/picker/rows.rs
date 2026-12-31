@@ -238,6 +238,36 @@ impl Shell {
         }
     }
 
+    fn project_chat_button(
+        &self,
+        i: usize,
+        root: &std::path::Path,
+        name: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let opening = self.picker.chat_opening.contains(root);
+        let chat_root = root.to_path_buf();
+        crate::kit::secondary(
+            t,
+            ("project-chat", i),
+            if opening { "Opening…" } else { "Chat" }.into(),
+            if opening {
+                crate::kit::State::Busy("Opening chat")
+            } else {
+                crate::kit::State::Rest
+            },
+        )
+        .aria_label(format!("Chat {name}"))
+        .map(crate::hit!(format!("Chat {name}")))
+        .flex_none()
+        .when(!opening, |button| {
+            button.on_click(
+                cx.listener(move |s, _, _, cx| s.open_project_chat(chat_root.clone(), cx)),
+            )
+        })
+    }
+
     /// Makes a row something a dragged project can be moved over and dropped on.
     fn drop_target(
         line: Stateful<Div>,
@@ -328,7 +358,8 @@ impl Shell {
                 s.choose_menu_scope(&Choice::Project(choose_root.clone()), w, cx);
             }));
 
-        let tools = Self::tools(i, root, &name, (shown, parked, pinned), t, cx);
+        let tools = Self::tools(i, root, &name, (shown, parked, pinned), t, cx)
+            .child(self.project_chat_button(i, root, &name, t, cx));
 
         let mut line = div()
             .id(("row", i))
@@ -356,7 +387,12 @@ impl Shell {
             .as_ref()
             .filter(|(path, _)| path == root)
             .map(|(_, text)| text);
-        let line = super::order::with_error(div().child(line), error, t);
+        let chat_error = menu
+            .chat_error
+            .as_ref()
+            .filter(|(path, _)| path == root)
+            .map(|(_, text)| text);
+        let line = super::order::with_error(div().child(line), error.or(chat_error), t);
         div()
             .flex()
             .flex_col()

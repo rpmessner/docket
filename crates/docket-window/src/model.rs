@@ -211,21 +211,6 @@ impl InitiativeIds {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct CheckinFeed {
-    pub registry: Result<docket_core::checkins::Registry, String>,
-    pub receipt: Option<docket_core::checkins::InstallReceipt>,
-}
-
-impl Default for CheckinFeed {
-    fn default() -> Self {
-        Self {
-            registry: Ok(docket_core::checkins::Registry::default()),
-            receipt: None,
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct StageFeed {
     pub watch: Option<std::sync::Arc<Watch>>,
@@ -315,7 +300,6 @@ impl StageFeed {
 
 #[derive(Default)]
 pub(super) struct Model {
-    pub checkins: CheckinFeed,
     pub owner_name: Option<String>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
@@ -335,7 +319,6 @@ pub(super) struct Model {
     pub claimed: Claimed,
     pub initiatives: InitiativeLinks,
     pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
-    pub global: docket_core::coordinator::global::GlobalLink,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
@@ -405,7 +388,6 @@ impl Model {
                 .collect(),
         );
         self.claimed.observe_window(&mut snapshot);
-        self.global = self.routing.global_link(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.initiative_ids = InitiativeIds(std::sync::Arc::new(
             self.active_projects()
@@ -624,46 +606,14 @@ impl Model {
                 .push(format!("Could not read repo requests: {e}")),
         }
     }
-    fn read_checkins(&mut self) {
-        let Ok(dir) = docket_platform::data_dir() else {
-            return;
-        };
-        // Slot ranking opens and appends wait history in this same directory.
-        // Only records consumed by the model can invalidate this snapshot.
-        for name in [
-            docket_core::store_paths::REQUESTS,
-            docket_core::checkins::REGISTRY_FILE,
-            docket_core::checkins::RECEIPT_FILE,
-        ] {
-            let path = dir.join(name);
-            if let Some(watch) = &self.watch
-                && let Err(error) = watch.file(&path)
-            {
+    fn watch_requests(&mut self) {
+        if let (Some(watch), Some(dir)) = (&self.watch, &self.data_dir) {
+            let path = dir.join(docket_core::store_paths::REQUESTS);
+            if let Err(error) = watch.file(&path) {
                 self.notices
                     .push(format!("Could not watch {}: {error}.", path.display()));
             }
         }
-        self.read_checkins_from(&dir);
-    }
-    fn read_checkins_from(&mut self, dir: &Path) {
-        let path = dir.join(docket_core::checkins::REGISTRY_FILE);
-        match docket_core::checkins::Registry::read(&path) {
-            Ok(registry) => self.checkins.registry = Ok(registry),
-            Err(_error) => {
-                let message = String::from("Could not read machine check-ins.");
-                self.checkins.registry = Err(message.clone());
-                self.notices.push(message);
-            }
-        }
-        self.checkins.receipt = docket_core::checkins::InstallReceipt::read(
-            &dir.join(docket_core::checkins::RECEIPT_FILE),
-        )
-        .into_iter()
-        .flatten()
-        .next();
-    }
-    fn read_data_dir(&mut self) {
-        self.data_dir = docket_platform::data_dir().into_iter().next();
     }
 
     pub(super) fn read(config: &Path) -> Self {
@@ -677,7 +627,7 @@ impl Model {
         }
         config.clone_into(&mut model.config_path);
         model.registry_dir = docket_platform::registry_dir();
-        model.read_data_dir();
+        model.data_dir = docket_platform::data_dir().into_iter().next();
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }
@@ -700,7 +650,7 @@ impl Model {
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
         if docket_platform::window_config().is_ok_and(|p| p == config) {
-            model.read_checkins();
+            model.watch_requests();
             if let Ok(data) = &config_data {
                 model.read_requests(data);
             }
@@ -973,18 +923,5 @@ mod tests {
             loading(Duration::from_millis(201)),
             Some("Reading tickets…")
         );
-    }
-    #[test]
-    fn corrupt_checkins_adds_notice_without_claiming_empty() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().expect("dir");
-        std::fs::File::create(dir.path().join(docket_core::checkins::REGISTRY_FILE))
-            .expect("create")
-            .write_all(b"{corrupt")
-            .expect("write");
-        let mut model = Model::default();
-        model.read_checkins_from(dir.path());
-        assert!(model.checkins.registry.is_err());
-        assert_eq!(model.notices, ["Could not read machine check-ins."]);
     }
 }
