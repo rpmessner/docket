@@ -1274,7 +1274,6 @@ dependencies = [
  "docket-window",
  "docket-wire",
  "getrandom 0.4.4",
- "image",
  "jiff",
  "pulldown-cmark",
  "rustix",

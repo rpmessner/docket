@@ -6,7 +6,6 @@ use super::{
 use crate::{
     Repository, RepositoryError,
     design_review::{Designs, Review},
-    evidence::Source,
     forge::{self, Repo},
     pull::{
         receipt::{Store, Verdict},
@@ -18,19 +17,19 @@ use docket_platform::checkout;
 use std::{ffi::OsStr, io, path::Path, time::Duration};
 
 docket_fsm::machine! {
-    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Release, Unrecorded, Stacked }
+    states { Mergeable, Pending, Draft, Failing, Conflicts, Checking, SentBack, Approved, OtherTarget, Release, Unrecorded, Stacked }
     events { Approve, SendBack, Retry }
     effects { SaveApproval, RequestFix }
     refusals { Unavailable }
     transitions {
         Mergeable | Pending | Draft + Approve => Approved / [SaveApproval];
-        Failing | Conflicts | MissingEvidence + SendBack => SentBack / [RequestFix];
+        Failing | Conflicts + SendBack => SentBack / [RequestFix];
         SentBack + Retry => SentBack / [RequestFix];
     }
     refuse {
-        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + Approve => Unavailable;
+        Failing | Conflicts | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + Approve => Unavailable;
         Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + SendBack => Unavailable;
-        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Release | Unrecorded | Stacked + Retry => Unavailable;
+        Mergeable | Pending | Draft | Failing | Conflicts | Checking | Approved | OtherTarget | Release | Unrecorded | Stacked + Retry => Unavailable;
     }
 }
 
@@ -50,7 +49,7 @@ impl Readiness {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayedEvidence {
     Unmarked,
-    Checked,
+    Marked,
 }
 
 #[derive(Debug)]
@@ -60,12 +59,6 @@ pub struct Approval<'a> {
     review: &'a Review,
     evidence: DisplayedEvidence,
     live: bool,
-}
-
-/// The reader's picture I/O. The operation decides which pictures must be readable.
-pub trait Pictures {
-    fn visible(&self, body: &str, source: Source) -> Vec<String>;
-    fn readable(&self, root: &Path, url: &str, source: Source) -> bool;
 }
 
 #[derive(Debug)]
@@ -87,7 +80,7 @@ pub enum DesignEvidence {
     Checked(Review),
 }
 
-/// Derive the same review and picture requirements for the display and the locked check.
+/// Derive the advisory review for display and for comparison at approval time.
 #[must_use]
 pub fn design_evidence(
     pull: &PullMetadata,
@@ -177,7 +170,6 @@ impl<'a> Approval<'a> {
         root: &Path,
         watched: bool,
         path: Option<&OsStr>,
-        pictures: &impl Pictures,
     ) -> Result<ApprovalNotice, ApprovalError> {
         let store = Store::local(&self.pull.url, root, watched)
             .map_err(|_verdict| ApprovalError::Unavailable)?;
@@ -205,7 +197,7 @@ impl<'a> Approval<'a> {
                 if watched {
                     return Ok(());
                 }
-                let result = self.recheck(root, path, pictures);
+                let result = self.recheck(root, path);
                 refresh = result.is_err();
                 result
             })
@@ -225,15 +217,10 @@ impl<'a> Approval<'a> {
         })
     }
 
-    /// The local window's live evidence check. Publication calls this under both locks.
+    /// Recheck the reviewed inputs under both publication locks.
     /// # Errors
-    /// Refuses changed inputs, missing evidence and unreadable live data.
-    pub fn recheck(
-        &self,
-        root: &Path,
-        path: Option<&OsStr>,
-        pictures: &impl Pictures,
-    ) -> io::Result<()> {
+    /// Refuses changed inputs and unreadable live data, not advisory evidence gaps.
+    pub fn recheck(&self, root: &Path, path: Option<&OsStr>) -> io::Result<()> {
         let designs = Designs::load(root).map_err(io::Error::other)?;
         let rules = Rules::resolve(root);
         if rules.error().is_some() {
@@ -272,28 +259,13 @@ impl<'a> Approval<'a> {
         if !self.pull.same_review_refs(&live.metadata) || self.body != live.body {
             return Err(changed());
         }
-        let (review, check_pictures) =
-            match design_evidence(&live.metadata, &live.body, &designs, repo) {
-                DesignEvidence::Unmarked => (Review::default(), false),
-                DesignEvidence::Checked(review) => (review, false),
-                DesignEvidence::NeedsPictures(review) => (review, true),
-                DesignEvidence::Unreadable(_) | DesignEvidence::WrongOrigin(_) => {
-                    return Err(changed());
-                }
-            };
-        if *self.review != review || !review.gaps.is_empty() {
+        let review = match design_evidence(&live.metadata, &live.body, &designs, repo) {
+            DesignEvidence::Unmarked => Review::default(),
+            DesignEvidence::Checked(review) | DesignEvidence::NeedsPictures(review) => review,
+            DesignEvidence::Unreadable(_) | DesignEvidence::WrongOrigin(_) => return Err(changed()),
+        };
+        if *self.review != review {
             return Err(changed());
-        }
-        if check_pictures {
-            let visible = pictures.visible(&live.body, review.source);
-            let mut passed = true;
-            for capture in &review.images {
-                passed &= visible.contains(&capture.url)
-                    && pictures.readable(root, &capture.url, review.source);
-            }
-            if !passed {
-                return Err(changed());
-            }
         }
         if step(live.metadata.readiness().decision(), Event::Approve).is_err() {
             return Err(changed());

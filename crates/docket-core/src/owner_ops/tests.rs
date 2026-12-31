@@ -164,23 +164,12 @@ fn approval_does_not_publish_when_the_displayed_target_is_now_a_release() {
     let store = Store::local(PULL_URL, root, false).unwrap();
     assert!(store.rules().is_release_target("release"));
     assert!(store.allows_pull("export", "release").is_ok());
-    let result = approval.publish(root, false, None, &NoPictures);
+    let result = approval.publish(root, false, None);
     assert!(
         matches!(result, Err(pull::ApprovalError::Save { refresh: true, .. })),
         "{result:?}"
     );
     assert_eq!(store.check(HEAD), Verdict::Missing);
-}
-
-struct NoPictures;
-impl pull::Pictures for NoPictures {
-    fn visible(&self, _: &str, _: crate::evidence::Source) -> Vec<String> {
-        Vec::new()
-    }
-
-    fn readable(&self, _: &Path, _: &str, _: crate::evidence::Source) -> bool {
-        false
-    }
 }
 
 #[cfg(unix)]
@@ -266,16 +255,14 @@ fn marked_repo_rechecks_the_live_head_before_issuing_the_exact_receipt() {
     ] {
         install_forge(root, &changed);
         assert!(matches!(
-            approval.publish(root, false, Some(&path), &NoPictures),
+            approval.publish(root, false, Some(&path)),
             Err(pull::ApprovalError::Save { refresh: true, .. })
         ));
         assert_eq!(store.check(HEAD), Verdict::Missing);
         assert_eq!(store.check(NEXT), Verdict::Missing);
     }
     install_forge(root, &listing);
-    let notice = approval
-        .publish(root, false, Some(&path), &NoPictures)
-        .unwrap();
+    let notice = approval.publish(root, false, Some(&path)).unwrap();
     assert_eq!(notice.url(), PULL_URL);
     assert_eq!(notice.head(), HEAD);
     assert_eq!(store.check(HEAD), Verdict::OwnerApproved);

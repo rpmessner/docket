@@ -369,7 +369,7 @@ fn replay_158_badge_pictures_do_not_cover_warnings() {
 }
 
 #[test]
-fn twenty_pictures_publish_as_ten_bound_pairs_that_require_checks() {
+fn twenty_pictures_are_ten_bound_pairs_in_the_advisory_review() {
     use crate::owner_ops::{pull, pull_listing::PullMetadata};
 
     let mut designs = picture_fixture();
@@ -417,6 +417,15 @@ fn twenty_pictures_publish_as_ten_bound_pairs_that_require_checks() {
         matches!(pull::design_evidence(&metadata, &source, &designs, &repo),
         pull::DesignEvidence::NeedsPictures(review) if review == published)
     );
+    let before = fixture_image("demo/alpha", ID, "step1", "before");
+    let incomplete = source.replace(&before, "missing.png");
+    let pull::DesignEvidence::NeedsPictures(advisory) =
+        pull::design_evidence(&metadata, &incomplete, &designs, &repo)
+    else {
+        panic!("the remaining pictures should still be checked for display");
+    };
+    assert!(advisory.gaps.iter().any(|gap| gap.item == "Before"));
+    assert_eq!(advisory.images.len(), 19);
 }
 
 fn picture_fixture() -> Designs {

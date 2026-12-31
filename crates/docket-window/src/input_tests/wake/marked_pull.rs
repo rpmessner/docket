@@ -48,7 +48,11 @@ fn listing(s: &Session, text: &str, head: &str) {
     list_number(s, text, head, 158);
 }
 fn list_number(s: &Session, text: &str, head: &str, number: u64) {
+    list_status(s, text, head, number, "MERGEABLE");
+}
+fn list_status(s: &Session, text: &str, head: &str, number: u64, mergeable: &str) {
     let json = SAMPLE
+        .replace("MERGEABLE", mergeable)
         .replace("\"number\":7", &format!("\"number\":{number}"))
         .replace("pull/7", &format!("pull/{number}"))
         .replace(
@@ -81,6 +85,11 @@ fn list_number(s: &Session, text: &str, head: &str, number: u64) {
 }
 fn refresh(s: &mut Session, text: &str) {
     listing(s, text, HEAD);
+    s.hit("Refresh");
+    s.draw();
+}
+fn refresh_conflicting(s: &mut Session, text: &str) {
+    list_status(s, text, HEAD, 158, "CONFLICTING");
     s.hit("Refresh");
     s.draw();
 }
@@ -146,14 +155,20 @@ fn cards() {
     for width in [658, 1198] {
         let (mut s, store, _, text) = setup(width, false);
         assert!(s.visible("Not ready · 2 of 2 changes need fixes"));
-        assert!(!s.visible("Approve"));
-        assert!(s.visible(FIX));
+        assert!(s.visible("Approve"));
+        assert!(!s.visible(FIX));
         watch_shot(&mut s, &format!("missing-{width}"));
         refresh(&mut s, &missing(&text));
         assert!(s.visible(MISSING));
-        assert!(!s.visible("Approve"));
-        assert!(s.visible(FIX));
+        assert!(s.visible("Approve"));
+        assert!(!s.visible(FIX));
         watch_shot(&mut s, &format!("one-{width}"));
+        s.hit("pull row");
+        s.draw();
+        assert!(s.visible(MISSING) && s.visible("Approve"));
+        watch_shot(&mut s, &format!("advisory-desk-{width}"));
+        s.hit("Close");
+        s.draw();
         refresh(&mut s, &text);
         assert!(s.visible(READY));
         assert!(s.visible("Approve"));
@@ -178,10 +193,15 @@ fn cards() {
         assert_eq!(receipts.check(HEAD), Verdict::Missing);
         assert!(s.visible(MISSING));
         assert_eq!(sent_back::list(Some(URL)).unwrap(), []);
-        refresh(&mut s, &text);
+        refresh(&mut s, &missing(&text));
+        s.hit("pull row");
+        s.draw();
+        assert!(s.visible(MISSING));
         s.hit("Approve");
         s.draw();
         assert_eq!(receipts.check(HEAD), Verdict::OwnerApproved);
+        assert!(s.visible(MISSING));
+        watch_shot(&mut s, &format!("advisory-approved-{width}"));
     }
 }
 #[test]
@@ -235,7 +255,8 @@ fn send_back() {
         return;
     }
     let (mut s, store, _, text) = setup(658, true);
-    refresh(&mut s, &missing(&text));
+    refresh_conflicting(&mut s, &missing(&text));
+    assert!(!s.visible("Approve"));
     s.hit(FIX);
     s.draw();
     let record = sent_back::read(URL, HEAD).unwrap().unwrap();
@@ -272,8 +293,8 @@ fn wording(store: &Questions) -> (String, String) {
 }
 
 #[test]
-fn wording_answers_clear_the_design_gate_but_do_not_approve_the_pull() {
-    if !isolated("marked_pull::wording_answers_clear_the_design_gate_but_do_not_approve_the_pull") {
+fn wording_answers_change_the_advisory_without_approving_the_pull() {
+    if !isolated("marked_pull::wording_answers_change_the_advisory_without_approving_the_pull") {
         return;
     }
     let (mut s, store, id, text) = fixture(658, false, 900., wording, |_, _| {
@@ -287,8 +308,8 @@ fn wording_answers_clear_the_design_gate_but_do_not_approve_the_pull() {
     let question = store.show(&id).unwrap();
     store.respond(&question, Action::Reopen).unwrap();
     refresh(&mut s, &text);
-    assert!(s.visible(FIX));
-    assert!(!s.visible("Approve"));
+    assert!(s.visible("test-1.1: missing current approval for Design"));
+    assert!(s.visible("Approve"));
     let question = store.show(&id).unwrap();
     store
         .respond(&question, Action::Write("Show one count.".into()))
@@ -296,10 +317,8 @@ fn wording_answers_clear_the_design_gate_but_do_not_approve_the_pull() {
     refresh(&mut s, &text);
     let _picture_proposal = proposal(&store);
     refresh(&mut s, &text);
-    assert!(
-        s.visible(FIX),
-        "a pictured proposal still requires evidence"
-    );
+    assert!(s.visible("Approve"));
+    assert!(!s.visible(FIX));
     assert_eq!(receipts.check(HEAD), Verdict::Missing);
 }
 
@@ -324,9 +343,9 @@ fn two_marked_tickets_and_a_late_label() {
         Store::local(URL, store.root(), false).unwrap().check(HEAD),
         Verdict::Missing
     );
-    assert!(!s.visible("Approve"));
+    assert!(s.visible("Approve"));
     assert!(s.visible("test-1: missing current approval for Design"));
-    assert!(s.visible(FIX));
+    assert!(!s.visible(FIX));
 }
 
 #[test]
@@ -347,9 +366,8 @@ fn picture_reasons() {
             }
             refresh(&mut s, &text);
             watch_shot(&mut s, &format!("{case}{width}"));
-            assert!(!s.visible("Approve"));
-            // The owner can't fix these pictures, so Send back asks the coordinator.
-            assert!(s.visible(FIX));
+            assert!(s.visible("Approve"));
+            assert!(!s.visible(FIX));
             for expanded in [false, true] {
                 if expanded {
                     s.hit("pull row");
@@ -371,7 +389,7 @@ fn send_back_receipt_formats_saved_picture_dimensions() {
     let (mut s, _, _, text) = setup(658, true);
     let path = s.dir.path().join("large.png");
     image::GrayImage::new(8, 9509).save(&path).unwrap();
-    refresh(&mut s, &text);
+    refresh_conflicting(&mut s, &text);
     s.hit(FIX);
     s.draw();
     let record = sent_back::read(URL, HEAD).unwrap().unwrap();
@@ -400,7 +418,7 @@ fn mixed_pictures() {
     let fail = s.dir.path().join("fail");
     fs::File::create_new(&fail).unwrap();
     let gap = text.replace(&format!("![Before]({})", asset("badge", "before")), "");
-    refresh(&mut s, &gap);
+    refresh_conflicting(&mut s, &gap);
     assert!(s.visible("warning-colours Before"));
     assert!(s.visible("badge After"));
     assert!(s.visible("Retry design"));
@@ -436,7 +454,7 @@ fn recheck() {
     fs::File::create_new(&fail).unwrap();
     refresh(&mut s, &text);
     assert!(s.visible("Retry design"));
-    assert!(!s.visible("Approve"));
+    assert!(s.visible("Approve"));
     watch_shot(&mut s, "failed-1198");
     fs::remove_file(fail).unwrap();
     // Draw the click synchronously before the headless executor can finish the fetch.
@@ -458,6 +476,7 @@ fn recheck() {
         })
         .unwrap();
     assert!(s.visible("Retrying download…"));
+    assert!(s.visible("Approve"));
     assert!(!s.visible("Retry design"));
     s.app.run_until_parked();
     s.draw();
@@ -473,7 +492,7 @@ fn recheck() {
     listing(&s, &text, BASE);
     s.hit("Approve");
     s.draw();
-    assert!(!s.visible("Approve"));
+    assert!(s.visible("Approve"));
     assert_eq!(receipts.check(HEAD), Verdict::Missing);
     refresh(&mut s, &text);
     store
@@ -481,6 +500,6 @@ fn recheck() {
         .unwrap();
     s.hit("Approve");
     s.draw();
-    assert!(!s.visible("Approve"));
+    assert!(s.visible("Approve"));
     assert_eq!(receipts.check(HEAD), Verdict::Missing);
 }

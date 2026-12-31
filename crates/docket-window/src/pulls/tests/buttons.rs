@@ -95,11 +95,6 @@ pub(crate) fn title() -> String {
     "A long pull title ".repeat(10).chars().take(160).collect()
 }
 
-pub(crate) fn first_key(feed: &Feed, root: &std::path::Path) -> (String, String) {
-    let row = &feed.listings[root].rows.as_ref().unwrap()[0];
-    (row.url.clone(), row.head_ref_oid.clone())
-}
-
 pub(crate) fn approvals(feed: &Feed, root: &std::path::Path) -> (usize, usize, bool) {
     let cache = &feed.listings[root];
     (

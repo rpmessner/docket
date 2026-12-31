@@ -6,7 +6,7 @@ use docket_core::{
     design_review::{Designs, Review},
     evidence::Source,
     forge::Repo,
-    owner_ops::pull::{self, Approval, DesignEvidence, DisplayedEvidence, Pictures},
+    owner_ops::pull::{self, Approval, DesignEvidence, DisplayedEvidence},
 };
 use gpui::{AppContext, Context};
 use picture::{Picture, State};
@@ -60,10 +60,6 @@ impl Evidence {
             )
         })
     }
-
-    pub(super) fn available(&self) -> bool {
-        matches!(self, Self::Unmarked | Self::Checked)
-    }
 }
 
 impl Pull {
@@ -98,25 +94,12 @@ impl Pull {
     pub(super) fn approval(&self, state: pull::State) -> Option<Approval<'_>> {
         let evidence = match self.evidence {
             Evidence::Unmarked => DisplayedEvidence::Unmarked,
-            Evidence::Checked => DisplayedEvidence::Checked,
-            Evidence::Checking | Evidence::Failed(_) | Evidence::Pictures(_) => return None,
+            Evidence::Checked | Evidence::Checking | Evidence::Pictures(_) => {
+                DisplayedEvidence::Marked
+            }
+            Evidence::Failed(_) => return None,
         };
         Approval::reviewed(&self.metadata, &self.body, &self.review, evidence, state)
-    }
-}
-
-pub(super) struct ApprovalPictures<'a> {
-    pub(super) dir: Option<&'a Path>,
-    pub(super) path: Option<&'a OsStr>,
-}
-
-impl Pictures for ApprovalPictures<'_> {
-    fn visible(&self, body: &str, source: Source) -> Vec<String> {
-        images::screenshot_urls_for(&images::pr_blocks(body), source)
-    }
-
-    fn readable(&self, root: &Path, url: &str, source: Source) -> bool {
-        load(url, source, Some(root), self.dir, self.path).is_ok()
     }
 }
 
@@ -220,7 +203,7 @@ impl Shell {
         let path = self.pulls.path.as_deref();
         pull.approval(pull.readiness().decision())
             .ok_or_else(|| io::Error::other("Pull or design changed. Review it again."))?
-            .recheck(root, path, &ApprovalPictures { dir: None, path })
+            .recheck(root, path)
     }
 
     fn picture_rows(
