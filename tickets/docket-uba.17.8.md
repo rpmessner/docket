@@ -2,7 +2,7 @@
 id: docket-uba.17.8
 title: "Installing docket clears old automatic update schedules"
 type: task
-status: deferred
+status: closed
 priority: 2
 parent: docket-uba.17
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-30
-closed: null
-close_reason: null
+closed: 2026-12-31
+close_reason: "Merged to main in PR #721; the run had stopped after the merge"
 ---
 
 ## For you
