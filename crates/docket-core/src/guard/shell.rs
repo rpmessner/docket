@@ -550,21 +550,21 @@ fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(),
         }
         "push" => return push(args),
         "pull" if matches!(args, ["--dry-run" | "-h" | "--help"]) => return Ok(()),
-        "pull" => {
-            // Pull is permitted without inspecting revisions that have not been fetched yet.
+        "am" | "pull" => {
+            // Pull and mailbox imports are permitted without inspecting external patch streams.
             batch.unchecked_mutation();
             batch.head_may_change = true;
             return Ok(());
         }
         "stash" if matches!(args, ["list" | "show" | "-h" | "--help", ..]) => return Ok(()),
-        "add" | "am" | "apply" | "checkout" | "cherry-pick" | "commit" | "merge" | "mv"
-        | "reset" | "restore" | "stash" | "update-index" => {
+        "add" | "apply" | "checkout" | "cherry-pick" | "commit" | "merge" | "mv" | "reset"
+        | "restore" | "stash" | "update-index" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout || computed_path(&dir) || (verb != "commit" && computed) {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
             batch.record_git_write(python::git_write(&dir, verb, args)?)?;
-            batch.head_may_change |= matches!(verb, "am" | "cherry-pick" | "commit" | "merge")
+            batch.head_may_change |= matches!(verb, "cherry-pick" | "commit" | "merge")
                 || (verb == "stash" && matches!(args, ["branch", ..]));
             return Ok(());
         }

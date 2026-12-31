@@ -372,7 +372,7 @@ pub(super) fn git_write(
     if subcommand == "cherry-pick" && args == ["--continue"] {
         return cherry_pick::continue_sequence(&root);
     }
-    let allowed = if matches!(subcommand, "am" | "cherry-pick" | "merge") {
+    let allowed = if matches!(subcommand, "cherry-pick" | "merge") {
         policy(&root, PolicyInput::Head)?
     } else {
         opted_in(&root)?
@@ -393,7 +393,6 @@ pub(super) fn git_write(
         );
     }
     let checked = match subcommand {
-        "am" => mailbox_import(args),
         "update-index" => direct_index_write(args),
         "mv" => move_paths::check(cwd, &root, args),
         "apply" => patch::check(cwd, &root, args),
@@ -410,21 +409,6 @@ pub(super) fn git_write(
     } else {
         GitPreflight::UncheckedWrite
     })
-}
-
-fn mailbox_import(args: &[&str]) -> Result<bool, String> {
-    if matches!(
-        args,
-        ["--abort"
-            | "--quit"
-            | "--show-current-patch"
-            | "--show-current-patch=raw"
-            | "--show-current-patch=diff"
-            | "-h"]
-    ) {
-        return Ok(false);
-    }
-    Err("git am can commit new file paths without a separate index check; use an explicit diff with git apply, or set allow_python = true in docket.toml if the repo opts in".into())
 }
 
 fn direct_index_write(args: &[&str]) -> Result<bool, String> {

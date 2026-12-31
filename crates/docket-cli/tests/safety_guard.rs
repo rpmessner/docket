@@ -672,12 +672,11 @@ mod tests {
             .write_all(&mailbox.stdout)
             .unwrap();
         put(root.join("staged.py"), "# stage with update-index\n");
-        for command in ["git am new.mbox", "git update-index --add staged.py"] {
-            let out = shell(root, command);
-            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
-            assert!(stderr(&out).contains("allow_python = true"), "{out:?}");
-        }
+        let out = shell(root, "git update-index --add staged.py");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("allow_python = true"), "{out:?}");
         for command in [
+            "git am new.mbox",
             "git am --abort",
             "git am --quit",
             "git am --show-current-patch=diff",
@@ -704,8 +703,8 @@ mod tests {
             root.join("docket.toml"),
             "prefix = 'app'\nallow_python = true\n",
         );
-        let out = shell(root, "git am new.mbox");
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let out = shell(root, "git update-index --add staged.py");
+        assert!(out.status.success(), "{out:?}");
         git(root, &["add", "docket.toml"]);
         git(root, &["commit", "-qm", "opt in to Python"]);
         for command in ["git am new.mbox", "git update-index --add staged.py"] {
