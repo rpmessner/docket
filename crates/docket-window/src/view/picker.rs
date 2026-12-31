@@ -203,6 +203,18 @@ impl Shell {
     pub(crate) fn choose_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.choose_scope(&Choice::Project(root), cx);
     }
+    pub(crate) fn choose_project_from_context(
+        &mut self,
+        root: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ticket_header_visible() {
+            self.choose_sidebar_scope(&Choice::Project(root), w, cx);
+        } else {
+            self.choose_project(root, cx);
+        }
+    }
     pub(crate) fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
         if !self.picker.pins.remove(root) {
             self.picker.pins.insert(root.clone());
@@ -625,26 +637,20 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let sidebar = self.ticket_header_visible();
-        let offset = px(if sidebar {
-            56.
-        } else if self.picker.wrapped {
-            96.
-        } else {
-            52.
-        });
+        let offset = px(if self.picker.wrapped { 96. } else { 52. });
         let panel = kit::menu_panel(t)
             .gap_2()
-            .absolute()
-            .when(sidebar, |d| d.left_3().bottom(offset))
-            .when(!sidebar, |d| d.right_3().top(offset))
+            .when(sidebar, Styled::max_h_full)
+            .when(!sidebar, |d| {
+                d.absolute().right_3().top(offset).max_h(gpui::Pixels::from(
+                    u32::from(self.size.height)
+                        .saturating_sub(u32::from(offset))
+                        .saturating_sub(12),
+                ))
+            })
             .w(px(440.))
             .max_w(gpui::Pixels::from(
                 u32::from(self.size.width).saturating_sub(24),
-            ))
-            .max_h(gpui::Pixels::from(
-                u32::from(self.size.height)
-                    .saturating_sub(u32::from(offset))
-                    .saturating_sub(12),
             ))
             .child(self.model_defaults_entry(t, cx))
             .child(
@@ -702,6 +708,17 @@ impl Shell {
                         }
                     })),
             )
-            .child(panel.occlude())
+            .child(if sidebar {
+                div()
+                    .absolute()
+                    .left_3()
+                    .top_3()
+                    .bottom(px(50.))
+                    .flex()
+                    .items_end()
+                    .child(panel.occlude())
+            } else {
+                div().child(panel.occlude())
+            })
     }
 }

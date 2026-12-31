@@ -148,6 +148,68 @@ fn sidebar_scrolls_only_the_project_rows() {
 }
 
 #[test]
+fn sidebar_leaves_room_for_tickets_and_the_review_desk() {
+    let mut s = topbar::sample(900.);
+    s.click_target("Open Review desk");
+    assert!(s.visible("Project sidebar") && s.visible("Review desk"));
+    assert!(
+        !s.visible("Divider"),
+        "900px cannot fit the sidebar and both panes"
+    );
+    if let Some(dir) = std::env::var_os("DOCKET_SIDEBAR_SHOTS") {
+        s.save_offscreen_fixture(dir, "900-review-desk");
+    }
+    s.click_target("Tickets");
+    assert!(s.visible("docket-dnc.37"));
+    if let Some(dir) = std::env::var_os("DOCKET_SIDEBAR_SHOTS") {
+        s.save_offscreen_fixture(dir, "900-list");
+    }
+    resize(&mut s, 1200.);
+    let start = s.bounds("Divider").center();
+    s.press(start.x.into(), 350.);
+    s.drag_to(450.);
+    s.release(450., 350.);
+    assert_eq!(s.bounds("Divider").center().x, px(758.)); // 210px sidebar + 548px ticket minimum.
+}
+
+#[test]
+fn sidebar_stays_available_in_a_watched_project() {
+    for width in [760., 1198.] {
+        let mut s = Session::sized(width, 720.).on_list();
+        s.shell.update(&mut s.app, |shell, cx| {
+            let repos = &mut shell.model.as_mut().unwrap().repos;
+            let [alpha, beta] = repos.as_mut_slice() else {
+                panic!("fixture projects")
+            };
+            beta.health = crate::model::Health::Watched;
+            let (alpha, beta) = (alpha.root.clone(), beta.root.clone());
+            shell.pin(&alpha, cx);
+            shell.pin(&beta, cx);
+        });
+        s.draw();
+        s.show_project_sidebar();
+        s.click_target("Sidebar project beta");
+        assert_eq!(s.state().repo.as_deref(), Some("beta"));
+        assert!(s.visible("Pull requests"));
+        for tab in ["Board", "List", "Graph", "Your steps", "Questions"] {
+            assert!(
+                !s.visible(tab),
+                "{tab} does not belong in a watched project"
+            );
+        }
+        s.show_project_sidebar();
+        s.bounds("Open Review desk");
+        s.bounds("Project picker");
+        if let Some(dir) = std::env::var_os("DOCKET_SIDEBAR_SHOTS") {
+            s.save_offscreen_fixture(dir, &format!("watched-{width}"));
+        }
+        s.click_target("Sidebar project alpha");
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert!(s.visible("List"));
+    }
+}
+
+#[test]
 fn sidebar_offscreen_pictures() {
     let Some(dir) = std::env::var_os("DOCKET_SIDEBAR_SHOTS") else {
         return;
@@ -169,4 +231,11 @@ fn sidebar_offscreen_pictures() {
     narrow.save_offscreen_fixture(&dir, "narrow-board");
     narrow.click_target("Open project sidebar");
     narrow.save_offscreen_fixture(&dir, "narrow-sidebar");
+    for width in [901_u16, 899] {
+        let mut s = topbar::sample(f32::from(width));
+        for view in ["List", "Graph"] {
+            s.hit(view);
+            s.save_offscreen_fixture(&dir, &format!("{width}-{view}"));
+        }
+    }
 }

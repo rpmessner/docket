@@ -5,9 +5,9 @@ fn split_commands_preserve_the_preference_when_clamped() {
     use docket_wire::{Action, Reply};
     let mut s = Session::open().on_list();
     for (percent, expected, x) in [
-        (Some(45), 4500, 548.),
-        (Some(60), 6000, 600.),
-        (None, 6500, 650.),
+        (Some(45), 4500, 758.),
+        (Some(70), 7000, 847.),
+        (None, 6500, 787.),
     ] {
         let reply = s.shell.update(&mut s.app, |shell, _| {
             shell.request(Request::Send(Action::Split(percent))).0
@@ -20,7 +20,7 @@ fn split_commands_preserve_the_preference_when_clamped() {
 
 #[test]
 fn dragging_keeps_question_scroll_and_both_selections() {
-    let mut s = Session::sized(1000., 480.);
+    let mut s = Session::sized(1210., 480.);
     let (_, id) = s.ask(None);
     s.open_fixture_question();
     s.hit("List");
@@ -31,15 +31,15 @@ fn dragging_keeps_question_scroll_and_both_selections() {
     let before = s.state();
     assert!(before.scroll.questions[1] < 0.);
     s.open_fixture_ticket("test-1.1");
-    s.press(650., 350.);
-    s.drag_to(680.);
+    s.press(787., 350.);
+    s.drag_to(820.);
     s.dispatch(PlatformInput::Scroll(ScrollEvent {
-        position: point(px(820.), px(350.)),
+        position: point(px(985.), px(350.)),
         delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
         ..Default::default()
     }));
-    s.release(680., 350.);
-    assert_eq!(s.divider_x(), px(680.));
+    s.release(820., 350.);
+    assert_eq!(s.divider_x(), px(820.));
     let after = s.state();
     assert_eq!(after.ticket_selection.as_deref(), Some("test-1.1"));
     assert_eq!(after.decisions, "Ticket");
@@ -55,19 +55,19 @@ fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
         let mut s = Session::open();
         s.hit(tab);
         s.open_fixture_ticket("test-1.1");
-        s.press(650., 350.);
-        s.drag_to(600.);
-        assert_eq!(s.divider_x(), px(600.));
+        s.press(787., 350.);
+        s.drag_to(775.);
+        assert_eq!(s.divider_x(), px(775.));
         s.list_key("escape");
-        s.release(600., 350.);
-        assert_eq!(s.divider_x(), px(650.));
+        s.release(775., 350.);
+        assert_eq!(s.divider_x(), px(787.));
         assert_eq!(s.state().layout, "SplitReading");
         s.list_key("f6");
         s.list_key("left");
-        assert_eq!(s.divider_x(), px(640.));
+        assert_eq!(s.divider_x(), px(777.));
         s.list_key("escape");
         assert_eq!(s.state().decisions, "Questions");
-        assert_eq!(s.divider_x(), px(640.));
+        assert_eq!(s.divider_x(), px(777.));
     }
 }
 
@@ -77,14 +77,14 @@ fn reading_from_focus_uses_and_restores_the_split() {
     s.hit("Hide decisions");
     s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().layout, "ReadingFromFocus");
-    s.press(650., 350.);
-    s.drag_to(600.);
-    s.release(600., 350.);
-    assert_eq!(s.divider_x(), px(600.));
+    s.press(787., 350.);
+    s.drag_to(775.);
+    s.release(775., 350.);
+    assert_eq!(s.divider_x(), px(775.));
     s.hit("Close");
     assert_eq!(s.state().layout, "Focused");
     s.hit("Show decisions");
-    assert_eq!(s.divider_x(), px(600.));
+    assert_eq!(s.divider_x(), px(775.));
 }
 
 impl Session {
@@ -108,10 +108,10 @@ impl Session {
 
 #[test]
 fn decision_strip_keeps_font_and_height_during_resize() {
-    let mut s = Session::sized(1200., 720.).on_list();
-    s.press(780., 350.);
+    let mut s = Session::sized(1260., 720.).on_list();
+    s.press(819., 350.);
     let mut baseline = None;
-    for x in [709., 710., 711., 900.] {
+    for x in [769., 770., 771., 960.] {
         s.drag_to(x);
         assert_eq!(s.divider_x(), px(x));
         let font = s.app.update(|cx| cx.global::<Targets>().1["Review desk"]);
@@ -123,7 +123,7 @@ fn decision_strip_keeps_font_and_height_during_resize() {
             assert!(b.bottom() <= header.bottom());
         }
     }
-    s.release(900., 350.);
+    s.release(960., 350.);
 }
 
 #[test]
@@ -156,9 +156,9 @@ fn desk_heading_stays_visible_across_scroll_drag_and_resize() {
     s.release(moved.x.into(), moved.y.into());
     s.bounds("Review desk");
     s.bounds("Switch queue");
-    s.press(650., 350.);
-    s.drag_to(700.);
-    s.release(700., 350.);
+    s.press(787., 350.);
+    s.drag_to(840.);
+    s.release(840., 350.);
     s.bounds("Review desk");
     assert!(!s.visible("‹"));
 }
@@ -210,40 +210,40 @@ fn panel_edges_follow_the_active_side_and_reader() {
 #[test]
 fn divider_drag_clamps_live_and_cancel_restores_start() {
     let mut s = Session::open().on_list();
-    assert_eq!(s.divider_x(), px(650.));
-    s.press(647., 350.);
-    s.drag_to(597.);
-    assert_eq!(s.divider_x(), px(600.));
+    assert_eq!(s.divider_x(), px(787.));
+    s.press(784., 350.);
+    s.drag_to(772.);
+    assert_eq!(s.divider_x(), px(775.));
     s.drag_to(20.);
-    assert_eq!(s.divider_x(), px(548.));
-    s.drag_to(970.);
-    assert_eq!(s.divider_x(), px(700.));
+    assert_eq!(s.divider_x(), px(758.));
+    s.drag_to(1170.);
+    assert_eq!(s.divider_x(), px(910.));
     s.list_key("escape");
-    s.release(970., 350.);
-    assert_eq!(s.divider_x(), px(650.));
+    s.release(1170., 350.);
+    assert_eq!(s.divider_x(), px(787.));
 }
 
 #[test]
 fn divider_remembers_share_and_double_click_resets_it() {
     let mut s = Session::open().on_list();
-    s.press(650., 350.);
-    s.drag_to(600.);
-    s.release(600., 350.);
+    s.press(787., 350.);
+    s.drag_to(847.);
+    s.release(847., 350.);
     s.hit("Hide decisions");
     s.hit("Show decisions");
-    assert_eq!(s.divider_x(), px(600.));
+    assert_eq!(s.divider_x(), px(847.));
     let mut s = s.restart(800.);
     assert_eq!(s.state().layout, "NarrowTickets");
     let mut s = s.restart(1500.);
-    assert_eq!(s.divider_x(), px(900.));
+    assert_eq!(s.divider_x(), px(1050.));
     s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
-        position: point(px(900.), px(350.)),
+        position: point(px(1050.), px(350.)),
         click_count: 2,
         ..Default::default()
     }));
-    s.release(900., 350.);
+    s.release(1050., 350.);
     assert_eq!(s.divider_x(), px(975.));
-    assert_eq!(s.restart(1000.).divider_x(), px(650.));
+    assert_eq!(s.restart(1210.).divider_x(), px(787.));
 }
 
 impl Session {
@@ -312,8 +312,8 @@ fn divider_click_leaves_no_ring() {
 fn divider_drag_only_changes_the_cursor_and_width() {
     let mut s = Session::rendered_split();
     s.press(779., 350.);
-    s.drag_to(716.);
-    assert_eq!(s.divider_x(), px(716.));
+    s.drag_to(769.);
+    assert_eq!(s.divider_x(), px(769.));
     s.assert_resize_cursor();
     s.assert_gap(false);
 }
@@ -322,13 +322,13 @@ fn divider_drag_only_changes_the_cursor_and_width() {
 fn divider_release_saves_width_without_leaving_a_ring() {
     let mut s = Session::rendered_split();
     s.press(779., 350.);
-    s.drag_to(716.);
-    s.release(716., 350.);
+    s.drag_to(769.);
+    s.release(769., 350.);
     s.assert_gap(false);
     let mut s = s.restart(658.);
     assert_eq!(s.state().layout, "NarrowTickets");
     assert!(!s.visible("Divider"));
-    assert_eq!(s.restart(1198.).divider_x(), px(716.));
+    assert_eq!(s.restart(1198.).divider_x(), px(769.));
 }
 
 #[test]
@@ -347,9 +347,9 @@ fn divider_keyboard_ring_is_distinct_from_the_active_edge() {
         s.list_key("right");
         assert_eq!(s.divider_x(), px(779.));
         s.press(779., 350.);
-        s.drag_to(716.);
+        s.drag_to(769.);
         s.list_key("escape");
-        s.release(716., 350.);
+        s.release(769., 350.);
         assert_eq!(s.divider_x(), px(779.));
     }
 }
@@ -359,14 +359,14 @@ fn divider_keyboard_and_lost_pointer() {
     let mut s = Session::open().on_list();
     s.list_key("f6");
     s.list_key("left");
-    assert_eq!(s.divider_x(), px(640.));
+    assert_eq!(s.divider_x(), px(777.));
     s.list_key("right");
-    assert_eq!(s.divider_x(), px(650.));
-    s.press(650., 350.);
-    s.drag_to(600.);
+    assert_eq!(s.divider_x(), px(787.));
+    s.press(787., 350.);
+    s.drag_to(775.);
     s.dispatch(PlatformInput::MouseExited(gpui::MouseExitEvent::default()));
     s.draw();
-    assert_eq!(s.divider_x(), px(650.));
+    assert_eq!(s.divider_x(), px(787.));
 }
 
 #[test]
@@ -374,9 +374,9 @@ fn divider_refits_an_untouched_graph() {
     let mut s = Session::open();
     s.graph();
     let before = s.state().pan;
-    s.press(650., 350.);
-    s.drag_to(600.);
-    s.release(600., 350.);
+    s.press(787., 350.);
+    s.drag_to(775.);
+    s.release(775., 350.);
     assert_ne!(s.state().pan, before);
     assert!(
         !s.records()
@@ -392,19 +392,19 @@ fn divider_and_graph_never_share_a_drag() {
     let surface = s.bounds("Graph surface");
     s.press(surface.center().x.into(), 300.);
     s.drag_to(480.);
-    s.drag_to(650.);
-    s.release(650., 350.);
-    assert_eq!(s.divider_x(), px(650.));
+    s.drag_to(787.);
+    s.release(787., 350.);
+    assert_eq!(s.divider_x(), px(787.));
     let pan = s.state().pan;
     assert!(
         s.records()
             .iter()
             .any(|r| matches!(r.detail, Detail::DragEnd { .. }))
     );
-    s.press(649., 350.);
-    s.drag_to(599.);
-    s.release(599., 350.);
-    assert_eq!(s.divider_x(), px(600.));
+    s.press(786., 350.);
+    s.drag_to(774.);
+    s.release(774., 350.);
+    assert_eq!(s.divider_x(), px(775.));
     assert_eq!(s.state().pan, pan);
     assert_eq!(
         s.records()

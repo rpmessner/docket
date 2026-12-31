@@ -627,7 +627,7 @@ impl Shell {
                 .right(Theme::inset())
                 .bottom(px(52.))
                 .w(px(324.))
-                .max_w(Pixels::from(self.single_width()))
+                .max_w(Pixels::from(self.footer_room()))
                 .child(controls)
                 .child(probe),
         )

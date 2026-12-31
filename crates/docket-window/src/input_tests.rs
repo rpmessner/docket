@@ -689,7 +689,7 @@ fn proposed_task(
 
 impl Session {
     fn open() -> Self {
-        Self::sized(1000., 720.)
+        Self::sized(1210., 720.)
     }
     fn on_list(mut self) -> Self {
         self.hit("List");
@@ -3271,15 +3271,16 @@ fn small_pointer_motion_still_selects_a_graph_card() {
 fn pan_is_one_press_and_one_end_with_the_final_pan() {
     let mut test = Session::open();
     test.graph();
-    test.press(200., 300.);
-    for x in [210., 220., 230.] {
+    let x = u32::from(test.bounds("Graph surface").center().x);
+    test.press(gpui::Pixels::from(x).into(), 300.);
+    for dx in [10, 20, 30] {
         test.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position: point(px(x), px(315.)),
+            position: point(gpui::Pixels::from(x.saturating_add(dx)), px(315.)),
             pressed_button: Some(MouseButton::Left),
             ..Default::default()
         }));
     }
-    test.release(230., 315.);
+    test.release(gpui::Pixels::from(x.saturating_add(30)).into(), 315.);
     let records = test.records();
     let pan = test.state().pan;
     assert!(

@@ -443,9 +443,12 @@ impl Shell {
             }
         }))
     }
+    pub(crate) fn footer_room(&self) -> u32 {
+        u32::from(self.size.width).saturating_sub(Theme::SINGLE_TRIM)
+    }
     pub(super) fn compact_footer(&self) -> bool {
         // Allow for both action groups, the stalled chip and the panel gutters.
-        self.single_width() < 570
+        self.footer_room() < 570
     }
 
     pub(crate) fn footer_panel(&self, t: Theme) -> Div {
@@ -509,7 +512,7 @@ impl Shell {
         // fits, use the short capacity wording. The row-measuring probe of the
         // repo footer cannot lay out this footer's selectable status text, so
         // this steps down at a fixed width.
-        let fit = if self.all_projects() && self.single_width() < ALL_PROJECTS_FULL_FOOTER_WIDTH {
+        let fit = if self.all_projects() && self.footer_room() < ALL_PROJECTS_FULL_FOOTER_WIDTH {
             FooterFit {
                 density: FooterDensity::ShortCapacity,
                 ..FooterFit::LEGACY
@@ -593,7 +596,7 @@ impl Shell {
             .copied()
             .find(|&density| {
                 let probe = build_row(FooterFit::probe(density), (None, None), cx).mx(px(0.));
-                u32::from(footer_width(probe, window, cx)) <= self.single_width()
+                u32::from(footer_width(probe, window, cx)) <= self.footer_room()
             })
             .unwrap_or(if offline_without_scope {
                 FooterDensity::WholeWords
@@ -607,7 +610,7 @@ impl Shell {
         let floors = if fit.short_title() {
             let probe = FooterFit::probe(density);
             let minimum = build_row(probe, (None, None), cx).mx(px(0.));
-            if u32::from(footer_width(minimum, window, cx)) > self.single_width() {
+            if u32::from(footer_width(minimum, window, cx)) > self.footer_room() {
                 return self.frame_footer(
                     build_row(self.stacked_footer_fit(), (None, None), cx),
                     t,
@@ -830,7 +833,7 @@ impl Shell {
         let state = docket_core::graph::State::Stalled;
         let ink = t.color(state);
         let label = format!("{count} stuck");
-        let tiny = self.single_width() < 300;
+        let tiny = self.footer_room() < 300;
         let chip = div()
             .id("stalled")
             .role(gpui::Role::Button)
@@ -924,11 +927,11 @@ impl Render for Shell {
             if self.compact_bar() != was_compact {
                 self.picker.sidebar_resized();
             }
-            self.resize_desk();
             self.record(docket_wire::Detail::Resize {
                 size: self.state().size,
             });
         }
+        self.resize_desk();
         self.scale = window.scale_factor();
         self.appearance = docket_platform::THEME_SOURCE.appearance(window.appearance());
         self.picker.prepare_tabs(cx);
@@ -958,7 +961,7 @@ impl Render for Shell {
 }
 impl Shell {
     fn ticket_header_visible(&self) -> bool {
-        !self.watched() && self.settings.is_none()
+        self.settings.is_none()
     }
 
     fn local_desk_page(
@@ -974,7 +977,7 @@ impl Shell {
         let board = self.board_page();
         let shared = self.ticket_header_visible();
         let mut header = if shared {
-            self.ticket_header(t, cx)
+            self.ticket_header(t, window, cx)
         } else {
             self.top_bar(t, cx)
         };
@@ -1036,8 +1039,8 @@ impl Shell {
             .children(self.issue_chat_notice(t))
             .children(self.request_detail(t, cx))
             .child(notices)
-            .child(body)
-            .children((!board).then(|| self.footer(t, window, cx)).flatten());
+            .child(body);
+        let frame = self.project_frame(content, t, window, cx);
         t.well(self.root_keys(window, cx))
             // Bubble last: Graph and the tab strip stop their own pans first.
             .on_scroll(cx.listener(|_, event, _, cx| Self::history_swipe(event, cx)))
@@ -1045,8 +1048,41 @@ impl Shell {
             .gap_0()
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
+            .child(frame)
+            .children(self.bottom_panels(t, cx))
+            .child(Self::monitor(cx.entity(), start))
+            .children((!shared).then(|| self.project_menu(t, cx)).flatten())
+            .children(self.context_menu(t, cx))
+    }
+
+    fn project_frame(
+        &self,
+        content: Div,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let footer = (!self.board_page())
+            .then(|| self.footer(t, window, cx))
+            .flatten()
+            .map(|footer| {
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(footer)
+                    .children(self.sidebar_footer_backdrop(cx))
+            });
+        let sidebar_menu = self
+            .ticket_header_visible()
+            .then(|| self.project_menu(t, cx))
+            .flatten();
+        stack()
+            .flex_1()
+            .min_h_0()
+            .gap_0()
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
@@ -1054,13 +1090,11 @@ impl Shell {
                         (self.sidebar_inset() > 0)
                             .then(|| self.project_sidebar(t, cx).ml(Theme::inset())),
                     )
-                    .child(content),
+                    .child(content)
+                    .children(self.project_sidebar_overlay(t, cx))
+                    .children(sidebar_menu),
             )
-            .children(self.bottom_panels(t, cx))
-            .child(Self::monitor(cx.entity(), start))
-            .children(self.project_sidebar_overlay(t, cx))
-            .children(self.project_menu(t, cx))
-            .children(self.context_menu(t, cx))
+            .children(footer)
     }
 
     /// The window's main body: the panes, or a project's settings screen when one is open.
@@ -1241,13 +1275,12 @@ impl Shell {
         if self.settings.is_some() {
             return root.capture_key_down(cx.listener(Self::settings_key));
         }
-        let root = root
-            .capture_key_down(cx.listener(Self::sidebar_key))
-            .capture_key_down(cx.listener(Self::menu_key));
+        let root = root.capture_key_down(cx.listener(Self::menu_key));
         if self.popup.open() {
             return root;
         }
         let root = root
+            .capture_key_down(cx.listener(Self::sidebar_key))
             .capture_key_down(cx.listener(Self::request_menu_key))
             .capture_key_down(cx.listener(Self::limits_key))
             .capture_key_down(cx.listener(Self::resume_key));

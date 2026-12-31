@@ -149,8 +149,17 @@ impl Shell {
                         .map(crate::hit!(badge_hit)),
                 )
             });
+        let project_menu = match choice {
+            Choice::All => None,
+            Choice::Project(root) => Some(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Project(root.clone()),
+            )),
+        };
         let choice = choice.clone();
         kit::flat_button(t, ("sidebar-project", pos), &label, face)
+            .relative()
+            .children(project_menu)
             .role(gpui::Role::Tab)
             .aria_selected(current)
             .tab_stop(tabbable)
@@ -191,7 +200,12 @@ impl Shell {
         choices
     }
 
-    fn choose_sidebar_scope(&mut self, choice: &Choice, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_sidebar_scope(
+        &mut self,
+        choice: &Choice,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.flush_wheel();
         let finder = self.finder();
         self.choose_scope(choice, cx);
@@ -364,15 +378,40 @@ impl Shell {
             .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
     }
 
+    fn sidebar_overlay_open(&self) -> bool {
+        self.ticket_header_visible()
+            && self.compact_bar()
+            && (self.picker.sidebar_open || self.picker.open())
+    }
+
+    pub(in crate::view) fn sidebar_footer_backdrop(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        (self.ticket_header_visible() && (self.picker.open() || self.sidebar_overlay_open())).then(
+            || {
+                div()
+                    .id("dismiss-sidebar-over-footer")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        if s.compact_bar() {
+                            s.close_sidebar(w, cx);
+                        } else {
+                            s.close_project_menu(w, cx);
+                        }
+                    }))
+            },
+        )
+    }
+
     pub(in crate::view) fn project_sidebar_overlay(
         &self,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        (self.ticket_header_visible()
-            && self.compact_bar()
-            && (self.picker.sidebar_open || self.picker.open()))
-        .then(|| {
+        self.sidebar_overlay_open().then(|| {
             div()
                 .absolute()
                 .inset_0()
@@ -388,8 +427,8 @@ impl Shell {
                     div()
                         .absolute()
                         .left(Theme::inset())
-                        .top(Theme::inset())
-                        .bottom(Theme::inset())
+                        .top_0()
+                        .bottom_0()
                         .max_w(gpui::Pixels::from(
                             u32::from(self.size.width)
                                 .saturating_sub(u32::from(Theme::inset()).saturating_mul(2)),

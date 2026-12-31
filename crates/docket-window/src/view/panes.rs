@@ -140,24 +140,31 @@ impl Shell {
             )
     }
 
-    pub(super) fn ticket_header(&self, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn ticket_header(
+        &mut self,
+        t: Theme,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let compact = self.single_width() < 900;
         let board = self.board_page();
+        let watched = self.watched();
         let tools = row()
             .min_w_0()
             .ml_auto()
             .gap_1()
             .children(
-                self.screen
-                    .list()
-                    .then(|| self.list_header_tools(t, compact, cx)),
+                (!watched && self.screen.list()).then(|| self.list_header_tools(t, compact, cx)),
             )
             .children(
-                (self.screen.graph() && self.finder_visible())
+                (!watched && self.screen.graph() && self.finder_visible())
                     .then(|| self.graph.zoom_controls(t, cx))
                     .flatten(),
             )
-            .children((!board && !self.desk.layout.narrow()).then(|| self.decisions_toggle(t, cx)));
+            .children(
+                (!watched && !board && !self.desk.layout.narrow())
+                    .then(|| self.decisions_toggle(t, cx)),
+            );
         row()
             .tab_group()
             .tab_index(2)
@@ -169,7 +176,11 @@ impl Shell {
             .bg(rgb(t.chrome))
             .map(crate::hit!("Ticket header"))
             .children(self.compact_bar().then(|| self.sidebar_trigger(t, cx)))
-            .child(self.header_tabs(t, cx))
+            .child(if watched {
+                self.decision_tabs(t, w, cx).flex_none()
+            } else {
+                row().child(self.header_tabs(t, cx))
+            })
             .child(
                 div()
                     .relative()
@@ -179,7 +190,11 @@ impl Shell {
             )
             .children(self.request_control_in_header(t, compact, cx))
             .children(self.update_pill_in_header(t, compact, cx))
-            .children(self.board_pull_notice(t, compact, cx))
+            .children(
+                (!watched)
+                    .then(|| self.board_pull_notice(t, compact, cx))
+                    .flatten(),
+            )
             .children(board.then(|| self.board_epic_control(t, compact, cx)))
             .child(tools)
             .on_key_down(crate::kit::tab_key)
@@ -689,7 +704,9 @@ impl Shell {
         if layout.split() || layout.decisions() {
             let right = self
                 .pane_frame(t, right_active, false)
-                .when(!bookends, |pane| pane.child(self.decision_tabs(t, w, cx)))
+                .when(!bookends && !self.watched(), |pane| {
+                    pane.child(self.decision_tabs(t, w, cx))
+                })
                 .map(|right| {
                     if layout.reading()
                         && let Some(repo) = self.repo()
@@ -705,6 +722,14 @@ impl Shell {
         if self.split_visible() {
             panes = panes.child(self.divider_view(t, cx));
         }
+        // Paired pictures were sized to both panes before the sidebar was added.
+        let modal = modal.map(|panel| {
+            if let Ok(inset) = i32::try_from(self.sidebar_inset()) {
+                panel.left(gpui::Pixels::from(f64::from(inset.saturating_neg())))
+            } else {
+                panel
+            }
+        });
         desk.child(panes.children(modal))
     }
 }

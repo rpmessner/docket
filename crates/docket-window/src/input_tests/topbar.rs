@@ -4,9 +4,13 @@ mod chips_evidence;
 mod request_evidence;
 mod running_hidden;
 
-pub(super) fn watch_selected(s: &mut Session) {
+pub(super) fn show_legacy_settings_bar(s: &mut Session) {
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.model.as_mut().unwrap().repos[shell.repo].health = crate::model::Health::Watched;
+        let model = shell.model.as_mut().unwrap();
+        let project = &mut model.repos[shell.repo];
+        project.health = crate::model::Health::Watched;
+        let root = project.root.clone();
+        shell.settings = Some(crate::view::SettingsScreen::open(model, &root));
         cx.notify();
     });
     s.draw();

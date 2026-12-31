@@ -136,6 +136,7 @@ fn pull_cards_keep_bounds_on_hover() {
 fn topbar_chips_keep_bounds_on_hover() {
     for width in [1198., 658.] {
         let mut s = topbar::sample(width);
+        s.show_project_sidebar();
         assert_still_under_hover(&mut s, "Open Review desk", &format!("topbar {width}"));
         pointer_away(&mut s);
     }

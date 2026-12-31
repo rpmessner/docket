@@ -345,7 +345,7 @@ fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
 #[test]
 fn pinned_project_opens_from_more() {
     let mut s = seven_projects(485., overflow_names(485.), 3);
-    topbar::watch_selected(&mut s);
+    topbar::show_legacy_settings_bar(&mut s);
     s.opens_from_more("+3 more need you", "build-automation", false);
 }
 

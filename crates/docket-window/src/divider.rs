@@ -43,8 +43,10 @@ pub(super) struct Divider {
     grab: i64,
 }
 
-fn clamp(width: u32, total: u32) -> u32 {
-    width.min(total.saturating_sub(DECISIONS)).max(TICKETS)
+fn clamp(width: u32, total: u32, sidebar: u32) -> u32 {
+    width
+        .min(total.saturating_sub(DECISIONS))
+        .max(TICKETS.saturating_add(sidebar))
 }
 
 impl Divider {
@@ -73,10 +75,11 @@ impl Divider {
     pub(super) fn dragging(&self) -> bool {
         self.state == State::Dragging
     }
-    pub(super) fn width(&self, total: u32) -> u32 {
+    pub(super) fn width(&self, total: u32, sidebar: u32) -> u32 {
         clamp(
             total.saturating_mul(self.share).saturating_add(FULL / 2) / FULL,
             total,
+            sidebar,
         )
     }
 }
@@ -96,7 +99,7 @@ impl Shell {
     }
     fn set_width(&mut self, width: u32) {
         let total = u32::from(self.size.width);
-        let width = clamp(width, total);
+        let width = clamp(width, total, self.sidebar_inset());
         if width != self.split_x() {
             self.divider.share = width
                 .saturating_mul(FULL)
