@@ -123,6 +123,11 @@ fn resolve(url: &str) -> Result<Store<'_>, Verdict> {
     Store::resolve(url, &config)
 }
 
+/// Whether the owner's saved approval covers this head. Reads no forge.
+pub(super) fn saved_approval(url: &str, head: &str) -> bool {
+    resolve(url).is_ok_and(|store| store.check(head) == Verdict::OwnerApproved)
+}
+
 pub(super) fn checkout(url: &str) -> io::Result<()> {
     #[derive(Serialize)]
     struct Location<'a, T> {

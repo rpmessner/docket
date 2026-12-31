@@ -402,7 +402,13 @@ impl Machine {
         action: Option<Action<'_>>,
     ) -> io::Result<(Option<Snapshot>, Slots)> {
         let settings = self.rank_settings(reader, settings)?;
-        self.read_slots(reader, config, &settings, Reader::Coordinator(action))
+        self.read_slots(
+            reader,
+            config,
+            &settings,
+            Reader::Coordinator(action),
+            pull_source,
+        )
     }
 
     pub(super) fn offer_to_foreman(
@@ -413,7 +419,17 @@ impl Machine {
         offer: &mut Offer<'_>,
     ) -> io::Result<()> {
         let settings = self.rank_settings(reader, settings)?;
-        let (_, slots) = self.read_slots(reader, config, &settings, Reader::Foreman(offer))?;
+        // This runs every few seconds. Open pulls only decide an offer for a
+        // project that enforces collisions, so nothing else asks the forge.
+        let pulls = |root: &Path| {
+            if config.collision_enforce.is_empty() {
+                Pulls::default()
+            } else {
+                pull_source(root)
+            }
+        };
+        let (_, slots) =
+            self.read_slots(reader, config, &settings, Reader::Foreman(offer), pulls)?;
         match slots {
             Slots::Paused(error) => Err(error),
             Slots::Unranked | Slots::Refused(_) | Slots::Ranked(_) => Ok(()),
@@ -426,6 +442,7 @@ impl Machine {
         config: &Config,
         settings: &SlotSettings,
         mode: Reader<'_>,
+        pulls: impl Fn(&Path) -> Pulls + Sync,
     ) -> io::Result<(Option<Snapshot>, Slots)> {
         self.read_with(
             reader,
@@ -434,7 +451,7 @@ impl Machine {
             mode,
             Read {
                 snapshot: herdr::snapshot,
-                pulls: pull_source,
+                pulls,
                 data_dir: docket_platform::data_dir(),
                 poll: None,
                 notify: |lines: &[WaitLine]| self.notify(reader, config, lines),

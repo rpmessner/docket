@@ -9,6 +9,9 @@ use std::{
 
 pub(super) type Merges = BTreeMap<String, jiff::Timestamp>;
 
+/// Merge times only order Done, so a slow read is enough. Retry reads at once.
+const REFRESH: Duration = Duration::from_secs(300);
+
 pub(super) struct Reading {
     at: Instant,
     pub(super) merged: Merges,
@@ -37,7 +40,7 @@ impl Shell {
                 self.home
                     .landed
                     .get(&repo.root)
-                    .is_none_or(|reading| reading.at.elapsed() >= Duration::from_secs(15))
+                    .is_none_or(|reading| reading.at.elapsed() >= REFRESH)
             })
             .map(|repo| Request {
                 root: repo.root.clone(),

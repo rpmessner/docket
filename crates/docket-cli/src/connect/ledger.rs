@@ -14,6 +14,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -28,6 +29,23 @@ struct Records {
 pub(crate) struct Ledger {
     file: PathBuf,
     records: Records,
+    /// The last forge read of each merge ask still waiting, by run and ask.
+    merge_reads: BTreeMap<(String, String), MergeRead>,
+}
+
+struct MergeRead {
+    at: Instant,
+    seen: actions::Local,
+}
+
+impl MergeRead {
+    /// Read again when docket itself saw something change, such as the owner's
+    /// Approve. Otherwise only catch up with changes made on GitHub.
+    fn due(&self, now: actions::Local) -> bool {
+        const CATCH_UP: Duration = Duration::from_secs(300);
+        const APPROVED: Duration = Duration::from_secs(60);
+        self.seen != now || self.at.elapsed() >= if now.approved { APPROVED } else { CATCH_UP }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,7 +145,11 @@ impl Ledger {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Records::default(),
             Err(error) => return Err(error),
         };
-        Ok(Self { file, records })
+        Ok(Self {
+            file,
+            records,
+            merge_reads: BTreeMap::new(),
+        })
     }
 
     fn save(&self) -> io::Result<()> {
@@ -550,7 +572,17 @@ impl Ledger {
             let Some(filed) = run.asks.get(&ask) else {
                 continue;
             };
-            if let Some(answer) = actions::answer(run, filed, refresh) {
+            let mut read_forge = false;
+            if refresh && let Filed::Merge { pull, commit, .. } = filed {
+                let key = (run.id.clone(), ask.clone());
+                let seen = actions::local(run, pull, commit);
+                read_forge = self.merge_reads.get(&key).is_none_or(|last| last.due(seen));
+                if read_forge {
+                    let at = Instant::now();
+                    self.merge_reads.insert(key, MergeRead { at, seen });
+                }
+            }
+            if let Some(answer) = actions::answer(run, filed, read_forge) {
                 if answer.covers_pin()
                     && let Some(Filed::Merge { approved, .. }) = run.asks.get_mut(&ask)
                 {
@@ -753,4 +785,40 @@ fn valid_stage(stage: &[String]) -> Result<(), Refused> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MergeRead, actions::Local};
+    use docket_core::column::Column;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_waiting_merge_is_read_again_only_for_a_change_or_a_slow_catch_up() {
+        let waiting = Local {
+            approved: false,
+            column: Some(Column::Blocked),
+        };
+        let approved = Local {
+            approved: true,
+            ..waiting
+        };
+        let merged = Local {
+            column: Some(Column::Review),
+            ..waiting
+        };
+        let read = |seconds, seen| MergeRead {
+            at: Instant::now()
+                .checked_sub(Duration::from_secs(seconds))
+                .expect("earlier"),
+            seen,
+        };
+        assert!(!read(200, waiting).due(waiting));
+        assert!(read(300, waiting).due(waiting));
+        assert!(read(1, waiting).due(approved));
+        assert!(read(1, waiting).due(merged));
+        // A failed read after Approve is retried, but not every round.
+        assert!(!read(30, approved).due(approved));
+        assert!(read(60, approved).due(approved));
+    }
 }

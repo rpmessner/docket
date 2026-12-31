@@ -152,7 +152,7 @@ esac
         super::executable::install(
             &self.home.join("bin/gh"),
             concat!(
-                "#!/bin/sh\ncase \"$1 $2\" in\n",
+                "#!/bin/sh\necho \"$1 $2\" >> \"$HOME/gh-calls\"\ncase \"$1 $2\" in\n",
                 "'pr view') case \"$3\" in\n",
                 "*/43) /usr/bin/cat \"$HOME/work-pull.json\" ;;\n",
                 "*) /usr/bin/cat \"$HOME/pull.json\" ;;\nesac ;;\n",
@@ -1331,6 +1331,23 @@ fn a_refused_offer_warns_the_coordinator_once() {
     );
     machine.exec(&["column", "clear", &ticket]);
     assert_eq!(card(&machine, &ticket).column(), Column::Ready);
+}
+
+#[test]
+fn offering_work_asks_github_nothing() {
+    let machine = Machine::new();
+    machine.forge();
+    let ticket = machine.ticket("Start without the forge");
+    schedule_card(&machine, &ticket);
+    let calls = machine.home.join("gh-calls");
+    if calls.exists() {
+        fs::remove_file(&calls).expect("forget the setup's reads");
+    }
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    assert_eq!(start(&peer.next()).2, ticket);
+    peer.disconnect();
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
 }
 
 #[test]
