@@ -366,7 +366,7 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "checkout" | "restore" if broad || computed => RESTORE,
         "push" => return push(args),
-        "add" | "apply" | "mv" | "commit" => {
+        "add" | "am" | "apply" | "mv" | "commit" | "update-index" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout
                 || dir.as_os_str().as_encoded_bytes().contains(&0)
@@ -380,8 +380,8 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                 if batch.git_writes == GitWrites::None {
                     batch.git_writes = GitWrites::WithoutIndexCheck;
                 }
-                // Worktree-only and opted-in patches can change what a later Git write selects.
-                batch.unchecked_effects |= verb == "apply";
+                // These forms can change what a later Git write selects, without a path preflight.
+                batch.unchecked_effects |= matches!(verb, "am" | "apply" | "update-index");
             }
             return Ok(());
         }

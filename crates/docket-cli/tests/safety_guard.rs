@@ -647,6 +647,87 @@ mod tests {
         }
     }
 
+    #[test]
+    fn opaque_git_index_and_mailbox_writes_require_python_opt_in() {
+        let donor = repo();
+        put(donor.path().join("new.py"), "# from a mailbox patch\n");
+        git(donor.path(), &["add", "new.py"]);
+        git(donor.path(), &["commit", "-qm", "new Python from mailbox"]);
+        let mailbox = Command::new("git")
+            .current_dir(donor.path())
+            .envs(super::support::sandbox(donor.path()))
+            .args(["format-patch", "-1", "--stdout"])
+            .output()
+            .unwrap();
+        assert!(mailbox.status.success(), "{mailbox:?}");
+        let dir = repo();
+        let root = dir.path();
+        fs::File::create(root.join("new.mbox"))
+            .unwrap()
+            .write_all(&mailbox.stdout)
+            .unwrap();
+        put(root.join("staged.py"), "# stage with update-index\n");
+        for command in ["git am new.mbox", "git update-index --add staged.py"] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("allow_python = true"), "{out:?}");
+        }
+        for command in [
+            "git am --abort",
+            "git am --quit",
+            "git am --show-current-patch=diff",
+            "git update-index --refresh",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        git(root, &["am", "new.mbox"]);
+        git(root, &["cat-file", "-e", "HEAD:new.py"]);
+        git(root, &["update-index", "--add", "staged.py"]);
+        let out = docket(root).args(["check", "--json"]).output().unwrap();
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["staged.py"],
+            "{out:?}"
+        );
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        for command in ["git am new.mbox", "git update-index --add staged.py"] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn pi_file_tools_normalize_at_paths_before_discovering_the_repo() {
+        let dir = repo();
+        let outside = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder = root.join("dir with space");
+        fs::create_dir(&folder).unwrap();
+        for (name, path, code) in [
+            ("write", format!("@{}/fresh.py", root.display()), 2),
+            ("edit", format!("@{}/existing.py", root.display()), 0),
+            (
+                "write",
+                format!("{}/fresh.py", folder.display()).replace(' ', "\u{a0}"),
+                2,
+            ),
+        ] {
+            let path = serde_json::to_string(&path).unwrap();
+            let payload = format!(r#"{{"toolName":"{name}","input":{{"path":{path}}}}}"#);
+            let out = hook(outside.path(), &payload);
+            assert_eq!(out.status.code(), Some(code), "{payload}: {out:?}");
+        }
+    }
+
     fn git(root: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(root)

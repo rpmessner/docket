@@ -213,10 +213,37 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         return Ok(true);
     }
     match subcommand {
+        "am" => mailbox_import(args),
+        "update-index" => direct_index_write(args),
         "mv" => move_paths::check(cwd, &root, args),
         "apply" => patch::check(cwd, &root, args),
         _ => check_add(cwd, &root, args),
     }
+}
+
+fn mailbox_import(args: &[&str]) -> Result<bool, String> {
+    if matches!(
+        args,
+        ["--abort"
+            | "--quit"
+            | "--show-current-patch"
+            | "--show-current-patch=raw"
+            | "--show-current-patch=diff"
+            | "-h"]
+    ) {
+        return Ok(false);
+    }
+    Err("git am can commit new file paths without a separate index check; use an explicit diff with git apply, or set allow_python = true in docket.toml if the repo opts in".into())
+}
+
+fn direct_index_write(args: &[&str]) -> Result<bool, String> {
+    if matches!(
+        args,
+        ["--refresh" | "--really-refresh" | "--show-index-version" | "-h"]
+    ) {
+        return Ok(false);
+    }
+    Err("docket cannot check paths introduced by git update-index; use git add with explicit paths, or set allow_python = true in docket.toml if the repo opts in".into())
 }
 
 fn check_add(cwd: &Path, root: &Path, args: &[&str]) -> Result<bool, String> {

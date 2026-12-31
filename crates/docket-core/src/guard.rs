@@ -111,15 +111,26 @@ impl HookEvent {
                 .as_deref()
                 .filter(|path| !path.is_empty())
                 .ok_or("PreToolUse payload has no file path")?;
-            let target = if self.tool_call.is_some() {
-                target.strip_prefix('@').unwrap_or(target)
-            } else {
-                target
-            };
+            if self.tool_call.is_some() || matches!(tool, "edit" | "write") {
+                return python::write_path(&cwd, &normalize_tool_path(target));
+            }
             return python::write_path(&cwd, target);
         }
         Ok(())
     }
+}
+
+fn normalize_tool_path(path: &str) -> String {
+    // Pi and Antigravity normalize these pasted path forms before opening the file.
+    path.strip_prefix('@').unwrap_or(path).replace(
+        |ch| {
+            matches!(
+                ch,
+                '\u{a0}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+            )
+        },
+        " ",
+    )
 }
 
 fn check_patch(patch: &str, cwd: &Path) -> Result<(), String> {
