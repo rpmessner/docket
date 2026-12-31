@@ -8,7 +8,7 @@ use docket_core::{
 use std::io::Write as _;
 
 #[test]
-fn stale_gate_appears_in_window_stalled_summary_and_list_chip() {
+fn stale_gate_appears_in_window_stalled_summary() {
     let mut s = Session::sized(1642., 685.);
     let root = s.dir.path().join("alpha");
     let stalled_id = "test-1.1";
@@ -86,5 +86,4 @@ fn stale_gate_appears_in_window_stalled_summary_and_list_chip() {
     ] {
         assert!(row.why.contains(detail), "{}", row.why);
     }
-    s.bounds("1 stuck");
 }

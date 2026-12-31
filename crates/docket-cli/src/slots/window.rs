@@ -1,7 +1,4 @@
-use super::{
-    Config, Machine, Path, PathBuf, Read, Reader, Repository, Slots, allocation_of,
-    allocation_usage, io, poll::Poll,
-};
+use super::{Config, Machine, Path, PathBuf, Read, Reader, Repository, Slots, io, poll::Poll};
 use docket_core::store_paths;
 use docket_core::{capacity::BuildSettings, herdr};
 use docket_platform::FileStamp;
@@ -189,7 +186,6 @@ fn observe(
         return Ok(SlotObservation {
             snapshot: herdr::window_snapshot().into_iter().next(),
             slots: SlotReading::Loading,
-            allocation: None,
         });
     };
     let settings = machine.rank_settings(
@@ -211,23 +207,12 @@ fn observe(
             notify: |lines: &[super::WaitLine]| machine.notify(reader, &config, lines),
         },
     )?;
-    let usage = match (&snapshot, &slots) {
-        (Some(snapshot), Slots::Ranked(reading)) => allocation_usage(&limits, snapshot, reading),
-        _ => None,
-    };
-    let allocation = limits
-        .global
-        .map(|total| allocation_of(total, settings, usage));
     let slots = match slots {
         Slots::Ranked(reading) => SlotReading::Ranked(reading),
         Slots::Paused(error) => SlotReading::paused(&error),
         Slots::Unranked | Slots::Refused(_) => SlotReading::Loading,
     };
-    Ok(SlotObservation {
-        snapshot,
-        slots,
-        allocation,
-    })
+    Ok(SlotObservation { snapshot, slots })
 }
 
 #[cfg(test)]

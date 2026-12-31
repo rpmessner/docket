@@ -394,15 +394,7 @@ impl Shell {
             .and_then(|m| m.unreadable_step_records.get(&root))
             .map_or(&[][..], Vec::as_slice);
         list = list.children(unreadable.iter().map(|id| step_warning(t, id)));
-        // The footer already explains the current missing or ambiguous route.
-        // Preserve unrelated send failures and receipts from an earlier route.
-        let route_problem = self
-            .model
-            .as_ref()
-            .and_then(|m| m.routes.get(&root))
-            .filter(|link| link.route.address().is_none())
-            .map(|link| link.route.to_string());
-        if let Some(results) = self.result_list(&root, route_problem.as_deref(), t, cx) {
+        if let Some(results) = self.result_list(&root, None, t, cx) {
             list = list.child(results);
         }
         let (mut open, mut done): (Vec<_>, Vec<_>) = self

@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod project;
+pub use project::open_project_chat;
+
 const BUDGET: Duration = Duration::from_secs(4);
 const PROMPT: &str = "You are owner-chat. Read and follow ~/.agents/skills/dispatch/chat.md. Run orient read-only. Answer the owner from docket, pull requests and build documents. Record requests as tickets and instructions; file questions from this conversation. Never launch or steer builds, publish, merge or close work. Record those requests for the coordinator instead.";
 pub const SESSION_HOOK: &str = "agy-chat-session-hook";
@@ -66,8 +69,11 @@ pub(super) fn terminal(hc: &Client, addr: &str, end: Instant) -> io::Result<Term
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let t: Terminal = snapshot_query(hc, &["get", addr, "--json"], end)?;
-    if t.address.as_deref() != Some(addr) || !t.live() {
-        return Err(io::Error::other("Terminal is no longer live"));
+    if t.address.as_deref() != Some(addr) {
+        return Err(io::Error::other("Herdr returned a different terminal"));
+    }
+    if !t.live() {
+        return Err(io::Error::other(super::Refused("terminal finished")));
     }
     Ok(t)
 }
@@ -257,17 +263,7 @@ pub(super) fn agy_args(
     model: &str,
     (id, prompt): (Option<&str>, &str),
 ) -> io::Result<Vec<OsString>> {
-    let name = project_name(main);
-    let mut args = terminal_args(
-        role,
-        main,
-        space,
-        &name,
-        match role {
-            Role::OwnerChat => "agy-chat",
-            Role::Coordinator => "agy-coord",
-        },
-    );
+    let mut args = terminal_args(role, main, space);
     args.extend(["--label".into(), "session-agent=agy".into()]);
     if role == Role::Coordinator {
         args.extend(["--label".into(), format!("session-model={model}").into()]);
@@ -320,25 +316,18 @@ fn project_name(main: &Path) -> String {
     }
 }
 
-fn terminal_args(
-    role: Role,
-    main: &Path,
-    space: &str,
-    project: &str,
-    suffix: &str,
-) -> Vec<OsString> {
-    let mut args: Vec<OsString> = [
-        "run",
-        "--bg",
-        "--outlive-parent",
-        "--no-parent",
-        "--json",
-        "--name",
-    ]
-    .map(OsString::from)
-    .into();
+fn terminal_args(role: Role, main: &Path, space: &str) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["run", "--bg", "--outlive-parent", "--no-parent", "--json"]
+        .map(OsString::from)
+        .into();
+    // Herdr names are globally unique, but owner chat identity is the main checkout path.
+    if role == Role::Coordinator {
+        args.extend([
+            "--name".into(),
+            format!("{}-agy-coord", project_name(main)).into(),
+        ]);
+    }
     args.extend([
-        format!("{project}-{suffix}").into(),
         "--cwd".into(),
         main.as_os_str().into(),
         "--label".into(),
@@ -350,16 +339,43 @@ fn terminal_args(
 }
 
 fn live_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<Terminal>> {
-    let list: super::Listing =
-        snapshot_query(hc, &["ls", "--label", "role=owner-chat", "--json"], end)?;
-    let mut chat = None;
-    for row in list.local_terminals() {
-        let t = terminal(hc, &row.address, end)?;
-        if belongs(&t, main, "owner-chat") && chat.replace(t).is_some() {
-            return Err(io::Error::other("More than one live project chat in Herdr"));
-        }
+    let mut chats = live_project_roles(hc, main, Role::OwnerChat, end)?;
+    if chats.len() > 1 {
+        return Err(io::Error::other("More than one live project chat in Herdr"));
     }
-    Ok(chat)
+    Ok(chats.pop())
+}
+
+fn live_project_roles(
+    hc: &Client,
+    main: &Path,
+    role: Role,
+    end: Instant,
+) -> io::Result<Vec<Terminal>> {
+    let label = format!("role={}", role.label());
+    let scan = || {
+        let list: super::Listing = snapshot_query(hc, &["ls", "--label", &label, "--json"], end)
+            .map_err(|error| project::unreachable(&error))?;
+        let mut found = Vec::new();
+        for row in list
+            .local_terminals()
+            .filter(|row| matches!(row.state, super::State::Live))
+        {
+            let t = terminal(hc, &row.address, end)?;
+            if belongs(&t, main, role.label()) {
+                found.push(t);
+            }
+        }
+        Ok(found)
+    };
+    // Restart once rather than use a partial roster to decide whether to launch.
+    scan().or_else(|error| {
+        if super::stale_terminal(&error) {
+            scan()
+        } else {
+            Err(error)
+        }
+    })
 }
 
 #[derive(Deserialize)]
@@ -395,7 +411,7 @@ pub fn ensure_claude(main: &Path, coordinator: &str) -> io::Result<String> {
         Some(id) => id.clone(),
         None => new_claude_session()?,
     };
-    let mut args = terminal_args(Role::OwnerChat, main, space, &project_name(main), "chat");
+    let mut args = terminal_args(Role::OwnerChat, main, space);
     args.extend([
         "--label".into(),
         format!("session={session}").into(),
@@ -437,6 +453,18 @@ fn chat_in_space(chat: &Terminal, main: &Path, space: &str) -> io::Result<String
 }
 
 fn claude_history(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<String>> {
+    Ok(interrupted_chat(hc, main, end)?
+        .filter(|labels| {
+            labels
+                .session_agent
+                .as_deref()
+                .is_none_or(|agent| agent == "claude")
+        })
+        .and_then(|labels| labels.session)
+        .filter(|id| valid_session(id)))
+}
+
+fn interrupted_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<super::Labels>> {
     let list: super::Listing = snapshot_query(
         hc,
         &["ls", "--all", "--label", "role=owner-chat", "--json"],
@@ -447,7 +475,11 @@ fn claude_history(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<S
         .local_terminals()
         .filter(|row| matches!(row.state, super::State::Finished))
     {
-        let row: Terminal = snapshot_query(hc, &["get", &entry.address, "--json"], end)?;
+        let row: Terminal = match snapshot_query(hc, &["get", &entry.address, "--json"], end) {
+            Ok(row) => row,
+            Err(error) if super::terminal_refusal(&error) == Some("terminal not found") => continue,
+            Err(error) => return Err(error),
+        };
         if !row.live()
             && row.address.as_deref() == Some(&entry.address)
             && belongs(&row, main, Role::OwnerChat.label())
@@ -458,18 +490,11 @@ fn claude_history(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<S
             recent = Some(row);
         }
     }
-    let session = recent
-        .filter(|row| matches!(row.exit_code, Some(129 | 143)))
-        .and_then(|row| row.labels)
-        .filter(|labels| {
-            labels
-                .session_agent
-                .as_deref()
-                .is_none_or(|agent| agent == "claude")
+    Ok(recent
+        .filter(|row| {
+            matches!(row.signal, Some(1 | 15)) || matches!(row.exit_code, Some(129 | 143))
         })
-        .and_then(|labels| labels.session)
-        .filter(|id| valid_session(id));
-    Ok(session)
+        .and_then(|row| row.labels))
 }
 
 fn new_claude_session() -> io::Result<String> {
@@ -561,20 +586,28 @@ pub fn ensure(
     }
     let model =
         model.ok_or_else(|| io::Error::other("The Antigravity chat is no longer running"))?;
-    install_guard(&work, Role::OwnerChat)?;
-    let id = session(&work)?;
-    let command = start_command(main, &work, &space, model, id.as_deref())?;
+    start_agy(&hc, main, &work, &space, model)
+}
+
+fn start_agy(
+    hc: &Client,
+    main: &Path,
+    work: &Path,
+    space: &str,
+    model: &str,
+) -> io::Result<String> {
+    install_guard(work, Role::OwnerChat)?;
+    let id = session(work)?;
+    let command = start_command(main, work, space, model, id.as_deref())?;
+    let end = scan_deadline(BUDGET)?;
     let started: LaunchReply = super::run(hc.command()?.args(command), end)?;
-    let new = terminal(&hc, &started.address, end)?;
-    if !belongs(&new, main, "owner-chat")
-        || !managed(&new)
-        || new.labels.as_ref().and_then(|l| l.space.as_deref()) != Some(space.as_str())
-    {
+    let new = terminal(hc, &started.address, end)?;
+    if !managed(&new) {
         return Err(io::Error::other(
             "Herdr did not confirm the Antigravity chat",
         ));
     }
-    Ok(started.address)
+    chat_in_space(&new, main, space)
 }
 
 /// Focus a verified live chat in the desktop app, allowing time for terminal adoption.

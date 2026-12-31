@@ -1,4 +1,4 @@
-use crate::{Shell, kit, theme::Theme, view::FooterFit};
+use crate::{Shell, kit, theme::Theme};
 use docket_core::{
     Repository,
     coordinator::{
@@ -8,54 +8,6 @@ use docket_core::{
 };
 use gpui::{Div, div, prelude::*, rgb};
 use std::path::Path;
-
-fn initiative_button(
-    t: Theme,
-    fit: FooterFit,
-    narrow: bool,
-    verb: &str,
-    title: &str,
-    suffix: &str,
-    state: kit::State,
-) -> gpui::Stateful<Div> {
-    let label = format!("{verb} {title} {suffix}");
-    #[cfg(test)]
-    let target = label.clone();
-    let id = "initiative-action";
-    // The densities above ShortTitle all keep the whole title. Only when even the
-    // tightest of them does not fit the row does the word stand in for it.
-    let button = if fit.short_title() {
-        // Sighted users read the word; the accessible name keeps the whole title.
-        super::footer_button(t, id, format!("{verb} epic {suffix}"), state, narrow, false)
-            // Tests and automation still find the button by its whole name.
-            .map(crate::hit!(label.clone()))
-            .aria_label(label)
-    } else {
-        super::footer_button(t, id, label, state, narrow, fit.stacked)
-    };
-    button.when(state == kit::State::Disabled, |b| {
-        b.opacity(1.)
-            .text_color(rgb(t.colors[0]))
-            .bg(rgb(t.wash(t.colors[0], 10)))
-            .border_color(rgb(t.wash(t.colors[0], 35)))
-            .map(crate::hit!(target))
-    })
-}
-
-// Where the button says "epic" the tooltip names the epic it stands for.
-fn action_tooltip(fit: FooterFit, verb: &str, title: &str, summary: String) -> String {
-    if fit.short_title() {
-        format!("{verb} {title} coordinator · {summary}")
-    } else {
-        summary
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Placement {
-    Footer(FooterFit),
-    Home,
-}
 
 struct Coverage {
     label: &'static str,
@@ -145,39 +97,6 @@ impl Shell {
         ))
     }
 
-    fn selected_initiative(&self) -> Option<&str> {
-        let repo = self.repo()?;
-        if self.all_projects() || self.checkout_root()? != repo.root {
-            return None;
-        }
-        let ticket = if self.home_finder() {
-            self.home_epic()
-                .map(|(_, epic)| epic.id.as_str())
-                .or(self.selected.as_deref())
-        } else if self.screen.graph() && self.graph.on_map() {
-            self.graph.map.highlight.as_deref()
-        } else {
-            self.selected.as_deref()
-        }?;
-        repo.initiative(ticket)
-    }
-
-    pub(crate) fn has_scoped_footer(&self, root: &Path) -> bool {
-        self.selected_initiative()
-            .is_some_and(|id| self.scoped_link(root, id).is_some())
-    }
-
-    pub(crate) fn initiative_line(
-        &self,
-        fit: FooterFit,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let id = self.selected_initiative()?;
-        let repo = self.repo()?;
-        self.initiative_control(repo, repo.get(id)?, Placement::Footer(fit), t, cx)
-    }
-
     pub(crate) fn home_epic_coordinator(
         &self,
         repo: &Repository,
@@ -185,43 +104,24 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        self.initiative_control(repo, epic, Placement::Home, t, cx)
-    }
+        // Only the Board epic header has a coordinator control.
 
-    fn initiative_control(
-        &self,
-        repo: &Repository,
-        epic: &docket_core::Ticket,
-        placement: Placement,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
         let root = repo.root.as_path();
         let id = epic.id.as_str();
         let title = &epic.title;
         let link = self.scoped_link(root, id)?;
         let coverage = self.coverage(root, id)?;
-        let fit = match placement {
-            Placement::Footer(fit) => fit,
-            Placement::Home => FooterFit::LEGACY,
-        };
         let key = (link.main.clone(), id.to_owned());
-        let narrow = self.narrow_window();
-        let row = match placement {
-            Placement::Footer(_) => super::footer_action_row(narrow, fit.stacked),
-            Placement::Home => div().flex().items_center().flex_wrap().gap_2().min_w_0(),
-        };
-        let message =
-            |id, text: String| super::message_with_detail(id, text.clone(), text, fit, t, cx);
-        let button = |verb, suffix, state| match placement {
-            Placement::Footer(_) => initiative_button(t, fit, narrow, verb, title, suffix, state),
-            Placement::Home => kit::secondary(
+        let row = div().flex().items_center().flex_wrap().gap_2().min_w_0();
+        let message = |id, text| super::message(id, text, t, cx);
+        let button = |verb, suffix, state| {
+            kit::secondary(
                 t,
                 "home-epic-coordinator",
                 format!("{verb} epic {suffix}"),
                 state,
             )
-            .aria_label(format!("{verb} {title} {suffix}")),
+            .aria_label(format!("{verb} {title} {suffix}"))
         };
         let pending = match self.connections.scoped_pending.get(&key) {
             Some(State::Starting) => Some("Starting"),
@@ -269,25 +169,17 @@ impl Shell {
         let root = root.to_owned();
         let id = id.to_owned();
         let original = link.clone();
-        let detail = action_tooltip(fit, verb, title, summary);
+        let detail = summary;
         Some(
             row.child(
                 button(verb, "coordinator", kit::State::Rest)
                     .tooltip(move |_, cx| cx.new(|_| super::Tip(detail.clone(), t)).into())
                     .map(crate::hit!("scope action"))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        let selected = match placement {
-                            Placement::Footer(_) => {
-                                shell.checkout_root() == Some(&root)
-                                    && shell.selected_initiative() == Some(&id)
-                            }
-                            Placement::Home => {
-                                shell.home_finder()
-                                    && shell.home_epic().is_some_and(|(repo, epic)| {
-                                        repo.root == root && epic.id == id
-                                    })
-                            }
-                        };
+                        let selected = shell.home_finder()
+                            && shell
+                                .home_epic()
+                                .is_some_and(|(repo, epic)| repo.root == root && epic.id == id);
                         if selected && shell.scoped_link(&root, &id) == Some(&original) {
                             shell.initiative_action(&root, &id, &original, event, cx);
                         }
@@ -331,7 +223,7 @@ impl Shell {
             let (root, id, observed, result) = cx
                 .background_spawn(async move {
                     let (observed, result) =
-                        super::start::launch(&config, &root, Some(&id), &original, &command, event);
+                        super::start::launch(&config, &root, &id, &original, &command, event);
                     (root, id, observed, result)
                 })
                 .await;
@@ -371,19 +263,6 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    impl Shell {
-        pub(crate) fn start_in_flight(&mut self) {
-            let id = self.selected_initiative().unwrap().to_owned();
-            let link = self
-                .scoped_link(self.checkout_root().unwrap(), &id)
-                .unwrap();
-            let next = step(link.state(false), Event::Start).unwrap();
-            self.connections
-                .scoped_pending
-                .insert((link.main.clone(), id), next.to);
-        }
-    }
 
     #[test]
     fn only_a_unique_live_scope_can_offer_focus() {
@@ -433,28 +312,5 @@ mod tests {
             assert_eq!(coverage.label, label);
             assert_eq!(coverage.action, event);
         }
-    }
-
-    #[test]
-    fn the_tooltip_holds_the_full_title_where_the_button_says_epic() {
-        let fit = |density| FooterFit {
-            density,
-            ..FooterFit::LEGACY
-        };
-        let title = "Search archived projects across every remote workspace";
-        let word = action_tooltip(
-            fit(crate::view::FooterDensity::ShortTitle),
-            "Focus",
-            title,
-            "Live".into(),
-        );
-        assert_eq!(word, format!("Focus {title} coordinator · Live"));
-        let whole = action_tooltip(
-            fit(crate::view::FooterDensity::Condensed),
-            "Focus",
-            title,
-            "Live".into(),
-        );
-        assert_eq!(whole, "Live");
     }
 }

@@ -251,7 +251,7 @@ fn dock_contains_caption_and_tools() {
         assert!(
             dock.left() >= px(0.)
                 && dock.right() <= px(f32::from(width))
-                && dock.bottom() <= px(818.)
+                && dock.bottom() <= s.viewport_bottom()
         );
         assert!(
             caption.left() >= dock.left()

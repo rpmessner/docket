@@ -7,11 +7,9 @@ use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod approval_retry;
-mod chrome;
 mod marked_pull;
 mod onboarding;
 mod reflow;
-mod resume;
 mod scoped;
 mod send_back;
 mod slots;
@@ -32,19 +30,8 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
         assert!(first.join("hc").is_file());
         return true;
     }
-    // Keep the renamed runner on its own filesystem: copying a running test
-    // binary into /tmp can race parallel child spawns with ETXTBSY.
-    let bin = if test == "coordinator_controls" {
-        tempfile::tempdir_in(env::current_exe().unwrap().parent().unwrap())
-    } else {
-        tempfile::tempdir()
-    }
-    .expect("bin");
-    if test.starts_with("resume::") {
-        resume::recording_herdr(bin.path());
-    } else {
-        recording_herdr(bin.path());
-    }
+    let bin = tempfile::tempdir().expect("bin");
+    recording_herdr(bin.path());
     recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
@@ -309,8 +296,8 @@ fn watched_connections_never_offer_start_or_choice() {
         s.draw();
         assert_pull_only(&mut s);
         s.shell.update(&mut s.app, |shell, _| {
-            assert_eq!(shell.connection_text(&root, false), None);
-            assert_eq!(shell.connection_text(&root, true), None);
+            assert_eq!(shell.connection_text(&root), None);
+            assert_eq!(shell.connection_text(&root), None);
         });
     }
 }
@@ -533,7 +520,7 @@ fn watched_approval() {
         assert_pull_only(&mut fresh);
         fresh.shell.update(&mut fresh.app, |shell, _| {
             assert_eq!(
-                shell.connection_text(&root, false).as_deref(),
+                shell.connection_text(&root).as_deref(),
                 Some("Coordinator: lead")
             );
             assert!(!shell.split_visible());
@@ -1481,77 +1468,11 @@ fn coordinator_at(root: &Path) {
 }
 
 #[test]
-fn session_before_start() {
-    if !isolated("session_before_start") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(
-        config,
-        "repos = [{root:?}]\ncoordinator_start = '/bin/false'"
-    )
-    .expect("write");
-    install(&mut s, Model::read(config.path()));
-    coordinator_at(&root);
-    s.hit("List");
-    install(&mut s, Model::read(config.path()));
-    assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::Targets>()
-                .0
-                .contains_key("Start repo coordinator + chat")
-        );
-    });
-}
-
-#[test]
-fn session_between_render_and_click() {
-    if !isolated("session_between_render_and_click") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    let bin = env::temp_dir();
-    stub(&bin, "touch \"$TMPDIR/unexpected\"");
-    let launcher = bin.join("probe");
-    fs::rename(bin.join("gh"), &launcher).expect("launcher");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(
-        config,
-        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
-    )
-    .expect("config");
-    install(&mut s, Model::read(config.path()));
-    s.hit("List");
-    s.bounds("Start repo coordinator + chat");
-    coordinator_at(&root);
-    s.hit("Start repo coordinator + chat");
-    assert!(!bin.join("unexpected").exists());
-    s.bounds("Focus repo coordinator + chat");
-}
-
-#[test]
 fn ended_coordinator() {
     if !isolated("ended_coordinator") {
         return;
     }
     let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
-test "$1" = --pair || exit 2
-echo "$3" > "$TMPDIR/root"
-echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
-echo 'alpha: resumed t38 at t42'
-: > "$TMPDIR/chat"
-echo 'alpha-chat: started at t44'"#,
-    );
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);
         let root = s.dir.path().join("alpha");
@@ -1575,560 +1496,20 @@ echo 'alpha-chat: started at t44'"#,
         }
         fs::File::create(bin.join("normal")).unwrap();
         reload(&mut s, None);
-        s.hit("List");
-        s.bounds("Start repo coordinator + chat");
+        assert!(rx.try_recv().is_err(), "clean exit is not a hangup");
         fs::remove_file(bin.join("normal")).unwrap();
-        fs::File::create(bin.join("offline")).unwrap();
-        reload(&mut s, None);
-        fs::remove_file(bin.join("offline")).unwrap();
         coordinator_at(&root);
         reload(&mut s, None);
-        s.bounds("Focus repo coordinator + chat");
-        assert!(rx.try_recv().is_err());
+        assert!(rx.try_recv().is_err(), "own coordinator is still live");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, Some("t99"));
-        let resume = s.bounds("Resume coordinator");
-        assert!(!s.visible("Start a new one"));
-        assert!(!s.visible("global-focus"));
-        assert!(resume.right() < s.bounds("build indicator").left());
-        s.shell.update(&mut s.app, |shell, _| {
-            let text = shell.connection_text(&root, true).unwrap();
-            assert!(
-                text.starts_with("Coordinator ended ") && text.ends_with(" ago · lead (global)")
-            );
-        });
-        watch_shot(&mut s, &format!("ended-global-{width}"));
         assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
-        assert!(!s.visible("lead (global)"));
-        s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.bounds("Focus repo coordinator + chat");
-        fs::remove_file(bin.join("root")).unwrap();
-        reload(&mut s, None);
-        watch_shot(&mut s, &format!("ended-{width}"));
-        s.hit("Resume coordinator");
-        s.bounds("Focus repo coordinator + chat");
-        assert!(rx.try_recv().is_err());
-        assert_eq!(
-            fs::read_to_string(bin.join("calls")).unwrap(),
-            format!(
-                "--pair\n--focus\n{0}\n--pair\n--focus\n{0}\n",
-                root.display()
-            )
-        );
-        fs::remove_file(bin.join("root")).unwrap();
-        fs::File::create(bin.join("other")).unwrap();
-        reload(&mut s, None);
-        s.bounds("Resume coordinator");
-        assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
-        for file in ["calls", "other", "ended", "ended-ms"] {
-            fs::remove_file(bin.join(file)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn covered_coordinator_warning() {
-    if !isolated("covered_coordinator_warning") {
-        return;
-    }
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    writeln!(
-        fs::File::create(env::temp_dir().join("dead-label")).unwrap(),
-        "{}",
-        s.dir.path().join("alpha").display()
-    )
-    .unwrap();
-    reload(&mut s, Some("t99"));
-    s.hit("List");
-    watch_shot(&mut s, "dead-label");
-    s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
-    s.bounds("Start repo coordinator + chat");
-    assert!(!s.visible("global-focus"));
-}
-
-#[test]
-fn global_unsupported() {
-    if !isolated("global_unsupported") {
-        return;
-    }
-    let bin = env::temp_dir();
-    stub(&bin, "echo usage >&2; echo unknown --global >&2; exit 2");
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    s.hit("All projects tab");
-    s.hit("List");
-    s.hit("global-start");
-    s.bounds("Update coordinator-start to manage the global coordinator.");
-    assert!(!s.visible("Start repo coordinator + chat"));
-}
-
-#[test]
-fn global_controls() {
-    if !isolated("global_controls") {
-        return;
-    }
-    let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"echo "$*" >> "$TMPDIR/calls"
-case "$*" in
-'--global --focus --expect t99') echo 'global: focused t99' ;;
-'--global --focus'|'--global --focus --fresh')
- touch "$TMPDIR/global"
- if test -f "$TMPDIR/global-ended" && test "$#" = 2; then
-   echo 'global: last coordinator t90 ended by hang-up at noon'
-   echo 'global: resumed t90 at t99'
- else echo 'global: started at t99'; fi ;;
-*) exit 2 ;;
-esac"#,
-    );
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 689.);
-        stub(s.dir.path(), "echo '[]'");
-        reload(&mut s, None);
-        s.hit("All projects tab");
-        s.hit("List");
-        s.bounds("No global coordinator");
-        assert!(!s.visible("Start repo coordinator + chat"));
-        s.hit("Start global coordinator");
-        s.bounds("Global coordinator · Live");
-        assert!(!s.visible("Global coordinator: t99"));
-        let position = s.bounds("Global coordinator · Live").center();
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        s.draw();
-        s.wait(1000);
-        s.draw();
-        s.bounds("Tooltip Global coordinator · Live · t99");
-        // Simulate a loaded host during Focus's live identity check.
-        let read = bin.join("focus-read");
-        if !read.exists() {
-            fs::File::create(bin.join("slow-focus")).unwrap();
-        }
-        s.hit("global-focus");
-        assert!(read.exists());
-        watch_shot(&mut s, &format!("present-{width}"));
-        for (flag, message) in [
-            (
-                "several",
-                "Remove extra role=global-coordinator labels from t98, t99. Keep one.",
-            ),
-            (
-                "both",
-                "t99 has both roles. Remove role=coordinator or role=global-coordinator.",
-            ),
-        ] {
-            fs::File::create(bin.join(flag)).unwrap();
-            reload(&mut s, None);
-            s.bounds(message);
-            assert!(!s.visible("global-focus"));
-            fs::remove_file(bin.join(flag)).unwrap();
-        }
-        fs::File::create(bin.join("global-ended")).unwrap();
-        fs::remove_file(bin.join("global")).unwrap();
-        reload(&mut s, None);
-        s.bounds("Global coordinator ended");
-        assert!(!s.visible("global-fresh"));
-        watch_shot(&mut s, &format!("global-ended-{width}"));
-        s.hit("global-resume");
-        s.bounds("Global coordinator · Live");
-        assert_eq!(
-            fs::read_to_string(bin.join("calls")).unwrap(),
-            "--global --focus\n--global --focus --expect t99\n--global --focus\n"
-        );
-        for file in ["calls", "global", "global-ended"] {
-            fs::remove_file(bin.join(file)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn old_launcher() {
-    if !isolated("old_launcher") {
-        return;
-    }
-    let bin = env::temp_dir();
-    let launcher = bin.join("coordinator-start");
-    stub(
-        &bin,
-        r#"echo "$*" >> "$TMPDIR/calls"
-if test -f "$TMPDIR/updated"; then
-  test "$1" = --pair || exit 1
-  shift
-  : > "$TMPDIR/chat"
-  echo 'harbor-inventory-chat: started at t44'
-elif test "$1" = --pair; then
-  echo 'usage: coordinator-start [-h] [--global] [--focus] [--expect ADDRESS]' >&2
-  read -r flag < "$TMPDIR/flag"
-  echo "coordinator-start: error: unrecognized arguments: $flag" >&2
-  echo 'extra detail' >&2
-  exit 2
-fi
-test "$1" = --focus && test "$#" = 2 || exit 1
-echo "$2" > "$TMPDIR/root"
-echo 'harbor-inventory: started at t42'"#,
-    );
-    fs::rename(bin.join("gh"), &launcher).unwrap();
-    let notice = "Chat not started: update coordinator-start for paired sessions.";
-    for (width, flag, change) in [
-        (658., "--focus", "other-failure"),
-        (658., "--pair", "footer"),
-        (1198., "--pair", "footer"),
-    ] {
-        writeln!(fs::File::create_new(bin.join("flag")).unwrap(), "{flag}").unwrap();
-        let mut s = Session::sized(width, 689.);
-        s.app
-            .simulate_window_scale_factor_change(s.handle.into(), 1.);
-        stub(s.dir.path(), "echo '[]'");
-        let root = s.dir.path().join("harbor-inventory");
-        fs::rename(s.dir.path().join("alpha"), &root).unwrap();
-        let mut config = tempfile::NamedTempFile::new().unwrap();
-        writeln!(
-            config,
-            "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
-        )
-        .unwrap();
-        install(&mut s, Model::read(config.path()));
-        s.hit("List");
-        s.hit("Start repo coordinator + chat");
-        s.draw();
-        if let Some(folder) = env::var_os("FK5_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, cx| {
-                shell.graph.capture_motion = Some(cx.reduce_motion());
-                let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-                shell.graph.capture_motion = None;
-                assert!(!bytes.is_empty(), "{reply:?}");
-                bytes
-            });
-            fs::File::create_new(Path::new(&folder).join(format!("{change}-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
-        }
-        let calls = fs::read_to_string(bin.join("calls")).unwrap();
-        fs::remove_file(bin.join("calls")).unwrap();
-        fs::remove_file(bin.join("flag")).unwrap();
-        if flag == "--focus" {
-            s.bounds("coordinator-start: error: unrecognized arguments: --focus");
-            s.bounds("Start repo coordinator + chat");
-            assert_eq!(calls, format!("--pair --focus {}\n", root.display()));
-            continue;
-        }
-        assert_eq!(
-            calls,
-            format!("--pair --focus {0}\n--focus {0}\n", root.display())
-        );
-        s.bounds("Focus repo coordinator + chat");
-        s.bounds(notice);
-        fs::remove_file(bin.join("root")).unwrap();
-        fs::File::create_new(bin.join("updated")).unwrap();
-        install(&mut s, Model::read(config.path()));
-        s.hit("Start repo coordinator + chat");
-        s.bounds("Focus repo coordinator + chat");
-        assert!(!s.visible(notice));
-        for file in ["calls", "root", "chat", "updated"] {
-            fs::remove_file(bin.join(file)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn coordinator_controls() {
-    if !isolated("coordinator_controls") {
-        return;
-    }
-    let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
-test "$1" = --pair || exit 2
-shift
-test "$1" = --focus || exit 2
-printf '%s\n' "$PATH" "$(command -v docket)" > "$TMPDIR/path"
-if test "$2" = --expect; then
-  test "$#" = 4 || exit 2
-  echo "alpha: already running at $3"
-else
-  test "$#" = 2 || exit 2
-  echo "$2" > "$TMPDIR/root"
-  echo 'alpha: started at t42'
-fi
-if test -f "$TMPDIR/chat"; then echo 'alpha-chat: already running at t44'; else
-  : > "$TMPDIR/chat"
-  echo 'alpha-chat: started at t44'
-fi"#,
-    );
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 689.);
-        let root = s.dir.path().join("alpha");
-        stub(s.dir.path(), "echo '[]'");
-        reload(&mut s, None);
-        s.hit("List");
-        watch_shot(&mut s, &format!("none-{width}"));
-        s.hit("Start repo coordinator + chat");
-        watch_shot(&mut s, &format!("connected-{width}"));
-        fs::remove_file(bin.join("chat")).expect("chat started");
-        let mut expected_path = env::var("PATH").unwrap();
-        if docket_platform::herdr::desktop_path().unwrap().is_some() {
-            use std::fmt::Write as _;
-            write!(
-                expected_path,
-                ":{}/.local/bin:/opt/homebrew/bin:/usr/local/bin",
-                bin.display()
-            )
-            .unwrap();
-            fs::File::create(bin.join("app-down")).unwrap();
-            s.hit("Focus repo coordinator + chat");
-            s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
-            assert!(!bin.join("chat").exists());
-            fs::remove_file(bin.join("app-down")).unwrap();
-        }
-        s.hit("Focus repo coordinator + chat");
-        assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
-        let exe = env::current_exe().unwrap();
-        assert_eq!(
-            fs::read_to_string(bin.join("path")).unwrap(),
-            format!(
-                "{}:{}\n{}\n",
-                exe.parent().unwrap().display(),
-                expected_path,
-                exe.display()
-            )
-        );
-        fs::remove_file(bin.join("root")).expect("gone");
         reload(&mut s, Some("t99"));
-        watch_shot(&mut s, &format!("global-{width}"));
-        assert!(!s.visible("Coordinator: lead (global)"));
-        s.bounds("Global coordinator t99 covers alpha");
-        assert!(!s.visible("global-focus"));
-        s.bounds("coordinator is deprecated. Use role=global-coordinator.");
-        s.hit("Start repo coordinator + chat");
-        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.hit("Focus repo coordinator + chat");
-        assert_eq!(
-            fs::read_to_string(bin.join("calls")).expect("calls"),
-            format!(
-                "--pair\n--focus\n{0}\n--pair\n--focus\n--expect\nt42\n{0}\n--pair\n--focus\n{0}\n--pair\n--focus\n--expect\nt42\n{0}\n",
-                root.display()
-            )
-        );
-        for file in ["calls", "root", "chat"] {
-            fs::remove_file(bin.join(file)).expect("reset");
+        assert!(rx.try_recv().is_err(), "same hangup alerts only once");
+        for file in ["ended", "ended-ms"] {
+            fs::remove_file(bin.join(file)).unwrap();
         }
     }
-}
-
-#[test]
-fn coordinator_failures() {
-    if !isolated("coordinator_failures") {
-        return;
-    }
-    let bin = env::temp_dir();
-    let mut s = Session::sized(658., 689.);
-    let root = s.dir.path().join("alpha");
-    stub(s.dir.path(), "echo '[]'");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    let launcher = bin.join("not installed");
-    writeln!(
-        config,
-        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
-    )
-    .expect("config");
-    install(&mut s, Model::read(config.path()));
-    s.hit("List");
-    s.hit("Start repo coordinator + chat");
-    s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
-    stub(
-        &bin,
-        r#"echo "$*" >> "$TMPDIR/calls"
-if test "$1" = --pair; then shift; elif test -f "$TMPDIR/chat-failed" || test -f "$TMPDIR/incomplete"; then echo 'alpha: focused t42'; exit 0; fi
-if test -f "$TMPDIR/incomplete"; then echo 'alpha: already running at t42'; exit 0; fi
-test "$2" = --expect || exit 1
-if test -f "$TMPDIR/chat-failed"; then echo 'cannot start chat' >&2; exit 1; fi
-if test -f "$TMPDIR/old"; then
-  echo 'usage: coordinator-start [--focus] [repo]' >&2
-  echo 'unrecognized arguments: --expect' >&2
-  exit 2
-fi
-echo 'Terminal t42 is gone.' >&2
-echo 'extra detail' >&2
-/bin/mv "$TMPDIR/root" "$TMPDIR/gone"
-exit 1"#,
-    );
-    fs::rename(bin.join("gh"), launcher).expect("launcher");
-    coordinator_at(&root);
-    install(&mut s, Model::read(config.path()));
-    fs::File::create_new(bin.join("old")).expect("old");
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("This launcher cannot focus: update coordinator-start");
-    install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
-    fs::remove_file(bin.join("old")).expect("updated");
-    fs::File::create_new(bin.join("chat-failed")).unwrap();
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("cannot start chat");
-    fs::remove_file(bin.join("chat-failed")).unwrap();
-    fs::File::create_new(bin.join("incomplete")).unwrap();
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("This launcher cannot focus: update coordinator-start");
-    fs::remove_file(bin.join("incomplete")).unwrap();
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("Terminal t42 is gone.");
-    s.bounds("Start repo coordinator + chat");
-    coordinator_at(&root);
-    install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("Terminal t42 is gone."));
-    fs::remove_file(bin.join("root")).expect("gone");
-    fs::File::create_new(bin.join("offline")).expect("offline");
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("Herdr is offline.");
-    assert!(!s.visible("Start repo coordinator + chat"));
-    assert_eq!(
-        fs::read_to_string(bin.join("calls")).expect("calls"),
-        format!(
-            "--pair --focus --expect t42 {0}\n--focus --expect t42 {0}\n",
-            root.display()
-        )
-        .repeat(3)
-            + &format!("--pair --focus --expect t42 {}\n", root.display())
-    );
-}
-
-#[test]
-fn start_live_session() {
-    if !isolated("start_live_session") {
-        return;
-    }
-    let mut s = Session::open();
-    let root = s.dir.path().join("alpha");
-    let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"test "$1" = --pair || exit 2
-shift
-test "$1" = --focus || exit 2
-echo "$2" >> "$TMPDIR/launches"
-if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
-echo "$2" > "$TMPDIR/root"
-echo 'alpha: started at t42'
-: > "$TMPDIR/chat"
-echo 'alpha-chat: started at t44'"#,
-    );
-    let launcher = bin.join("launch probe");
-    fs::rename(bin.join("gh"), &launcher).expect("launcher");
-    stub(s.dir.path(), "echo '[]'");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(config, "repos = [{root:?}]\ncoordinator_start = 'wrong'\n[coordinator_starts]\n{root:?} = {launcher:?}").expect("write");
-    let load = || Model::read(config.path());
-    fs::File::create_new(bin.join("offline")).expect("offline");
-    install(&mut s, load());
-    s.hit("List");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::Targets>()
-                .0
-                .contains_key("Start repo coordinator + chat")
-        );
-    });
-    fs::remove_file(bin.join("offline")).expect("online");
-    install(&mut s, load());
-    s.bounds("Runs launch probe");
-    s.check_selectable("No coordinator", "No coordinator");
-    s.check_selectable("Runs launch probe", "Runs launch");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::TextTargets>()
-                .0
-                .contains_key("Start repo coordinator + chat")
-        );
-    });
-    fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Start repo coordinator + chat");
-    s.bounds("cannot start probe");
-    fs::remove_file(bin.join("fail-start")).expect("success");
-    s.hit("Start repo coordinator + chat");
-    install(&mut s, load());
-    assert_eq!(
-        fs::read_to_string(bin.join("launches")).expect("launches"),
-        format!("{0}\n{0}\n", root.display())
-    );
-    s.bounds("Focus repo coordinator + chat");
-}
-
-#[test]
-fn unlabelled_requires_click() {
-    if !isolated("unlabelled_requires_click") {
-        return;
-    }
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    coordinator_at(&root);
-    let bin = env::temp_dir();
-    fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
-    reload(&mut s, None);
-    s.hit("List");
-    assert!(!s.visible("Focus repo coordinator + chat"));
-    assert!(!bin.join("labels").exists());
-    s.hit("choose t42");
-    assert_eq!(
-        fs::read_to_string(bin.join("labels")).unwrap(),
-        "label t42 role=coordinator --json\n"
-    );
-    s.bounds("Focus repo coordinator + chat");
-}
-
-#[test]
-fn choose_live_session() {
-    use docket_core::coordinator::link::State;
-    if !isolated("choose_live_session") {
-        return;
-    }
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    coordinator_at(&root);
-    fs::File::create_new(env::temp_dir().join("two")).expect("two");
-    reload(&mut s, Some("t999"));
-    let config = s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_ref().expect("model").routing.clone()
-    });
-    let observe = || {
-        config
-            .link(&root, &docket_core::herdr::snapshot())
-            .expect("configured")
-    };
-    assert_eq!(observe().state(false), State::Choose);
-    s.shell.update(&mut s.app, |shell,_| {
-        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("A coordinator has not been chosen for alpha. · Configured address unavailable: t999"));
-    });
-    assert_eq!(observe().stale, ["t999"]);
-    s.hit("List");
-    s.check_selectable("t43 · t43 · pi · age unknown", "t43");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::TextTargets>()
-                .0
-                .contains_key("Use this one")
-        );
-    });
-    s.hit("choose t43");
-    assert_eq!(
-        fs::read_to_string(env::temp_dir().join("labels")).expect("labels"),
-        "label t43 role=coordinator --json\nlabel t42 role= --json\n"
-    );
-    let link = observe();
-    assert_eq!(link.route.address(), Some("t43"));
-    assert_eq!(link.state(false), State::Own);
-    assert_eq!(link.state(true), State::Trouble);
 }
 
 fn design_ticket(root: &Path) {
@@ -2228,32 +1609,6 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         assert!(state.coordinator_warnings[&alpha].contains("1 answer is waiting"));
         s.hit(repo);
         s.hit("List");
-        if repo == "alpha" {
-            let panel = s.bounds("footer panel");
-            let warning = s.bounds("coordinator warning");
-            let builds = s.bounds("build indicator");
-            assert!(
-                warning.right() < builds.left() || warning.bottom() < builds.top(),
-                "warning {warning:?} overlaps Limit {builds:?}"
-            );
-            for cell in [warning, builds] {
-                assert!(
-                    cell.left() >= panel.left()
-                        && cell.right() <= panel.right()
-                        && cell.top() >= panel.top()
-                        && cell.bottom() <= panel.bottom(),
-                    "{cell:?} outside {panel:?}"
-                );
-            }
-        } else {
-            s.app.update(|cx| {
-                assert!(
-                    !cx.global::<super::Targets>()
-                        .0
-                        .contains_key("coordinator warning")
-                );
-            });
-        }
     }
 }
 
@@ -2285,7 +1640,7 @@ fn legacy_parking_does_not_silence_question_answers() {
     assert!(!s.visible("global-focus"));
     assert!(!s.visible("global-start"));
     s.shell.update(&mut s.app, |shell, _| {
-        assert!(shell.connection_text(&root, false).is_some());
+        assert!(shell.connection_text(&root).is_some());
         assert!(shell.coordinator_warning(&root).is_none());
     });
     s.hit("Questions");
@@ -2324,12 +1679,7 @@ fn unlisted_repo_has_no_wake_target() {
         ] {
             crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
         }
-        assert!(shell.connection_text(&root, false).is_none());
-        assert!(
-            shell
-                .connection_panel(&root, crate::theme::Theme::default(), cx)
-                .is_none()
-        );
+        assert!(shell.connection_text(&root).is_none());
     });
     s.app.run_until_parked();
     assert_eq!(messages(), "");
@@ -2750,8 +2100,7 @@ fn two_tickets_one_build() {
         s.bounds("Board card test-2").origin.x
     );
     s.hit("List");
-    s.bounds("1 running");
-    s.bounds("Limit: 8");
+    s.bounds("1 building");
     assert_eq!(messages(), "");
 }
 
@@ -2847,6 +2196,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
         return;
     }
     let mut s = Session::open();
+    assert!(!s.visible("Building count"));
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     let path = root.join("tickets/test-1.1.md");
@@ -2871,6 +2221,10 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
 
     // Coordinator t99 is live: self-build is building, not stale_claim, not stalled.
     reload_override(&mut s);
+    s.bounds("1 building");
+    if let Some(dir) = env::var_os("DOCKET_PROJECT_CHAT_SHOTS") {
+        s.save_offscreen_fixture(dir, "self-build-sidebar");
+    }
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();
@@ -2894,6 +2248,19 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
             .any(|row| row.id == "test-1.1")
     );
 
+    let bin = env::temp_dir();
+    fs::File::create_new(bin.join("parallel")).unwrap();
+    for (labels, expected) in [
+        ("test-2,test-3", "2 building"),
+        ("test-1.1,test-2", "1 building"),
+    ] {
+        writeln!(fs::File::create(bin.join("build")).unwrap(), "{labels}").unwrap();
+        reload_override(&mut s);
+        s.bounds(expected);
+    }
+    fs::remove_file(bin.join("parallel")).unwrap();
+    fs::remove_file(bin.join("build")).unwrap();
+
     // Coordinator t99 finishes ($TMPDIR/root makes t99 finished and t42 live): stalled again.
     writeln!(
         fs::File::create(env::temp_dir().join("root")).unwrap(),
@@ -2902,6 +2269,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
     )
     .unwrap();
     reload_override(&mut s);
+    assert!(!s.visible("Building count"));
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();

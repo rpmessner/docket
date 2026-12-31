@@ -10,7 +10,6 @@ use std::{fs, io::Write, time::Duration};
 use crate::pulls::tests::HEAD;
 mod answered;
 mod board_lanes;
-mod checkins;
 mod colours;
 mod design;
 mod divider;
@@ -18,7 +17,6 @@ mod dock;
 mod dock_badge;
 mod docket_web_shots;
 mod finished;
-mod footer_menus;
 mod graph_backlog;
 mod graph_factory;
 mod graph_fit;
@@ -586,7 +584,6 @@ mod approved_work;
 mod card_titles;
 mod chat;
 mod choose_project;
-mod footer_scope;
 mod idle_reads;
 mod ledger;
 mod list_sign;
@@ -1182,9 +1179,16 @@ impl Session {
             ScrollDelta::Lines(point(0., 1.)),
         );
     }
+    fn viewport_bottom(&mut self) -> gpui::Pixels {
+        self.app
+            .update_window(self.handle.into(), |_, window, _| {
+                window.viewport_size().height
+            })
+            .unwrap()
+    }
     fn reveal_work_target(&mut self, label: &str) {
         let top = self.bounds("Decision strip").bottom();
-        let bottom = self.bounds("footer panel").top();
+        let bottom = self.viewport_bottom();
         for _ in 0..20 {
             let target = self.bounds(label);
             let scroll = if target.top() < top {
@@ -3048,113 +3052,6 @@ fn drawer_document_and_back_from_both_screens() {
         assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     }
 }
-#[test]
-fn build_limit_click_survives_an_in_flight_reload() {
-    let mut s = Session::open();
-    let root = s.dir.path().join("alpha");
-    let snapshot = || {
-        let mut model = Model::default();
-        model.add_repo(docket_core::Repository::load(&root).expect("load"));
-        model
-    };
-    s.hit("List");
-    s.hit("build indicator");
-    let started = std::time::Instant::now();
-    let stale = snapshot();
-    s.hit("Repo (test)-+");
-    let label = "alpha: unknown of 1";
-    assert!(s.visible(label));
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.install(stale, started, cx);
-    });
-    s.draw();
-    assert!(s.visible(label), "pre-click reload reverted the repo limit");
-    s.shell.update(&mut s.app, |shell, cx| {
-        let now = std::time::Instant::now();
-        assert!(shell.install(snapshot(), now, cx));
-    });
-    s.draw();
-    assert!(s.visible(label));
-}
-
-#[test]
-fn build_limit_clicks_before_redraw_accumulate() {
-    let mut s = Session::open();
-    s.hit("List");
-    s.hit("build indicator");
-    let position = s.bounds("Repo (test)-+").center();
-    s.app
-        .update_window(s.handle.into(), |_, window, cx| {
-            for _ in 0..3 {
-                window.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                window.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-            }
-        })
-        .expect("rapid clicks");
-    s.draw();
-    let path = s.dir.path().join("alpha/.git/docket/build-limit");
-    assert_eq!(fs::read_to_string(&path).expect("repo limit"), "3");
-    assert!(s.visible("alpha: unknown of 3"));
-    s.hit("−");
-    assert_eq!(fs::read_to_string(path).expect("repo limit"), "2");
-    assert!(s.visible("alpha: unknown of 2"));
-}
-
-#[test]
-fn builds_button_opens_limit_controls() {
-    let mut session = Session::open().on_list();
-    let path = session.dir.path().join("config.toml");
-    session.shell.update(&mut session.app, |shell, _| {
-        shell.model.as_mut().expect("loaded").config_path = path.clone();
-    });
-    session.hit("build indicator");
-    session.draw();
-    assert!(session.records().iter().any(
-        |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
-    ));
-    let store = session.dir.path().join("alpha/.git/docket");
-    fs::File::create_new(&store).expect("invalid store");
-    session.hit("Repo (test)-+");
-    assert!(session.visible("Running in all projects: unknown · Approved work waits for Herdr"));
-    session.shell.update(&mut session.app, |shell, _| {
-        let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
-        assert_eq!(prefix.as_deref(), Some("test"));
-        assert!(reason.contains("Build limit not saved"));
-    });
-    fs::remove_file(&store).expect("restore");
-    session.hit("Repo (test)-+");
-    session.shell.update(&mut session.app, |shell, _| {
-        assert!(shell.limit_error.is_none());
-    });
-    assert_eq!(
-        fs::read_to_string(store.join("build-limit")).expect("repo cap"),
-        "1"
-    );
-    assert!(!path.exists());
-    session.hit("Repo (test)-Clear");
-    assert!(!store.join("build-limit").exists());
-    session.hit("Global-+");
-    assert!(session.visible("Limit for all projects: 1"));
-    session.hit("Global-−");
-    assert!(session.visible("Limit for all projects: 0"));
-    session.hit("Global-Clear");
-    assert!(session.visible("Set limit for all projects"));
-}
-
 #[test]
 fn clicks_name_the_list_ticket_repo_and_controls() {
     let mut test = Session::open();

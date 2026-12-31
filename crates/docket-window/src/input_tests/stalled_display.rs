@@ -138,14 +138,14 @@ fn break_question(root: &Path) {
 }
 
 #[test]
-fn board_keeps_stuck_work_in_progress_and_list_shows_the_diagnostic_count() {
+fn board_keeps_stuck_work_in_progress_and_window_reports_the_diagnostics() {
     let mut s = fixture(1600., false);
     s.bounds("Column In progress (12)");
     for n in 1..=4 {
         s.bounds(&format!("Board card {}", id(n)));
     }
     s.click_target("List");
-    s.bounds("4 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 4);
     let root = s.dir.path().join("alpha");
     let ids: std::collections::BTreeSet<_> = s.state().stalled[&root]
         .iter()
@@ -155,26 +155,20 @@ fn board_keeps_stuck_work_in_progress_and_list_shows_the_diagnostic_count() {
 }
 
 #[test]
-fn stuck_chip_returns_to_the_board_without_reclassifying_cards() {
-    let mut s = fixture(1198., false).on_list();
-    s.click_target("4 stuck");
-    assert_eq!(s.state().tickets, "Home");
-    s.bounds("Column In progress (12)");
-    s.bounds("Column Blocked (0)");
-}
-
-#[test]
 fn a_herdr_outage_keeps_the_last_successful_stuck_count() {
     for width in [1198., 658.] {
         let mut s = fixture(width, false).on_list();
-        s.bounds("4 stuck");
+        assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 4);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
             cx.notify();
         });
         s.draw();
-        s.bounds("footer panel");
-        assert!(s.visible("4 stuck"), "{width}px: last count disappeared");
+        assert_eq!(
+            s.state().stalled.values().map(Vec::len).sum::<usize>(),
+            4,
+            "{width}px: last count disappeared"
+        );
     }
 }
 
@@ -193,7 +187,7 @@ fn unreadable_question_leaves_its_saved_wait_blocked_on_board_and_list() {
 #[test]
 fn unreadable_question_does_not_increase_stalled_count() {
     let mut s = fixture(658., true).on_list();
-    s.bounds("4 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 4);
 }
 
 fn rank_claim(s: &mut Session, stopped: bool) {
@@ -273,12 +267,12 @@ fn rank_claim(s: &mut Session, stopped: bool) {
 fn prepared_claim_in_the_slot_line_is_not_stalled() {
     let mut s = fixture_with_slot(1198., false, true).on_list();
     rank_claim(&mut s, false);
-    s.bounds("3 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 3);
     s.bounds("List harbor-02 Ready");
 }
 
 #[test]
-fn grant_lapses_share_the_home_list_and_footer_stall() {
+fn grant_lapses_remain_in_the_stalled_diagnostics() {
     use docket_core::slots::{
         JobKind,
         history::{Event, GrantLapses, WaitLine},
@@ -313,9 +307,7 @@ fn grant_lapses_share_the_home_list_and_footer_stall() {
         cx.notify();
     });
     s.draw();
-    s.bounds("alpha · 3 grants ran out unused");
-    s.bounds("Launcher refused: expected an unclaimed ticket.");
-    s.bounds("4 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 4);
     s.shell
         .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
     s.draw();
@@ -348,7 +340,13 @@ fn grant_started_in_time_does_not_show_lapse_warnings() {
         cx.notify();
     });
     s.draw();
-    assert!(!s.visible("alpha · 1 grant ran out unused"));
+    assert!(
+        !s.state()
+            .stalled
+            .values()
+            .flatten()
+            .any(|row| row.id == "harbor-11")
+    );
     s.type_search("harbor-11");
     s.bounds("List harbor-11 In progress");
 }
@@ -357,7 +355,7 @@ fn grant_started_in_time_does_not_show_lapse_warnings() {
 fn vanished_claim_after_started_then_freed_is_stalled() {
     let mut s = fixture(1198., false).on_list();
     rank_claim(&mut s, true);
-    s.bounds("4 stuck");
+    assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 4);
     let root = s.dir.path().join("alpha");
     assert!(
         s.state().stalled[&root]

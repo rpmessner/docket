@@ -3,10 +3,7 @@ use docket_core::{
     capacity::Limits,
     coordinator::Config,
     herdr::Snapshot,
-    slots::{
-        collision::PullRoster,
-        reading::{Allocation, Reading},
-    },
+    slots::{collision::PullRoster, reading::Reading},
 };
 use std::{collections::BTreeMap, io, path::PathBuf};
 
@@ -24,7 +21,6 @@ pub struct SlotInput {
 pub struct SlotObservation {
     pub snapshot: Option<Snapshot>,
     pub slots: SlotReading,
-    pub allocation: Option<Allocation>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -38,19 +34,16 @@ pub enum SlotReading {
 impl SlotReading {
     pub(crate) fn observe(
         request: Option<(&mut SlotReader, SlotInput)>,
-    ) -> (io::Result<Snapshot>, (Self, Option<Allocation>)) {
+    ) -> (io::Result<Snapshot>, Self) {
         match request.map(|(read, input)| read(input)) {
             Some(Ok(observed)) => (
                 observed
                     .snapshot
                     .ok_or_else(|| io::Error::other("Herdr unavailable")),
-                (observed.slots, observed.allocation),
+                observed.slots,
             ),
-            Some(Err(error)) => (
-                docket_core::herdr::window_snapshot(),
-                (Self::paused(&error), None),
-            ),
-            None => (docket_core::herdr::window_snapshot(), (Self::Loading, None)),
+            Some(Err(error)) => (docket_core::herdr::window_snapshot(), Self::paused(&error)),
+            None => (docket_core::herdr::window_snapshot(), Self::Loading),
         }
     }
 
@@ -63,16 +56,12 @@ impl SlotReading {
 pub type SlotReader = Box<dyn FnMut(SlotInput) -> io::Result<SlotObservation> + Send>;
 
 impl Shell {
-    pub(crate) fn set_slots(
-        &mut self,
-        (slots, allocation): (SlotReading, Option<Allocation>),
-    ) -> bool {
+    pub(crate) fn set_slots(&mut self, slots: SlotReading) -> bool {
         let Some(previous) = self.slots.as_mut() else {
             return false;
         };
-        let changed = *previous != slots || self.allocation != allocation;
+        let changed = *previous != slots;
         *previous = slots;
-        self.allocation = allocation;
         changed
     }
 

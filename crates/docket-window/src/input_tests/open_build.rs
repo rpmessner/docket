@@ -1,9 +1,5 @@
 use super::*;
-use docket_core::{
-    column::Column,
-    herdr::BuildShortcut,
-    slots::reading::{Allocation, Usage},
-};
+use docket_core::{column::Column, herdr::BuildShortcut};
 use std::{collections::BTreeSet, env};
 
 const ACTION: &str = "Open build in Herdr test-1.1";
@@ -15,23 +11,11 @@ fn remote_build_keeps_its_saved_column_and_leaves_capacity_unchanged() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.live = Some(BTreeSet::new());
         shell.builds = Some(Vec::new());
-        shell.model.as_mut().unwrap().limits.global = Some(8);
-        shell.allocation = Some(Allocation {
-            total: 8,
-            projects: ["alpha".to_owned()].into(),
-            usage: Some(Usage {
-                running: 0,
-                granted: 1,
-                waiting: 2,
-                lent: 0,
-            }),
-        });
     });
     s.draw();
     s.bounds("Column In progress (1)");
     s.click_target("List");
-    let counts = "0 running in all projects · 1 granted · 2 waiting";
-    s.bounds(counts);
+    assert!(!s.visible("Building count"));
     s.click_target("Board");
 
     s.shell.update(&mut s.app, |shell, _| {
@@ -45,7 +29,7 @@ fn remote_build_keeps_its_saved_column_and_leaves_capacity_unchanged() {
     assert!(card.contains(&s.bounds("Runs on studio").center()));
     assert!(!s.visible(ACTION));
     s.click_target("List");
-    s.bounds(counts);
+    assert!(!s.visible("Building count"));
 }
 
 fn recording_build() -> tempfile::TempDir {

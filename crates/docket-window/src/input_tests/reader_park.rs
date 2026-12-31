@@ -340,8 +340,8 @@ fn reader_bookends() {
             point(right - gpui::Pixels::from(f64::from(inner)), top)
         );
         assert_eq!(panel.right(), right);
-        // Six pixels between panels, plus the two one-pixel borders.
-        assert_eq!(panel.bottom() + px(8.), s.bounds("footer panel").top());
+        // Window frame inset plus the gap beneath the reader pane.
+        assert_eq!(panel.bottom(), s.viewport_bottom() - px(13.));
         let header = s.bounds("reader header");
         let chat = s.bounds("Chat about this");
         assert_eq!(panel.top(), header.top());

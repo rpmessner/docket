@@ -1,18 +1,8 @@
 //! One in-flight owner request per main checkout and scope, including linked worktrees.
-use super::{
-    LaunchNotice,
-    resume::{Slot, UNCONFIRMED},
-};
-use crate::Shell;
 use docket_core::coordinator::{
     Config, Route,
     link::{Effect, Event, Link, State, step},
 };
-use docket_core::herdr::{
-    agy_coordinator::{self, Start},
-    owner_chat::{self, Mode},
-};
-use gpui::{AppContext, Context};
 use std::{
     path::Path,
     process::Command,
@@ -92,49 +82,23 @@ fn start_reply(reply: &str) -> Option<&str> {
     (!address.is_empty() && !address.contains(char::is_whitespace)).then_some(address)
 }
 
-pub(super) fn invoke(
-    command: &Path,
-    root: Option<&Path>,
-    expected: Option<&str>,
-    fresh: bool,
-) -> Result<String, String> {
-    let reply = run_launcher(command, root, expected, fresh, Target::Single)?;
-    if root.is_none() && !reply.starts_with("global: ") {
-        return Err("Launcher did not confirm the global coordinator.".into());
-    }
-    if let Some(target) = expected {
-        return focus_reply(&reply, target);
-    }
-    start_reply(&reply)
-        .filter(|_| !fresh || reply.lines().count() == 1)
-        .map(str::to_owned)
-        .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
-}
-
-#[derive(Clone, Copy)]
-enum Target<'a> {
-    Single,
-    Pair { after_agy: bool },
-    Initiative(&'a str),
-}
-
 fn run_launcher(
     command: &Path,
-    root: Option<&Path>,
+    root: &Path,
     expected: Option<&str>,
     fresh: bool,
-    target: Target<'_>,
+    initiative: &str,
 ) -> Result<String, String> {
-    let output = launcher_output(command, root, expected, fresh, target)?;
-    checked_reply(command, output, root, expected, fresh, target)
+    let output = launcher_output(command, root, expected, fresh, initiative)?;
+    checked_reply(command, output, expected, fresh)
 }
 
 fn launcher_output(
     command: &Path,
-    root: Option<&Path>,
+    root: &Path,
     expected: Option<&str>,
     fresh: bool,
-    target: Target<'_>,
+    initiative: &str,
 ) -> Result<std::process::Output, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let directory = executable
@@ -156,32 +120,11 @@ fn launcher_output(
         "PATH",
         std::env::join_paths(paths).map_err(|e| e.to_string())?,
     );
-    if let Some(repo) = root {
-        match target {
-            Target::Single => (),
-            Target::Pair { after_agy } => {
-                launcher.arg("--pair");
-                if after_agy {
-                    launcher.args(["--chat-agent", "claude"]);
-                }
-            }
-            Target::Initiative(id) => {
-                launcher.arg(repo).args(["--scope", id]);
-            }
-        }
-    } else {
-        launcher.arg("--global");
-    }
-    launcher.arg("--focus");
+    launcher.arg(root).args(["--scope", initiative, "--focus"]);
     if let Some(address) = expected {
         launcher.args(["--expect", address]);
     } else if fresh {
         launcher.arg("--fresh");
-    }
-    if let Some(repo) = root
-        && !matches!(target, Target::Initiative(_))
-    {
-        launcher.arg(repo);
     }
     run(launcher, COMMAND_TIMEOUT)
 }
@@ -200,52 +143,16 @@ fn diagnostic<'a>(command: &Path, stderr: &'a str) -> Option<&'a str> {
         .or_else(|| lines.find(|line| !line.is_empty() && !line.starts_with("usage:")))
 }
 
-enum PairAttempt {
-    Unsupported,
-    Confirmed(String, String),
-}
-
-fn invoke_pair(
-    command: &Path,
-    root: &Path,
-    expected: Option<&str>,
-    fresh: bool,
-    after_agy: bool,
-) -> Result<PairAttempt, String> {
-    let target = Target::Pair { after_agy };
-    let output = launcher_output(command, Some(root), expected, fresh, target)?;
-    // Usage can mention supported options. Only retry an explicit rejection.
-    if output.status.code() == Some(2)
-        && let Ok(stderr) = std::str::from_utf8(&output.stderr)
-        && let Some(line) = diagnostic(command, stderr)
-        && matches!(
-            line.split_once(": error: ")
-                .map_or(line, |(_, detail)| detail),
-            "unrecognized arguments: --pair" | "error: unrecognized arguments: --pair"
-        )
-    {
-        return Ok(PairAttempt::Unsupported);
-    }
-    let reply = checked_reply(command, output, Some(root), expected, fresh, target)?;
-    let (address, chat) = pair_reply(&reply).ok_or(UPDATE)?;
-    Ok(PairAttempt::Confirmed(address.into(), chat.into()))
-}
-
 fn checked_reply(
     command: &Path,
     output: std::process::Output,
-    root: Option<&Path>,
     expected: Option<&str>,
     fresh: bool,
-    target: Target<'_>,
 ) -> Result<String, String> {
     let stderr = std::str::from_utf8(&output.stderr).unwrap_or("Launcher returned invalid UTF-8");
     if !output.status.success() {
-        if matches!(target, Target::Initiative(_)) && output.status.code() == Some(2) {
+        if output.status.code() == Some(2) {
             return Err("Update coordinator-start to manage initiatives.".into());
-        }
-        if root.is_none() && output.status.code() == Some(2) {
-            return Err("Update coordinator-start to manage the global coordinator.".into());
         }
         // argparse prints usage *before* the unknown-option diagnostic.
         if fresh && (output.status.code() == Some(2) || stderr.contains("--fresh")) {
@@ -268,10 +175,7 @@ fn checked_reply(
 fn confirmation<'a>(lines: &mut std::str::Lines<'a>) -> Option<(&'a str, &'a str)> {
     let line = lines.next()?;
     let (name, detail) = line.rsplit_once(": ")?;
-    let address = if let Some(history) = detail
-        .strip_prefix("last coordinator ")
-        .or_else(|| detail.strip_prefix("last chat "))
-    {
+    let address = if let Some(history) = detail.strip_prefix("last coordinator ") {
         let (old, ended) = history.split_once(" ended by ")?;
         if !ended.starts_with("hang-up at ") && !ended.starts_with("termination at ") {
             return None;
@@ -297,196 +201,14 @@ fn initiative_reply<'a>(reply: &'a str, expected: Option<&'a str>) -> Result<&'a
         .ok_or_else(|| "Launcher did not confirm the initiative coordinator.".to_owned())
 }
 
-// Live roles are printed before newly launched ones, so chat may come first.
-fn pair_reply(reply: &str) -> Option<(&str, &str)> {
-    let mut lines = reply.lines();
-    let (a, first) = confirmation(&mut lines)?;
-    let (b, second) = confirmation(&mut lines)?;
-    if lines.next().is_some() || first == second {
-        return None;
-    }
-    if b.strip_suffix("-chat") == Some(a) {
-        Some((first, second))
-    } else {
-        (a.strip_suffix("-chat") == Some(b)).then_some((second, first))
-    }
-}
-
-pub(super) enum Outcome {
-    Connected,
-    CoordinatorOnly,
-}
-
-struct Launched {
-    coordinator: String,
-    chat: Option<String>,
-    outcome: Outcome,
-}
-
-enum PairError {
-    Report(String),
-    FocusCoordinator(String),
-}
-
-fn launch_pair(
-    command: &Path,
-    root: &Path,
-    before: &Link,
-    expected: Option<&str>,
-    event: Event,
-    fresh: bool,
-) -> Result<Launched, PairError> {
-    if let Some(coordinator) = launch_agy_coordinator(before, expected, event)? {
-        return pair_with_agy_coordinator(before, coordinator, expected.is_none());
-    }
-    let mode = owner_chat::mode(&before.main, before.chat.as_deref())
-        .map_err(|error| PairError::Report(error.to_string()))?;
-    match mode {
-        Mode::Agy { model } => {
-            let coordinator = if let Some(address) = expected {
-                address.to_owned()
-            } else {
-                let reply = run_launcher(command, Some(root), None, fresh, Target::Single)
-                    .map_err(PairError::Report)?;
-                let mut lines = reply.lines();
-                confirmation(&mut lines)
-                    .filter(|_| lines.next().is_none())
-                    .map(|(_, address)| address.to_owned())
-                    .ok_or_else(|| {
-                        PairError::Report("Launcher did not confirm the coordinator.".into())
-                    })?
-            };
-            let chat = owner_chat::ensure(
-                &before.main,
-                &coordinator,
-                model.as_deref(),
-                expected.is_none(),
-            )
-            .map_err(|error| {
-                PairError::Report(format!("Antigravity chat did not start: {error}"))
-            })?;
-            owner_chat::focus(&chat).map_err(|error| PairError::Report(error.to_string()))?;
-            Ok(Launched {
-                coordinator,
-                chat: Some(chat),
-                outcome: Outcome::Connected,
-            })
-        }
-        Mode::Legacy { after_agy } => {
-            match invoke_pair(command, root, expected, fresh, after_agy)
-                .map_err(PairError::FocusCoordinator)?
-            {
-                PairAttempt::Confirmed(coordinator, chat) => Ok(Launched {
-                    coordinator,
-                    chat: Some(chat),
-                    outcome: Outcome::Connected,
-                }),
-                // The plain invocation retains --fresh/--expect and cannot retry again.
-                PairAttempt::Unsupported => {
-                    let coordinator =
-                        invoke(command, Some(root), expected, fresh).map_err(PairError::Report)?;
-                    Ok(Launched {
-                        coordinator,
-                        chat: None,
-                        outcome: Outcome::CoordinatorOnly,
-                    })
-                }
-            }
-        }
-    }
-}
-
-fn launch_agy_coordinator(
-    before: &Link,
-    expected: Option<&str>,
-    event: Event,
-) -> std::io::Result<Option<String>> {
-    let start = |request| agy_coordinator::start(&before.main, request, before.chat.as_deref());
-    match event {
-        Event::Focus if before.agy => Ok(expected.map(str::to_owned)),
-        Event::Resume if before.agy => {
-            let stopped = before.stopped.as_deref();
-            let address = stopped
-                .or_else(|| before.ended.as_ref().map(|ended| ended.address.as_str()))
-                .ok_or_else(|| std::io::Error::other("The coordinator changed."))?;
-            start(Start::Resume {
-                address,
-                stopped: stopped.is_some(),
-            })
-            .map(Some)
-        }
-        Event::Start | Event::Fresh => agy_coordinator::choice()?
-            .map(|model| {
-                agy_coordinator::start(
-                    &before.main,
-                    Start::New { model: &model },
-                    before.chat.as_deref(),
-                )
-            })
-            .transpose(),
-        Event::Unavailable
-        | Event::Found
-        | Event::Fallback
-        | Event::Candidates
-        | Event::DeliveryProblem
-        | Event::Empty
-        | Event::Hangup
-        | Event::BareShell
-        | Event::Failed
-        | Event::Resume
-        | Event::Focus
-        | Event::Select => Ok(None),
-    }
-}
-
-impl From<std::io::Error> for PairError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Report(error.to_string())
-    }
-}
-
-fn pair_with_agy_coordinator(
-    before: &Link,
-    coordinator: String,
-    new_coordinator: bool,
-) -> Result<Launched, PairError> {
-    let pair = if let Some(chat) = &before.chat {
-        Ok(chat.clone())
-    } else {
-        match owner_chat::mode(&before.main, before.chat.as_deref()).map_err(PairError::from) {
-            Ok(Mode::Agy { model }) => owner_chat::ensure(
-                &before.main,
-                &coordinator,
-                model.as_deref(),
-                new_coordinator,
-            )
-            .map_err(PairError::from),
-            Ok(Mode::Legacy { .. }) => {
-                owner_chat::ensure_claude(&before.main, &coordinator).map_err(PairError::from)
-            }
-            Err(reason) => Err(reason),
-        }
-    };
-    agy_coordinator::focus(&before.main, &coordinator)?;
-    Ok(Launched {
-        coordinator,
-        chat: Some(pair?),
-        outcome: Outcome::Connected,
-    })
-}
-
-fn changed_route(
-    before: &Link,
-    original: &Link,
-    expected: Option<&str>,
-) -> Result<Outcome, String> {
+fn changed_route(before: &Link, original: &Link, expected: Option<&str>) -> Result<(), String> {
     // A coordinator appearing before Start gets the normal catch-up, not a launch.
     if let Some(address) = expected {
         Err(format!(
             "Terminal {address} is gone or no longer coordinator."
         ))
     } else if before.main == original.main && before.route.own_address().is_some() {
-        Ok(Outcome::Connected)
+        Ok(())
     } else {
         Err("Sessions changed. No start command ran.".into())
     }
@@ -494,7 +216,7 @@ fn changed_route(
 
 fn unconfirmed(address: &str, before: &Link, after: &Link) -> String {
     if before.stopped.is_some() && before.stopped == after.stopped {
-        UNCONFIRMED.into()
+        "Herdr didn’t confirm that the coordinator started. Try again.".into()
     } else {
         format!(
             "Herdr did not confirm {address} as coordinator within {} seconds. Check the terminal.",
@@ -506,16 +228,22 @@ fn unconfirmed(address: &str, before: &Link, after: &Link) -> String {
 pub(super) fn launch(
     config: &Config,
     root: &Path,
-    initiative: Option<&str>,
+    initiative: &str,
     original: &Link,
     command: &Path,
     event: Event,
-) -> (Option<Link>, Result<Outcome, String>) {
+) -> (Option<Link>, Result<(), String>) {
     let expected = original
         .route
         .own_address()
         .filter(|_| event == Event::Focus);
-    let read = || config.link_for(root, initiative, &docket_core::herdr::window_snapshot());
+    let read = || {
+        config.link_for(
+            root,
+            Some(initiative),
+            &docket_core::herdr::window_snapshot(),
+        )
+    };
     let Some(before) = read() else {
         return (None, Err(Route::NotConfigured.to_string()));
     };
@@ -541,58 +269,22 @@ pub(super) fn launch(
             );
         }
     };
-    // A partial launch may have left a usable coordinator. Never start a
-    // second one or follow a replacement for the one the owner selected.
-    let fallback = |reason: String| {
-        let observed = read();
-        if let Some(link) = &observed
-            && link.main == before.main
-            && let Some(address) = link.route.own_address()
-            && expected.is_none_or(|target| target == address)
-            && let Err(error) = invoke(command, Some(root), Some(address), false)
-            && error != reason
-        {
-            return (read(), Err(format!("{reason} · {error}")));
-        }
-        (observed, Err(reason))
+    let address = match run_launcher(command, root, expected, fresh, initiative)
+        .and_then(|reply| initiative_reply(&reply, expected).map(str::to_owned))
+    {
+        Ok(address) => address,
+        Err(reason) => return (read(), Err(reason)),
     };
-    let result = if let Some(id) = initiative {
-        run_launcher(command, Some(root), expected, fresh, Target::Initiative(id))
-            .and_then(|reply| {
-                initiative_reply(&reply, expected).map(|address| Launched {
-                    coordinator: address.to_owned(),
-                    chat: None,
-                    outcome: Outcome::Connected,
-                })
-            })
-            .map_err(PairError::Report)
-    } else {
-        launch_pair(command, root, &before, expected, event, fresh)
-    };
-    let Launched {
-        coordinator,
-        chat,
-        outcome,
-    } = match result {
-        Ok(launched) => launched,
-        Err(PairError::Report(reason)) => return (read(), Err(reason)),
-        Err(PairError::FocusCoordinator(reason)) => return fallback(reason),
-    };
-    let (address, chat) = (coordinator.as_str(), chat.as_deref());
-    if expected.is_some_and(|target| target != address) {
-        return (read(), Err("Coordinator changed. Check Herdr.".into()));
-    }
     let started = Instant::now();
     loop {
         let Some(link) = read() else {
             return (None, Err(Route::NotConfigured.to_string()));
         };
         if link.main == before.main
-            && link.route.own_address() == Some(address)
-            && (matches!(outcome, Outcome::CoordinatorOnly) || link.chat.as_deref() == chat)
+            && link.route.own_address() == Some(address.as_str())
             && (expected.is_some() || matches!(link.route, Route::Label { .. }))
         {
-            return (Some(link), Ok(outcome));
+            return (Some(link), Ok(()));
         }
         if link.state(false) == State::Offline {
             return (Some(link), Err("Herdr is offline.".into()));
@@ -601,112 +293,10 @@ pub(super) fn launch(
             return (Some(link), Err(format!("Terminal {address} is gone.")));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {
-            if let Some(chat) = chat
-                && link.route.own_address() == Some(address)
-                && link.chat.as_deref() != Some(chat)
-            {
-                return fallback(format!("Terminal {chat} is gone."));
-            }
-            let reason = unconfirmed(address, &before, &link);
+            let reason = unconfirmed(&address, &before, &link);
             return (Some(link), Err(reason));
         }
         std::thread::sleep(Duration::from_millis(500));
-    }
-}
-
-impl Shell {
-    pub(crate) fn starting(&self, link: &Link) -> bool {
-        matches!(
-            self.connections.pending.get(&link.main),
-            Some(State::Starting | State::Resuming)
-        )
-    }
-
-    pub(super) fn coordinator_action(&mut self, root: &Path, event: Event, cx: &mut Context<Self>) {
-        let Some(model) = &self.model else { return };
-        let Some(link) = model.routes.get(root) else {
-            return;
-        };
-        let state = self.repo_coordinator_state(root, link);
-        let Ok(next) = step(state, event) else { return };
-        if next.to == State::Resuming && matches!(self.connections.choosing.get(root), Some(Ok(())))
-        {
-            return;
-        }
-        if !matches!(
-            next.effects,
-            [Effect::FocusTerminal | Effect::Launch | Effect::LaunchFresh]
-        ) {
-            return;
-        }
-        let slot = Slot::Repo(root.to_owned());
-        let Some(command) = model.routing.launcher(root) else {
-            if next.to == State::Resuming
-                && let Some(address) = &link.stopped
-            {
-                self.connections.resume.fail(
-                    slot,
-                    address.clone(),
-                    "Launcher needed. Set coordinator_start.".into(),
-                );
-                cx.notify();
-            }
-            return;
-        };
-        let original = link.clone();
-        self.connections.pending.insert(link.main.clone(), next.to);
-        self.connections.launch_notices.remove(root);
-        self.connections.resume.clear_failure(&slot);
-        let config = model.routing.clone();
-        let root = root.to_owned();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let (main, root, link, result, config, stopped) = cx
-                .background_spawn(async move {
-                    let (link, result) = launch(&config, &root, None, &original, &command, event);
-                    let stopped = original
-                        .stopped
-                        .filter(|a| link.as_ref().and_then(|l| l.stopped.as_ref()) == Some(a));
-                    (original.main, root, link, result, config, stopped)
-                })
-                .await;
-            drop(this.update(cx, |shell, cx| {
-                shell.connections.pending.remove(&main);
-                if next.to == State::Resuming
-                    && shell.model.as_ref().is_none_or(|m| m.routing != config)
-                {
-                    cx.notify();
-                    return;
-                }
-                shell.replace_link(&root, link, cx);
-                if result.is_ok() && matches!(next.to, State::Starting | State::Resuming) {
-                    shell.refresh_notices(cx);
-                }
-                let notice = match result {
-                    Ok(Outcome::Connected) => None,
-                    Ok(Outcome::CoordinatorOnly) => Some(LaunchNotice::CoordinatorOnly),
-                    Err(reason) if agy_coordinator::is_guard_error(&reason) => {
-                        Some(LaunchNotice::GuardError(reason))
-                    }
-                    Err(reason) if let Some(address) = stopped => {
-                        shell.connections.resume.fail(slot, address, reason);
-                        None
-                    }
-                    Err(reason) if reason.starts_with("error:") || reason.contains(": error:") => {
-                        Some(LaunchNotice::Diagnostic(reason))
-                    }
-                    Err(reason) => Some(LaunchNotice::InlineError(reason)),
-                };
-                if let Some(notice) = notice {
-                    shell
-                        .connections
-                        .launch_notices
-                        .insert(root, (event, notice));
-                }
-                cx.notify();
-            }));
-        })
-        .detach();
     }
 }
 
@@ -767,33 +357,14 @@ esac"#,
         ] {
             let reply = run_launcher(
                 &dir.path().join("gh"),
-                Some(Path::new("demo repo")),
+                Path::new("demo repo"),
                 expected,
                 false,
-                Target::Initiative(id),
+                id,
             )
             .unwrap();
             assert_eq!(initiative_reply(&reply, expected).unwrap(), address);
             assert_eq!(probe.exists(), desktop && expected.is_some());
-        }
-    }
-
-    #[test]
-    fn pair_matches_roles_even_when_only_chat_survived() {
-        for reply in [
-            "alpha-chat: already running at t2\nalpha: started at t1",
-            "alpha: already running at t1\nalpha-chat: last chat t8 ended by termination at 12:34\nalpha-chat: resumed t8 at t2",
-        ] {
-            assert_eq!(pair_reply(reply), Some(("t1", "t2")));
-        }
-        for suffix in [
-            "",
-            "beta-chat: started at t2",
-            "alpha-chat: started at t1",
-            "alpha-chat: started at peer/t2",
-            "alpha-chat: started at t2\nextra",
-        ] {
-            assert_eq!(pair_reply(&format!("alpha: started at t1\n{suffix}")), None);
         }
     }
 

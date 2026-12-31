@@ -451,18 +451,6 @@ impl Shell {
         }
         reading.grant_lapses.as_deref()?.project(repo.prefix()?)
     }
-
-    pub(super) fn ticket_scope_stuck_count(&self) -> usize {
-        self.home_status_repos()
-            .filter(|repo| self.all_projects() || self.checkout_root() == Some(repo.root.as_path()))
-            .map(|repo| {
-                repo.list(None, None)
-                    .into_iter()
-                    .filter(|ticket| self.card_is_stuck(repo, ticket))
-                    .count()
-            })
-            .sum()
-    }
 }
 
 fn line_caption(place: usize, continues: bool) -> String {
