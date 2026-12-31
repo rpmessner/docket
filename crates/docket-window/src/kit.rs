@@ -537,6 +537,15 @@ pub(crate) fn menu_item(face: Div, id: impl Into<ElementId>, caption: String) ->
         .aria_label(caption)
 }
 
+pub(crate) fn menu_choice(
+    face: Div,
+    id: impl Into<ElementId>,
+    caption: String,
+    chosen: bool,
+) -> Button {
+    menu_item(face.cursor_pointer(), id, caption).aria_selected(chosen)
+}
+
 pub(crate) fn menu_panel(t: Theme) -> Div {
     div()
         .occlude()
