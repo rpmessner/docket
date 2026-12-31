@@ -3,7 +3,7 @@ use super::ledger::{Filed, Ledger, Refused, Run};
 use docket_core::{
     Repository, RepositoryError, Status, Ticket,
     ask::{Outcome, Scope},
-    column::{Actor, Event as ColumnEvent, Run as ColumnRun},
+    column::{Actor, Column, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
     pull::sent_back,
     question::{
@@ -11,6 +11,7 @@ use docket_core::{
         delivery::{self, ForemanOfferProblem},
     },
     slots::{
+        JobKind,
         history::History,
         reading::{LegacyStart, foreman_start, legacy_starts},
     },
@@ -31,7 +32,25 @@ use std::{
 #[derive(Default)]
 pub(super) struct Scheduled {
     pub(super) diagnostics: Vec<FromDocket>,
-    pub(super) legacy: Option<(Repository, Config)>,
+    pub(super) legacy: Option<LegacyPoll>,
+}
+
+pub(super) struct LegacyPoll {
+    reader: Repository,
+    config: Config,
+    finishing: BTreeMap<String, JobKind>,
+}
+
+impl LegacyPoll {
+    pub(super) fn run(self) -> io::Result<()> {
+        use crate::slots::{Machine, Slots};
+        let machine = Machine::load(&self.reader, &self.config)?;
+        let (_, slots) = machine.read_cutover(&self.reader, &self.config, None, &self.finishing)?;
+        match slots {
+            Slots::Paused(error) => Err(error),
+            Slots::Unranked | Slots::Refused(_) | Slots::Ranked(_) => Ok(()),
+        }
+    }
 }
 
 pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
@@ -78,7 +97,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     if !projects.iter().any(|repo| {
         repo.list(None, None)
             .iter()
-            .any(|ticket| crate::slots::ready_card(repo, ticket) && ready_attempt(ledger, ticket))
+            .any(|ticket| ticket.column() == Column::Ready && ready_attempt(ledger, ticket))
     }) {
         return Ok(Scheduled {
             diagnostics,
@@ -112,7 +131,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
             .filter(|ticket| {
                 !live.contains_key(&ticket.id)
                     && !matches!(legacy.get(&ticket.id), Some(LegacyStart::InFlight(_)))
-                    && !legacy_finishing(ledger, ticket, legacy.get(&ticket.id))
+                    && legacy_finishing(ledger, ticket, legacy.get(&ticket.id)).is_none()
                     && ready_attempt(ledger, ticket)
             })
             .collect::<Vec<_>>();
@@ -123,26 +142,53 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     }
     drop(lock);
 
-    // A queued legacy fix still uses its coordinator and its old launcher.
-    let legacy = projects
-        .into_iter()
-        .find(|repo| {
-            repo.list(None, None).iter().any(|ticket| {
-                crate::slots::ready_card(repo, ticket)
-                    && legacy_finishing(ledger, ticket, legacy.get(&ticket.id))
-            })
-        })
-        .map(|reader| (reader, config));
+    let legacy = pending_legacy(projects, config, &legacy, ledger);
     Ok(Scheduled {
         diagnostics,
         legacy,
     })
 }
 
-fn legacy_finishing(ledger: &Ledger, ticket: &Ticket, start: Option<&LegacyStart>) -> bool {
-    matches!(start,
-        Some(LegacyStart::Waiting(job) | LegacyStart::Grant { job, .. } | LegacyStart::InFlight(job))
-            if !foreman_start(*job, ledger.resumable().any(|id| id == ticket.id)))
+fn pending_legacy(
+    projects: Vec<Repository>,
+    config: Config,
+    legacy: &BTreeMap<String, LegacyStart>,
+    ledger: &Ledger,
+) -> Option<LegacyPoll> {
+    // Observe a redeemed legacy start even when there is no finishing work.
+    let mut reconcile = false;
+    let mut finishing = BTreeMap::new();
+    for repo in &projects {
+        for ticket in repo.list(None, None) {
+            let start = legacy.get(&ticket.id);
+            reconcile |=
+                ticket.column() == Column::Ready && matches!(start, Some(LegacyStart::InFlight(_)));
+            if crate::slots::ready_card(repo, ticket)
+                && let Some(job) = legacy_finishing(ledger, ticket, start)
+            {
+                finishing.insert(ticket.id.clone(), job);
+            }
+        }
+    }
+    projects
+        .into_iter()
+        .next()
+        .filter(|_| reconcile || !finishing.is_empty())
+        .map(|reader| LegacyPoll {
+            reader,
+            config,
+            finishing,
+        })
+}
+
+fn legacy_finishing(
+    ledger: &Ledger,
+    ticket: &Ticket,
+    start: Option<&LegacyStart>,
+) -> Option<JobKind> {
+    let (LegacyStart::Waiting(job) | LegacyStart::Grant { job, .. } | LegacyStart::InFlight(job)) =
+        start?;
+    (!foreman_start(*job, ledger.resumable().any(|id| id == ticket.id))).then_some(*job)
 }
 
 fn ready_attempt(ledger: &Ledger, ticket: &Ticket) -> bool {
@@ -446,7 +492,7 @@ impl Answer {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Local {
     pub(super) approved: bool,
-    pub(super) column: Option<docket_core::column::Column>,
+    pub(super) column: Option<Column>,
 }
 
 pub(super) fn local(run: &Run, pull: &str, commit: &str) -> Local {

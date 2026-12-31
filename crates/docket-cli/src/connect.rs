@@ -267,8 +267,8 @@ fn run_session(
                 }
             };
             output.flush_pending(ledger)?;
-            if let Some((reader, config)) = legacy
-                && let Err(error) = crate::slots::Machine::poll_legacy(&reader, &config)
+            if let Some(legacy) = legacy
+                && let Err(error) = legacy.run()
             {
                 output.send(&refusal(None, RefusalCode::Unavailable, error.to_string()))?;
             }

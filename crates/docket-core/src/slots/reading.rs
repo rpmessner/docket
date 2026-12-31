@@ -12,7 +12,7 @@ use super::{
         self, Claim, CollisionInput, CollisionObservation, CollisionVerdict, Footprint,
         GitSnapshot, Missing, RosterMark, Target,
     },
-    history::{Event as Line, GrantLapses, WaitLine},
+    history::{Event as Line, GrantLapses, GrantPolicy, WaitLine},
     lifecycle::{self, Effect, Event, State},
     pause, rank, snapshot,
 };
@@ -277,6 +277,7 @@ struct Record {
     granted: Option<(Timestamp, Slot)>,
     /// The grant identity survives until the launch starts or is canceled.
     grant_id: Option<usize>,
+    grant_policy: Option<GrantPolicy>,
     scheduled_at: Option<Timestamp>,
     /// Enforced grants and launches also retain a collision pin.
     reservation: Option<AdmissionGrant>,
@@ -300,6 +301,7 @@ impl Record {
             go_at: None,
             granted: None,
             grant_id: None,
+            grant_policy: None,
             scheduled_at: None,
             reservation: None,
             started_claims: BTreeMap::new(),
@@ -500,6 +502,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
                 grant_id: line.slot_id(index),
+                grant_policy: line.grant_policy,
                 scheduled_at: line.scheduled_at,
                 reservation: matches!(line.event, Line::Granted | Line::Redeemed)
                     .then(|| line.admission.as_deref().cloned())
@@ -1315,7 +1318,10 @@ fn grant(
             line.place = places.get(grant.ticket.as_str()).copied();
             line.why = Some(grant.why);
             line.go_at = record.go_at;
-            line.total = Some(seen.settings.total);
+            line.total = (!ranked.cutover).then_some(seen.settings.total);
+            if ranked.cutover {
+                line.grant_policy = Some(GrantPolicy::LegacyFinish);
+            }
             line.scheduled_at = scheduling_revision(seen, &grant.ticket, grant.kind);
             record.log_grant(&mut line);
             if record.job == JobKind::FixRound {
@@ -1464,6 +1470,7 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
             history,
             attempts: &BuildAttempts::new(),
             priority: None,
+            cutover: None,
         },
     );
     reading.collect_grant_lapses(history);
@@ -1518,6 +1525,8 @@ pub struct ManagedRuns<'a> {
     pub coordinator: bool,
     /// Leave new grants for the connected foreman to rank and offer together.
     pub priority: Option<ForemanPriority<'a>>,
+    /// Observe legacy starts, but admit only these explicitly requested finishing jobs.
+    pub cutover: Option<&'a BTreeMap<String, JobKind>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1575,10 +1584,9 @@ pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
                     id: record.grant_id?,
                     job: record.job,
                 },
-                State::Launching => LegacyStart::InFlight(record.job),
+                State::Launching | State::Starting => LegacyStart::InFlight(record.job),
                 State::Running if record.holds_self() => LegacyStart::InFlight(record.job),
                 State::NotStartable
-                | State::Starting
                 | State::Running
                 | State::Stopped
                 | State::Paused
@@ -1631,6 +1639,7 @@ fn read_prepared(
         history,
         attempts,
         priority: managed.priority,
+        cutover: managed.cutover,
     };
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
@@ -2055,6 +2064,7 @@ struct CollisionRead<'a> {
     history: &'a [WaitLine],
     attempts: &'a BuildAttempts<'a>,
     priority: Option<ForemanPriority<'a>>,
+    cutover: Option<&'a BTreeMap<String, JobKind>>,
 }
 
 #[derive(Default)]
@@ -2218,7 +2228,8 @@ fn revalidate(
     let mut checked = BTreeMap::new();
     let mut releases = Vec::new();
     for (id, record) in &replayed.records {
-        if record.state != State::Granted {
+        if record.state != State::Granted || record.grant_policy == Some(GrantPolicy::LegacyFinish)
+        {
             continue;
         }
         if seen.scheduling.is_some()
@@ -2347,6 +2358,7 @@ type Scores = BTreeMap<String, (JobKind, CollisionObservation)>;
 
 #[derive(Default)]
 struct Ranked {
+    cutover: bool,
     grants: Vec<super::Grant>,
     pins: BTreeMap<String, AdmissionGrant>,
     last_grant_id: usize,
@@ -2487,6 +2499,22 @@ fn select(
         .filter(|job| !skip.contains(job.ticket.as_str()))
         .cloned()
         .collect();
+    if let Some(finishing) = read.cutover {
+        // Keep the old grant/redeem handshake, but do not rank or reserve capacity.
+        ranked.cutover = true;
+        ranked.grants = candidates
+            .into_iter()
+            .filter(|job| job.kind.finishing() && finishing.get(&job.ticket) == Some(&job.kind))
+            .map(|job| super::Grant {
+                ticket: job.ticket,
+                project: job.project,
+                kind: job.kind,
+                slot: Slot::Shared,
+                why: super::Why::Room,
+            })
+            .collect();
+        return ranked;
+    }
     let enforce = read.projects.values().any(|project| project.enforce);
     if !enforce {
         ranked.grants = rank(

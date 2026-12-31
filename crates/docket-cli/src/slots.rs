@@ -51,6 +51,10 @@ pub(super) fn record_grant_notice(
 #[derive(Clone, Copy)]
 enum Reader<'a> {
     Coordinator(Option<Action<'a>>),
+    Cutover {
+        action: Option<Action<'a>>,
+        finishing: &'a BTreeMap<String, JobKind>,
+    },
     #[cfg(all(test, feature = "window"))]
     Window,
 }
@@ -383,20 +387,21 @@ impl Machine {
         )
     }
 
-    /// Keep explicit legacy finishing jobs moving until the slot commands retire.
-    pub(super) fn poll_legacy(reader: &Repository, config: &Config) -> io::Result<()> {
-        let limits = Limits::read(&docket_platform::window_config()?)?;
-        if limits.global.is_none() {
-            return Ok(());
-        }
-        let machine = Self::load(reader, config)?;
-        let settings = BuildSettings::new(&limits, config, machine.caps(reader));
-        let settings = machine.rank_settings(reader, &settings)?;
-        let (_, slots) = machine.read_slots(
+    /// Observe legacy launches and complete explicit finishing requests without capacity rules.
+    pub(super) fn read_cutover(
+        &self,
+        reader: &Repository,
+        config: &Config,
+        action: Option<Action<'_>>,
+        finishing: &BTreeMap<String, JobKind>,
+    ) -> io::Result<(Option<Snapshot>, Slots)> {
+        let settings = BuildSettings::new(&Limits::default(), config, BTreeMap::new());
+        let settings = self.rank_settings(reader, &settings)?;
+        self.read_slots(
             reader,
             config,
             &settings,
-            Reader::Coordinator(None),
+            Reader::Cutover { action, finishing },
             |root| {
                 if config.collision_enforce.is_empty() {
                     Pulls::default()
@@ -404,11 +409,7 @@ impl Machine {
                     pull_source(root)
                 }
             },
-        )?;
-        match slots {
-            Slots::Paused(error) => Err(error),
-            Slots::Unranked | Slots::Refused(_) | Slots::Ranked(_) => Ok(()),
-        }
+        )
     }
 
     fn read_slots(
@@ -455,10 +456,11 @@ impl Machine {
             notify,
         } = source;
         let reader = self.reader_repo(reader);
-        let (coordinator, action, lock_wait) = match mode {
-            Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
+        let (coordinator, action, lock_wait, cutover) = match mode {
+            Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT, None),
+            Reader::Cutover { action, finishing } => (None, action, LOCK_WAIT, Some(finishing)),
             #[cfg(all(test, feature = "window"))]
-            Reader::Window => (None, None, Duration::ZERO),
+            Reader::Window => (None, None, Duration::ZERO, None),
         };
         // A finishing ask may name a build that left only its report.
         let mut built = BTreeSet::new();
@@ -489,6 +491,7 @@ impl Machine {
                 let request = RankRequest {
                     coordinator,
                     action,
+                    cutover,
                 };
                 let mut input =
                     RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
@@ -811,6 +814,7 @@ fn report_rounds<'a>(
 struct RankRequest<'a> {
     coordinator: Option<&'a str>,
     action: Option<Action<'a>>,
+    cutover: Option<&'a BTreeMap<String, JobKind>>,
 }
 
 /// All non-history evidence used by the rank, after interpreting the raw
@@ -1059,7 +1063,8 @@ impl RankInput {
             &self.collision,
             reading::ManagedRuns {
                 consumed: Some(&self.managed),
-                coordinator: false,
+                coordinator: request.cutover.is_some(),
+                cutover: request.cutover,
                 priority: (!self.foreman_projects.is_empty()).then_some(reading::ForemanPriority {
                     projects: &self.foreman_projects,
                     resumes: &self.foreman_resumes,
@@ -1067,7 +1072,7 @@ impl RankInput {
             },
         )?;
         // Only the window's read shows forecasts; a coordinator's never does.
-        if request.coordinator.is_none() && request.action.is_none() {
+        if request.coordinator.is_none() && request.action.is_none() && request.cutover.is_none() {
             reading.forecast = reading::forecast_with_managed_runs(
                 history,
                 &seen,

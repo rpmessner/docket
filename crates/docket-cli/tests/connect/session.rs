@@ -128,7 +128,7 @@ get)
     case "$2" in
     t42) echo '{{"address":"t42","state":"live","cwd":"{root}","labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"working"}}}}' ;;
     t43) read -r ticket < "$HOME/legacy-build"
-         printf '{{"address":"t43","state":"live","cwd":"{root}","labels":{{"ticket":"%s"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"done"}}}}\n' "$ticket" ;;
+         printf '{{"address":"t43","state":"live","cwd":"{root}","labels":{{"ticket":"%s"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"done"}},"created_ms":42,"turn":1}}\n' "$ticket" ;;
     esac ;;
 send) echo "$*" >> "$HOME/sends"; echo '{{}}' ;;
 *) exit 1 ;;
@@ -1420,8 +1420,18 @@ fn a_queued_legacy_fix_gets_its_grant_without_a_capacity_command() {
     machine.exec(&["slot", "ask", &fix, "fix_round", "--json"]);
     assert_eq!(card(&machine, &fix).column(), Column::Ready);
     assert!(!machine.messages().contains(&notice));
+    machine.forge();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}]\ncollision_enforce = ['demo']\n",
+            machine.root
+        ),
+    );
 
-    peer.apply(&finish(run, "f1", FinishOutcome::Done, None), "f1");
+    peer.disconnect();
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &occupying, RunState::Working));
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     while !machine.messages().contains(&notice) {
         assert!(
@@ -1436,6 +1446,19 @@ fn a_queued_legacy_fix_gets_its_grant_without_a_capacity_command() {
             "Foreman should not receive the legacy fix"
         );
     }
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = capacity.granted.as_slice() else {
+        panic!("one legacy fix grant")
+    };
+    assert_eq!(grant.ticket, fix);
+    machine.exec(&[
+        "slot",
+        "redeem",
+        &fix,
+        "fix_round",
+        &grant.id.to_string(),
+        "--json",
+    ]);
     peer.disconnect();
 }
 
@@ -1581,6 +1604,73 @@ fn a_redeemed_legacy_launch_is_not_offered_even_before_its_terminal_exists() {
         peer.output.recv_timeout(Duration::from_secs(3)),
         Err(mpsc::RecvTimeoutError::Timeout)
     ));
+    peer.disconnect();
+}
+
+#[test]
+fn connection_observes_an_ordinary_redeemed_launch_without_granting_new_work() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Already redeemed by the legacy launcher");
+    schedule_card(&machine, &ticket);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = capacity.granted.as_slice() else {
+        panic!("one legacy grant")
+    };
+    machine.exec(&[
+        "slot",
+        "redeem",
+        &ticket,
+        "new",
+        &grant.id.to_string(),
+        "--json",
+    ]);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+    super::executable::install(
+        &machine.home.join("bin/hc"),
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+ls) echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
+get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}","docket.launch":"{}"}},"status":{{"app":"pi","state":"working"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":1}}' ;;
+*) exit 1 ;;
+esac
+"#,
+            grant.id
+        ),
+        0o700,
+    );
+    let ready = machine.ticket("An unrelated new card");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, offered, _) = start(&offer);
+    assert_eq!(offered, ready);
+    peer.ack(id);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while card(&machine, &ticket).column() != Column::InProgress {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "redeemed launch stayed in Ready"
+        );
+        assert!(matches!(
+            peer.output.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+    }
+    let history =
+        docket_core::slots::history::History::new(&machine.home.join(".local/share/docket"));
+    assert!(
+        history
+            .read()
+            .expect("legacy history")
+            .iter()
+            .all(|line| line.ticket != ready
+                || line.event != docket_core::slots::history::Event::Granted)
+    );
     peer.disconnect();
 }
 
