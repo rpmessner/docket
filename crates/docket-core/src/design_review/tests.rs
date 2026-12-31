@@ -87,6 +87,12 @@ fn specified_requires_the_same_named_pairs_for_publication_and_screen() {
         assert_eq!(result.gaps, [], "{good}");
         assert_eq!(result.images.len(), images);
     }
+    let extra = format!(
+        "{plain}\nList | ![a]({}) | ![b]({})",
+        image("c"),
+        image("d")
+    );
+    assert_eq!(check(&extra).gaps, []);
     let bare = plain.split("Change | Before").next().unwrap();
     assert_ne!(check(bare).gaps, []);
     for invalid in [

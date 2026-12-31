@@ -107,6 +107,15 @@ impl Designs {
         self.marked.contains_key(id) || self.specified.contains_key(id)
     }
 
+    /// Whether any reviewed ticket had its look chosen from pictures.
+    fn picked(&self, review: &Review) -> bool {
+        review.tickets.is_empty()
+            || review
+                .tickets
+                .iter()
+                .any(|id| !self.specified.contains_key(id))
+    }
+
     /// Load main-checkout labels. A question read failure affects only marked pulls.
     /// # Errors
     /// Fails closed on unreadable tickets or an invalid checkout.
@@ -211,7 +220,7 @@ impl Designs {
             .any(|id| self.specified.contains_key(id))
             && !result.unreadable
         {
-            result.check_rows(&body);
+            result.check_rows(&body, self.picked(&result));
         }
         result
     }
@@ -375,8 +384,13 @@ impl Review {
         }
     }
 
-    fn check_rows(&mut self, body: &Body) {
+    fn check_rows(&mut self, body: &Body, picked: bool) {
         for key in body.rows.keys() {
+            // When the owner described the look rather than picking pictures, a
+            // row naming no ticket ("List") is an extra picture, not a claim.
+            if !picked && !key.contains('/') {
+                continue;
+            }
             if !self.changes.iter().any(|change| &change.key == key) {
                 self.gap(key, "Evidence", "unapproved name in");
             }
