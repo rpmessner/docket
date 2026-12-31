@@ -19,7 +19,7 @@ use docket_core::{
     work_approval::{self, Visual},
 };
 use evidence::Facts;
-pub(super) use evidence::{foreman_card, ready_card};
+pub(super) use evidence::{foreman_card, legacy_finishing_card};
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
 #[cfg(test)]

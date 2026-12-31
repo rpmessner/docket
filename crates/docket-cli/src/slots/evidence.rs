@@ -21,8 +21,15 @@ pub(super) fn buildable_card(repo: &Repository, ticket: &Ticket) -> bool {
             .all(|id| repo.blocker_closed(ticket, id))
 }
 
-pub(crate) fn ready_card(repo: &Repository, ticket: &Ticket) -> bool {
+fn ready_card(repo: &Repository, ticket: &Ticket) -> bool {
     ticket.column() == Column::Ready && buildable_card(repo, ticket)
+}
+
+pub(crate) fn legacy_finishing_card(repo: &Repository, ticket: &Ticket) -> bool {
+    matches!(
+        ticket.column(),
+        Column::Ready | Column::InProgress | Column::Review
+    ) && buildable_card(repo, ticket)
 }
 
 pub(crate) fn foreman_card(repo: &Repository, ticket: &Ticket) -> bool {

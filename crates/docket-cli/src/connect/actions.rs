@@ -53,8 +53,7 @@ impl LegacyPoll {
     }
 }
 
-pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
-    let config = Config::read()?;
+fn read_projects(config: &Config, diagnostics: &mut Vec<FromDocket>) -> Vec<Repository> {
     let mut seen = BTreeSet::new();
     let repos: Vec<_> = config
         .repos
@@ -74,7 +73,6 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
             Some(repo)
         })
         .collect();
-    let mut diagnostics = Vec::new();
     let now = Timestamp::now();
     let mut projects = Vec::new();
     for repo in repos {
@@ -94,11 +92,25 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
             )),
         }
     }
-    if !projects.iter().any(|repo| {
+    projects
+}
+
+pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
+    let config = Config::read()?;
+    let mut diagnostics = Vec::new();
+    let projects = read_projects(&config, &mut diagnostics);
+    let has_ready = projects.iter().any(|repo| {
         repo.list(None, None)
             .iter()
             .any(|ticket| ticket.column() == Column::Ready && ready_attempt(ledger, ticket))
-    }) {
+    });
+    if !has_ready
+        && !projects.iter().any(|repo| {
+            repo.list(None, None)
+                .iter()
+                .any(|ticket| legacy_candidate(ledger, repo, ticket))
+        })
+    {
         return Ok(Scheduled {
             diagnostics,
             legacy: None,
@@ -109,11 +121,19 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     // A legacy redeem and a Foreman offer for the same card cannot pass each other.
     let history = History::new(&docket_platform::data_dir()?);
     let lock = history.lock(crate::slots::LOCK_WAIT)?;
+    let legacy = legacy_starts(&history.read_replay()?);
+    if !has_ready {
+        drop(lock);
+        let legacy = pending_legacy(projects, config, &legacy, &BTreeSet::new(), ledger);
+        return Ok(Scheduled {
+            diagnostics,
+            legacy,
+        });
+    }
     let live: BTreeSet<_> = docket_core::herdr::snapshot()?
         .live_build_turns()
         .into_keys()
         .collect();
-    let legacy = legacy_starts(&history.read_replay()?);
     for repo in &projects {
         let Some(project) = repo.prefix() else {
             continue;
@@ -168,7 +188,7 @@ fn pending_legacy(
             reconcile |= ticket.column() == Column::Ready
                 && (matches!(start, Some(LegacyStart::InFlight(_)))
                     || live.contains(&ticket.id) && ready_attempt(ledger, ticket));
-            if crate::slots::ready_card(repo, ticket)
+            if legacy_candidate(ledger, repo, ticket)
                 && let Some(job) = legacy_finishing(ledger, ticket, start)
             {
                 finishing.insert(ticket.id.clone(), job);
@@ -184,6 +204,11 @@ fn pending_legacy(
             config,
             finishing,
         })
+}
+
+fn legacy_candidate(ledger: &Ledger, repo: &Repository, ticket: &Ticket) -> bool {
+    crate::slots::legacy_finishing_card(repo, ticket)
+        && !ledger.active().any(|(id, _)| id == ticket.id)
 }
 
 fn legacy_finishing(

@@ -1421,6 +1421,40 @@ fn legacy_fix_in_review(machine: &Machine) -> String {
 }
 
 #[test]
+fn a_queued_legacy_step_up_in_review_advances_without_any_ready_cards() {
+    let machine = Machine::new();
+    let step_up = legacy_fix_in_review(&machine);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n[builds]\nglobal = 0\n", machine.root),
+    );
+    machine.exec(&["slot", "ask", &step_up, "step_up", "--json"]);
+    let review = card(&machine, &step_up);
+    assert_eq!(review.column(), Column::Review);
+    let notice = format!("t42 [docket] Slot granted: {step_up}, step-up.");
+    assert!(!machine.messages().contains(&notice));
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "queued step-up stayed in Review without a grant"
+        );
+        assert!(
+            matches!(
+                peer.output.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "Foreman should not receive the legacy step-up"
+        );
+    }
+    assert_eq!(card(&machine, &step_up), review);
+    peer.disconnect();
+}
+
+#[test]
 fn a_queued_legacy_fix_gets_its_grant_without_a_capacity_command() {
     let machine = Machine::new();
     let fix = legacy_fix_in_review(&machine);
