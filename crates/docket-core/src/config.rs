@@ -38,10 +38,18 @@ struct PythonPolicy {
     allow_python: bool,
 }
 
+pub(crate) fn local_python_policy(root: &Path) -> Result<Option<bool>, RepositoryError> {
+    read::<PythonPolicy>(&root.join("docket.toml"))
+        .map(|policy| policy.map(|config| config.allow_python))
+}
+
+pub(crate) fn python_policy(text: &str) -> Result<bool, toml::de::Error> {
+    toml::from_str::<PythonPolicy>(text).map(|config| config.allow_python)
+}
+
 pub(crate) fn allows_python(root: &Path) -> Result<bool, RepositoryError> {
-    let local = root.join("docket.toml");
-    if let Some(config) = read::<PythonPolicy>(&local)? {
-        return Ok(config.allow_python);
+    if let Some(allow) = local_python_policy(root)? {
+        return Ok(allow);
     }
     if root.join(".git").is_file() {
         let main = Repository::main_checkout(root)?;

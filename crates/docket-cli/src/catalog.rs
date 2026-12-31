@@ -495,7 +495,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "check",
         "Validate tickets, document paths and new Python files.",
         "[--all]",
-        "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging. Staged .py additions require\nallow_python = true in docket.toml; --all also checks untracked .py files.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
+        "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging. Staged .py additions require\nallow_python = true in the staged docket.toml; --all also checks untracked\n.py files against the working-tree config.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[(
             "--all",
             "",

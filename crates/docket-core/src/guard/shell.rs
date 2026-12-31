@@ -112,6 +112,7 @@ fn invocation(
         }
         "bash" | "sh" | "dash" | "zsh" | "ksh" => shell_args(args, cwd, depth, batch),
         "eval" => batch.checkout_boundary(|batch| inline(&args.join(" "), cwd, depth, batch)),
+        "flock" => flock_args(args, cwd, depth, batch),
         "pushd" | "popd" | "source" | "." => {
             batch.ambiguous_checkout = true;
             batch.unchecked_effects = true;
@@ -137,11 +138,82 @@ fn invocation(
         }
         "command" | "exec" | "env" | "sudo" | "doas" | "nice" | "nohup" | "setsid" | "stdbuf"
         | "xargs" | "timeout" => wrapper(program, args, cwd, depth, batch),
-        ":" | "true" | "false" | "pwd" | "printf" | "echo" | "cat" => Ok(()),
+        ":" | "true" | "false" | "pwd" | "printf" | "echo" | "cat" | "head" | "tail" | "wc"
+        | "cut" | "tr" | "grep" | "ls" | "readlink" => Ok(()),
         _ => {
             batch.unchecked_effects = true;
             Ok(())
         }
+    }
+}
+
+fn flock_args(
+    mut args: &[&str],
+    cwd: &Path,
+    depth: usize,
+    batch: &mut Batch,
+) -> Result<(), String> {
+    // A named lock can create a file before running the wrapped command.
+    batch.unchecked_effects = true;
+    while let Some((&flag, tail)) = args.split_first() {
+        if flag == "--" {
+            args = tail;
+            break;
+        }
+        if !flag.starts_with('-') {
+            break;
+        }
+        args = tail;
+        if let Some(long) = flag.strip_prefix("--") {
+            let (name, attached) = long
+                .split_once('=')
+                .map_or((long, false), |(name, _)| (name, true));
+            if ["timeout", "wait", "conflict-exit-code", "start", "length"]
+                .iter()
+                .any(|option| !name.is_empty() && option.starts_with(name))
+            {
+                if !attached {
+                    args = tail.get(1..).ok_or("missing flock option value")?;
+                }
+            } else if ![
+                "shared",
+                "exclusive",
+                "unlock",
+                "nb",
+                "nonblocking",
+                "close",
+                "no-fork",
+                "fcntl",
+                "verbose",
+                "help",
+                "version",
+            ]
+            .iter()
+            .any(|option| !name.is_empty() && option.starts_with(name))
+            {
+                return Err(format!(
+                    "docket cannot check flock option {flag}; use unabbreviated options"
+                ));
+            }
+        } else {
+            let letters = flag.strip_prefix('-').unwrap_or(flag);
+            let (options, value) = letters
+                .split_once(['w', 'E'])
+                .map_or((letters, None), |(opts, val)| (opts, Some(val)));
+            if !options.bytes().all(|byte| b"sxunoFhV".contains(&byte)) {
+                return Err(format!(
+                    "docket cannot check flock option {flag}; use explicit options"
+                ));
+            }
+            if value == Some("") {
+                args = tail.get(1..).ok_or("missing flock option value")?;
+            }
+        }
+    }
+    match args {
+        [_, "-c" | "--command", script, ..] => inline(script, cwd, depth, batch),
+        [_, cmd, tail @ ..] => invocation(cmd, tail, &mut cwd.to_owned(), depth, batch),
+        _ => Ok(()),
     }
 }
 

@@ -46,12 +46,44 @@ fn opted_in(root: &Path) -> Result<bool, String> {
     config::allows_python(root).map_err(|err| err.to_string())
 }
 
-pub(crate) fn additions(root: &Path, all: bool) -> Result<BTreeSet<String>, String> {
-    if opted_in(root)? {
-        return Ok(BTreeSet::new());
+#[derive(Clone, Copy)]
+enum PolicyInput {
+    Index,
+    Head,
+    Worktree,
+}
+
+fn policy(root: &Path, input: PolicyInput) -> Result<bool, String> {
+    let source = match input {
+        PolicyInput::Index => ":docket.toml",
+        PolicyInput::Head => "HEAD:docket.toml",
+        PolicyInput::Worktree => {
+            if !root
+                .join("docket.toml")
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file())
+            {
+                return Ok(false);
+            }
+            return config::local_python_policy(root)
+                .map(|setting| setting.unwrap_or(false))
+                .map_err(|err| err.to_string());
+        }
+    };
+    let out = git(root, &["cat-file", "blob", source])?;
+    if !out.status.success() {
+        return Ok(false);
     }
+    let text = std::str::from_utf8(&out.stdout).map_err(|err| format!("{source}: {err}"))?;
+    config::python_policy(text).map_err(|err| format!("{source}: {err}"))
+}
+
+pub(crate) fn additions(root: &Path, all: bool) -> Result<BTreeSet<String>, String> {
     let mut added = staged(root, &[])?;
-    if all {
+    if !added.is_empty() && policy(root, PolicyInput::Index)? {
+        added.clear();
+    }
+    if all && !opted_in(root)? {
         added.extend(new_untracked(root, root, false, &[])?);
     }
     Ok(added)
@@ -108,17 +140,21 @@ fn first_denial(paths: BTreeSet<String>) -> Result<(), String> {
 enum CommitPaths<'a> {
     DryRun,
     Staged,
+    All,
+    Include(Vec<&'a str>),
     Only(Vec<&'a str>),
+    Unresolved,
 }
 
 fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
     // An unquoted expansion can supply options as well as path arguments.
     if args.iter().any(|arg| arg.as_bytes().contains(&0)) {
-        return CommitPaths::Staged;
+        return CommitPaths::Unresolved;
     }
     let mut args = args.iter().copied();
     let mut paths = Vec::new();
-    let mut include_staged = false;
+    let mut all_files = false;
+    let mut include_paths = false;
     let mut dry_run = false;
     while let Some(arg) = args.next() {
         match arg {
@@ -128,7 +164,11 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
             }
             "--dry-run" => dry_run = true,
             "--no-dry-run" => dry_run = false,
-            "--include" | "--all" | "--patch" | "--interactive" => include_staged = true,
+            "--all" => all_files = true,
+            "--no-all" => all_files = false,
+            "--include" => include_paths = true,
+            "--no-include" => include_paths = false,
+            "--patch" | "--interactive" => return CommitPaths::Unresolved,
             "--message" | "--file" | "--reuse-message" | "--reedit-message" | "--template"
             | "--author" | "--date" | "--fixup" | "--squash" | "--cleanup" | "--trailer" => {
                 args.next();
@@ -165,14 +205,15 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
                             | "--gpg-sign"
                     )
                 ) {
-                    return CommitPaths::Staged;
+                    return CommitPaths::Unresolved;
                 }
             }
             short if short.starts_with('-') && short != "-" => {
                 let mut letters = short.chars().skip(1).peekable();
                 while let Some(letter) = letters.next() {
                     match letter {
-                        'a' | 'i' | 'p' => include_staged = true,
+                        'a' => all_files = true,
+                        'i' => include_paths = true,
                         'e' | 'n' | 'o' | 'q' | 's' | 'v' => {}
                         'm' | 'F' | 'C' | 'c' | 't' => {
                             if letters.peek().is_none() {
@@ -181,7 +222,7 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
                             break;
                         }
                         'S' => break, // An optional key ID is attached, never a separate argument.
-                        _ => return CommitPaths::Staged,
+                        _ => return CommitPaths::Unresolved,
                     }
                 }
             }
@@ -190,11 +231,92 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
     }
     if dry_run {
         CommitPaths::DryRun
-    } else if paths.is_empty() || include_staged {
+    } else if all_files && include_paths {
+        CommitPaths::Unresolved
+    } else if all_files {
+        CommitPaths::All
+    } else if paths.is_empty() {
         CommitPaths::Staged
+    } else if include_paths {
+        CommitPaths::Include(paths)
     } else {
         CommitPaths::Only(paths)
     }
+}
+
+fn selects_config(
+    root: &Path,
+    cwd: &Path,
+    specs: &[&str],
+    include_head: bool,
+) -> Result<bool, String> {
+    let mut args = vec!["ls-files", "--cached", "--full-name", "-z"];
+    if include_head
+        && git(root, &["rev-parse", "--verify", "-q", "HEAD"])?
+            .status
+            .success()
+    {
+        // A path-only commit also knows about paths removed from the index but still in HEAD.
+        args.push("--with-tree=HEAD");
+    }
+    args.push("--");
+    args.extend_from_slice(specs);
+    let out = git(cwd, &args)?;
+    if !out.status.success() {
+        return Err(format!(
+            "cannot check if Git selects docket.toml: {}",
+            out.status
+        ));
+    }
+    Ok(out
+        .stdout
+        .split(|byte| *byte == 0)
+        .any(|path| path == b"docket.toml"))
+}
+
+fn check_commit(root: &Path, cwd: &Path, args: &[&str]) -> Result<bool, String> {
+    use PolicyInput::{Head, Index, Worktree};
+    let (allowed, selection) = match commit_paths(args) {
+        CommitPaths::DryRun => return Ok(false),
+        CommitPaths::Staged => (policy(root, Index)?, None),
+        CommitPaths::All => {
+            let input = if selects_config(root, root, &["docket.toml"], false)? {
+                Worktree
+            } else {
+                Index
+            };
+            (policy(root, input)?, None)
+        }
+        CommitPaths::Include(specs) => {
+            let input = if selects_config(root, cwd, &specs, false)? {
+                Worktree
+            } else {
+                Index
+            };
+            (policy(root, input)?, None)
+        }
+        CommitPaths::Only(specs) => {
+            let input = if selects_config(root, cwd, &specs, true)? {
+                Worktree
+            } else {
+                Head
+            };
+            (policy(root, input)?, Some(specs))
+        }
+        CommitPaths::Unresolved => (
+            policy(root, Index)? && policy(root, Head)? && policy(root, Worktree)?,
+            None,
+        ),
+    };
+    if allowed {
+        return Ok(false);
+    }
+    let paths = match selection {
+        Some(specs) => staged(cwd, &specs)?,
+        None => staged(root, &[])?,
+    };
+    first_denial(paths)?;
+    Ok(true)
 }
 
 // True means the shell call must keep the index check valid until Git writes.
@@ -203,16 +325,16 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         // Git will fail here unless an earlier command changes the checkout.
         return Ok(true);
     };
-    if opted_in(&root)? {
-        return Ok(false);
-    }
     if subcommand == "commit" {
-        match commit_paths(args) {
-            CommitPaths::DryRun => return Ok(false),
-            CommitPaths::Staged => first_denial(staged(&root, &[])?)?,
-            CommitPaths::Only(paths) => first_denial(staged(cwd, &paths)?)?,
-        }
-        return Ok(true);
+        return check_commit(&root, cwd, args);
+    }
+    let allowed = if matches!(subcommand, "am" | "cherry-pick") {
+        policy(&root, PolicyInput::Head)?
+    } else {
+        opted_in(&root)?
+    };
+    if allowed {
+        return Ok(false);
     }
     match subcommand {
         "am" => mailbox_import(args),

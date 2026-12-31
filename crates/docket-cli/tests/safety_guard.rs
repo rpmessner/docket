@@ -417,6 +417,7 @@ mod tests {
         let out = shell(root, "git mv old.txt added.py");
         assert!(out.status.success(), "{out:?}");
         git(root, &["mv", "old.txt", "added.py"]);
+        git(root, &["add", "docket.toml"]);
         let out = docket(root).arg("check").output().unwrap();
         assert!(out.status.success(), "{out:?}");
     }
@@ -703,6 +704,10 @@ mod tests {
             root.join("docket.toml"),
             "prefix = 'app'\nallow_python = true\n",
         );
+        let out = shell(root, "git am new.mbox");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        git(root, &["add", "docket.toml"]);
+        git(root, &["commit", "-qm", "opt in to Python"]);
         for command in ["git am new.mbox", "git update-index --add staged.py"] {
             let out = shell(root, command);
             assert!(out.status.success(), "{command}: {out:?}");
@@ -865,7 +870,114 @@ mod tests {
             root.join("docket.toml"),
             "prefix = 'app'\nallow_python = true\n",
         );
+        let out = shell(root, "git cherry-pick imported");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        git(root, &["add", "docket.toml"]);
+        git(root, &["commit", "-qm", "opt in to Python"]);
         assert!(shell(root, "git cherry-pick imported").status.success());
+    }
+
+    #[test]
+    fn commit_and_check_require_opt_in_in_their_commit_inputs() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("fresh.py"), "# new\n");
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\n# staged without opt-in\n",
+        );
+        git(root, &["add", "fresh.py", "docket.toml"]);
+        let check = || docket(root).args(["check", "--json"]).output().unwrap();
+        let opted_in = "prefix = 'app'\nallow_python = true\n";
+        put(root.join("docket.toml"), opted_in);
+        let out = check();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["fresh.py"],
+            "{out:?}"
+        );
+        let out = shell(root, "git commit -m sample");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("fresh.py"), "{out:?}");
+        assert!(shell(root, "git commit -am sample").status.success());
+        assert!(
+            shell(root, "git commit -m sample -- docket.toml fresh.py")
+                .status
+                .success()
+        );
+        assert!(
+            shell(root, "git commit --include -m sample -- docket.toml")
+                .status
+                .success()
+        );
+
+        git(root, &["add", "docket.toml"]);
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\n# unstaged without opt-in\n",
+        );
+        assert!(check().status.success());
+        assert!(shell(root, "git commit -m sample").status.success());
+        for command in [
+            "git commit -am sample",
+            "git commit -m sample -- fresh.py",
+            "git commit -m sample -- docket.toml fresh.py",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("fresh.py"), "{out:?}");
+        }
+        git(root, &["commit", "-qm", "record staged opt-in"]);
+        let recorded = Command::new("git")
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .args(["show", "HEAD:docket.toml"])
+            .output()
+            .unwrap();
+        assert!(recorded.status.success(), "{recorded:?}");
+        assert_eq!(recorded.stdout, opted_in.as_bytes());
+    }
+
+    #[test]
+    fn flock_does_not_hide_destructive_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        for (command, reason) in [
+            ("flock /tmp/x git reset --hard", "git reset --hard"),
+            ("flock -x -w 1 /tmp/x git clean -fd", "git clean with force"),
+            (
+                "flock /tmp/x -c 'git push origin main:main'",
+                "main and master are protected",
+            ),
+            ("flock --timeout=1 /tmp/x rm unwanted", "use /usr/bin/rm"),
+        ] {
+            let out = shell(dir.path(), command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains(reason), "{command}: {out:?}");
+        }
+        assert!(
+            shell(dir.path(), "flock -s /tmp/x git status")
+                .status
+                .success()
+        );
+    }
+
+    #[test]
+    fn a_read_only_pipeline_can_precede_a_checked_git_write() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("readme.txt"), "text\n");
+        put(root.join("fresh.py"), "# new\n");
+        let out = shell(root, "git status --short | head -n 2 && git add readme.txt");
+        assert!(out.status.success(), "{out:?}");
+        let out = shell(root, "git status --short | head -n 2 && git add .");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("fresh.py"), "{out:?}");
     }
 
     fn git(root: &Path, args: &[&str]) {
@@ -1002,6 +1114,7 @@ mod tests {
         );
         assert!(write_hook(root, "new.py").status.success());
         put(root.join("new.py"), "# new\n");
+        git(root, &["add", "docket.toml"]);
         assert!(
             shell(root, "touch new.py && git add . && git commit -m python")
                 .status
