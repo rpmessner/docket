@@ -289,6 +289,22 @@ fn check_disabled_approval(s: &mut Session, root: &std::path::Path, state: &str)
     assert_eq!(approvals(s), before, "{state}");
 }
 
+fn expected_approval(state: &str) -> bool {
+    matches!(
+        state,
+        "ready"
+            | "checking"
+            | "loading"
+            | "missing"
+            | "download"
+            | "outside"
+            | "trying"
+            | "unsaved"
+            | "draft"
+            | "pending"
+    )
+}
+
 #[test]
 fn stationary_actions_and_guarded_approval() {
     for width in [1000, 658, 1198] {
@@ -377,19 +393,7 @@ fn stationary_actions_and_guarded_approval() {
                     "{state} at {width}"
                 );
             }
-            let enabled = matches!(
-                state,
-                "ready"
-                    | "checking"
-                    | "loading"
-                    | "missing"
-                    | "download"
-                    | "outside"
-                    | "trying"
-                    | "unsaved"
-                    | "draft"
-                    | "pending"
-            );
+            let enabled = expected_approval(state);
             assert_eq!(s.visible("Approve"), enabled, "{state}");
             if !enabled {
                 check_disabled_approval(&mut s, &root, state);

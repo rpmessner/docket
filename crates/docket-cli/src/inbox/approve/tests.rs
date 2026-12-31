@@ -215,7 +215,7 @@ fn a_marked_pull_with_design_gaps_can_be_approved() {
     )
     .unwrap();
     let details = fx.details();
-    assert!(!details.review.gaps.is_empty());
+    assert!(matches!(details.review.gaps.as_slice(), [_, ..]));
     let outcome = fx.save(&details, true);
     assert!(matches!(outcome, Outcome::Saved { .. }), "{outcome:?}");
     assert_eq!(fx.store().check(A), Verdict::OwnerApproved);
