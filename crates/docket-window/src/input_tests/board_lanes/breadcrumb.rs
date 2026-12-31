@@ -26,6 +26,171 @@ fn reload_graph(s: &mut Session) {
 }
 
 #[test]
+fn epic_menu_counts_only_schedulable_backlog_cards() {
+    let mut s = sample_seeded(
+        972.,
+        false,
+        &[("q4a", "Start here", "-----", ["Ticket"; 5])],
+        720.,
+        |id, text| match id {
+            "docket-q4a.20" => text.replace("type: task", "type: decision"),
+            "docket-q4a.21" => text.replace("labels: []", "labels: [wayfinder:map]"),
+            _ => text,
+        },
+        init_repo,
+    );
+    let root = s.dir.path().join("docket");
+    schedule_card(&root, "docket-q4a.19");
+    reload_graph(&mut s);
+    s.hit("Epic filter");
+    assert!(s.visible("Move all to Ready (2)"));
+}
+
+fn init_repo(tickets: &std::path::Path) {
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(tickets.parent().unwrap())
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn wait_for_feedback(s: &mut Session, text: &str) {
+    for _ in 0..100 {
+        s.draw();
+        if s.visible(text) {
+            return;
+        }
+        s.wait(10);
+        std::thread::yield_now();
+    }
+    s.app.update(|cx| {
+        panic!(
+            "Missing epic menu feedback: {text}; targets: {:?}",
+            cx.global::<Targets>().0.keys()
+        )
+    });
+}
+
+#[test]
+fn epic_menu_schedules_each_backlog_card_once_without_picking_the_filter() {
+    use docket_core::column::{Column, Event};
+    let mut s = sample_seeded(
+        972.,
+        false,
+        &[("q4a", "Make offline search work", "-----", ["Ticket"; 5])],
+        720.,
+        |id, text| match id {
+            "docket-q4a.19" | "docket-q4a.20" | "docket-q4a.21" => {
+                text.replace("blocked_by: []", "blocked_by: [docket-q4a.17]")
+            }
+            _ => text,
+        },
+        |tickets| {
+            init_repo(tickets);
+            for i in 22..25 {
+                let id = format!("docket-q4a.{i}");
+                let parent = if i == 24 {
+                    "docket-q4a.25"
+                } else {
+                    "docket-q4a"
+                };
+                let text = COMPLETE
+                    .replace("test-1", &id)
+                    .replace("parent: null", &format!("parent: {parent}"))
+                    .replace("blocked_by: []", "blocked_by: [docket-q4a.17]");
+                fs::File::create_new(tickets.join(format!("{id}.md")))
+                    .unwrap()
+                    .write_all(text.as_bytes())
+                    .unwrap();
+            }
+            let map = COMPLETE
+                .replace("test-1", "docket-q4a.25")
+                .replace("parent: null", "parent: docket-q4a")
+                .replace("labels: []", "labels: [wayfinder:map]");
+            fs::File::create_new(tickets.join("docket-q4a.25.md"))
+                .unwrap()
+                .write_all(map.as_bytes())
+                .unwrap();
+        },
+    );
+    let root = s.dir.path().join("docket");
+    s.hit("Epic filter");
+    let out = std::env::var_os("DOCKET_EPIC_START_SHOTS").map(PathBuf::from);
+    if let Some(out) = &out {
+        s.save_offscreen_fixture(out, "epic-start-menu");
+    }
+    let p = s.bounds("Move all to Ready (8)").center();
+    for _ in 0..2 {
+        s.click(p.x.into(), p.y.into());
+    }
+    wait_for_feedback(&mut s, "2 moved to Ready, 6 waiting on other tickets");
+    s.click(p.x.into(), p.y.into());
+    assert!(s.visible("Epic filter: All epics"));
+    assert!(s.visible("2 moved to Ready, 6 waiting on other tickets"));
+    assert!(!s.visible("Move all to Ready (8)"));
+    let repo = Repository::load(&root).unwrap();
+    for i in 17..25 {
+        let ticket = repo.get(&format!("docket-q4a.{i}")).unwrap();
+        let mv = ticket.column_move().unwrap();
+        if i < 19 {
+            assert_eq!((mv.column(), mv.cause()), (Column::Ready, Event::Schedule));
+        } else {
+            assert_eq!(
+                (mv.column(), mv.cause()),
+                (Column::Blocked, Event::ScheduleBlocked)
+            );
+            assert_eq!(mv.public_reason(), Some("Waiting for docket-q4a.17"));
+        }
+    }
+    reload_graph(&mut s);
+    assert!(!s.visible("Move all to Ready (8)"));
+    assert!(!s.visible("Move all to Ready (1)"));
+    assert!(s.visible("Column Ready (2)") && s.visible("Column Blocked (6)"));
+    if let Some(out) = &out {
+        s.save_offscreen_fixture(out, "epic-start-result");
+    }
+}
+
+#[test]
+fn epic_menu_keyboard_start_reports_a_refusal_and_saves_the_other_cards() {
+    let mut s = sample_seeded(
+        972.,
+        false,
+        &[("q4a", "Make offline search work", "-----", ["Ticket"; 5])],
+        720.,
+        |_, text| text,
+        init_repo,
+    );
+    let root = s.dir.path().join("docket");
+    s.hit("Epic filter");
+    assert!(s.visible("Move all to Ready (5)"));
+    let previous = schedule_card(&root, "docket-q4a.19");
+    key(&mut s, "tab");
+    key(&mut s, "enter");
+    wait_for_feedback(&mut s, "4 moved to Ready, 0 waiting on other tickets");
+    assert!(s.visible("Epic filter: All epics"));
+    assert!(s.visible("docket-q4a.19 did not move: The card changed. Check its current column."));
+    if let Some(out) = std::env::var_os("DOCKET_EPIC_START_SHOTS") {
+        reload_graph(&mut s);
+        s.save_offscreen_fixture(PathBuf::from(out), "epic-start-partial");
+    }
+    let repo = Repository::load(&root).unwrap();
+    assert_eq!(
+        repo.get("docket-q4a.19").unwrap().column_move(),
+        Some(&previous)
+    );
+    for i in 17..22 {
+        assert_eq!(
+            repo.get(&format!("docket-q4a.{i}")).unwrap().column(),
+            docket_core::column::Column::Ready
+        );
+    }
+}
+
+#[test]
 fn epic_menu_stays_open_through_graph_frames_and_reload() {
     let mut s = graph(1198.);
     let root = s.dir.path().join("docket");
