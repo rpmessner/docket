@@ -197,8 +197,14 @@ fn recording_an_unrecorded_pull_commits_and_makes_it_approvable() {
     assert!(s.visible("Waiting for the one below it."));
     assert!(s.visible("Managed on GitHub (1)"));
 
-    // Open #9 and click Record in Docket.
-    s.hit("Pull alpha #9");
+    // Open the card without landing on a link in the middle of the row.
+    let row = s.bounds("Pull alpha #9");
+    let left = u32::from(row.left()).saturating_add(16);
+    let top = u32::from(row.top()).saturating_add(18);
+    s.click(
+        gpui::Pixels::from(left).into(),
+        gpui::Pixels::from(top).into(),
+    );
     s.draw();
     assert!(s.visible("Record in Docket"));
     assert!(!s.visible("Approve"));

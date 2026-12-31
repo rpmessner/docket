@@ -64,7 +64,7 @@ fn station(width: u16, named: bool, count: usize) -> Card {
 #[test]
 fn grid_columns() {
     for count in [3, 4] {
-        for (width, maximum) in [(658, false), (1198, false), (1198, true)] {
+        for (width, maximum) in [(658, false), (1198, false), (1198, true), (1408, true)] {
             let mut card = station(width, true, count);
             if maximum {
                 card.s
@@ -77,7 +77,7 @@ fn grid_columns() {
                 "{count}-{}",
                 if maximum { "maximum" } else { "default" }
             ));
-            if width == 1198 && !maximum {
+            if width == 1198 {
                 assert!(!card.s.visible("Pick C"));
                 assert!(card.s.visible("Next option"));
             } else {
