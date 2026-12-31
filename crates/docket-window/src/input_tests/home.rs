@@ -276,13 +276,11 @@ fn epic_menu_search_keyboard_and_empty_project() {
     assert!(s.visible("Epic filter: All epics"));
     super::kit::key(&mut s, "enter");
     assert!(s.visible("Epic menu rows"));
-    s.app
-        .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("missing".into())));
+    s.app.update(|cx| docket_platform::copy_text(cx, "missing"));
     s.list_key("ctrl-v");
     assert!(s.visible("No epics match"));
     s.list_key("ctrl-a");
-    s.app
-        .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("eAd M".into())));
+    s.app.update(|cx| docket_platform::copy_text(cx, "eAd M"));
     s.list_key("ctrl-v");
     assert!(s.visible("Read me") && !s.visible("No epics match"));
     s.list_key("enter");
