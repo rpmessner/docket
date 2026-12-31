@@ -1,10 +1,13 @@
 mod git_alias;
+mod launchers;
 mod syntax;
 
 use super::python;
 use std::path::{Path, PathBuf};
 
-const COMPUTED: char = '\0';
+pub(super) const COMPUTED: char = '\0';
+// Still opaque, but known to contribute exactly one argument with its surrounding word.
+const COMPUTED_SINGLE: char = '\u{1}';
 const PROCESS_KILL: &str =
     "pkill -f, pkill --full and killall match by name or command line; use kill <pid>.";
 const RESTORE: &str =
@@ -12,6 +15,17 @@ const RESTORE: &str =
 const PUSH_FORM: &str = "push a named feature branch with its destination spelled out: git push [-u] <remote> <branch>:<branch>.";
 const PROTECTED_PUSH: &str =
     "main and master are protected; push a feature branch and open a pull request.";
+
+pub(super) fn is_computed(word: &str) -> bool {
+    word.contains([COMPUTED, COMPUTED_SINGLE])
+}
+
+fn computed_path(path: &Path) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .any(|byte| matches!(*byte, 0 | 1))
+}
 
 #[derive(Default, PartialEq, Eq)]
 enum GitWrites {
@@ -116,7 +130,7 @@ fn invocation(
     batch: &mut Batch,
 ) -> Result<(), String> {
     limit(depth)?;
-    if name.contains(COMPUTED) {
+    if is_computed(name) {
         return Err("use a literal executable name so docket can check the command".into());
     }
     let program = Path::new(name)
@@ -132,7 +146,7 @@ fn invocation(
         "killall" => Err(PROCESS_KILL.into()),
         "pkill"
             if flags(args)
-                .any(|flag| flag == "--full" || short(flag, 'f') || flag.contains(COMPUTED)) =>
+                .any(|flag| flag == "--full" || short(flag, 'f') || is_computed(flag)) =>
         {
             Err(PROCESS_KILL.into())
         }
@@ -141,7 +155,7 @@ fn invocation(
             batch.directory_changes = batch.directory_changes.saturating_add(1);
             batch.ambiguous_checkout |= args
                 .iter()
-                .any(|arg| *arg == "-" || arg.contains([COMPUTED, '*', '?', '[']));
+                .any(|arg| *arg == "-" || is_computed(arg) || arg.contains(['*', '?', '[']));
             let path = match args {
                 [] => Some(docket_platform::expand_home(PathBuf::from("~")))
                     .filter(|path| path.is_absolute()),
@@ -152,7 +166,7 @@ fn invocation(
                     .map(|path| cwd.join(path)),
             };
             if let Some(path) = path
-                && (path.is_dir() || path.as_os_str().as_encoded_bytes().contains(&0))
+                && (path.is_dir() || computed_path(&path))
             {
                 *cwd = path;
             }
@@ -161,6 +175,9 @@ fn invocation(
         "bash" | "sh" | "dash" | "zsh" | "ksh" => shell_args(args, cwd, depth, batch),
         "eval" => batch.checkout_boundary(|batch| inline(&args.join(" "), cwd, depth, batch)),
         "flock" => flock_args(args, cwd, depth, batch),
+        "script" | "su" | "runuser" | "sg" | "newgrp" => {
+            launchers::check(program, args, cwd, depth, batch)
+        }
         "pushd" | "popd" | "source" | "." => {
             batch.ambiguous_checkout = true;
             batch.unchecked_mutation();
@@ -299,7 +316,7 @@ fn shell_args(
 }
 
 fn inline(source: &str, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(), String> {
-    if source.contains(COMPUTED) {
+    if is_computed(source) {
         return Err("use literal shell text so docket can check the command".into());
     }
     syntax::inspect(source, &mut cwd.to_owned(), depth, batch)
@@ -386,7 +403,7 @@ fn wrapper(
     if program == "timeout"
         && let Some((&duration, tail)) = remaining.split_first()
     {
-        if duration.contains(COMPUTED) {
+        if is_computed(duration) {
             return Err(
                 "use a literal timeout duration so docket can check the wrapped command".into(),
             );
@@ -513,11 +530,9 @@ fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(),
     let broad = args
         .iter()
         .any(|arg| matches!(*arg, "." | "./" | ":/" | ":(top)" | ":(top)."));
-    let computed = args.iter().any(|arg| arg.contains(COMPUTED));
+    let computed = args.iter().any(|arg| is_computed(arg));
     let refusal = match verb {
-        "reset"
-            if flags(args).any(|arg| long_git_option(arg, "--hard") || arg.contains(COMPUTED)) =>
-        {
+        "reset" if flags(args).any(|arg| long_git_option(arg, "--hard") || is_computed(arg)) => {
             "git reset --hard destroys worktree state."
         }
         "clean" if has("--force", 'f') || computed => {
@@ -547,10 +562,7 @@ fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(),
         "add" | "am" | "apply" | "checkout" | "cherry-pick" | "commit" | "merge" | "mv"
         | "reset" | "restore" | "stash" | "update-index" => {
             // Commit messages and their expansions do not change the staged paths.
-            if other_checkout
-                || dir.as_os_str().as_encoded_bytes().contains(&0)
-                || (verb != "commit" && computed)
-            {
+            if other_checkout || computed_path(&dir) || (verb != "commit" && computed) {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
             batch.record_git_write(python::git_write(&dir, verb, args)?)?;
@@ -558,9 +570,7 @@ fn git(args: &[&str], cwd: &Path, depth: usize, batch: &mut Batch) -> Result<(),
                 || (verb == "stash" && matches!(args, ["branch", ..]));
             return Ok(());
         }
-        _ if verb.contains(COMPUTED) => {
-            "use a literal Git subcommand so docket can check the command."
-        }
+        _ if is_computed(verb) => "use a literal Git subcommand so docket can check the command.",
         "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" => return Ok(()),
         _ => {
             let uncertain = batch.alias_config == AliasConfig::MayChange

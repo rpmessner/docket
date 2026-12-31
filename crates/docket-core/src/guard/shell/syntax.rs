@@ -1,6 +1,6 @@
 mod pipe;
 
-use super::{Batch, COMPUTED, invocation, limit};
+use super::{Batch, COMPUTED, COMPUTED_SINGLE, invocation, limit};
 use rable::{ListOperator, Node, NodeKind as Kind};
 use std::path::{Path, PathBuf};
 
@@ -316,20 +316,52 @@ fn literal(word: &Node, cwd: &Path, depth: usize, batch: &mut Batch) -> Result<S
     };
     // Rable separates expansions but keeps the original quotes in literal pieces.
     let mut quoted = String::new();
+    let mut quote = None;
+    let mut may_expand_paths = false;
     for part in parts {
         if let Kind::WordLiteral { value } = &part.kind {
+            may_expand_paths |= scan_literal(value, &mut quote);
             quoted.push_str(value);
         } else if let Kind::AnsiCQuote { decoded, .. } = &part.kind {
             quoted.push_str(&shlex::try_quote(decoded).map_err(|err| err.to_string())?);
+        } else if quote == Some('"') && scalar_expansion(&part.kind) {
+            quoted.push(COMPUTED_SINGLE);
         } else {
             quoted.push(COMPUTED);
         }
+    }
+    if may_expand_paths {
+        quoted = quoted.replace(COMPUTED_SINGLE, "\0");
     }
     match shlex::split(&quoted).as_deref() {
         Some([decoded]) => Ok(resolve_tilde(value, decoded)),
         Some([]) if quoted.is_empty() => Ok(String::new()),
         _ => Err("could not resolve a shell word for guard checks".into()),
     }
+}
+
+fn scalar_expansion(kind: &Kind) -> bool {
+    matches!(kind, Kind::CommandSubstitution { .. })
+        // Simple quoted parameters are scalar; $@ and array expansions are not.
+        || matches!(kind, Kind::ParamExpansion { param, op: None, arg: None }
+            if !param.is_empty() && param.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+}
+
+fn scan_literal(text: &str, quote: &mut Option<char>) -> bool {
+    let mut chars = text.chars();
+    let mut may_expand_paths = false;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if *quote != Some('\'') => {
+                chars.next();
+            }
+            '\'' | '"' if quote.is_none() => *quote = Some(ch),
+            _ if *quote == Some(ch) => *quote = None,
+            '*' | '?' | '[' | '{' if quote.is_none() => may_expand_paths = true,
+            _ => {}
+        }
+    }
+    may_expand_paths
 }
 
 fn resolve_tilde(raw: &str, decoded: &str) -> String {

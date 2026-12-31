@@ -5,6 +5,8 @@ mod patch;
 mod stash;
 mod tree_paths;
 
+use super::shell::{COMPUTED, is_computed};
+
 pub(super) use tree_paths::restore_index_only;
 
 use crate::{Repository, config};
@@ -152,9 +154,10 @@ enum CommitPaths<'a> {
 
 fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
     // An unquoted expansion can supply options as well as path arguments.
-    if args.iter().any(|arg| arg.as_bytes().contains(&0)) {
+    if args.iter().any(|arg| arg.contains(COMPUTED)) {
         return CommitPaths::Unresolved;
     }
+    // A single opaque word is safe as an operand, not as an option or a pathspec.
     let mut args = args.iter().copied();
     let mut paths = Vec::new();
     let mut all_files = false;
@@ -230,10 +233,13 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
                     }
                 }
             }
-            path => paths.push(path),
+            path if !is_computed(path) => paths.push(path),
+            _ => return CommitPaths::Unresolved,
         }
     }
-    if dry_run {
+    if paths.iter().any(|arg| is_computed(arg)) {
+        CommitPaths::Unresolved
+    } else if dry_run {
         CommitPaths::DryRun
     } else if all_files && include_paths {
         CommitPaths::Unresolved

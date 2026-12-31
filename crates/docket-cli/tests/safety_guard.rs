@@ -969,6 +969,42 @@ mod tests {
     }
 
     #[test]
+    fn shell_launchers_check_inline_commands_without_running_them() {
+        let dir = repo();
+        for command in [
+            "script -c 'git reset --hard' /dev/null",
+            "script -qc 'git reset --hard' /dev/null",
+            "script -qc'git reset --hard' /dev/null",
+            "script --command='git reset --hard' /dev/null",
+            "script --comm 'git reset --hard' /dev/null",
+            "script /dev/null -c 'git reset --hard'",
+            "script -c 'git status' -c 'git reset --hard' /dev/null",
+            "script /dev/null -- git reset --hard",
+            "su --session-command 'git reset --hard'",
+            "runuser -c 'git reset --hard' root",
+            "runuser -u root -g root -- git reset --hard",
+            "sg users -c 'git reset --hard'",
+            "newgrp --command='git reset --hard' users",
+        ] {
+            let out = shell(dir.path(), command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("git reset --hard"),
+                "{command}: {out:?}"
+            );
+        }
+        for command in [
+            "script -qc 'printf %s \"git reset --hard\"' /dev/null",
+            "script -O 'git reset --hard' -c 'git status'",
+            "su -c 'git status'",
+            "runuser -u root -- printf %s '-c' 'git reset --hard'",
+        ] {
+            let out = shell(dir.path(), command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
     fn a_read_only_pipeline_can_precede_a_checked_git_write() {
         let dir = repo();
         let root = dir.path();
@@ -1188,6 +1224,43 @@ mod tests {
         fs::remove_file(root.join("new.py")).unwrap();
         let allowed = shell(root, "git commit --interactive");
         assert!(allowed.status.success(), "{allowed:?}");
+    }
+
+    #[test]
+    fn quoted_computed_commit_messages_do_not_change_the_path_selection() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("note.txt"), "# text\n");
+        git(root, &["add", "note.txt"]);
+        put(root.join("unrelated.py"), "# new Python\n");
+        for command in [
+            "git commit -m 'sample message'",
+            "git commit -m \"$(printf 'sample message')\"",
+            "git commit -m\"$(printf 'sample message')\"",
+            "git commit --message=\"$(printf 'sample message')\"",
+            "git commit -m \"$MESSAGE\"",
+            "git commit -m \"$(git log -1 --format=%s)\"",
+            "git commit -m \"$(printf '%s' --interactive)\"",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        for command in [
+            "git commit -m $(printf 'sample --interactive')",
+            "git commit -m \"$(printf sample)\"*",
+            "git commit -m \"$@\"",
+            "git commit -m \"${messages[@]}\"",
+            "git commit \"$(printf '%s' --interactive)\"",
+            "git commit -m sample -- \"$(printf unrelated.py)\"",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("unrelated.py"), "{command}: {out:?}");
+        }
+        git(root, &["add", "unrelated.py"]);
+        let out = shell(root, "git commit -m \"$(printf 'sample message')\"");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("unrelated.py"), "{out:?}");
     }
 
     #[test]
