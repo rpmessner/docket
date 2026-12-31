@@ -1,5 +1,6 @@
 use super::*;
 use docket_core::{
+    column::Column,
     herdr::BuildShortcut,
     slots::reading::{Allocation, Usage},
 };
@@ -9,8 +10,8 @@ const ACTION: &str = "Open build in Herdr test-1.1";
 const TIP: &str = "Tooltip Open build in Herdr";
 
 #[test]
-fn remote_build_joins_the_building_lane_without_changing_slot_or_capacity_counts() {
-    let mut s = Session::sized(1198., 760.);
+fn remote_build_keeps_its_saved_column_and_leaves_capacity_unchanged() {
+    let mut s = in_progress_card(1198.);
     s.shell.update(&mut s.app, |shell, _| {
         shell.live = Some(BTreeSet::new());
         shell.builds = Some(Vec::new());
@@ -27,9 +28,11 @@ fn remote_build_joins_the_building_lane_without_changing_slot_or_capacity_counts
         });
     });
     s.draw();
-    assert!(s.visible("Home Building 0"));
+    s.bounds("Column In progress (1)");
+    s.click_target("List");
     let counts = "0 running in all projects · 1 granted · 2 waiting";
-    assert!(s.visible(counts));
+    s.bounds(counts);
+    s.click_target("Board");
 
     s.shell.update(&mut s.app, |shell, _| {
         shell.set_build_shortcuts(
@@ -37,11 +40,12 @@ fn remote_build_joins_the_building_lane_without_changing_slot_or_capacity_counts
         );
     });
     s.draw();
-    assert!(s.visible("Home Building 1"));
-    let card = s.bounds("Home card test-1.1");
+    s.bounds("Column In progress (1)");
+    let card = s.bounds("Board card test-1.1");
     assert!(card.contains(&s.bounds("Runs on studio").center()));
     assert!(!s.visible(ACTION));
-    assert!(s.visible(counts));
+    s.click_target("List");
+    s.bounds(counts);
 }
 
 fn recording_build() -> tempfile::TempDir {
@@ -69,7 +73,7 @@ esac"#,
     bin
 }
 
-fn approved_work(width: f32) -> Session {
+fn in_progress_card(width: f32) -> Session {
     let mut s = Session::sized(width, 960.);
     let root = s.dir.path().join("alpha");
     let proposal = COMPLETE
@@ -79,9 +83,14 @@ fn approved_work(width: f32) -> Session {
         .unwrap()
         .write_all(proposal.as_bytes())
         .unwrap();
-    let mut repo = docket_core::Repository::load(&root).unwrap();
-    repo.edit_go("test-1.1", true, Some(docket_core::Role::Owner))
-        .unwrap();
+    // In the recording-Herdr cases migration already sees the running build.
+    let column = saved_board::saved(&root, "test-1.1");
+    if column == Column::Backlog {
+        start_card(&root, "test-1.1");
+    } else {
+        assert_eq!(column, Column::InProgress);
+    }
+    let repo = docket_core::Repository::load(&root).unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().unwrap().repos[0] = repo.into();
     });
@@ -101,7 +110,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     }
 
     let bin = env::temp_dir();
-    let mut s = approved_work(1198.);
+    let mut s = in_progress_card(1198.);
     assert!(
         !s.visible(ACTION),
         "unknown presence should reserve no action"
@@ -111,7 +120,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     refresh(&mut s);
     assert!(s.visible(ACTION));
     s.hit(ACTION);
-    assert_eq!(fs::read_to_string(&focused).unwrap(), command, "Home");
+    assert_eq!(fs::read_to_string(&focused).unwrap(), command, "Board");
     assert_eq!(s.state().selection, None);
     s.graph();
     assert!(s.visible(ACTION));
@@ -122,42 +131,11 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
         "Graph"
     );
     assert_eq!(s.state().selection, None);
-    let batch = s.bounds("This epic · Approve 1").center();
-    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position: batch,
-        ..Default::default()
-    }));
-    s.draw();
-    assert!(!s.visible(ACTION), "preview must not expose a focus action");
-    let surface = s.bounds("Graph surface").center();
-    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position: surface,
-        ..Default::default()
-    }));
-    s.draw();
-    assert!(s.visible(ACTION));
     for _ in 0..5 {
         s.hit("Zoom out");
     }
     assert!(s.visible("node test-1.1 id"));
     assert!(!s.visible(ACTION));
-
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.transition(crate::Event::ShowGo, None).unwrap();
-    });
-    s.draw();
-    assert!(s.visible(ACTION));
-    s.hit(ACTION);
-    assert!(
-        !s.visible("Remove Go test-1.1"),
-        "focus must not expand the row"
-    );
-    assert_eq!(
-        fs::read_to_string(&focused).unwrap(),
-        command.repeat(3),
-        "Work approvals: {:?}",
-        s.bounds(ACTION)
-    );
 
     s.hit("Home");
     s.shell.update(&mut s.app, |shell, _| {
@@ -168,9 +146,9 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     fs::File::create(bin.join("ended")).unwrap();
     s.hit(ACTION);
     assert!(!s.visible(ACTION));
-    let card = s.bounds("Home card test-1.1");
+    let card = s.bounds("Board card test-1.1");
     assert!(card.contains(&s.bounds("This build ended.").center()));
-    assert_eq!(fs::read_to_string(&focused).unwrap(), command.repeat(3));
+    assert_eq!(fs::read_to_string(&focused).unwrap(), command.repeat(2));
     refresh(&mut s);
     s.wait(9_000);
     s.draw();
@@ -198,8 +176,8 @@ fn build_shortcut_enter_focuses_herdr_once() {
     }
 
     let focused = env::temp_dir().join("focused");
-    for pane in ["Home", "Graph"] {
-        let mut s = approved_work(1198.);
+    for pane in ["Board", "Graph"] {
+        let mut s = in_progress_card(1198.);
         refresh(&mut s);
         if pane == "Graph" {
             s.graph();
@@ -221,32 +199,27 @@ fn build_shortcut_enter_focuses_herdr_once() {
 }
 
 #[test]
-fn graph_tabs_through_the_toolbar_after_dismissing_batch_preview() {
+fn graph_tabs_through_the_toolbar() {
     if env::var_os("DOCKET_WAKE_TEST").is_none() {
         wake::run_isolated(
             "open_build_graph_order",
-            "input_tests::open_build::graph_tabs_through_the_toolbar_after_dismissing_batch_preview",
+            "input_tests::open_build::graph_tabs_through_the_toolbar",
             &recording_build(),
         );
         return;
     }
 
-    for (width, following) in [(1198., "Switch queue"), (658., "Local decisions")] {
-        let mut s = approved_work(width);
+    for width in [1198., 658.] {
+        let mut s = in_progress_card(width);
         refresh(&mut s);
         s.graph();
-        let next = focus_target(&mut s, following);
         let toolbar = ["Epic map", "1 of 1", "Zoom out", "Zoom in", "Fit"]
             .map(|label| (label, focus_target(&mut s, label)));
-        focus_target(&mut s, "This epic · Approve 1");
-        assert!(
-            !s.visible(ACTION),
-            "{width}: batch preview hides the shortcut"
-        );
-        for (label, stop) in toolbar {
+        focus_target(&mut s, "Epic map");
+        for (label, stop) in toolbar.into_iter().skip(1) {
             s.list_key("tab");
             assert_eq!(focused(&mut s), stop, "{width}: {label}");
-            assert!(s.visible(ACTION), "{width}: batch preview should be gone");
+            assert!(s.visible(ACTION), "{width}: open-build shortcut");
             assert!(!s.visible(TIP), "{width}: still in toolbar");
         }
         s.list_key("tab");
@@ -260,7 +233,11 @@ fn graph_tabs_through_the_toolbar_after_dismissing_batch_preview() {
         assert!(s.visible(TIP), "{width}: toolbar to shortcut");
         let shortcut = focused(&mut s);
         s.list_key("tab");
-        assert_eq!(focused(&mut s), next, "{width}: shortcut to {following}");
+        assert_ne!(
+            focused(&mut s),
+            shortcut,
+            "{width}: tab should leave the shortcut"
+        );
         assert!(!s.visible(TIP));
         s.list_key("shift-tab");
         assert_eq!(focused(&mut s), shortcut, "{width}: back to shortcut");
@@ -279,8 +256,8 @@ fn build_shortcut_focus_tooltip_is_one_line() {
     }
 
     for width in [1198., 658.] {
-        for pane in ["Home", "Graph"] {
-            let mut s = approved_work(width);
+        for pane in ["Board", "Graph"] {
+            let mut s = in_progress_card(width);
             refresh(&mut s);
             if pane == "Graph" {
                 s.graph();
@@ -293,8 +270,8 @@ fn build_shortcut_focus_tooltip_is_one_line() {
 }
 
 fn tab_to_shortcut(s: &mut Session, pane: &str) {
-    if pane == "Home" {
-        focus_target(s, "Read me");
+    if pane == "Board" {
+        focus_target(s, "Board card test-1.1");
         for _ in 0..24 {
             s.list_key("tab");
             let focused = s
@@ -308,7 +285,7 @@ fn tab_to_shortcut(s: &mut Session, pane: &str) {
             if focused {
                 assert!(
                     s.visible(TIP),
-                    "focused Home shortcut must show its tooltip"
+                    "focused Board shortcut must show its tooltip"
                 );
                 return;
             }

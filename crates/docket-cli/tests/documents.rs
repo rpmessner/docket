@@ -195,7 +195,8 @@ mod tests {
             fs::rename(root.join("saved"), &tickets).expect("restore tickets");
             assert_eq!(docket(root, args).status.code(), Some(2));
             assert!(!config.exists());
-            assert_eq!(fs::read_dir(tickets).expect("tickets").count(), 1);
+            assert!(tickets.join(".board-cutover.json").is_file());
+            assert_eq!(fs::read_dir(tickets).expect("tickets").count(), 2);
         }
     }
     #[test]

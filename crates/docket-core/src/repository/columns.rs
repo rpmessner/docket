@@ -2,7 +2,6 @@ mod cutover;
 
 use super::{Repository, RepositoryError, invalid, io};
 use crate::column::{Actor, Change, Event, Move};
-pub use cutover::CutoverRow;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -34,6 +33,15 @@ pub(super) fn read(path: &Path) -> Result<Option<Move>, RepositoryError> {
 }
 
 impl Repository {
+    pub(crate) fn recorded_ask_target(&self, id: &str) -> Option<&str> {
+        let card = self.get(id)?.column_move()?;
+        if card.cause() == Event::PullWait {
+            card.pull()
+        } else {
+            card.wait_target()
+        }
+    }
+
     /// Save one move without editing the Markdown ticket or any legacy work control.
     ///
     /// `expected` is the last move the caller read (none for an untouched Backlog card).
@@ -116,6 +124,12 @@ impl Repository {
             let mut moved = change
                 .apply(ticket.column(), pull)
                 .map_err(|e| invalid(&path, e))?;
+            if !ticket.schedulable()
+                && (moved.column() == crate::column::Column::Ready
+                    || moved.cause() == Event::ScheduleBlocked)
+            {
+                return Err(invalid(&path, "decision cards cannot be scheduled"));
+            }
             if let Some(target) = wait_target {
                 moved
                     .set_wait_target(target)
@@ -125,10 +139,10 @@ impl Repository {
             let mut text =
                 serde_json::to_string(&moved).map_err(|e| invalid(&path, e.to_string()))?;
             text.push('\n');
-            if repo.board_active() && Self::main_checkout(root)? != root {
+            if root.join(".git").is_file() && Self::main_checkout(root)? != root {
                 return Err(invalid(&path, "move cards in the main checkout"));
             }
-            if !ticket.on_board() && repo.board_active() {
+            if !ticket.on_board() {
                 return Err(invalid(&path, "epics and planning maps do not have cards"));
             }
             let sidecar = read(&path)?;

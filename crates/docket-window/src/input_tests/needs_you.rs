@@ -9,7 +9,7 @@ use docket_platform::Appearance;
 use std::{fs::File, io::Write};
 
 fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
-    let mut s = Session::sized(width, height);
+    let mut s = Session::sized(width, height).on_list();
     for title in [
         "Keep offline drafts for 30 days?",
         "Which search row should we use?",
@@ -29,7 +29,6 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
         .unwrap()
         .question;
     let root = s.dir.path().join("alpha");
-    seed_work(&root);
     let mail = message::Messages::open(&root).unwrap();
     for (title, read) in [
         ("Invite test results", true),
@@ -52,7 +51,6 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
     }
     s.shell.update(&mut s.app, |shell, cx| {
         crate::pulls::tests::seed_ledger_pulls(&mut shell.pulls, &root);
-        shell.live = Some(std::collections::BTreeSet::from(["test-2".into()]));
         let model = shell.model.as_mut().unwrap();
         *model.repos.first_mut().unwrap() = Repository::load(&root).unwrap().into();
         model.theme = crate::theme::Theme::default()
@@ -72,50 +70,28 @@ fn desk(width: f32, height: f32, appearance: Appearance) -> Session {
             )
             .unwrap(),
         );
+        questions
+            .iter_mut()
+            .find(|q| q.header.title == "Keep offline drafts for 30 days?")
+            .unwrap()
+            .header
+            .created = "2026-12-14T20:05:00Z".into();
         questions.push(answered);
         model.messages.insert(root.clone(), mail.list().unwrap());
         model.steps.insert(
             root,
             vec![
-                steps::OwnerStep {
-                    ticket: Some("test-4".into()),
-                    ..owner_step("Check the invite on a phone", "test-s1", steps::State::Open)
-                },
+                owner_step("Check the invite on a phone", "test-s1", steps::State::Open),
                 owner_step("Check the example report", "test-s2", steps::State::Done),
             ],
         );
         cx.notify();
     });
     s.draw();
-    s
-}
-
-fn seed_work(root: &std::path::Path) {
-    let pending = root.join("tickets/test-1.1.md");
-    let text = std::fs::read_to_string(&pending)
-        .unwrap()
-        .replace("Read me", "Add a print layout for reports");
-    File::create(pending)
-        .unwrap()
-        .write_all(text.as_bytes())
-        .unwrap();
-    for (id, title) in [
-        ("test-2", "Sync notes when back online"),
-        ("test-3", "Document the invite flow"),
-        ("test-4", "Revise the export checklist"),
-    ] {
-        let ticket = super::COMPLETE
-            .replace("test-1", id)
-            .replace("Read me", title);
-        File::create_new(root.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(ticket.as_bytes())
-            .unwrap();
-        Repository::load(root)
-            .unwrap()
-            .edit_go(id, true, Some(Role::Owner))
-            .unwrap();
+    if width < 860. {
+        s.click_target("Decisions");
     }
+    s
 }
 
 fn owner_step(instruction: &str, id: &str, state: steps::State) -> steps::OwnerStep {
@@ -160,11 +136,10 @@ fn wide_dark_opens_to_one_ordered_ledger() {
     assert!(!s.visible("desk queue tab") && !s.visible("desk item tab"));
     s.click_target("Switch queue");
     for caption in [
-        "All decisions · 7",
+        "All decisions · 6",
         "Questions · 3",
         "Pull requests · 2",
         "Your steps · 1",
-        "Go approvals · 1",
         "To read · 1 unread",
     ] {
         s.bounds(caption);
@@ -174,7 +149,6 @@ fn wide_dark_opens_to_one_ordered_ledger() {
         "Pull requests 2",
         "Questions 3",
         "Your steps 1",
-        "Go approvals 1",
         "To read 2",
     ]
     .windows(2)
@@ -198,38 +172,15 @@ fn compact_light_keeps_metadata_below_the_title() {
 #[test]
 fn done_lists_outcomes_without_counting_them_as_waiting() {
     let mut s = desk(1198., 786., Appearance::Dark);
-    s.hit("Done");
+    s.hit("Needs you filter Done");
     s.draw();
     shot(&mut s, "done-dark", "after");
     assert!(!s.visible("decision title Use a shorter invite link?"));
     s.bounds("decision title Check the example report");
-    s.bounds("Go approvals 3");
-    s.bounds("decision title Sync notes when back online");
-    s.bounds("decision title Document the invite flow");
-    s.bounds("decision title Revise the export checklist");
     assert!(!s.visible("decision title Check the invite on a phone"));
     assert!(!s.visible("Answered"));
     s.hit("Open");
-    s.assert_desk_count(7);
-}
-
-#[test]
-fn go_reader_in_all_projects_only_approves_the_selected_checkout() {
-    let mut s = Session::sized(1198., 786.);
-    s.hit("All projects tab");
-    s.assert_desk_count(2);
-    s.hit("decision beta test-1.1");
-    assert!(s.state().all_projects);
-    s.hit("mark go test-1.1");
-    s.bounds("Undo");
-    let load = |project: &str| Repository::load(&s.dir.path().join(project)).unwrap();
-    assert!(load("alpha").go_source("test-1.1").is_none());
-    assert!(load("beta").go_source("test-1.1").is_some());
-    s.hit("desk queue tab");
-    s.assert_desk_count(1);
-    s.hit("Done");
-    s.bounds("decision beta test-1.1");
-    assert!(!s.visible("decision alpha test-1.1"));
+    s.assert_desk_count(6);
 }
 
 #[test]
@@ -364,6 +315,11 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     let mut s = Session::sized(658., 760.);
     let title = "Choose the platform label";
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
+    });
+    s.draw();
     s.hit("Decisions");
     s.hit(&format!("decision {title}"));
     s.row_action(&id, "Not now");
@@ -376,7 +332,7 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
         !s.visible(&format!("decision {title}")),
         "Set aside still appears in Open"
     );
-    s.assert_desk_count(1);
+    s.assert_desk_count(0);
     s.hit("History");
     s.hit("Set aside");
     s.wait(1201);
@@ -392,15 +348,14 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
 }
 
 fn local_count_fixture() -> Session {
-    let mut s = Session::sized(1198., 786.);
+    let mut s = Session::sized(1198., 786.).on_list();
     for (index, name) in ["alpha", "beta"].into_iter().enumerate() {
         let root = s.dir.path().join(name);
         File::create_new(root.join("docket.toml"))
             .unwrap()
             .write_all(b"prefix='test'\n")
             .unwrap();
-        let mut repo = Repository::load(&root).unwrap();
-        repo.edit_go("test-1", true, Some(Role::Owner)).unwrap();
+        let repo = Repository::load(&root).unwrap();
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().repos[index] = repo.into();
             crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
@@ -507,6 +462,30 @@ fn local_count_opens_other_projects_decisions() {
 }
 
 #[test]
+fn graph_needs_you_counts_pulls_after_the_forge_listing_arrives() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::sized(972., 595.);
+    stub(
+        s.dir.path(),
+        &format!(
+            r#"case "$*" in
+'pr list --repo github.com/demo/alpha '*) echo '{SAMPLE}' ;;
+'pr list --repo github.com/demo/beta '*) echo '[]' ;;
+*) exit 1 ;;
+esac"#
+        ),
+    );
+    s.graph();
+    s.bounds("? needs you");
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.draw();
+    s.draw();
+    assert_eq!(s.state().screen, "Graph");
+    s.bounds("1 needs you");
+    assert!(!s.visible("? needs you"));
+}
+
+#[test]
 fn checking_pulls_does_not_show_a_zero_count() {
     let mut s = Session::sized(658., 760.);
     s.hit("Decisions");
@@ -539,6 +518,7 @@ fn step_reader_resolves_only_the_checked_out_record() {
     });
     s.draw();
     s.hit("All projects tab");
+    s.click_target("Open Review desk");
     s.hit(&format!("decision beta {}", picked.id));
     s.hit(&format!("Done {}", picked.id));
     assert_eq!(alpha.list().unwrap()[0].state, steps::State::Open);
@@ -555,6 +535,7 @@ fn pull_reader_approves_the_current_head() {
     s.shell.update(&mut s.app, crate::Shell::start_pulls);
     s.draw();
     s.draw();
+    s.click_target("Open Review desk");
     s.hit("decision Rebuild index");
     s.hit("Approve");
     super::assert_approved(&store, "https://github.com/demo/alpha/pull/7", HEAD);
@@ -564,12 +545,12 @@ fn pull_reader_approves_the_current_head() {
 fn age_order_flattens_the_waiting_decisions() {
     let mut s = desk(1198., 786., Appearance::Dark);
     assert!(!s.visible("Pull requests badge 2"));
-    assert!(s.bounds("Pull requests 2").top() < s.bounds("Go approvals 1").top());
+    assert!(s.bounds("Pull requests 2").top() < s.bounds("Your steps 1").top());
     s.hit("By age");
     assert!(!s.visible("Pull requests 2"));
     assert!(s.bounds("To read 2").top() > s.bounds("decision Check the invite on a phone").top());
     assert!(
-        s.bounds("decision alpha test-1.1").top()
+        s.bounds("decision Keep offline drafts for 30 days?").top()
             < s.bounds("decision Check the invite on a phone").top()
     );
 }

@@ -93,7 +93,6 @@ fn menu_pairs_at_both_widths() {
         s.draw();
         s.hit("List");
         s.pair(width, "list", "test-1.1", "Open ticket");
-        s.hit("Home");
         s.menu_evidence(width, "chip", "before");
         let chip = s.bounds("repo frame beta");
         s.right_at(point(chip.center().x, chip.bottom() - px(2.)));
@@ -120,7 +119,6 @@ fn menu_pairs_at_both_widths() {
         s.list_key("escape");
         let failing = SAMPLE.replace("SUCCESS", "FAILURE");
         stub(s.dir.path(), &format!("printf '%s' '{failing}'"));
-        s.reveal("Pull requests", "›");
         s.hit("Pull requests");
         s.draw();
         s.pair(width, "disabled", "pull row", "Send back for a fix");
@@ -133,6 +131,7 @@ fn menu_pairs_at_both_widths() {
 #[test]
 fn tabs_list_and_project_use_the_right_clicked_target() {
     let mut s = Session::open();
+    s.graph();
     s.right("List");
     s.assert_menu_stays_open("menu Show List");
     s.hit("menu Show List");
@@ -152,7 +151,7 @@ fn tabs_list_and_project_use_the_right_clicked_target() {
 
 #[test]
 fn menu_highlight_follows_pointer_and_arrows_without_taking_focus() {
-    let mut s = Session::sized(658., 540.);
+    let mut s = Session::sized(658., 540.).on_list();
     let focus = |s: &mut Session| {
         s.app
             .update_window(s.handle.into(), |_, w, cx| w.focused(cx))
@@ -195,10 +194,8 @@ fn menu_cells_keep_the_ellipsis_before_the_shortcut() {
                 "W".repeat(length.saturating_sub(prefix.len() + 3))
             );
             let _question = s.ask_with_evidence(None, &name);
-            if s.visible("Decisions") {
-                s.hit("Decisions");
-            }
-            s.hit("Questions");
+            s.hit("List");
+            s.open_fixture_question();
             s.right("ask text");
             let row = s.bounds(&format!("menu Open {name}"));
             let cell = s.bounds(&format!("menu label Open {name}"));
@@ -218,6 +215,7 @@ fn menu_cells_keep_the_ellipsis_before_the_shortcut() {
 #[test]
 fn keyboard_opens_over_hovered_tab_and_blur_dismisses() {
     let mut s = Session::sized(658., 500.);
+    s.graph();
     let position = s.bounds("List").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,

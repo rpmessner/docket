@@ -1,4 +1,4 @@
-use super::{Session, env, executable, fs, isolated, reload, stub};
+use super::{Session, env, executable, fs, isolated, stub};
 use gpui::{MouseDownEvent, MouseUpEvent, PlatformInput};
 use serde::Serialize;
 use std::path::Path;
@@ -107,6 +107,11 @@ fn listing(cwd: &Path, role: &str, programs: &[&str]) {
     write_listing("resume-list", &terminals);
 }
 
+fn show_connections(session: &mut Session) {
+    super::reload(session, None);
+    session.hit("List");
+}
+
 #[test]
 fn repo_stopped() {
     if !isolated("resume::repo_stopped") {
@@ -114,7 +119,7 @@ fn repo_stopped() {
     }
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &["zsh"]);
-    reload(&mut session, None);
+    show_connections(&mut session);
     session.shell.update(&mut session.app, |shell, _| {
         let link = shell
             .model
@@ -149,7 +154,7 @@ fn repo_live() {
     }
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &["pi"]);
-    reload(&mut session, None);
+    show_connections(&mut session);
     session.bounds("Focus repo coordinator + chat");
     assert!(!session.visible("Coordinator: stopped"));
 }
@@ -165,7 +170,7 @@ fn repo_conflict() {
         "coordinator",
         &["pi", "pi"],
     );
-    reload(&mut session, None);
+    show_connections(&mut session);
     session.bounds("A coordinator has not been chosen for alpha.");
     assert!(!session.visible("Focus repo coordinator + chat"));
     assert!(!session.visible("Coordinator: stopped"));
@@ -178,16 +183,16 @@ fn repo_missing() {
     }
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &[]);
-    reload(&mut session, None);
+    show_connections(&mut session);
     session.bounds("Start repo coordinator + chat");
 }
 
 fn global(programs: &[&str]) -> Session {
     let mut session = Session::sized(658., 689.);
     listing(&env::temp_dir(), "global-coordinator", programs);
-    reload(&mut session, None);
-    session.hit("Project picker");
-    session.hit("All projects");
+    super::reload(&mut session, None);
+    session.hit("All projects tab");
+    session.hit("List");
     session
 }
 
@@ -318,7 +323,7 @@ fn repo_resume_and_retry_use_the_existing_launcher() {
     let mut session = Session::sized(658., 689.);
     let root = session.dir.path().join("alpha");
     listing(&root, "coordinator", &["zsh"]);
-    reload(&mut session, None);
+    show_connections(&mut session);
     failed_resume(
         &mut session,
         "Coordinator",
@@ -347,7 +352,7 @@ fn repo_resume_refuses_a_shell_that_started_a_foreground_job() {
     let root = session.dir.path().join("alpha");
     let bin = env::temp_dir();
     listing(&root, "coordinator", &["zsh"]);
-    reload(&mut session, None);
+    show_connections(&mut session);
     session.hit("Coordinator: stopped");
     stub(&bin, "echo called > \"$TMPDIR/resume-calls\"; exit 1");
     fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
@@ -396,7 +401,7 @@ fn repo_resume_shows_live_after_herdr_confirms_it() {
     let mut session = Session::sized(1198., 689.);
     let root = session.dir.path().join("alpha");
     listing(&root, "coordinator", &["zsh"]);
-    reload(&mut session, None);
+    show_connections(&mut session);
     publish_resumed(
         &root,
         "coordinator",

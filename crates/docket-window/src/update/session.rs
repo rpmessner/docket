@@ -68,17 +68,17 @@ impl RelaunchSession {
 
 fn nav_event(screen: &str) -> Option<NavEvent> {
     match screen {
-        "Board" | "Dashboard" | "Home" | "Reading" | "Document" => Some(NavEvent::Home),
+        "Board" | "Dashboard" | "Home" | "Reading" | "Document" | "Timeline"
+        | "TimelineReading" | "TimelineDocument" | "Triage" | "TriageReading"
+        | "TriageDocument" | "Backlog" | "BacklogReading" | "BacklogDocument" => {
+            Some(NavEvent::Home)
+        }
         "Graph" | "GraphReading" | "GraphDocument" => Some(NavEvent::ShowGraph),
-        "Questions" | "Evidence" | "Inbox" | "Answered" | "Results" => {
+        "Questions" | "Evidence" | "Inbox" | "Answered" | "Results" | "Go" | "GoReading" => {
             Some(NavEvent::ShowQuestions)
         }
         "Steps" => Some(NavEvent::ShowSteps),
-        "Timeline" | "TimelineReading" | "TimelineDocument" | "Triage" | "TriageReading"
-        | "TriageDocument" => Some(NavEvent::ShowTriage),
-        "Backlog" | "BacklogReading" | "BacklogDocument" => Some(NavEvent::ShowBacklog),
         "Pulls" | "PullReading" => Some(NavEvent::ShowPulls),
-        "Go" | "GoReading" => Some(NavEvent::ShowGo),
         "List" | "ListReading" | "ListDocument" => Some(NavEvent::ShowList),
         _ => None,
     }

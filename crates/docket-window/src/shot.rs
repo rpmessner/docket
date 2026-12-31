@@ -43,10 +43,8 @@ impl Shell {
             request_menu: self.request_menu.snapshot(),
             views: std::mem::take(&mut self.views),
             filters: self.filters.clone(),
-            backlog: self.backlog.snapshot(),
             pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),
-            go: std::mem::take(&mut self.go),
             selected: self.selected.clone(),
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
@@ -57,12 +55,7 @@ impl Shell {
             screenshot_mode: self.screenshot_mode,
             evidence: self.evidence.clone(),
             screen: self.screen,
-            saved_board: self.saved_columns_view(),
-            home: if self.saved_columns_view() {
-                self.home.board_snapshot()
-            } else {
-                crate::home::Home::default()
-            },
+            home: self.home.board_snapshot(),
             desk: self.desk.clone(),
             divider: self.divider.clone(),
             strip: self.strip.clone(),
@@ -97,7 +90,6 @@ impl Shell {
                 self.views = std::mem::take(&mut snapshot.views);
                 self.drawer = std::mem::take(&mut snapshot.drawer);
                 self.graph = std::mem::take(&mut snapshot.graph);
-                self.go = std::mem::take(&mut snapshot.go);
                 self.connections = std::mem::take(&mut snapshot.connections);
             },
         )

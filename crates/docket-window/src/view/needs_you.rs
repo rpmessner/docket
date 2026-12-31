@@ -75,18 +75,16 @@ pub(super) enum Kind {
     Pull,
     Question,
     Step,
-    Go,
     Mail,
 }
 impl Kind {
-    const ALL: [Self; 5] = [Self::Pull, Self::Question, Self::Step, Self::Go, Self::Mail];
+    const ALL: [Self; 4] = [Self::Pull, Self::Question, Self::Step, Self::Mail];
 
     fn label(self) -> &'static str {
         match self {
             Self::Pull => "Pull requests",
             Self::Question => "Questions",
             Self::Step => "Your steps",
-            Self::Go => "Go approvals",
             Self::Mail => "To read",
         }
     }
@@ -96,7 +94,6 @@ impl Kind {
             Self::Pull => Icon::Branch,
             Self::Question => Icon::Question,
             Self::Step => Icon::Check,
-            Self::Go => Icon::Pen,
             Self::Mail => Icon::Document,
         }
     }
@@ -306,15 +303,6 @@ impl Shell {
             Kind::Step => self
                 .needs_you_step(self.decision_index()?, &target.id, t, cx)
                 .unwrap_or_else(missing),
-            Kind::Go => {
-                let repo = self
-                    .model
-                    .as_ref()?
-                    .repos
-                    .get(self.decision_index()?)?
-                    .readable()?;
-                self.needs_you_go(repo, &target.id, t, cx)
-            }
             Kind::Mail => self.mail_detail(&target.root, t, cx),
         };
         Some(content)
@@ -331,11 +319,7 @@ impl Shell {
         if self.decision_image() {
             drop(self.viewer_event(crate::viewer::Event::Close, None));
         }
-        let board = self.saved_columns_view();
         let panel = &mut self.desk.needs_you;
-        if board && panel.kind == Some(Kind::Go) {
-            panel.select(Filter::Open, None, panel.open_by_age);
-        }
         let focus = if self.desk.results {
             panel.results_focus.clone()
         } else {
@@ -367,31 +351,6 @@ impl Shell {
 
     pub(crate) fn desk_step_reader(&self, id: &str) -> bool {
         self.desk_reader(Kind::Step, id)
-    }
-
-    pub(crate) fn desk_go_reader(&self, id: &str) -> bool {
-        self.desk_reader(Kind::Go, id)
-    }
-
-    pub(crate) fn desk_go_picture_ticket(
-        &self,
-    ) -> Option<(&docket_core::Repository, &docket_core::Ticket)> {
-        let target = self.desk.needs_you.target.as_ref()?;
-        if !self.decisions_visible() || !self.desk_go_reader(&target.id) {
-            return None;
-        }
-        let repo = self
-            .model
-            .as_ref()?
-            .repos
-            .get(self.decision_index()?)?
-            .readable()?;
-        let ticket = repo
-            .new_tickets()
-            .into_iter()
-            .chain(repo.waiting_go(self.live.as_ref()))
-            .find(|row| row.id == target.id)?;
-        Some((repo, ticket))
     }
 
     pub(crate) fn show_reopened_at_desk(&mut self, id: &str) {
@@ -440,7 +399,7 @@ impl Shell {
             .needs_you
             .target
             .as_ref()
-            .filter(|target| matches!(target.kind, Kind::Go | Kind::Step))
+            .filter(|target| target.kind == Kind::Step)
             .map(|target| target.root.as_path())
     }
 
@@ -465,25 +424,6 @@ impl Shell {
         })
     }
 
-    pub(crate) fn has_other_decision(&self, root: &std::path::Path) -> bool {
-        self.model
-            .as_ref()
-            .and_then(|model| {
-                model
-                    .repos
-                    .iter()
-                    .find(|repo| repo.root == root)?
-                    .readable()
-            })
-            .is_some_and(|repo| {
-                self.work_evidence(repo).is_some()
-                    && repo
-                        .list(None, None)
-                        .iter()
-                        .any(|ticket| rows::listed_go(repo, &ticket.id))
-            })
-    }
-
     fn ledger_open(&mut self, target: &Target, w: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self
             .ledger_checkouts()
@@ -503,7 +443,6 @@ impl Shell {
             Kind::Question | Kind::Mail => Nav::ShowQuestions,
             Kind::Step => Nav::ShowSteps,
             Kind::Pull => Nav::ShowPulls,
-            Kind::Go => Nav::ShowGo,
         };
         if self.pointer_transition(nav, None).is_err() {
             return;
@@ -545,7 +484,6 @@ impl Shell {
             Kind::Step => {
                 self.steps.open_in_desk(id);
             }
-            Kind::Go => {}
             Kind::Mail => {
                 self.desk.mail.folder = self.desk.needs_you.filter.folder();
                 self.open_message(Some(&target.root), id, cx);
@@ -726,14 +664,11 @@ impl Shell {
 
     fn ledger_options(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let ledger = &self.desk.needs_you;
-        let (label, nav) = if ledger.filter == Filter::Done {
-            ("Review work approvals", Nav::ShowGo)
-        } else if ledger.filter == Filter::Open {
+        let (label, nav) = if ledger.filter == Filter::Open {
             match ledger.kind? {
                 Kind::Pull => ("Review pull requests", Nav::ShowPulls),
                 Kind::Question => ("Review questions", Nav::ShowQuestions),
                 Kind::Step => ("Review steps", Nav::ShowSteps),
-                Kind::Go => ("Review work approvals", Nav::ShowGo),
                 Kind::Mail => return None,
             }
         } else {
@@ -829,7 +764,6 @@ impl Shell {
                 Some(Kind::Question) => "No open questions.",
                 Some(Kind::Step) => "No open steps.",
                 Some(Kind::Pull) => "No open pull requests.",
-                Some(Kind::Go) => "Nothing is waiting for your approval.",
                 None => "No open decisions.",
             },
             Filter::Answered => "No answered questions yet.",

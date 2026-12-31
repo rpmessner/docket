@@ -8,12 +8,14 @@ pub mod collision;
 pub mod history;
 pub mod inputs;
 pub mod lifecycle;
+pub mod line;
 pub mod notice;
 pub mod pause;
 mod rank;
 pub mod reading;
 pub mod report;
 mod snapshot;
+pub(crate) mod wait_reason;
 
 pub use rank::{TIERS, rank};
 

@@ -69,7 +69,7 @@ fn measure(s: &mut Session, slot: &str, text: &str, compact: bool) {
 }
 
 fn check_cards(width: f32, share: u8, title: &str) {
-    let mut s = Session::sized(width, 1500.);
+    let mut s = Session::sized(width, 1500.).on_list();
     let root = s.dir.path().join("alpha");
     let mut model = Model::default();
     let ticket = COMPLETE.replace("test-1", CHILD).replace("Read me", title);
@@ -113,7 +113,6 @@ fn check_cards(width: f32, share: u8, title: &str) {
     for (tab, slot, text) in [
         ("Your steps", instruction.as_str(), title),
         ("Pull requests", "pull title slot", &format!("#7   {title}")),
-        ("Work approvals", &format!("read go {CHILD}"), title),
     ] {
         s.reveal(tab, "›");
         s.hit(tab);

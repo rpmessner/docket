@@ -15,15 +15,14 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "capacity report"),
         (Read, "capacity report --json"),
         (Read, "ready"),
-        (Read, "ready --unmarked"),
+        (Read, "ready --json --scope repo"),
         (Read, "ls"),
         (Read, "ages"),
         (Read, "show ID"),
         (Read, "tree"),
         (Read, "graph"),
         (Read, "check"),
-        (Read, "check --clean-closed ID"),
-        (Read, "check --clean-go --owner"),
+        (Read, "check --all"),
         (Write, "repo add --owner"),
         (Write, "repo request"),
         (Read, "repo status"),
@@ -43,16 +42,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "capacity order /a /b --owner"),
         (Write, "work-branch staging --owner"),
         (Write, "work-branch --clear --owner"),
-        (Write, "park-unmarked"),
-        (Write, "park --owner"),
-        (Write, "unpark --owner"),
-        (Write, "triage ID park --owner"),
-        (Write, "hold ID --reason wait"),
-        (Write, "release ID"),
         (Write, "copy-records"),
-        (Write, "go ID --owner"),
-        (Write, "go ID --clear --owner"),
-        (Write, "go --migrate --owner"),
         (Write, "stage ID review"),
         (Write, "score ID --size large --reason big"),
         (Write, "dep add ID OTHER"),
@@ -104,13 +94,6 @@ fn cases() -> &'static [(Job, &'static str)] {
 }
 
 const PULL_GATE: &[(Job, &str)] = &[(Job::Write, "pull record-gate URL HEAD pass command")];
-
-const STEERING: &[(Job, &str)] = &[
-    (Job::Write, "first a-1 add --owner"),
-    (Job::Write, "first a-1 earlier --owner --json"),
-    (Job::Write, "pause ID --until OTHER --owner"),
-    (Job::Write, "resume ID --owner"),
-];
 
 const RULES: &[(Job, &str)] = &[(Job::Read, "repo rules ID --pull URL")];
 
@@ -173,11 +156,6 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
 const TICKET_STATE: &[(Job, &str)] = &[
     (Job::Read, "ticket-state"),
     (Job::Read, "ticket-state --all-projects --json"),
-    (Job::Read, "column preview --json"),
-    (
-        Job::Write,
-        "column switch preview.json --owner --legacy-stopped --resolve resolutions.json",
-    ),
     (
         Job::Write,
         "column wait ID --reason waiting --waits-on app-3",
@@ -219,7 +197,6 @@ fn catalog_routes_keep_their_jobs() {
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
         .chain(TICKET_STATE)
-        .chain(STEERING)
         .chain(SETTINGS)
         .chain(MODEL_DEFAULTS)
         .chain(RULES)

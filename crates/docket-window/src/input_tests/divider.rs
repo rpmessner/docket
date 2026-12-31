@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn split_commands_preserve_the_preference_when_clamped() {
     use docket_wire::{Action, Reply};
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     for (percent, expected, x) in [
         (Some(45), 4500, 548.),
         (Some(60), 6000, 600.),
@@ -51,7 +51,7 @@ fn dragging_keeps_question_scroll_and_both_selections() {
 
 #[test]
 fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
-    for tab in ["List", "Home"] {
+    for tab in ["List", "Graph"] {
         let mut s = Session::open();
         s.hit(tab);
         s.open_fixture_ticket("test-1.1");
@@ -73,7 +73,7 @@ fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
 
 #[test]
 fn reading_from_focus_uses_and_restores_the_split() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     s.hit("Hide decisions");
     s.open_fixture_ticket("test-1.1");
     assert_eq!(s.state().layout, "ReadingFromFocus");
@@ -91,7 +91,7 @@ impl Session {
     fn restart(mut self, width: f32) -> Self {
         let mut shell = Shell::empty(Some(Journal(self.dir.path().into())));
         shell.model = self.shell.update(&mut self.app, |s, _| s.model.take());
-        Self::with_shell(shell, self.dir, width, 720.)
+        Self::with_shell(shell, self.dir, width, 720.).on_list()
     }
     pub(super) fn drag_to(&mut self, x: f32) {
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
@@ -108,7 +108,7 @@ impl Session {
 
 #[test]
 fn decision_strip_keeps_font_and_height_during_resize() {
-    let mut s = Session::sized(1200., 720.);
+    let mut s = Session::sized(1200., 720.).on_list();
     s.press(780., 350.);
     let mut baseline = None;
     for x in [709., 710., 711., 900.] {
@@ -128,7 +128,7 @@ fn decision_strip_keeps_font_and_height_during_resize() {
 
 #[test]
 fn desk_heading_stays_visible_across_scroll_drag_and_resize() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     s.hit("Needs you");
     let position = s.bounds("Review desk").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
@@ -203,7 +203,7 @@ fn panel_edges_follow_the_active_side_and_reader() {
 
 #[test]
 fn divider_drag_clamps_live_and_cancel_restores_start() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     assert_eq!(s.divider_x(), px(650.));
     s.press(647., 350.);
     s.drag_to(597.);
@@ -219,7 +219,7 @@ fn divider_drag_clamps_live_and_cancel_restores_start() {
 
 #[test]
 fn divider_remembers_share_and_double_click_resets_it() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     s.press(650., 350.);
     s.drag_to(600.);
     s.release(600., 350.);
@@ -248,7 +248,7 @@ impl Session {
             docket_platform::current_headless_renderer,
         );
         let (shell, dir) = Session::fixture_shell();
-        Self::with_app(app, shell, dir, 1198., 674.)
+        Self::with_app(app, shell, dir, 1198., 674.).on_list()
     }
 
     fn assert_resize_cursor(&mut self) {
@@ -349,7 +349,7 @@ fn divider_keyboard_ring_is_distinct_from_the_active_edge() {
 
 #[test]
 fn divider_keyboard_and_lost_pointer() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     s.list_key("f6");
     s.list_key("left");
     assert_eq!(s.divider_x(), px(640.));

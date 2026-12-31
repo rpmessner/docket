@@ -732,8 +732,6 @@ fn lookup_pull(
         }
         "CLOSED" | "MERGED" => {
             notify_finished(url);
-            let _cleanup =
-                docket_core::Repository::retire_pull_holds(store.checkout(), url, started);
             (Verdict::Closed, None, None)
         }
         _ => return Err(Verdict::Unavailable),

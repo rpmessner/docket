@@ -3,6 +3,14 @@ use std::{fs, io::Write};
 
 fn fixture(rows: &[(&str, &str, &str, &str)]) -> Repository {
     let root = tempfile::tempdir().expect("fixture root");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root.path())
+            .status()
+            .expect("git init")
+            .success()
+    );
     let dir = root.path().join("tickets");
     fs::create_dir(&dir).expect("tickets");
     for &(id, parent, blockers, closed) in rows {
@@ -133,7 +141,8 @@ fn finished_epics_require_closed_work_at_every_depth() {
     ] {
         assert_eq!(repo.finished_epic(id), count, "{id}");
     }
-    assert!(!repo.waiting_go(None).iter().any(|t| t.id == "test-b"));
+    assert!(!repo.get("test-b").unwrap().on_board());
+    assert!(!repo.ready(None, None).iter().any(|t| t.id == "test-b"));
     assert!(
         projects(&repo, None)
             .iter()

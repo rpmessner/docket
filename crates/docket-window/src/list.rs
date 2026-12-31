@@ -5,15 +5,16 @@ mod tests;
 
 use crate::{
     Shell,
-    display_state::{Display, ORDER, StatusLabel},
+    display_state::{Display, ORDER, State as TicketState},
     epic_progress::EpicProgress,
 };
-use docket_core::ticket_state::State as TicketState;
-use docket_core::{TicketType, column::Column, graph::State};
+use docket_core::{TicketType, column::Column};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
 };
+#[cfg(test)]
+use {crate::display_state::StatusLabel, docket_core::graph::State};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
@@ -172,11 +173,7 @@ impl Shell {
                     repo.get(id)
                         .is_some_and(|t| t.ticket_type == TicketType::Epic)
                 });
-                let display = if self.saved_columns_view() {
-                    self.saved_ticket_display(repo, ticket)
-                } else {
-                    self.ticket_display(repo, ticket)
-                };
+                let display = self.saved_ticket_display(repo, ticket);
                 if let Some(epic) = epic {
                     progress.entry(epic).or_default().add(display.status.lane());
                 }

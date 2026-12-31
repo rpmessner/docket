@@ -219,7 +219,7 @@ fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
     .enumerate()
     .map(|(i, group)| Diagram {
         id: i.to_string(),
-        saved_column: None,
+        saved_columns: false,
         summary: graph::Summary {
             group,
             blockers: vec![],
@@ -267,10 +267,7 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let mut view = Viewport::default();
     let mut requested = None;
     let empty = Repository::load(root.path()).expect("empty repo");
-    assert!(
-        view.prepare(&empty, None, None, &mut requested, None)
-            .is_none()
-    );
+    assert!(view.prepare(&empty, None, &mut requested, None).is_none());
     assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
     for id in ["test-1", "test-2"] {
         let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
@@ -295,61 +292,72 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     }
     let repo = Repository::load(root.path()).expect("repo");
     view.invalidate();
-    assert!(
-        view.prepare(&repo, None, None, &mut requested, None)
-            .is_none()
-    );
+    assert!(view.prepare(&repo, None, &mut requested, None).is_none());
     assert_eq!(requested.as_deref(), Some("test-2"));
     view.framing = Framing::Manual(Camera::default());
     assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
-    assert!(
-        view.prepare(&empty, None, None, &mut requested, None)
-            .is_some()
-    );
+    assert!(view.prepare(&empty, None, &mut requested, None).is_some());
     assert!(matches!(view.framing, Framing::Opening));
     assert_eq!(view.gesture, State::Idle);
 }
 
 #[test]
-fn go_lights_follow_direct_and_inherited_approval() {
+fn waiting_light_follows_the_saved_ready_column() {
+    use docket_core::column::{Actor, Change, Event as Move, Run};
+    docket_core::herdr::isolate_client(None).expect("no live Herdr");
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .expect("git init")
+            .success()
+    );
+    let tickets = root.join("tickets");
+    std::fs::create_dir(&tickets).expect("tickets");
     let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
-    for inherited in [false, true] {
-        let dir = tempfile::tempdir().expect("fixture");
-        let tickets = dir.path().join("tickets");
-        std::fs::create_dir(&tickets).expect("tickets");
-        let epic = template.replace("type: task", "type: epic");
-        let child = template
-            .replace("test-1", "test-1.1")
-            .replace("parent: null", "parent: test-1");
-        for (id, text, marked) in [("test-1", epic, inherited), ("test-1.1", child, !inherited)] {
-            let text = if marked {
-                text.replace(
-                    "close_reason: null",
-                    "close_reason: null\ngo: {by: owner, at: 2026-12-13T01:02:03Z}",
-                )
-            } else {
-                text
-            };
-            std::fs::File::create_new(tickets.join(format!("{id}.md")))
-                .expect("ticket")
-                .write_all(text.as_bytes())
-                .expect("write");
-        }
-        let repo = Repository::load(dir.path()).expect("repo");
-        let mut viewport = Viewport::default();
-        viewport.prepare(&repo, None, None, &mut None, None);
-        let summary = &viewport.diagram().expect("epic").summary;
-        assert_eq!((summary.go, summary.ready, summary.total), (1, 1, 1));
-        let card = viewport
-            .diagram()
-            .and_then(|d| d.cards.first())
-            .expect("child");
-        assert_eq!(
-            motion::motion(card.state, card.go.is_some(), None),
-            motion::Motion::Waiting
-        );
+    let epic = template.replace("type: task", "type: epic");
+    let child = template
+        .replace("test-1", "test-1.1")
+        .replace("parent: null", "parent: test-1");
+    for (id, text) in [("test-1", epic), ("test-1.1", child)] {
+        std::fs::File::create_new(tickets.join(format!("{id}.md")))
+            .expect("ticket")
+            .write_all(text.as_bytes())
+            .expect("write");
     }
+    let read = || {
+        let repo = Repository::load(root).expect("repo");
+        let mut viewport = Viewport {
+            saved_columns: true,
+            ..Viewport::default()
+        };
+        viewport.prepare(&repo, None, &mut None, None);
+        let diagram = viewport.diagram().expect("epic");
+        let card = diagram.cards.first().expect("child");
+        (
+            diagram.summary.ready,
+            motion::motion(card.state, card.go.is_some(), None),
+        )
+    };
+    assert_eq!(read(), (0, motion::Motion::Still));
+    Repository::move_column(
+        root,
+        "test-1.1",
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Move::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .expect("schedule the card");
+    assert_eq!(read(), (1, motion::Motion::Waiting));
 }
 
 #[test]

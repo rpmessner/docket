@@ -9,9 +9,7 @@ use std::{
 };
 
 const ANSWER: &str = "answer";
-const GO: &str = "go";
-const UNGO: &str = "ungo";
-pub(super) const OWNER_ACTIONS: &[&str] = &[ANSWER, GO, UNGO];
+pub(super) const OWNER_ACTIONS: &[&str] = &[ANSWER];
 
 fn action(words: &[&str]) -> io::Result<Action> {
     use docket_wire::Response;
@@ -65,14 +63,10 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["graph", "back"] => Action::GraphBack,
         ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
-        ["triage"] => Action::Triage,
-        ["backlog"] => Action::Backlog,
         ["pulls"] => Action::Pulls,
         ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
-        [GO, id] => Action::Go((*id).into()),
-        [UNGO, id] => Action::Ungo((*id).into()),
         ["document", name] => Action::Document((*name).into()),
         ["back"] => Action::Back,
         ["close"] => Action::Close,

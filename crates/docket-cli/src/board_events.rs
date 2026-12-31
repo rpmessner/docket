@@ -3,9 +3,8 @@
 pub(super) mod command;
 
 use docket_core::{
-    Repository, RepositoryError, Status,
+    Repository, RepositoryError,
     column::{self, Actor, Change, Column, Event, Move, Run},
-    pickup::{Hold, HoldKind},
     pull::receipt::Verdict,
 };
 use jiff::Timestamp;
@@ -21,76 +20,6 @@ pub(super) fn warn(id: &str, result: Result<(), impl std::fmt::Display>) {
             "{id}: board move not saved: {error}"
         ));
     }
-}
-
-pub(super) fn record_hold(root: &Path, id: &str, hold: &Hold) -> Result<(), RepositoryError> {
-    let main = Repository::main_checkout(root)?;
-    let (Some(mut card), Ok(at)) = (Card::load(&main, id)?, hold.at.parse()) else {
-        return Ok(());
-    };
-    let reason = match hold.kind() {
-        Some(HoldKind::Pull) => return card.handoff(at),
-        Some(
-            HoldKind::Ask
-            | HoldKind::Ticket
-            | HoldKind::Condition(_)
-            | HoldKind::Until(_)
-            | HoldKind::Machine(_),
-        ) => format!("Waiting on {}.", hold.waits_on),
-        Some(HoldKind::Owner) => "Waiting for the owner to act.".into(),
-        Some(HoldKind::Instruction) => "Waiting for the owner's instruction to clear.".into(),
-        Some(HoldKind::Rescope) => "Waiting for a decision on scope.".into(),
-        Some(HoldKind::ParkedRepo(_)) => "Waiting for a parked project.".into(),
-        None => return Ok(()),
-    };
-    // The legacy hold still owns its private reason and any recheck command.
-    if matches!(card.last.cause(), Event::PullMerged | Event::ResumeCloseOut) {
-        let url = card.last.pull().unwrap_or_default().to_owned();
-        return card.pull_move(
-            Event::CloseOutWait,
-            Actor::Coordinator,
-            &url,
-            Some("Close-out is blocked. Check the coordinator's install or release instructions."),
-            at,
-        );
-    }
-    card.wait(Actor::Coordinator, &reason, at)
-}
-
-pub(super) fn release_hold(root: &Path, id: &str, at: Timestamp) -> io::Result<()> {
-    let main = Repository::main_checkout(root).map_err(io::Error::other)?;
-    let Some(mut card) = Card::load(&main, id).map_err(io::Error::other)? else {
-        return Ok(());
-    };
-    if card.last.column() != Column::Blocked {
-        return Ok(());
-    }
-    if card.last.cause() == Event::CloseOutWait {
-        let url = card.last.pull().unwrap_or_default().to_owned();
-        return card
-            .pull_move(
-                Event::ResumeCloseOut,
-                Actor::Coordinator,
-                &url,
-                Some(MERGED),
-                at,
-            )
-            .map_err(io::Error::other);
-    }
-    let can_clear = match card.last.actor() {
-        Actor::Coordinator => true,
-        // An open Foreman run clears its own wait on the answer ack. Once it
-        // has ended, the coordinator can report that the failure was resolved.
-        Actor::Foreman => !crate::connect::Ledger::read()?
-            .active()
-            .any(|(ticket, _)| ticket == id),
-        Actor::Owner | Actor::Worker | Actor::Docket => false,
-    };
-    if can_clear {
-        card.apply(Event::ClearWait, Actor::Coordinator, Run::Idle, None, at)
-            .map_err(io::Error::other)?;
-    }
-    Ok(())
 }
 
 const MERGED: &str = "Merged. Finish any required install or release, then close the ticket.";
@@ -185,7 +114,7 @@ pub(super) fn observe_pull(
 
 pub(super) fn verify_manual_status(root: &Path, id: &str, closing: bool) -> io::Result<()> {
     let repo = Repository::load(root).map_err(io::Error::other)?;
-    if !repo.board_active() || !repo.get(id).is_some_and(docket_core::Ticket::on_board) {
+    if !repo.get(id).is_some_and(docket_core::Ticket::on_board) {
         return Ok(());
     }
     if Repository::main_checkout(root).map_err(io::Error::other)? != root {
@@ -226,8 +155,7 @@ pub(super) fn verify_manual_status(root: &Path, id: &str, closing: bool) -> io::
 
 pub(super) fn reopen(root: &Path, id: &str) -> Result<(), RepositoryError> {
     let repo = Repository::load(root)?;
-    if repo.board_active()
-        && let Some(ticket) = repo.get(id).filter(|ticket| ticket.on_board())
+    if let Some(ticket) = repo.get(id).filter(|ticket| ticket.on_board())
         && ticket.column() == Column::Done
     {
         Repository::move_column(
@@ -247,7 +175,7 @@ pub(super) fn reopen(root: &Path, id: &str) -> Result<(), RepositoryError> {
 }
 
 pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), RepositoryError> {
-    // A legacy close in a records/build worktree is not a close-out in main.
+    // A close in a records worktree is not a close-out in main.
     if Repository::main_checkout(root)? != root {
         return Ok(());
     }
@@ -255,13 +183,11 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
     let Some(ticket) = repo.get(id) else {
         return Ok(());
     };
-    if repo.board_active() && !ticket.on_board() {
+    if !ticket.on_board() {
         return Ok(());
     }
     let Some(last) = ticket.column_move() else {
-        if repo.board_active()
-            && let Some(reason) = ticket.close_reason.as_deref()
-        {
+        if let Some(reason) = ticket.close_reason.as_deref() {
             Repository::move_column(
                 root,
                 id,
@@ -291,7 +217,7 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
         )
     }) {
         card.pull_move(Event::FinishCloseOut, Actor::Docket, url, None, at)?;
-    } else if foreman || repo.board_active() {
+    } else {
         match last.column() {
             Column::InProgress => {
                 card.apply(Event::Complete, Actor::Worker, Run::HandedOff, None, at)?;
@@ -299,9 +225,7 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
             Column::Review => {
                 card.apply(Event::Complete, Actor::Docket, Run::HandedOff, None, at)?;
             }
-            Column::Backlog | Column::Ready | Column::Blocked
-                if repo.board_active() && !foreman =>
-            {
+            Column::Backlog | Column::Ready | Column::Blocked if !foreman => {
                 card.apply(
                     Event::CloseWithoutDelivery,
                     Actor::Coordinator,
@@ -321,7 +245,7 @@ pub(super) fn complete(root: &Path, id: &str, foreman: bool) -> Result<(), Repos
 
 /// Settle only waits whose recorded trigger can actually be read. A failed read leaves the card blocked.
 pub(super) fn settle_waits(repo: &Repository, now: Timestamp) -> Result<(), RepositoryError> {
-    if !repo.board_active() || Repository::main_checkout(&repo.root)? != repo.root {
+    if Repository::main_checkout(&repo.root)? != repo.root {
         return Ok(());
     }
     for ticket in repo
@@ -436,24 +360,12 @@ pub(super) struct Card<'a> {
 
 impl<'a> Card<'a> {
     pub(super) fn load(root: &'a Path, id: &'a str) -> Result<Option<Self>, RepositoryError> {
-        if !Repository::board_cutover_present(root)
-            && !root
-                .join("tickets")
-                .join(format!("{id}.column.json"))
-                .exists()
-        {
-            return Ok(None);
-        }
         Ok(Self::from_repo(root, &Repository::load(root)?, id))
     }
 
     fn from_repo(root: &'a Path, repo: &Repository, id: &'a str) -> Option<Self> {
         let ticket = repo.get(id)?;
-        if (repo.board_active() && !ticket.on_board())
-            || (!repo.board_active()
-                && matches!(ticket.status(), Status::Closed | Status::Deferred))
-            || matches!(ticket.column(), Column::Backlog | Column::Done)
-        {
+        if !ticket.on_board() || matches!(ticket.column(), Column::Backlog | Column::Done) {
             return None;
         }
         let last = ticket.column_move()?.clone();
@@ -484,6 +396,33 @@ impl<'a> Card<'a> {
         at: Timestamp,
     ) -> Result<(), RepositoryError> {
         self.apply(Event::Wait, actor, Run::Idle, Some(reason), at)
+    }
+
+    pub(super) fn wait_for_ask(
+        &mut self,
+        id: &str,
+        reason: &str,
+        at: Timestamp,
+    ) -> Result<(), RepositoryError> {
+        if self.last.wait_target() == Some(id)
+            || column::step(self.last.column(), Event::Wait).is_err()
+        {
+            return Ok(());
+        }
+        self.last = Repository::move_wait_column(
+            self.root,
+            self.id,
+            &self.last,
+            Change {
+                cause: Event::Wait,
+                actor: Actor::Foreman,
+                run: Run::Idle,
+                public_reason: Some(reason),
+                at,
+            },
+            id,
+        )?;
+        Ok(())
     }
 
     fn pull_move(

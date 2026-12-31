@@ -88,6 +88,7 @@ mod tests {
         let reports = BTreeMap::new();
         let builds = BTreeMap::new();
         let seen = Seen {
+            scheduling: None,
             now: at(61),
             settings: &settings,
             working: &ids,

@@ -113,8 +113,6 @@ impl Shell {
         }
     }
     pub(super) fn refresh_drawer(&mut self) {
-        self.reconcile_pause_reader();
-        self.reconcile_first_reader();
         let next = self.read_drawer();
         if self.drawer.document_path != next.document_path
             || (next.document_path.is_some() && self.drawer.blocks != next.blocks)
@@ -183,7 +181,6 @@ struct RelationRow<'a> {
     blocker_label: &'a str,
     other: &'a Ticket,
     status: crate::display_state::StatusLabel,
-    paused: bool,
     column: Option<gpui::Pixels>,
     divider: bool,
 }
@@ -228,12 +225,6 @@ fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::S
                 .flex_none()
                 .items_center()
                 .gap_1()
-                .when(row.paused, |column| {
-                    column.child(
-                        crate::pause::badge(t)
-                            .map(crate::hit!(format!("{} {} Paused", row.label, row.id))),
-                    )
-                })
                 .when_some(row.column, Styled::w)
                 .child(status),
         )
@@ -253,28 +244,6 @@ fn heading(text: impl Into<String>, t: Theme, cx: &Context<Shell>) -> Div {
         .child(crate::selection::Pane::Reader.plain(cx, text.into()))
 }
 impl Shell {
-    pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
-        let id = target
-            .filter(|id| Some(*id) == self.ticket_id())
-            .ok_or("Open that ticket first.")?;
-        let index = self.ticket_index().ok_or("Repository unavailable.")?;
-        let checkout = self
-            .model
-            .as_mut()
-            .and_then(|model| model.repos.get_mut(index))
-            .ok_or("Repository unavailable.")?;
-        let crate::model::Health::Readable(repo) = &mut checkout.health else {
-            return Err("Repository unavailable.".into());
-        };
-        Repository::discover(&repo.root)
-            .and_then(|_| repo.edit_go(id, enabled, Some(docket_core::Role::Owner)))
-            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))?;
-        if enabled {
-            crate::jev::after_go(&repo.root);
-        }
-        Ok(())
-    }
-
     pub(super) fn reader_gutter(&self) -> gpui::Pixels {
         px(if self.split_visible() { 10. } else { 16. })
     }
@@ -444,17 +413,7 @@ impl Shell {
                         t,
                     )),
             )
-            .children(
-                ticket
-                    .filter(|ticket| {
-                        !self.saved_columns_view()
-                            && !document
-                            && ticket.status() != Status::Closed
-                            && self.unreadable_record(repo, ticket).is_none()
-                    })
-                    .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
-            )
-            .when(self.saved_columns_view() && !document, |body| {
+            .when(!document, |body| {
                 body.children(
                     ticket
                         .and_then(|ticket| self.reader_chat(&ticket.id, t, cx))
@@ -510,13 +469,7 @@ impl Shell {
         repo: &Repository,
         ticket: &Ticket,
     ) -> Option<crate::display_state::Display> {
-        (ticket.ticket_type != TicketType::Epic).then(|| {
-            if self.saved_columns_view() {
-                self.saved_ticket_display(repo, ticket)
-            } else {
-                self.ticket_display(repo, ticket)
-            }
-        })
+        (ticket.ticket_type != TicketType::Epic).then(|| self.saved_ticket_display(repo, ticket))
     }
 
     #[cfg(test)]
@@ -541,7 +494,7 @@ impl Shell {
         let Some(reading) = self.reader_ticket_status(repo, ticket) else {
             let mut progress = EpicProgress::default();
             for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
-                progress.add(self.ticket_display(repo, child).status.lane());
+                progress.add(crate::display_state::StatusLabel::from_column(child.column()).lane());
             }
             return div()
                 .flex()
@@ -579,15 +532,10 @@ impl Shell {
                             .border_l_1()
                             .border_color(rgb(t.border))
                             .map(crate::hit!("reader status reason"))
+                            .map(crate::hit!(format!("Reader {} · {reason}", ticket.id)))
                             .child(text(reason)),
                     )
                 },
-            )
-            .when(
-                !self.saved_columns_view()
-                    && repo.pause_for(&ticket.id).is_some()
-                    && self.build_reading(&ticket.id) != Some(true),
-                |row| row.child(crate::pause::badge(t).map(crate::hit!("Reader status Paused"))),
             )
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
@@ -696,7 +644,7 @@ impl Shell {
         let no_blockers = self.drawer.waiting.is_empty() && self.drawer.unblocks.is_empty();
         if no_blockers
             && self.unreadable_record(repo, ticket).is_none()
-            && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none()
+            && self.waiting_step(repo, ticket).is_none()
         {
             body = body.child(
                 div()
@@ -723,14 +671,12 @@ impl Shell {
                         let (_, repo, ticket) = self.foreign_ticket(foreign?, id)?;
                         Some((repo, ticket))
                     });
-                    if let Some(other) = other {
-                        let (other_repo, other) = other;
+                    if let Some((_, other)) = other {
                         Some((
                             id,
                             Ok((
-                                other_repo,
                                 other,
-                                self.ticket_display(other_repo, other).status,
+                                crate::display_state::StatusLabel::from_column(other.column()),
                             )),
                         ))
                     } else {
@@ -739,11 +685,11 @@ impl Shell {
                 })
                 .collect();
             let column = (label == "Children").then(|| {
-                use docket_core::ticket_state::State as Work;
+                use crate::display_state::State as Work;
                 let width = entries
                     .iter()
                     .filter_map(|(_, row)| {
-                        let Ok((_, _, status)) = row else { return None };
+                        let Ok((_, status)) = row else { return None };
                         Some(match status.0 {
                             Some(Work::NeedsApproval) => 130,
                             Some(Work::FinishingUp) => 96,
@@ -766,7 +712,7 @@ impl Shell {
             for (index, (id, entry)) in entries.into_iter().enumerate() {
                 let divider = index < last;
                 rows = match entry {
-                    Ok((other_repo, other, status)) => rows.child(relation_row(
+                    Ok((other, status)) => rows.child(relation_row(
                         &RelationRow {
                             label,
                             index,
@@ -775,8 +721,6 @@ impl Shell {
                             other,
                             status,
                             column,
-                            paused: other_repo.pause_for(id).is_some()
-                                && self.build_reading(id) != Some(true),
                             divider,
                         },
                         t,
@@ -841,8 +785,18 @@ mod tests {
     use super::*;
     #[test]
     fn sections_sort_open_first_and_restrict_document_paths() {
-        use std::{fs::File, io::Write};
+        use docket_core::column::{Actor, Change, Event, Run};
+        use std::{fs::File, io::Write, process::Command};
+        docket_core::herdr::isolate_client(None).expect("no live Herdr");
         let tmp = tempfile::tempdir().expect("repo");
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(tmp.path())
+                .status()
+                .expect("git init")
+                .success()
+        );
         let tickets = tmp.path().join("tickets");
         let docs = tmp.path().join("builds/test-1");
         std::fs::create_dir_all(&tickets).expect("tickets");
@@ -854,15 +808,9 @@ mod tests {
             ("test-3", "[]"),
             ("test-4", "[test-1]"),
         ] {
-            let mut text = template
+            let text = template
                 .replace("test-1", id)
                 .replace("blocked_by: []", &format!("blocked_by: {blocked}"));
-            if id == "test-2" {
-                text = text
-                    .replace("status: open", "status: closed")
-                    .replace("closed: null", "closed: 2026-12-13")
-                    .replace("close_reason: null", "close_reason: done");
-            }
             File::create_new(tickets.join(format!("{id}.md")))
                 .expect("ticket")
                 .write_all(text.as_bytes())
@@ -875,6 +823,20 @@ mod tests {
                 .expect("write");
         }
         std::os::unix::fs::symlink(tickets.join("test-1.md"), docs.join("link.md")).expect("link");
+        Repository::load(tmp.path()).expect("migrate fixture");
+        Repository::move_column(
+            tmp.path(),
+            "test-2",
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::CloseWithoutDelivery,
+                run: Run::Idle,
+                public_reason: Some("Not needed"),
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .expect("move blocker to Done");
         let repo = Repository::load(tmp.path()).expect("load");
         let ticket = repo.get("test-1").expect("ticket");
         let sections = Sections::read(&repo, ticket, None, true);

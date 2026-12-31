@@ -99,14 +99,14 @@ mod tests {
     }
 
     #[test]
-    fn parking_a_project_moves_its_guaranteed_slot_into_shared() {
+    fn legacy_parking_does_not_move_a_project_slot_into_shared() {
         let dir = tempfile::tempdir().unwrap();
         let root = root_path(&dir);
         let me = root.display().to_string();
         let settings = format!("parked = [{:?}]\n[builds]\nglobal = 8\n", SIBLINGS[1]);
         checkout(&root, &settings, &[&me, SIBLINGS[0], SIBLINGS[1]]);
         let value = json(&root);
-        assert_eq!((value.guaranteed, value.shared), (2, Some(6)));
+        assert_eq!((value.guaranteed, value.shared), (3, Some(5)));
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_first_choice_carries_its_blockers_ahead_of_p0_without_taking_a_guarantee() {
+    fn blocked_cards_cannot_take_a_grant_or_promote_their_blockers() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let (a, b, c) = (home.join("a"), home.join("b"), home.join("c"));
@@ -348,25 +348,23 @@ mod tests {
         project(&home, &b, "pear");
         project(&home, &c, "plum");
         configure(&home, &[&a, &b, &c], "[builds]\nglobal = 4\n");
-        let busy_a = go(&home, &a, &[]);
-        let busy_b = go(&home, &b, &[]);
-        let ordinary = go(&home, &c, &[]);
-        let urgent = go(&home, &a, &["--priority", "0"]);
-        let leaf = go(&home, &b, &[]);
-        let middle = go(&home, &a, &["--blocked-by", &leaf]);
-        let top = go(&home, &b, &["--blocked-by", &middle]);
-        ok(&home, &b, &["first", &top, "add", "--owner"]);
+        let busy_a = scheduled_ticket(&home, &a, &[]);
+        let busy_b = scheduled_ticket(&home, &b, &[]);
+        let ordinary = scheduled_ticket(&home, &c, &[]);
+        let urgent = scheduled_ticket(&home, &a, &["--priority", "0"]);
+        let leaf = scheduled_ticket(&home, &b, &[]);
+        let middle = scheduled_ticket(&home, &a, &["--blocked-by", &leaf]);
+        let top = scheduled_ticket(&home, &b, &["--blocked-by", &middle]);
         herdr(&home, &[(&busy_a, "working"), (&busy_b, "working")]);
         let shown = read(&home, &a);
-        assert_eq!(shown.granted.len(), 0);
-        let shared = read(&home, &b).granted;
+        let shared = &shown.granted;
         let guaranteed = read(&home, &c).granted;
         let [grant] = shared.as_slice() else {
             panic!("expected one shared grant: {shared:?}")
         };
         assert_eq!(
             (grant.ticket.as_str(), grant.slot.as_str()),
-            (leaf.as_str(), "shared")
+            (urgent.as_str(), "shared")
         );
         let [grant] = guaranteed.as_slice() else {
             panic!("expected one guaranteed grant: {guaranteed:?}")
@@ -375,14 +373,13 @@ mod tests {
             (grant.ticket.as_str(), grant.slot.as_str()),
             (ordinary.as_str(), "guaranteed")
         );
-        assert!(shown.waiting.iter().any(|wait| wait.ticket == urgent));
-        ok(&home, &b, &["close", &top, "--reason", "Closed"]);
-        drop(read(&home, &a));
-        let next: Vec<String> = serde_json::from_str(
-            &std::fs::read_to_string(home.join(".local/share/docket/first.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(next, Vec::<String>::new());
+        let pear = read(&home, &b);
+        assert!(
+            pear.waiting.iter().any(|wait| wait.ticket == leaf),
+            "{pear:?}"
+        );
+        assert!(pear.waiting.iter().all(|wait| wait.ticket != top));
+        assert!(shown.waiting.iter().all(|wait| wait.ticket != middle));
     }
 
     /// A project checkout at `root` with ticket prefix `prefix`.
@@ -411,10 +408,10 @@ mod tests {
         serde_json::from_slice(&ok(home, root, &args)).unwrap()
     }
 
-    /// A new Go ticket in `root`.
-    fn go(home: &Path, root: &Path, extra: &[&str]) -> String {
+    /// A new ticket scheduled on the board in `root`.
+    fn scheduled_ticket(home: &Path, root: &Path, extra: &[&str]) -> String {
         let id = create(home, root, extra).id;
-        ok(home, root, &["go", &id, "--owner"]);
+        schedule_card(root, &id);
         id
     }
 
@@ -496,18 +493,19 @@ mod tests {
     }
 
     #[test]
-    fn pausing_an_unused_grant_frees_it_but_a_begun_build_can_get_a_fix_round() {
+    fn putting_aside_an_unused_grant_frees_it_but_a_begun_build_can_get_a_fix_round() {
+        use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let root = home.join("apple");
         project(home, &root, "apple");
         configure(home, &[&root], "[builds]\nglobal = 1\n");
         herdr(home, &[]);
-        let first = go(home, &root, &["--priority", "1"]);
-        let second = go(home, &root, &[]);
+        let first = scheduled_ticket(home, &root, &["--priority", "1"]);
+        let second = scheduled_ticket(home, &root, &[]);
         let granted = read(home, &root).granted;
         assert_eq!(granted[0].ticket, first);
-        ok(home, &root, &["pause", &first, "--owner"]);
+        move_saved_card(&root, &first, Event::PutAside, Actor::Owner, Run::Idle);
         let after = read(home, &root);
         assert_eq!(after.granted[0].ticket, second);
         assert!(after.waiting.iter().all(|job| job.ticket != first));
@@ -522,9 +520,14 @@ mod tests {
 
         herdr(home, &[(&second, "working")]);
         assert_eq!(read(home, &root).running, Some(1));
-        ok(home, &root, &["pause", &second, "--owner"]);
+        ok(
+            home,
+            &root,
+            &["column", "wait", &second, "--reason", "Await logs"],
+        );
         assert_eq!(read(home, &root).running, Some(1));
         herdr(home, &[(&second, "done")]);
+        ok(home, &root, &["column", "clear", &second]);
         ok(
             home,
             &root,
@@ -612,12 +615,11 @@ mod tests {
         project(&home, &main, "apple");
         configure(&home, &[&main], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        // Closing a child cannot remove its parent's shared Go; a stale
-        // checkout still sees the child as open under that Go.
-        let epic = go(&home, &main, &["--type", "epic"]);
-        let closed = create(&home, &main, &["--parent", &epic]).id;
+        // The stale checkout still has the child's Ready move in Git.
+        let epic = create(&home, &main, &["--type", "epic"]).id;
+        let closed = scheduled_ticket(&home, &main, &["--parent", &epic]);
         git(&main, &["add", "docket.toml", "tickets"]);
-        git(&main, &["commit", "-m", "Open with Go"]);
+        git(&main, &["commit", "-m", "Ready child"]);
         git(
             &main,
             &["worktree", "add", "--detach", worktree.to_str().unwrap()],
@@ -757,7 +759,7 @@ mod tests {
         ))
         .unwrap()
         .id;
-        ok(home, root, &["go", &id, "--owner"]);
+        schedule_card(root, &id);
         id
     }
 
@@ -780,7 +782,7 @@ mod tests {
             ))
             .unwrap()
             .id;
-            ok(home, root, &["go", &id, "--owner"]);
+            schedule_card(root, &id);
             id
         } else {
             collision_ticket(home, root, "shared.rs", "0")
@@ -832,7 +834,7 @@ mod tests {
         ok(
             &home,
             &root,
-            &["hold", &ticket, "--reason", "Review the design."],
+            &["column", "wait", &ticket, "--reason", "Review the design."],
         );
         build_loop(
             &root,
@@ -997,6 +999,7 @@ mod tests {
             &base,
             "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}\n",
         );
+        reschedule_card(&root, &ticket);
         let shown = read(&home, &root);
         assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
         assert_eq!(shown.granted[0].job, "new", "{shown:?}");
@@ -1076,6 +1079,7 @@ mod tests {
             );
         }
         build_loop(&root, &ticket, &new_branch, &tree, &base, &stages);
+        reschedule_card(&root, &ticket);
         let shown = read(&home, &root);
         assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
         let grant = &shown.granted[0];
@@ -1108,17 +1112,16 @@ mod tests {
         assert_eq!(read(&home, &root).granted[0].job, "fix_round");
     }
 
-    /// An open Go ticket whose loop sits at stage `end` after `retire --keep`,
-    /// with no build, hold, pull, step or question, is startable work.
+    /// An earlier retired loop must not bar fresh work after owner rescheduling.
     #[test]
-    fn an_open_go_ticket_left_at_stage_end_by_retire_keep_gets_a_grant() {
+    fn a_rescheduled_ticket_left_at_stage_end_by_retire_keep_gets_a_grant() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let root = home.join("repo");
         project(&home, &root, "ex");
         configure(&home, &[&root], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &root, &[]);
+        let ticket = scheduled_ticket(&home, &root, &[]);
         let grant = read(&home, &root).granted[0].id.to_string();
         ok(&home, &root, &["slot", "redeem", &ticket, "new", &grant]);
         launch_turn(&home, &ticket, "working", 42, 0, Some(&grant));
@@ -1145,6 +1148,7 @@ mod tests {
             "866e108aaea2865ea736562e48ab9b2b19b5f1df",
             "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"to\":\"end\",\"evidence\":\"retire --keep follow-up\"}\n",
         );
+        reschedule_card(&root, &ticket);
         let shown = read(&home, &root);
         assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
         assert_eq!(shown.granted[0].job, "new", "{shown:?}");
@@ -1160,10 +1164,10 @@ mod tests {
         pull_roster(&home, &[]);
         let ticket = collision_ticket(&home, &root, "shared.rs", "1");
         herdr_turn(&home, &ticket, "done", 42, 1);
-        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        let stop = stop_card(&home, &root, &ticket);
         assert_eq!(read(&home, &root).paused, [ticket.as_str()]);
         herdr(&home, &[]);
-        ok(&home, &root, &["release", &ticket]);
+        resume_card(&home, &root, &ticket, &stop);
 
         let now = jiff::Timestamp::now();
         age_wait_history(
@@ -1296,9 +1300,9 @@ mod tests {
         collision_project(&home, &root);
         enforce(&home, &root);
         pull_roster(&home, &[]);
-        let ticket = go(&home, &root, &[]);
+        let ticket = scheduled_ticket(&home, &root, &[]);
         assert_eq!(read(&home, &root).next, [ticket.as_str()]);
-        let other = go(&home, &root, &[]);
+        let other = scheduled_ticket(&home, &root, &[]);
         let shown = read(&home, &root);
         assert_eq!(shown.next, [ticket.as_str()]);
         let CollisionVerdict::UnknownFootprint {
@@ -1336,7 +1340,7 @@ mod tests {
         ok(
             &home,
             &root,
-            &["hold", &ticket, "--reason", "Review the design."],
+            &["column", "wait", &ticket, "--reason", "Review the design."],
         );
         let stage = |reason| {
             format!(
@@ -1887,7 +1891,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_does_not_restore_the_grant_taken_back_by_a_pause() {
+    fn rescheduling_does_not_restore_the_grant_taken_back_by_putting_aside() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let root = home.join("repo");
@@ -1898,8 +1902,7 @@ mod tests {
         let held = read(&home, &root);
         let grant = &held.granted[0];
         assert_eq!(grant.ticket, ticket);
-        ok(&home, &root, &["pause", &ticket, "--owner"]);
-        ok(&home, &root, &["resume", &ticket, "--owner"]);
+        reschedule_card(&root, &ticket);
         let old = grant.id.to_string();
         let err = refused(&home, &root, &["slot", "redeem", &ticket, &grant.job, &old]);
         assert!(err.contains("no matching unused grant"), "{err}");
@@ -1907,7 +1910,28 @@ mod tests {
     }
 
     #[test]
-    fn redeem_reads_an_owner_pause_even_without_a_capacity_poll() {
+    fn polling_after_rescheduling_replaces_the_unused_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "docket");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
+        let held = read(&home, &home);
+        let grant = &held.granted[0];
+        assert_eq!(grant.ticket, ticket);
+        reschedule_card(&home, &ticket);
+        let after = read(&home, &home);
+        assert!(after.granted.iter().all(|g| g.id != grant.id));
+        assert_eq!(after.launching, []);
+        let next = read(&home, &home);
+        assert_eq!(next.granted[0].ticket, ticket);
+        assert_ne!(next.granted[0].id, grant.id);
+    }
+
+    #[test]
+    fn redeem_reads_backlog_even_without_a_capacity_poll() {
+        use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let root = home.join("repo");
@@ -1923,7 +1947,7 @@ mod tests {
         let grant = &held.granted[0];
         assert_eq!(grant.ticket, ticket);
         assert!(grant.admission.is_some());
-        ok(&home, &root, &["pause", &ticket, "--owner"]);
+        move_saved_card(&root, &ticket, Event::PutAside, Actor::Owner, Run::Idle);
         let id = grant.id.to_string();
         let err = refused(&home, &root, &["slot", "redeem", &ticket, &grant.job, &id]);
         assert!(err.contains("no matching unused grant"), "{err}");
@@ -2021,7 +2045,10 @@ mod tests {
         let root = home.join("repo");
         let history = CollisionHistory::new(&home.join(".local/share/docket"));
         let reason = "expected an unclaimed ticket";
-        schedule_card(&root, &ticket);
+        assert_eq!(
+            saved_card(&root, &ticket).column(),
+            docket_core::column::Column::Ready
+        );
         ok(
             &home,
             &root,
@@ -2175,23 +2202,14 @@ mod tests {
         reason
     }
 
-    #[derive(Debug, Deserialize)]
-    struct ReadyRow {
-        id: String,
-        pickup: String,
-        why: Option<String>,
-        held_by: Option<WaitReason>,
-    }
-
-    fn ready_rows(home: &Path, root: &Path, args: &[&str]) -> Vec<ReadyRow> {
-        serde_json::from_slice(&ok(home, root, args)).unwrap()
-    }
-
-    fn ready_row(home: &Path, root: &Path, ticket: &str) -> ReadyRow {
-        ready_rows(home, root, &["ready", "--go", "--json"])
-            .into_iter()
-            .find(|row| row.id == ticket)
-            .expect("the ticket is in ready --go")
+    fn ready_ids(home: &Path, root: &Path) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Card {
+            id: String,
+        }
+        let cards: Vec<Card> =
+            serde_json::from_slice(&ok(home, root, &["ready", "--json"])).unwrap();
+        cards.into_iter().map(|card| card.id).collect()
     }
 
     #[test]
@@ -2216,23 +2234,14 @@ mod tests {
         assert_eq!(
             reason.blockers.as_deref().unwrap(),
             [WaitBlocker {
-                source: ticket.clone(),
+                source: ticket,
                 head: Some(head),
                 paths: Some(vec!["shared.rs".to_owned()]),
             }]
         );
         assert_eq!(reason.unknown.as_deref(), Some([].as_slice()));
         assert_eq!(shown.excluded.as_ref().unwrap().held_by_collision, Some(1));
-        let row = ready_row(&home, &root, &waiting);
-        assert_eq!(row.pickup, "waiting_for_slot", "{row:?}");
-        assert_eq!(row.held_by.as_ref(), Some(reason));
-        let why = row.why.unwrap();
-        assert!(why.contains(&ticket) && why.contains("shared.rs"), "{why}");
-        let unclaimed = ready_rows(&home, &root, &["ready", "--go", "--unclaimed", "--json"]);
-        assert!(
-            unclaimed.iter().all(|row| row.id != waiting),
-            "{unclaimed:?}"
-        );
+        assert!(ready_ids(&home, &root).contains(&waiting));
 
         // An existing journal has the verdict but not the enforcement marker.
         let history = CollisionHistory::new(&home.join(".local/share/docket"));
@@ -2242,11 +2251,10 @@ mod tests {
         }
         std::fs::remove_file(history.path()).unwrap();
         history.append(&old_lines).unwrap();
-        assert!(ready_row(&home, &root, &waiting).held_by.is_none());
         assert_eq!(read(&home, &root).waiting, shown.waiting);
         assert_eq!(
-            ready_row(&home, &root, &waiting).held_by.as_ref(),
-            Some(reason)
+            collision_wait(&read(&home, &root), &waiting, "exact_overlap"),
+            reason
         );
         assert!(
             history
@@ -2274,7 +2282,7 @@ mod tests {
         let head = git(&root, &["rev-parse", "HEAD"]);
         git(&root, &["switch", "-q", "--detach", &base]);
         pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
-        let ticket = go(&home, &root, &["--priority", "0"]);
+        let ticket = scheduled_ticket(&home, &root, &["--priority", "0"]);
         let shown = read(&home, &root);
         let reason = collision_wait(&shown, &ticket, "unknown_footprint");
         assert_eq!(reason.candidate, Some(true));
@@ -2286,13 +2294,7 @@ mod tests {
                 paths: None,
             }]
         );
-        let row = ready_row(&home, &root, &ticket);
-        assert_eq!(row.pickup, "waiting_for_slot", "{row:?}");
-        assert_eq!(row.held_by.as_ref(), Some(reason));
-        assert_eq!(
-            row.why.unwrap(),
-            format!("Unknown footprint: ticket paths unknown; cannot compare with {PULL_URL}")
-        );
+        assert!(ready_ids(&home, &root).contains(&ticket));
     }
 
     #[test]
@@ -2308,13 +2310,7 @@ mod tests {
         let reason = collision_wait(&shown, &ticket, "unavailable_roster");
         assert_eq!(reason.missing.as_deref().unwrap(), ["pull_roster"]);
         assert!(reason.blockers.is_none());
-        let row = ready_row(&home, &root, &ticket);
-        assert_eq!(row.pickup, "waiting_for_slot", "{row:?}");
-        assert_eq!(row.held_by.as_ref(), Some(reason));
-        assert_eq!(
-            row.why.as_deref(),
-            Some("Could not read the forge PR roster")
-        );
+        assert!(ready_ids(&home, &root).contains(&ticket));
 
         // The very same verdict is diagnostic only once enforcement is off.
         configure(&home, &[&root], "[builds]\nglobal = 2\n");
@@ -2322,9 +2318,7 @@ mod tests {
         let advisory = read(&home, &root);
         assert_eq!(advisory.waiting[0].place, Some(1), "{advisory:?}");
         assert!(advisory.waiting[0].held_by.is_none(), "{advisory:?}");
-        let row = ready_row(&home, &root, &ticket);
-        assert!(row.held_by.is_none());
-        assert_eq!(row.pickup, "waiting_for_slot");
+        assert!(ready_ids(&home, &root).contains(&ticket));
     }
 
     #[test]
@@ -2351,9 +2345,7 @@ mod tests {
         );
         assert!(shown.collision_waits.is_empty(), "{shown:?}");
         assert_eq!(shown.excluded.unwrap().held_by_collision, None);
-        let row = ready_row(&home, &root, &ticket);
-        assert!(row.held_by.is_none());
-        assert_eq!(row.pickup, "waiting_for_slot");
+        assert!(ready_ids(&home, &root).contains(&ticket));
     }
 
     #[test]
@@ -2372,7 +2364,7 @@ mod tests {
             git(&root, &["switch", "-q", "--detach", &base]);
             let clear = collision_ticket(&home, &root, "other.rs", "2");
             let blocked = if unknown {
-                go(&home, &root, &["--priority", "0"])
+                scheduled_ticket(&home, &root, &["--priority", "0"])
             } else {
                 collision_ticket(&home, &root, "shared.rs", "0")
             };
@@ -2519,6 +2511,7 @@ mod tests {
             ticket
         );
         herdr(&home, &[]);
+        reschedule_card(&root, &ticket);
         let retry = read(&home, &root);
         assert_eq!(retry.next, std::slice::from_ref(&ticket));
         assert_ne!(
@@ -2532,6 +2525,7 @@ mod tests {
         let head = git(&tree, &["rev-parse", "HEAD"]);
         pull_roster(&home, &[forge_pull(&branch, &head, "main", &base)]);
         herdr(&home, &[]);
+        review_card(&root, &ticket);
         let published = read(&home, &root);
         assert!(published.next.is_empty(), "{published:?}");
         let blockers = exact(&home, HistoryEvent::Collision, &rival);
@@ -2551,7 +2545,7 @@ mod tests {
         write_fixture(&tree.join("shared.rs"), "work in progress\n");
         let rival = collision_ticket(&home, &root, "shared.rs", "1");
         let disjoint = collision_ticket(&home, &root, "other.rs", "2");
-        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        stop_card(&home, &root, &ticket);
         herdr_turn(&home, &ticket, "done", 42, 1);
 
         let stopped = read(&home, &root);
@@ -2610,6 +2604,7 @@ mod tests {
         .map(|path| (path, collision_ticket(&home, &root, path, "1")));
         configure(&home, &[&root], "[builds]\nglobal = 12\n");
         herdr(&home, &[(&rival, "done")]);
+        review_card(&root, &rival);
         pull_roster(&home, &[]);
         let scored = read(&home, &root);
         assert_eq!(scored.granted.len(), 8);
@@ -2758,6 +2753,7 @@ mod tests {
         let mut pin = forge_pull(&branch, &head, "main", &base);
         pull_roster(&home, std::slice::from_ref(&pin));
         herdr(&home, &[(&rival, "done")]);
+        review_card(&root, &rival);
         let scored = read(&home, &root);
         assert_eq!(tickets(&scored.granted), [candidate.as_str()]);
         assert_eq!(
@@ -2808,6 +2804,7 @@ mod tests {
         git(&root, &["switch", "-q", "--detach", &base]);
         pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
         herdr(&home, &[(&id, "done")]);
+        review_card(&root, &id);
         assert!(read(&home, &root).granted.is_empty());
         assert_eq!(
             exact(&home, HistoryEvent::Collision, &id)
@@ -2904,6 +2901,7 @@ mod tests {
             let head = git(&root, &["rev-parse", "HEAD"]);
             git(&root, &["switch", "-q", "--detach", &base]);
             pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
+            review_card(&root, &ticket);
             assert!(read(&home, &root).granted.is_empty());
             if unknown {
                 pull_roster(&home, &[forge_pull("sibling", "", "main", &base)]);
@@ -2924,6 +2922,7 @@ mod tests {
         let root = home.join("repo");
         collision_project(&home, &root);
         let in_review = collision_ticket(&home, &root, "review.rs", "0");
+        review_card(&root, &in_review);
         let available = collision_ticket(&home, &root, "available.rs", "1");
         pull_roster(&home, &[]);
         write_fixture(
@@ -2954,7 +2953,9 @@ mod tests {
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 8\n");
-        let ids: Vec<String> = (0..6).map(|_| go(&home, &home, &[])).collect();
+        let ids: Vec<String> = (0..6)
+            .map(|_| scheduled_ticket(&home, &home, &[]))
+            .collect();
         herdr(
             &home,
             &[
@@ -3013,7 +3014,7 @@ mod tests {
         let home = root_path(&full);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 8\n");
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let working: Vec<String> = (1..=8).map(|i| format!("other-{i}")).collect();
         let terminals: Vec<(&str, &str)> =
             working.iter().map(|t| (t.as_str(), "working")).collect();
@@ -3033,8 +3034,8 @@ mod tests {
         project(&home, &a, "apple");
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 3\n");
-        go(&home, &a, &[]);
-        go(&home, &b, &[]);
+        scheduled_ticket(&home, &a, &[]);
+        scheduled_ticket(&home, &b, &[]);
         herdr(&home, &[("other-1", "working"), ("other-2", "working")]);
         File::create(home.join("slow")).unwrap();
         let readers: Vec<_> = [&a, &b]
@@ -3074,12 +3075,12 @@ mod tests {
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first]);
         let file = home.join(".local/share/docket/wait-history.jsonl");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
         let before = std::fs::read(&file).unwrap();
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         let paused = "Slots paused: history not saved (Permission denied (os error 13))";
         assert_eq!(shown.slots_paused.as_deref(), Some(paused));
@@ -3091,17 +3092,17 @@ mod tests {
     }
 
     #[test]
-    fn parking_releases_a_grant_and_running_builds_still_count() {
+    fn putting_aside_an_unused_grant_does_not_release_a_running_build() {
+        use docket_core::column::{Actor, Event, Run};
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[("apple-zzz", "working")]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
-        ok(&home, &home, &["park", "--owner"]);
+        move_saved_card(&home, &id, Event::PutAside, Actor::Owner, Run::Idle);
         let shown = read(&home, &home);
-        assert_eq!(shown.status, "parked");
         assert!(
             shown.next.is_empty() && shown.granted.is_empty(),
             "{shown:?}"
@@ -3122,7 +3123,7 @@ mod tests {
         project(&home, &home, "apple");
         configure(&home, &[&home], "");
         herdr(&home, &[]);
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         assert_eq!(shown.status, "global limit unset");
         assert!(
@@ -3149,25 +3150,16 @@ mod tests {
 
     /// Decision 14: a ticket filed under an epic's earlier Go ranks with its filing day.
     #[test]
-    fn a_child_filed_after_its_epics_go_ranks_from_its_filing_day() {
+    fn a_scheduled_child_ranks_from_its_own_filing_day() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
         let epic = create(&home, &home, &["--type", "epic"]);
-        ok(&home, &home, &["go", &epic.id, "--owner"]);
-        // Move the epic's Go back to an earlier day.
-        let path = home.join(".git/docket/go").join(&epic.id);
-        let mark = std::fs::read_to_string(&path).unwrap();
-        let (before, rest) = mark.split_once(&format!("{}T", epic.created)).unwrap();
-        let (_, after) = rest.split_once('Z').unwrap();
-        let early = format!("{before}2020-01-01T00:00:00Z{after}");
-        File::create(&path)
-            .unwrap()
-            .write_all(early.as_bytes())
-            .unwrap();
         let child = create(&home, &home, &["--parent", &epic.id]);
+        assert_eq!(read(&home, &home).next, Vec::<String>::new());
+        schedule_card(&home, &child.id);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&child.id));
         let granted = lines(&home)
             .into_iter()
@@ -3205,7 +3197,7 @@ esac
         project(&home, &a, "apple");
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 3\n");
-        go(&home, &a, &[]);
+        scheduled_ticket(&home, &a, &[]);
         coordinator_herdr(&home, &a);
 
         let out = on(&home, &b, &["capacity", "--json"])
@@ -3250,7 +3242,7 @@ esac
         let a = home.join("a");
         project(&home, &a, "apple");
         configure(&home, &[&a], "[builds]\nglobal = 3\n");
-        go(&home, &a, &[]);
+        scheduled_ticket(&home, &a, &[]);
         herdr(&home, &[]);
 
         let shown = read(&home, &a);
@@ -3266,12 +3258,12 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
         // The first capacity read after launch sees only the ended turn.
         herdr(&home, &[(&id, "done")]);
-        let next = go(&home, &home, &[]);
+        let next = scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         let events: Vec<String> = lines(&home)
             .into_iter()
@@ -3294,7 +3286,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
         herdr_with_labels(
@@ -3335,7 +3327,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
         herdr_turn(&home, &id, "idle", 100, 0);
@@ -3379,9 +3371,9 @@ esac
         project(&home, &pear, "pear");
         configure(&home, &[&apple, &pear], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &apple, &[]);
+        let first = scheduled_ticket(&home, &apple, &[]);
         assert_eq!(read(&home, &apple).next, std::slice::from_ref(&first));
-        let waiting = go(&home, &pear, &[]);
+        let waiting = scheduled_ticket(&home, &pear, &[]);
 
         herdr_turn(&home, &first, "idle", 100, 0);
         let idle = read(&home, &pear);
@@ -3410,25 +3402,137 @@ esac
         );
     }
 
-    const STOP_INSTRUCTION: &str = "instruction:f960114c3a07";
+    fn schedule(home: &Path, root: &Path) -> String {
+        use docket_core::column::{Actor, Change, Event, Run};
+        let id = create(home, root, &[]).id;
+        docket_core::Repository::move_column(
+            root,
+            &id,
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::Schedule,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+        id
+    }
 
-    fn hold(home: &Path, root: &Path, ticket: &str, waits_on: &str) {
-        let out = on(
+    #[derive(Deserialize)]
+    struct InstructionId {
+        id: String,
+    }
+
+    fn stop_card(home: &Path, root: &Path, ticket: &str) -> String {
+        let stop: InstructionId = serde_json::from_slice(&ok(
             home,
             root,
             &[
-                "hold",
+                "instruction",
+                "new",
+                ticket,
+                "--stop",
+                "--round",
+                "1",
+                "--terminal",
+                "t42",
+                "--text",
+                "Wait here",
+                "--json",
+            ],
+        ))
+        .unwrap();
+        ok(
+            home,
+            root,
+            &[
+                "column",
+                "wait",
                 ticket,
                 "--waits-on",
-                waits_on,
+                &format!("instruction:{}", stop.id),
                 "--reason",
                 "Wait here",
             ],
-        )
-        .env("HC_TERMINAL_ID", "t1")
-        .output()
+        );
+        stop.id
+    }
+
+    fn resume_card(home: &Path, root: &Path, ticket: &str, stop: &str) {
+        for state in ["acting", "done"] {
+            ok(
+                home,
+                root,
+                &[
+                    "instruction",
+                    "stop",
+                    ticket,
+                    stop,
+                    state,
+                    "--evidence",
+                    "Stopped",
+                ],
+            );
+        }
+        let resume: InstructionId = serde_json::from_slice(&ok(
+            home,
+            root,
+            &["instruction", "resume", ticket, "--json"],
+        ))
         .unwrap();
-        assert!(out.status.success(), "{out:?}");
+        for state in ["acting", "done"] {
+            ok(
+                home,
+                root,
+                &[
+                    "instruction",
+                    "outcome",
+                    ticket,
+                    &resume.id,
+                    state,
+                    "--evidence",
+                    "Resumed",
+                ],
+            );
+        }
+        assert_eq!(
+            saved_card(root, ticket).column(),
+            docket_core::column::Column::Ready
+        );
+    }
+
+    #[test]
+    fn a_saved_stop_releases_an_occupied_slot_and_requeues_it_as_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = schedule(&home, &home);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        ok(&home, &home, &["slot", "self", &first]);
+        let next = schedule(&home, &home);
+        let occupied = read(&home, &home);
+        assert_eq!((occupied.running, occupied.free), (Some(1), Some(0)));
+        assert!(occupied.granted.is_empty());
+
+        let stop = stop_card(&home, &home, &first);
+        let stopped = read(&home, &home);
+        assert_eq!((stopped.running, stopped.free), (Some(0), Some(0)));
+        assert_eq!(stopped.paused, [first.as_str()]);
+        assert_eq!(stopped.next, [next.as_str()]);
+        let next_id = stopped.granted[0].id;
+
+        resume_card(&home, &home, &first, &stop);
+        let resumed = read(&home, &home);
+        assert_eq!(resumed.paused, Vec::<String>::new());
+        assert_eq!(tickets(&resumed.granted), [next.as_str()]);
+        assert_eq!(resumed.granted[0].id, next_id);
+        assert_eq!(resumed.waiting[0].ticket, first);
+        assert_eq!(resumed.waiting[0].job, "resume");
     }
 
     #[test]
@@ -3438,14 +3542,14 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
-        let waiting = go(&home, &home, &[]);
+        let waiting = scheduled_ticket(&home, &home, &[]);
 
         // Before its first working turn, an idle launch still holds a slot.
         herdr_turn(&home, &first, "idle", 100, 0);
         assert_eq!(read(&home, &home).free, Some(0));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
+        stop_card(&home, &home, &first);
 
         let stopped = read(&home, &home);
         assert_eq!(stopped.next, [waiting], "{stopped:?}");
@@ -3461,27 +3565,27 @@ esac
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
 
         herdr(&home, &[]);
-        let first = go(&home, &home, &["--priority", "1"]);
+        let first = scheduled_ticket(&home, &home, &["--priority", "1"]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
         herdr(&home, &[(&first, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
+        let first_stop = stop_card(&home, &home, &first);
         herdr(&home, &[(&first, "done")]);
         assert_eq!(read(&home, &home).paused, [first.as_str()]);
 
-        let second = go(&home, &home, &["--priority", "2"]);
+        let second = scheduled_ticket(&home, &home, &["--priority", "2"]);
         assert_eq!(read(&home, &home).next, [second.as_str()]);
         herdr(&home, &[(&second, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &second, STOP_INSTRUCTION);
-        let current = go(&home, &home, &["--priority", "3"]);
+        let second_stop = stop_card(&home, &home, &second);
+        let current = scheduled_ticket(&home, &home, &["--priority", "3"]);
         herdr(&home, &[]);
         assert_eq!(read(&home, &home).next, [current.as_str()]);
         herdr(&home, &[(&current, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
 
-        for ticket in [&second, &first] {
-            ok(&home, &home, &["release", ticket]);
+        for (ticket, stop) in [(&second, &second_stop), (&first, &first_stop)] {
+            resume_card(&home, &home, ticket, stop);
         }
         let full = read(&home, &home);
         assert_eq!(full.running, Some(1), "{full:?}");
@@ -3520,12 +3624,12 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let ticket = go(&home, &home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&ticket, "done")]);
-        hold(&home, &home, &ticket, STOP_INSTRUCTION);
+        let stop = stop_card(&home, &home, &ticket);
         assert_eq!(read(&home, &home).paused, [ticket.as_str()]);
 
-        ok(&home, &home, &["release", &ticket]);
+        resume_card(&home, &home, &ticket, &stop);
         let resumed = read(&home, &home);
         assert_eq!(tickets(&resumed.granted), [ticket.as_str()], "{resumed:?}");
         assert_eq!(resumed.granted[0].job, "resume");
@@ -3538,12 +3642,12 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
         ok(&home, &home, &["slot", "self", &first]);
-        let second = go(&home, &home, &[]);
+        let second = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
+        stop_card(&home, &home, &first);
 
         let stopped = read(&home, &home);
         assert_eq!(stopped.running, Some(0), "{stopped:?}");
@@ -3559,12 +3663,12 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
         herdr(&home, &[(&first, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
-        hold(&home, &home, &first, STOP_INSTRUCTION);
-        let second = go(&home, &home, &[]);
+        stop_card(&home, &home, &first);
+        let second = scheduled_ticket(&home, &home, &[]);
 
         for status in ["working", "future_status"] {
             herdr(&home, &[(&first, status)]);
@@ -3586,18 +3690,31 @@ esac
     }
 
     #[test]
-    fn a_dependency_hold_does_not_cancel_an_idle_launch() {
+    fn a_dependency_wait_does_not_cancel_an_idle_launch() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &home, &[]);
+        let first = scheduled_ticket(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, [first.as_str()]);
-        let dependency = go(&home, &home, &[]);
+        let dependency = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &first, "idle", 100, 0);
         assert_eq!(read(&home, &home).free, Some(0));
-        hold(&home, &home, &first, &dependency);
+        ok(&home, &home, &["dep", "add", &first, &dependency]);
+        ok(
+            &home,
+            &home,
+            &[
+                "column",
+                "wait",
+                &first,
+                "--reason",
+                "Wait here",
+                "--waits-on",
+                &dependency,
+            ],
+        );
 
         let held = read(&home, &home);
         assert_eq!(held.free, Some(0));
@@ -3616,9 +3733,9 @@ esac
             project(&home, &home, "apple");
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[]);
-            let first = go(&home, &home, &[]);
+            let first = scheduled_ticket(&home, &home, &[]);
             assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
-            let waiting = go(&home, &home, &[]);
+            let waiting = scheduled_ticket(&home, &home, &[]);
 
             herdr_turn(&home, &first, "idle", 100, 0);
             for _ in 0..2 {
@@ -3653,8 +3770,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
-        let chat = go(&home, &home, &[]);
-        let scratch = go(&home, &home, &[]);
+        let chat = scheduled_ticket(&home, &home, &[]);
+        let scratch = scheduled_ticket(&home, &home, &[]);
         seed_expired_grants(&home, &[&chat, &scratch]);
         herdr_with_labels(
             &home,
@@ -3717,8 +3834,8 @@ esac
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let apple = go(&home, &a, &[]);
-        let pear = go(&home, &b, &[]);
+        let apple = scheduled_ticket(&home, &a, &[]);
+        let pear = scheduled_ticket(&home, &b, &[]);
         seed_expired_grants(&home, &[&apple]);
 
         // Pear's coordinator reads: apple's grant lapses and pear gets the slot.
@@ -3794,8 +3911,8 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &home, &[]);
-        let other = go(&home, &home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
+        let other = scheduled_ticket(&home, &home, &[]);
         let data = home.join(".local/share/docket");
         std::fs::create_dir_all(&data).unwrap();
         let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
@@ -3845,14 +3962,18 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let first = go(&home, &root, &[]);
+        let first = scheduled_ticket(&home, &root, &[]);
         let original = read(&home, &root);
         assert_eq!(tickets(&original.granted), [&first]);
         let grant = &original.granted[0];
         assert!(grant.admission.is_none());
 
-        let second = go(&home, &root, &[]);
-        ok(&home, &root, &["hold", &first, "--reason", "Wait"]);
+        let second = scheduled_ticket(&home, &root, &[]);
+        ok(
+            &home,
+            &root,
+            &["column", "wait", &first, "--reason", "Wait"],
+        );
         assert_eq!(read(&home, &root).next, [second.as_str()]);
 
         let err = refused(
@@ -3890,7 +4011,7 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        go(&home, &root, &[]);
+        scheduled_ticket(&home, &root, &[]);
         let grant = read(&home, &root).granted.remove(0);
         let path = home.join(".local/share/docket/wait-history.jsonl");
         let before = std::fs::read_to_string(&path).unwrap();
@@ -3937,7 +4058,7 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        go(&home, &root, &[]);
+        scheduled_ticket(&home, &root, &[]);
         let grant = read(&home, &root).granted.remove(0);
         let path = home.join(".local/share/docket/wait-history.jsonl");
         let before = std::fs::read(&path).unwrap();
@@ -4097,6 +4218,45 @@ esac
         serde_json::from_str(&text).unwrap()
     }
 
+    fn move_saved_card(
+        root: &Path,
+        id: &str,
+        cause: docket_core::column::Event,
+        actor: docket_core::column::Actor,
+        run: docket_core::column::Run,
+    ) {
+        docket_core::Repository::move_column(
+            root,
+            id,
+            Some(&saved_card(root, id)),
+            docket_core::column::Change {
+                cause,
+                actor,
+                run,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn review_card(root: &Path, id: &str) {
+        use docket_core::column::{Actor, Column, Event, Run};
+        assert_eq!(saved_card(root, id).column(), Column::Ready);
+        move_saved_card(root, id, Event::PickUp, Actor::Coordinator, Run::Running);
+        assert_eq!(saved_card(root, id).column(), Column::InProgress);
+        move_saved_card(root, id, Event::HandOff, Actor::Worker, Run::HandedOff);
+        assert_eq!(saved_card(root, id).column(), Column::Review);
+    }
+
+    fn reschedule_card(root: &Path, id: &str) {
+        use docket_core::column::{Actor, Column, Event, Run};
+        move_saved_card(root, id, Event::PutAside, Actor::Owner, Run::Idle);
+        assert_eq!(saved_card(root, id).column(), Column::Backlog);
+        move_saved_card(root, id, Event::Schedule, Actor::Owner, Run::Idle);
+        assert_eq!(saved_card(root, id).column(), Column::Ready);
+    }
+
     fn schedule_card(root: &Path, id: &str) -> docket_core::column::Move {
         use docket_core::{
             Repository,
@@ -4132,7 +4292,7 @@ esac
         project(&home, &root, "apple");
         configure(&home, &[&root], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &root, &[]);
+        let ticket = create(&home, &root, &[]).id;
         let scheduled = schedule_card(&root, &ticket);
         let first = read(&home, &root).granted.remove(0);
         let id = first.id.to_string();
@@ -4192,17 +4352,12 @@ esac
         String::from_utf8(out.stderr).unwrap()
     }
 
-    /// `ready --go --json` pickup for `id`.
-    fn pickup(home: &Path, root: &Path, id: &str) -> String {
-        ready_row(home, root, id).pickup
-    }
-
     #[test]
     fn a_ticket_carried_by_a_records_pull_is_grantable() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         let base = collision_project(&home, &home);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let record = format!("tickets/{id}.md");
         pull_roster(
             &home,
@@ -4216,43 +4371,63 @@ esac
             }],
         );
 
-        assert_eq!(pickup(&home, &home, &id), "unclaimed");
+        assert!(ready_ids(&home, &home).contains(&id));
         assert_eq!(tickets(&read(&home, &home).granted), [id.as_str()]);
     }
 
     #[test]
     fn a_build_pull_reviews_only_its_named_ticket() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = root_path(&dir);
-        let base = collision_project(&home, &home);
-        let own = go(&home, &home, &[]);
-        let carried = go(&home, &home, &[]);
+        use docket_core::{Repository, column::Column};
+        let own = "docket-1";
+        let carried = "docket-2";
         let record = format!("tickets/{carried}.md");
         for (branch, body) in [
             (format!("feat/{own}-index"), String::new()),
             ("feat/index".to_owned(), format!("Tickets: {own}")),
         ] {
-            pull_roster(
-                &home,
-                &[ForgePull {
-                    body,
-                    changed_files: Some(2),
-                    files: Some(vec![
-                        ForgeFile {
-                            path: "src/index.rs",
-                            change_type: "MODIFIED",
-                        },
-                        ForgeFile {
-                            path: &record,
-                            change_type: "MODIFIED",
-                        },
-                    ]),
-                    ..forge_pull(&branch, &base, "main", &base)
-                }],
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            let base = collision_project(&home, &home);
+            let template = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+            for id in [own, carried] {
+                write_fixture(
+                    &home.join(format!("tickets/{id}.md")),
+                    template.replace("test-1", id),
+                );
+            }
+            pull_roster(&home, &[]);
+            let mut pull = serde_json::to_value(ForgePull {
+                body,
+                changed_files: Some(2),
+                files: Some(vec![
+                    ForgeFile {
+                        path: "src/index.rs",
+                        change_type: "MODIFIED",
+                    },
+                    ForgeFile {
+                        path: &record,
+                        change_type: "MODIFIED",
+                    },
+                ]),
+                ..forge_pull(&branch, &base, "main", &base)
+            })
+            .unwrap();
+            pull["createdAt"] = "2026-12-26T15:00:00Z".into();
+            pull["mergeable"] = "MERGEABLE".into();
+            pull["statusCheckRollup"] = serde_json::json!([]);
+            write_fixture(
+                &home.join("pulls.json"),
+                serde_json::to_vec(&[pull]).unwrap(),
             );
 
-            assert_eq!(pickup(&home, &home, &own), "in_review", "{branch}");
-            assert_eq!(pickup(&home, &home, &carried), "unclaimed", "{branch}");
+            assert_eq!(ready_ids(&home, &home), Vec::<String>::new());
+            let repo = Repository::load(&home).unwrap();
+            assert_eq!(repo.get(own).unwrap().column(), Column::Review, "{branch}");
+            assert_eq!(
+                repo.get(carried).unwrap().column(),
+                Column::Backlog,
+                "{branch}"
+            );
         }
     }
 
@@ -4270,7 +4445,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 4\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let error = refused(&home, &home, &["slot", "ask", &id, "fix_round"]);
         assert!(
             error.contains(&format!(
@@ -4292,8 +4467,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
-        let busy = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        let busy = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done"), (&busy, "working")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         let waiting = read(&home, &home).waiting;
@@ -4316,8 +4491,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
-        let next = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        let next = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         let before = read(&home, &home);
@@ -4352,7 +4527,7 @@ esac
             let home = root_path(&dir);
             project(&home, &home, "apple");
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
-            let fix = go(&home, &home, &[]);
+            let fix = scheduled_ticket(&home, &home, &[]);
             herdr_turn(&home, &fix, "done", 42, 1);
             ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
             let id = read(&home, &home).granted[0].id.to_string();
@@ -4376,7 +4551,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         for job in ["fix_round", "resume"] {
             if job == "resume" {
@@ -4405,7 +4580,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         let withdraw = ["slot", "withdraw", &fix, "fix_round"];
@@ -4438,12 +4613,12 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
-        ok(&home, &home, &["hold", &fix, "--reason", "Wait"]);
+        ok(&home, &home, &["column", "wait", &fix, "--reason", "Wait"]);
         ok(&home, &home, &["slot", "withdraw", &fix, "fix_round"]);
-        ok(&home, &home, &["release", &fix]);
+        ok(&home, &home, &["column", "clear", &fix]);
         let shown = read(&home, &home);
         assert!(
             shown.granted.is_empty() && shown.waiting.is_empty(),
@@ -4460,8 +4635,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
-        let new = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        let new = scheduled_ticket(&home, &home, &[]);
         // The fix round's build ended: its terminal is idle.
         herdr(&home, &[(&fix, "done")]);
         let asked: Asked = serde_json::from_slice(&ok(
@@ -4479,8 +4654,7 @@ esac
         assert_eq!(shown.granted[0].job, "fix_round");
         assert_eq!(shown.waiting[0].ticket, new);
         assert_eq!(shown.free, Some(0));
-        assert_eq!(pickup(&home, &home, &fix), "granted");
-        assert_eq!(pickup(&home, &home, &new), "waiting_for_slot");
+        assert!(ready_ids(&home, &home).contains(&new));
         let again = refused(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         assert!(again.contains("already has a slot granted"), "{again}");
 
@@ -4529,7 +4703,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
         let asked: DispatchFields = serde_json::from_slice(&ok(
             &home,
@@ -4537,7 +4711,7 @@ esac
             &["slot", "ask", &fix, "fix_round", "--json"],
         ))
         .unwrap();
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let capacity: Capacity =
             serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
         let contract: docket_core::consumer_contract::Contract =
@@ -4643,11 +4817,12 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
+        review_card(&home, &fix);
         herdr_turn(&home, &fix, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
         assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
-        let next = go(&home, &home, &[]);
+        let next = scheduled_ticket(&home, &home, &[]);
 
         // Advance the grant's age without replacing the evidence the CLI saved.
         let history = docket_core::slots::history::History::new(&home.join(".local/share/docket"));
@@ -4688,7 +4863,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &id, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
         let grant = &read(&home, &home).granted[0];
@@ -4709,8 +4884,8 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let held = go(&home, &home, &[]);
-        let id = go(&home, &home, &[]);
+        let held = scheduled_ticket(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&held, "done"), (&id, "done")]);
         ok(&home, &home, &["slot", "ask", &held, "after_pick"]);
         ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
@@ -4732,7 +4907,7 @@ esac
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr_turn(&home, &fix, "done", 100, 7);
         ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
 
@@ -4749,7 +4924,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         coordinator_herdr(&home, &home);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let folder = home.join("builds").join(&id);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
@@ -4813,8 +4988,8 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        go(&home, &home, &[]);
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         let me = shown.granted[0].ticket.clone();
         let other = shown.waiting[0].ticket.clone();
@@ -4828,7 +5003,10 @@ esac
         assert_eq!(held.running, Some(1), "{held:?}");
         assert_eq!(held.ids.as_deref(), Some(std::slice::from_ref(&me)));
         assert!(held.granted.is_empty(), "{held:?}");
-        assert_eq!(pickup(&home, &home, &me), "building");
+        assert_eq!(
+            saved_card(&home, &me).column(),
+            docket_core::column::Column::InProgress
+        );
         let started = lines(&home)
             .into_iter()
             .find(|line| line.event == "started" && line.ticket == me)
@@ -4849,7 +5027,7 @@ esac
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let ticket = go(&home, &home, &[]);
+        let ticket = scheduled_ticket(&home, &home, &[]);
         read(&home, &home);
         ok(&home, &home, &["slot", "self", &ticket]);
 
@@ -4923,7 +5101,8 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &b, "pear");
         configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
         coordinator_herdr(&home, &a);
-        let fix = go(&home, &a, &[]);
+        let fix = scheduled_ticket(&home, &a, &[]);
+        review_card(&a, &fix);
         let folder = a.join("builds").join(&fix);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
@@ -4941,8 +5120,11 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 .success()
         );
         install_ordered_self_fix_readers(&home, &fix);
-        assert_eq!(pickup(&home, &a, &fix), "in_review");
-        let waiting = go(&home, &b, &[]);
+        assert_eq!(
+            saved_card(&a, &fix).column(),
+            docket_core::column::Column::Review
+        );
+        let waiting = scheduled_ticket(&home, &b, &[]);
         let asked: Asked = serde_json::from_slice(&ok(
             &home,
             &a,
@@ -5004,15 +5186,17 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             ],
         ))
         .unwrap();
-        ok(home, home, &["go", &created.id, "--owner"]);
+        schedule_card(home, &created.id);
         created.id
     }
 
     fn stopped_start(home: &Path, id: &str, kind: &str) {
+        use docket_core::column::{Actor, Column, Event, Run};
         assert_eq!(read(home, home).granted[0].job, kind);
-        ok(home, home, &["update", id, "--status", "in_progress"]);
+        move_saved_card(home, id, Event::PickUp, Actor::Coordinator, Run::Running);
         herdr(home, &[(id, "working")]);
         assert_eq!(read(home, home).running, Some(1));
+        assert_eq!(saved_card(home, id).column(), Column::InProgress);
         herdr(home, &[(id, "done")]);
         assert!(read(home, home).granted.is_empty());
         let events: Vec<String> = lines(home)
@@ -5035,13 +5219,14 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[]);
             let id = if kind == "new" {
-                go(&home, &home, &[])
+                scheduled_ticket(&home, &home, &[])
             } else {
                 go_design(&home)
             };
             stopped_start(&home, &id, kind);
 
             herdr(&home, &[("other-1", "working")]);
+            reschedule_card(&home, &id);
             let waiting = read(&home, &home);
             assert!(waiting.granted.is_empty(), "{waiting:?}");
             assert_eq!(
@@ -5049,7 +5234,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 Some(id.as_str()),
                 "{kind}: {waiting:?}"
             );
-            assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+            assert_eq!(waiting.waiting[0].job, kind);
 
             herdr(&home, &[]);
             let granted = read(&home, &home);
@@ -5067,7 +5252,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[]);
             let id = if kind == "new" {
-                go(&home, &home, &[])
+                scheduled_ticket(&home, &home, &[])
             } else {
                 go_design(&home)
             };
@@ -5088,6 +5273,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
 
     #[test]
     fn a_reported_design_round_stays_out_until_the_owner_rejects_the_design() {
+        use docket_core::column::{Actor, Event, Run};
         #[derive(Deserialize)]
         struct DesignQuestion {
             id: String,
@@ -5111,6 +5297,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let folder = home.join("builds").join(&id);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("report.md")).unwrap();
+        move_saved_card(&home, &id, Event::HandOff, Actor::Worker, Run::HandedOff);
         let image = format!(
             "https://github.com/demo/alpha/blob/{}/{id}/badge/a.png?raw=true",
             "a".repeat(40)
@@ -5160,8 +5347,9 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 "Neither",
             ],
         );
+        reschedule_card(&home, &id);
         let rejected = read(&home, &home);
-        assert_eq!(rejected.next, [id]);
+        assert_eq!(rejected.next, [id], "{rejected:?}");
         assert_eq!(rejected.granted[0].job, "design_round");
     }
 
@@ -5171,7 +5359,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let home = root_path(&dir);
         project(&home, &home, "apple");
         herdr(&home, &[("other-1", "working")]);
-        let id = go(&home, &home, &[]);
+        let id = schedule(&home, &home);
         configure(&home, &[&home], "");
         let unranked = read(&home, &home);
         assert!(unranked.waiting.is_empty(), "{unranked:?}");
@@ -5193,14 +5381,12 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
         let id = go_design(&home);
-        let ready = ready_row(&home, &home, &id);
-        assert_eq!(ready.pickup, "needs_design", "not ranked yet");
-        assert_eq!(ready.why.as_deref(), Some("missing"));
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
+        assert!(lines(&home).is_empty(), "ready must not rank slots");
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "design_round");
         assert_eq!(shown.next, std::slice::from_ref(&id));
-        assert_eq!(pickup(&home, &home, &id), "granted");
         herdr(&home, &[(&id, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
         let started = lines(&home)
@@ -5231,7 +5417,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             project(&home, &home, "apple");
             configure(&home, &[&home], "[builds]\nglobal = 1\n");
             herdr(&home, &[("other-1", "working")]);
-            let id = go(&home, &home, &[]);
+            let id = scheduled_ticket(&home, &home, &[]);
             let before = read(&home, &home);
             assert_eq!(before.waiting[0].job, "new");
             let old_grant = if already_granted {
@@ -5270,9 +5456,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
         let id = go_design(&home);
-        let ready = ready_row(&home, &home, &id);
-        assert_eq!(ready.pickup, "needs_design");
-        assert_eq!(ready.why.as_deref(), Some("missing"));
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
 
         // docket-nwi.66 case 3, through the pause-clearing read: the ticket
         // now needs a design round but its journal still has the old job.
@@ -5314,7 +5498,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &[]);
+        let id = scheduled_ticket(&home, &home, &[]);
         let grant = read(&home, &home).granted[0].id.to_string();
         ok(&home, &home, &["slot", "redeem", &id, "new", &grant]);
         correct_visual_change(&home, &id);
@@ -5374,7 +5558,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             ],
         ))
         .unwrap();
-        assert_eq!(pickup(home, home, id), "needs_design");
+        assert!(ready_ids(home, home).iter().any(|ticket| ticket == id));
         ok(
             home,
             home,
@@ -5398,7 +5582,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         herdr(&home, &[("other-1", "working")]);
         let id = go_design(&home);
         assert_eq!(read(&home, &home).waiting[0].job, "design_round");
-        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
 
         // The design reports and the owner picks between slot reads. The
         // machine still has the old waiting record, not a finished turn.
@@ -5415,7 +5599,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let latest = history.iter().rfind(|line| line.ticket == id).unwrap();
         assert_eq!(latest.event, "waiting");
         assert_eq!(latest.job, "after_pick");
-        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
         assert_eq!(read(&home, &home).waiting[0].job, "after_pick");
         assert_eq!(lines(&home).len(), history.len());
 
@@ -5423,7 +5607,6 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let after = read(&home, &home);
         assert_eq!(tickets(&after.granted), [id.as_str()]);
         assert_eq!(after.granted[0].job, "after_pick");
-        assert_eq!(pickup(&home, &home, &id), "granted");
     }
 
     #[test]
@@ -5435,7 +5618,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         herdr(&home, &[]);
         let id = go_design(&home);
         approve_design_pick(&home, &id);
-        assert_eq!(pickup(&home, &home, &id), "unclaimed");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "new");
@@ -5513,7 +5696,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let before = queue();
         assert_eq!(before.len(), 2);
         let id = &before[0].0;
-        assert_eq!(pickup(&home, &home, id), "waiting_for_slot");
+        assert!(ready_ids(&home, &home).contains(id));
         let image = format!(
             "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/demo/a.png?raw=true"
         );
@@ -5544,7 +5727,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         }
         ok(&home, &home, &args);
         assert_eq!(queue(), before, "an open {kind} changed the queue");
-        assert_eq!(pickup(&home, &home, id), "waiting_for_slot", "{kind}");
+        assert!(ready_ids(&home, &home).contains(id));
     }
 
     #[test]
@@ -5552,12 +5735,6 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         #[derive(Deserialize)]
         struct Proposal {
             id: String,
-        }
-        #[derive(Deserialize)]
-        struct Ready {
-            id: String,
-            pickup: String,
-            why: String,
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -5600,16 +5777,13 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         ))
         .unwrap();
         assert_eq!(read(&home, &home).waiting, Vec::<Waiting>::new());
-        let rows: Vec<Ready> =
-            serde_json::from_slice(&ok(&home, &home, &["ready", "--go", "--json"])).unwrap();
-        let row = rows.iter().find(|row| row.id == id).unwrap();
-        assert_eq!(row.pickup, "needs_design");
-        assert_eq!(row.why, "pending");
+        assert_eq!(ready_ids(&home, &home), std::slice::from_ref(&id));
+        assert_eq!(read(&home, &home).free, Some(0));
 
         ok(&home, &home, &["question", "withdraw", &proposal.id]);
         let shown = read(&home, &home);
         assert_eq!(shown.waiting[0].ticket, id, "{shown:?}");
-        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(shown.waiting[0].job, "design_round");
     }
 
     fn specify_with_legacy_label(home: &Path, id: &str) {
@@ -5724,15 +5898,14 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 3\n");
         herdr(&home, &[]);
-        go(&home, &home, &[]);
+        scheduled_ticket(&home, &home, &[]);
         let shown = read(&home, &home);
         assert_eq!((shown.remaining, shown.free), (Some(3), Some(2)));
     }
 
-    /// Coordinator, 2026-12-19: a claimed, briefed ticket waiting in the slot
-    /// line read "stalled", so coordinators held it and the hold dropped it.
+    /// A brief is not a start; a Ready card can still be waiting for its slot.
     #[test]
-    fn a_claimed_briefed_ticket_in_line_is_waiting_for_a_slot_not_stalled() {
+    fn a_briefed_ready_card_in_line_is_waiting_for_a_slot_not_stalled() {
         #[derive(Deserialize)]
         struct Report {
             tickets: Vec<Row>,
@@ -5753,7 +5926,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         herdr(&home, &[("other-1", "working")]);
         for _ in 0..4 {
-            go(&home, &home, &[]);
+            scheduled_ticket(&home, &home, &[]);
         }
         let shown = read(&home, &home);
         let third = shown
@@ -5763,7 +5936,10 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             .unwrap()
             .ticket
             .clone();
-        ok(&home, &home, &["update", &third, "--status", "in_progress"]);
+        assert_eq!(
+            saved_card(&home, &third).column(),
+            docket_core::column::Column::Ready
+        );
         let folder = home.join("builds").join(&third);
         std::fs::create_dir_all(&folder).unwrap();
         File::create(folder.join("brief.md")).unwrap();
@@ -5794,8 +5970,8 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
-        let running = go(&home, &home, &[]);
-        let granted = go(&home, &home, &[]);
+        let running = scheduled_ticket(&home, &home, &[]);
+        let granted = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&running, "working")]);
         let occupied = read(&home, &home);
         assert_eq!(occupied.running, Some(1));
@@ -5803,7 +5979,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let report = String::from_utf8(ok(&home, &home, &["stalled", "--json"])).unwrap();
         assert!(!report.contains("\"slot_waits\":"), "{report}");
 
-        let fix = go(&home, &home, &[]);
+        let fix = scheduled_ticket(&home, &home, &[]);
         herdr(&home, &[(&running, "working"), (&fix, "done")]);
         let asked: Asked = serde_json::from_slice(&ok(
             &home,
@@ -5830,19 +6006,27 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
     }
 
     #[test]
-    fn map_work_is_never_ranked_or_counted() {
+    fn ready_map_task_is_ranked_but_the_map_itself_is_not() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
-        let id = go(&home, &home, &["--labels", "wayfinder:task"]);
-        let shown = read(&home, &home);
+        let id = scheduled_ticket(&home, &home, &["--labels", "wayfinder:task"]);
+        let map = create(&home, &home, &["--labels", "wayfinder:map"]).id;
         assert!(
-            shown.granted.is_empty() && shown.waiting.is_empty(),
-            "{shown:?}"
+            !docket_core::Repository::load(&home)
+                .unwrap()
+                .get(&map)
+                .unwrap()
+                .on_board()
         );
-        assert!(lines(&home).iter().all(|line| line.ticket != id));
-        assert_eq!(pickup(&home, &home, &id), "map");
+        let shown = read(&home, &home);
+        assert_eq!(shown.granted.len(), 1, "{shown:?}");
+        assert_eq!(shown.granted[0].ticket, id);
+        assert_eq!(shown.granted[0].job, "new");
+        assert!(shown.waiting.is_empty(), "{shown:?}");
+        assert_eq!(shown.free, Some(1));
+        assert!(lines(&home).iter().all(|line| line.ticket != map));
     }
 }

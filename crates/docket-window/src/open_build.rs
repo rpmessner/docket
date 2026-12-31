@@ -40,7 +40,7 @@ pub(super) struct Observation {
     pub local: std::io::Result<Snapshot>,
     pub shortcuts: Shortcuts,
     pub home: BTreeMap<String, LocalBuild>,
-    pub stops: BTreeMap<String, docket_core::ticket_state::Build>,
+    pub stops: BTreeMap<String, docket_core::board_evidence::Build>,
 }
 
 impl Observation {
@@ -153,7 +153,6 @@ impl Action {
 #[derive(Clone, Copy)]
 pub(super) enum Placement {
     Home,
-    Approvals,
     Graph,
 }
 
@@ -161,7 +160,6 @@ impl Placement {
     fn key(self) -> &'static str {
         match self {
             Self::Home => "home-build",
-            Self::Approvals => "approval-build",
             Self::Graph => "graph-build",
         }
     }
@@ -202,7 +200,6 @@ impl RenderOnce for OpenButton {
                         .snap_to_window_with_margin(px(8.))
                         .child(div().w(width).child(tip)),
                 ),
-                Placement::Approvals => div().absolute().right_0().top_full().child(tip),
             };
             d.child(gpui::deferred(overlay))
         })
@@ -340,8 +337,6 @@ impl Shell {
                 let busy = self.open_build.phase(id) == State::Focusing;
                 let id = id.to_owned();
                 let target = target.clone();
-                let key_id = id.clone();
-                let key_target = target.clone();
                 let face = div()
                     .id(key.clone())
                     .map(crate::hit!(target_label))
@@ -367,16 +362,12 @@ impl Shell {
                     .focus_visible(|d| kit::ring(d, t))
                     .tooltip(move |_, cx| cx.new(|_| Tip(OPEN.into(), t)).into())
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
+                    .on_key_down(cx.listener(move |_, e: &gpui::KeyDownEvent, w, cx| {
                         if matches!(e.keystroke.key.as_str(), "enter" | "space")
                             && !e.keystroke.modifiers.modified()
                         {
                             w.prevent_default();
                             cx.stop_propagation();
-                            // Home and Graph use GPUI's keyboard click.
-                            if matches!(placement, Placement::Approvals) && !e.is_held && !busy {
-                                s.focus_build(key_id.clone(), key_target.clone(), placement, cx);
-                            }
                         }
                     }))
                     .on_click(cx.listener(move |s, _, _, cx| {

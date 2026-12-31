@@ -47,18 +47,6 @@ impl Item {
             danger: false,
         }
     }
-
-    pub(crate) fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
-
-    pub(crate) fn copy(id: &str) -> Self {
-        let id = id.to_owned();
-        Self::action("Copy number", Icon::Clipboard, move |_, _, cx| {
-            docket_platform::copy_text(cx, &id);
-        })
-    }
 }
 
 struct Local {
@@ -81,8 +69,6 @@ struct Trigger {
 
 #[derive(Clone, Copy)]
 enum Placement {
-    Below,
-    Above,
     AboveLeft,
 }
 
@@ -189,40 +175,6 @@ impl RenderOnce for CardLine {
     }
 }
 
-pub(crate) fn rail(
-    scope: &str,
-    ticket: &str,
-    primary: Div,
-    items: Vec<Item>,
-    t: Theme,
-    cx: &Context<Shell>,
-) -> Div {
-    let line = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap_1()
-        .child(primary);
-    line.children(trigger(
-        scope,
-        ticket,
-        items,
-        t,
-        Placement::Below,
-        cx.weak_entity(),
-    ))
-}
-
-pub(crate) fn footer_menu(
-    scope: &str,
-    ticket: &str,
-    items: Vec<Item>,
-    t: Theme,
-    cx: &Context<Shell>,
-) -> Option<impl IntoElement> {
-    trigger(scope, ticket, items, t, Placement::Above, cx.weak_entity())
-}
-
 fn trigger(
     scope: &str,
     ticket: &str,
@@ -301,8 +253,6 @@ impl Trigger {
             .collect();
         let expanded = focus.is_focused(w)
             && matches!(&state.read(cx).menu, Menu::Open { rows: shown, .. } if *shown == rows);
-        let close_preview = matches!(self.placement, Placement::Above).then(|| self.shell.clone());
-        let mouse_preview = close_preview.clone();
         let actions = expanded.then(|| Actions {
             state: state.clone(),
             items: cx.new(|_| self.items),
@@ -324,7 +274,6 @@ impl Trigger {
             let event = if expanded {
                 Input::Dismiss
             } else {
-                close_first_preview(mouse_preview.as_ref(), cx);
                 Input::Open((), click_rows.clone())
             };
             change(&mouse, event, w, cx);
@@ -338,10 +287,7 @@ impl Trigger {
                 return;
             }
             let event = match (expanded, key) {
-                (false, "enter" | "space" | "down") => {
-                    close_first_preview(close_preview.as_ref(), cx);
-                    Input::Open((), rows.clone())
-                }
+                (false, "enter" | "space" | "down") => Input::Open((), rows.clone()),
                 (true, "escape") => Input::Dismiss,
                 (true, "down") => Input::Next,
                 (true, "up") => Input::Previous,
@@ -366,15 +312,6 @@ impl Trigger {
     }
 }
 
-fn close_first_preview(shell: Option<&WeakEntity<Shell>>, cx: &mut App) {
-    if let Some(shell) = shell {
-        drop(shell.update(cx, |shell, cx| {
-            shell.close_first_preview();
-            cx.notify();
-        }));
-    }
-}
-
 fn overlay(
     anchor: Stateful<Div>,
     actions: &Actions,
@@ -384,8 +321,6 @@ fn overlay(
     cx: &App,
 ) -> Stateful<Div> {
     let (edge, attach, offset, width) = match placement {
-        Placement::Below => (Anchor::TopRight, Anchor::BottomRight, px(2.), px(202.)),
-        Placement::Above => (Anchor::BottomRight, Anchor::TopRight, px(-2.), px(202.)),
         Placement::AboveLeft => (Anchor::BottomLeft, Anchor::TopLeft, px(-2.), px(246.)),
     };
     let measure = actions.state.clone();

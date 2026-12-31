@@ -458,6 +458,12 @@ fn card(machine: &Machine, ticket: &str) -> Move {
     serde_json::from_str(&text).expect("column JSON")
 }
 
+fn move_card(machine: &Machine, ticket: &str, change: docket_core::column::Change<'_>) -> Move {
+    let last = card(machine, ticket);
+    docket_core::Repository::move_column(&machine.root, ticket, Some(&last), change)
+        .expect("move card")
+}
+
 fn schedule_card(machine: &Machine, ticket: &str) -> Move {
     use docket_core::{
         Repository,
@@ -483,15 +489,15 @@ fn schedule_card(machine: &Machine, ticket: &str) -> Move {
 fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
     let machine = Machine::new();
     let first = machine.ticket("First");
-    let scheduled = schedule_card(&machine, &first);
     let second = machine.ticket("Next");
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
-    machine.exec(&["go", &first, "--owner"]);
+    schedule_card(&machine, &first);
     let offer = peer.next();
+    let scheduled = card(&machine, &first);
     let (start_id, run, ticket, base) = start(&offer);
     assert_eq!((ticket, base), (first.as_str(), machine.base.as_str()));
-    machine.exec(&["go", &second, "--owner"]);
+    schedule_card(&machine, &second);
     drop(peer); // kill docket before the offer is acknowledged
 
     let mut peer = machine.session();
@@ -534,7 +540,8 @@ fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
     let [question] = questions;
     let waiting = card(&machine, &first);
     assert_eq!(waiting.column(), Column::Blocked);
-    machine.exec(&["release", &first]);
+    clear_is_refused(&machine, &first);
+    assert_eq!(waiting.wait_target(), Some(question.id.as_str()));
     assert_eq!(card(&machine, &first), waiting);
     assert_eq!(
         waiting.public_reason(),
@@ -611,25 +618,30 @@ fn a_coordinator_can_record_and_release_a_wait() {
     let machine = Machine::new();
     let ticket = machine.ticket("Coordinator route");
     schedule_card(&machine, &ticket);
-    machine.exec(&["go", &ticket, "--owner"]);
     machine.exec(&["capacity", "--json"]);
     machine.exec(&["slot", "self", &ticket]);
     assert_eq!(card(&machine, &ticket).column(), Column::InProgress);
 
-    let hold = ["hold", &ticket, "--reason", "private coordination detail"];
-    machine.exec(&hold);
+    let wait = [
+        "column",
+        "wait",
+        &ticket,
+        "--reason",
+        "Waiting for a decision on scope.",
+    ];
+    machine.exec(&wait);
     let waiting = card(&machine, &ticket);
     assert_eq!(waiting.column(), Column::Blocked);
     assert_eq!(
         waiting.public_reason(),
         Some("Waiting for a decision on scope.")
     );
-    machine.exec(&hold);
+    machine.exec(&wait);
     assert_eq!(card(&machine, &ticket), waiting);
-    machine.exec(&["release", &ticket]);
+    machine.exec(&["column", "clear", &ticket]);
     let ready = card(&machine, &ticket);
     assert_eq!(ready.column(), Column::Ready);
-    machine.exec(&["release", &ticket]);
+    machine.exec(&["column", "clear", &ticket]);
     assert_eq!(card(&machine, &ticket), ready);
 }
 
@@ -638,25 +650,25 @@ fn a_coordinator_hands_off_a_pull_without_recording_approval() {
     let machine = Machine::new();
     let pull_ticket = machine.ticket("Pull handoff");
     schedule_card(&machine, &pull_ticket);
-    machine.exec(&["go", &pull_ticket, "--owner"]);
     machine.exec(&["capacity", "--json"]);
     machine.exec(&["slot", "self", &pull_ticket]);
-    let pull = [
-        "hold",
+    let review = move_card(
+        &machine,
         &pull_ticket,
-        "--reason",
-        "Pull is ready",
-        "--waits-on",
-        PULL,
-    ];
-    machine.exec(&pull);
-    let review = card(&machine, &pull_ticket);
+        docket_core::column::Change {
+            cause: docket_core::column::Event::HandOff,
+            actor: docket_core::column::Actor::Worker,
+            run: docket_core::column::Run::HandedOff,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    );
     assert_eq!(review.column(), Column::Review);
-    machine.exec(&pull);
+    assert_ne!(review.cause(), docket_core::column::Event::PullReady);
     assert_eq!(card(&machine, &pull_ticket), review);
 
-    machine.exec(&["release", &pull_ticket]);
-    machine.exec(&["slot", "release", &pull_ticket]);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 0, "Review releases the self slot");
     machine.exec(&["slot", "ask", &pull_ticket, "fix_round"]);
     assert_eq!(card(&machine, &pull_ticket).column(), Column::Ready);
     machine.exec(&["slot", "self", &pull_ticket]);
@@ -672,7 +684,7 @@ fn an_unparseable_offer_without_an_id_is_not_replayed() {
     assert_eq!(peer.hello(&[]), []);
     peer.send(&progress("missing"));
     peer.refused(RefusalCode::UnknownRun);
-    machine.exec(&["go", &first, "--owner"]);
+    schedule_card(&machine, &first);
     let offer = peer.next();
     let (id, run, ticket, _) = start(&offer);
     assert_eq!(ticket, first);
@@ -683,7 +695,8 @@ fn an_unparseable_offer_without_an_id_is_not_replayed() {
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), [], "refused offer still holds its slot");
     let shown: Shown = machine.read(&["show", &first, "--json"]);
-    assert_eq!(shown.status, "open");
+    assert_ne!(shown.status, "closed");
+    assert_eq!(card(&machine, &first).column(), Column::Blocked);
     let view = shown.foreman.expect("refused run");
     assert_eq!(view.run, run);
     assert_eq!(view.state, "finished");
@@ -692,7 +705,7 @@ fn an_unparseable_offer_without_an_id_is_not_replayed() {
     assert_eq!(refused.reason, "unparseable");
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 0);
-    machine.exec(&["go", &next, "--owner"]);
+    schedule_card(&machine, &next);
     assert_eq!(start(&peer.next()).2, next);
     peer.disconnect();
 }
@@ -702,7 +715,7 @@ fn refusing_a_claimed_start_does_not_release_a_working_runs_slot() {
     let machine = Machine::new();
     machine.coordinator();
     let ticket = machine.ticket("Already claimed");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -728,7 +741,7 @@ fn refusing_a_claimed_start_does_not_release_a_working_runs_slot() {
 fn a_refused_answer_replays_once_per_new_connection_until_acknowledged() {
     let machine = Machine::new();
     let ticket = machine.ticket("Refuse an answer");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -799,7 +812,7 @@ fn a_refused_answer_replays_once_per_new_connection_until_acknowledged() {
 fn a_refused_hello_ends_the_session_without_releasing_open_runs() {
     let machine = Machine::new();
     let ticket = machine.ticket("Preserve the run");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -840,14 +853,14 @@ fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
     machine.coordinator();
     let first = machine.ticket("Close before claim");
     let second = machine.ticket("Next");
-    machine.exec(&["go", &first, "--owner"]);
+    schedule_card(&machine, &first);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
     machine.exec(&["close", &first, "--reason", "No longer needed"]);
-    machine.exec(&["go", &second, "--owner"]);
+    schedule_card(&machine, &second);
     peer.send(&progress(run));
     peer.refused(RefusalCode::OutOfDate);
     peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
@@ -863,23 +876,28 @@ fn a_closed_offer_can_be_declined_without_leaking_the_slot() {
 }
 
 #[test]
-fn first_progress_cannot_claim_an_offer_after_go_is_withdrawn() {
+fn first_progress_cannot_claim_an_offer_moved_to_backlog() {
+    use docket_core::column::{Actor, Change, Event, Run};
     let machine = Machine::new();
-    let ticket = machine.ticket("Withdraw Go");
-    machine.exec(&["go", &ticket, "--owner"]);
+    let ticket = machine.ticket("Put aside before pickup");
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
-    // Keep the ticket open so this exercises the Go check, not the status check.
-    fs::rename(
-        machine.root.join(".git/docket/go").join(&ticket),
-        machine.home.join("withdrawn-go"),
-    )
-    .expect("remove the Go mark");
-    let before: Shown = machine.read(&["show", &ticket, "--json"]);
-    assert_eq!(before.status, "open");
+    let aside = move_card(
+        &machine,
+        &ticket,
+        Change {
+            cause: Event::PutAside,
+            actor: Actor::Owner,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    );
+    assert_eq!(aside.column(), Column::Backlog);
     peer.send(&progress(run));
     let refusal = peer.next();
     let FromDocket::Refusal {
@@ -890,7 +908,10 @@ fn first_progress_cannot_claim_an_offer_after_go_is_withdrawn() {
     else {
         panic!("{refusal:?}")
     };
-    assert!(message.contains("Go no longer covers"), "{message}");
+    assert!(
+        message.contains("Ready") || message.contains("card"),
+        "{message}"
+    );
     peer.apply(&finish(run, "f1", FinishOutcome::Failed, None), "f1");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
     assert_ne!(shown.status, "in_progress");
@@ -909,7 +930,7 @@ fn a_missing_checkout_pin_is_reported_only_to_foreman() {
         &machine.root,
         &["update-ref", "-d", "refs/remotes/origin/main"],
     );
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let reply = peer.next();
@@ -934,7 +955,7 @@ fn a_disconnected_run_can_be_ended_for_a_manual_fix_round() {
     let machine = Machine::new();
     machine.coordinator();
     let ticket = machine.ticket("Take over by hand");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -981,8 +1002,7 @@ fn a_disconnected_run_can_be_ended_for_a_manual_fix_round() {
     assert_eq!(receipt.ended_by, "coordinator t42");
     assert_eq!(receipt.summary, "Foreman retired");
     assert_eq!(receipt.outcome, FinishOutcome::Stopped);
-    let shown: Shown = machine.read(&["show", &ticket, "--json"]);
-    assert_eq!(shown.status, "in_progress");
+    assert_eq!(card(&machine, &ticket).column(), Column::InProgress);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[run]), []);
     assert!(matches!(
@@ -998,7 +1018,7 @@ fn a_connected_run_cannot_be_ended_by_hand() {
     let machine = Machine::new();
     machine.coordinator();
     let ticket = machine.ticket("Leave a connected offer alone");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -1031,18 +1051,33 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let machine = Machine::new();
     let first = machine.ticket("Stop this");
     let next = machine.ticket("Next");
-    machine.exec(&["go", &first, "--owner"]);
+    schedule_card(&machine, &first);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
-    machine.exec(&["go", &next, "--owner"]);
+    schedule_card(&machine, &next);
+    let stop_instruction: HasId = machine.read(&[
+        "instruction",
+        "new",
+        &first,
+        "--stop",
+        "--round",
+        "1",
+        "--terminal",
+        "t42",
+        "--text",
+        "Wait here",
+        "--json",
+    ]);
+    let wait_target = format!("instruction:{}", stop_instruction.id);
     machine.exec(&[
-        "hold",
+        "column",
+        "wait",
         &first,
         "--waits-on",
-        "instruction:f960114c3a07",
+        &wait_target,
         "--reason",
         "Wait here",
     ]);
@@ -1083,7 +1118,11 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     peer.refused(RefusalCode::OutOfDate);
     peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
     let ticket: Shown = machine.read(&["show", &first, "--json"]);
-    assert_eq!(ticket.status, "open");
+    assert_ne!(ticket.status, "closed");
+    assert_eq!(
+        card(&machine, &first).wait_target(),
+        Some(wait_target.as_str())
+    );
     let offer = peer.next();
     let (id, next_run, ticket, _) = start(&offer);
     assert_eq!(ticket, next);
@@ -1093,12 +1132,93 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 0);
     assert_eq!(capacity.granted.len(), 0);
-    machine.exec(&["release", &first]);
+    clear_is_refused(&machine, &first);
+    finish_stop_instruction(&machine, &first, &stop_instruction.id);
+    assert_eq!(card(&machine, &first).wait_target(), None);
     let restarted = peer.next();
     let (_, resumed_run, ticket, _) = start(&restarted);
     assert_eq!(ticket, first);
     assert_ne!(resumed_run, run);
     peer.disconnect();
+}
+
+#[test]
+fn resuming_a_stop_does_not_release_a_foreman_slot_before_finish() {
+    let machine = Machine::new();
+    let first = machine.ticket("Stop this");
+    let next = machine.ticket("Next");
+    schedule_card(&machine, &first);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    schedule_card(&machine, &next);
+    let stop: HasId = machine.read(&[
+        "instruction",
+        "new",
+        &first,
+        "--stop",
+        "--round",
+        "1",
+        "--terminal",
+        "t42",
+        "--text",
+        "Wait here",
+        "--json",
+    ]);
+    machine.exec(&[
+        "column",
+        "wait",
+        &first,
+        "--waits-on",
+        &format!("instruction:{}", stop.id),
+        "--reason",
+        "Wait here",
+    ]);
+    assert!(matches!(peer.next(), FromDocket::Stop { .. }));
+    finish_stop_instruction(&machine, &first, &stop.id);
+    assert_eq!(card(&machine, &first).wait_target(), None);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(capacity.running, 1);
+    assert!(capacity.granted.is_empty());
+    peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
+    assert!(matches!(peer.next(), FromDocket::Start { .. }));
+    peer.disconnect();
+}
+
+fn clear_is_refused(machine: &Machine, ticket: &str) {
+    let denied = machine
+        .command(&["column", "clear", ticket])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success(), "{denied:?}");
+}
+
+fn finish_stop_instruction(machine: &Machine, ticket: &str, instruction: &str) {
+    for state in ["acting", "done"] {
+        machine.exec(&[
+            "instruction",
+            "stop",
+            ticket,
+            instruction,
+            state,
+            "--evidence",
+            "Foreman stopped",
+        ]);
+    }
+    let resume: HasId = machine.read(&["instruction", "resume", ticket, "--json"]);
+    for state in ["acting", "done"] {
+        machine.exec(&[
+            "instruction",
+            "outcome",
+            ticket,
+            &resume.id,
+            state,
+            "--evidence",
+            "Owner resumed",
+        ]);
+    }
 }
 
 #[test]
@@ -1108,7 +1228,7 @@ fn capacity_does_not_send_a_start_notice_for_a_connected_foreman_offer() {
     let ticket = machine.ticket("Start with foreman");
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     machine.exec(&["capacity", "--json"]);
     let offer = peer.next();
     assert_eq!(start(&offer).2, ticket);
@@ -1125,7 +1245,7 @@ fn capacity_sends_a_start_notice_to_the_coordinator_without_foreman() {
     let machine = Machine::new();
     machine.coordinator();
     let ticket = machine.ticket("Start with coordinator");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     machine.exec(&["capacity", "--json"]);
     assert!(
         machine
@@ -1141,7 +1261,7 @@ fn a_legacy_fix_round_still_notifies_the_coordinator_with_foreman_connected() {
     let machine = Machine::new();
     machine.coordinator();
     let ticket = machine.ticket("Fix an existing build");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     put(&machine.home.join("legacy-build"), &format!("{ticket}\n"));
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
@@ -1159,7 +1279,7 @@ fn a_disconnect_warns_the_coordinator_about_an_unclaimed_offer() {
     let machine = Machine::new();
     machine.coordinator();
     let ticket = machine.ticket("Disconnect before claiming");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -1185,7 +1305,6 @@ fn a_refused_offer_warns_the_coordinator_once() {
     machine.coordinator();
     let ticket = machine.ticket("Refuse before claiming");
     schedule_card(&machine, &ticket);
-    machine.exec(&["go", &ticket, "--owner"]);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
@@ -1210,7 +1329,7 @@ fn a_refused_offer_warns_the_coordinator_once() {
         blocked.public_reason(),
         Some("Foreman refused the launch. Check the connection before retrying.")
     );
-    machine.exec(&["release", &ticket]);
+    machine.exec(&["column", "clear", &ticket]);
     assert_eq!(card(&machine, &ticket).column(), Column::Ready);
 }
 
@@ -1238,8 +1357,8 @@ fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
         "1",
         "--json",
     ]);
-    machine.exec(&["go", &first.id, "--owner"]);
-    machine.exec(&["go", &second.id, "--owner"]);
+    schedule_card(&machine, &first.id);
+    schedule_card(&machine, &second.id);
     let previous: Capacity = machine.read(&["capacity", "--json"]);
     let [grant] = previous.granted.as_slice() else {
         panic!("one grant for both overlapping tickets")
@@ -1312,7 +1431,7 @@ fn pictures_use_the_existing_design_question_and_owner_pick() {
     let after = format!("builds/{ticket}/evidence/blue.png");
     put(&machine.root.join(&before), "fixture");
     put(&machine.root.join(&after), "fixture");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offered = peer.next();
@@ -1401,7 +1520,7 @@ fn merge(run: &str, id: &str, head: &str) -> FromForeman {
 fn an_approved_head_merged_outside_the_run_can_finish_without_new_permission() {
     let machine = Machine::new();
     let ticket = machine.ticket("External merge");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offered = peer.next();
@@ -1460,7 +1579,7 @@ fn an_approved_head_merged_outside_the_run_can_finish_without_new_permission() {
 fn asking_for_more_evidence_signals_the_run_instead_of_leaving_it_waiting() {
     let machine = Machine::new();
     let ticket = machine.ticket("Ask the owner");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offered = peer.next();
@@ -1514,7 +1633,7 @@ fn a_written_answer_has_no_coordinator_notice_while_the_run_is_disconnected() {
     let ticket = machine.ticket("Settle wording");
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let offered = peer.next();
     let (id, run, _, _) = start(&offered);
     peer.ack(id);
@@ -1568,7 +1687,7 @@ fn setting_a_question_aside_survives_reconnect_without_authorizing_merge() {
     let ticket = machine.ticket("Set a question aside");
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     machine.exec(&["capacity", "--json"]);
     let offered = peer.next();
     let (id, run, _, _) = start(&offered);
@@ -1648,7 +1767,7 @@ fn an_automatic_send_back_reports_its_rule_even_after_the_head_moves() {
 fn sent_back_reply(metadata: &str, expected: &str, move_head: bool) {
     let machine = Machine::new();
     let ticket = machine.ticket("Fix a sent-back pull");
-    machine.exec(&["go", &ticket, "--owner"]);
+    schedule_card(&machine, &ticket);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offered = peer.next();
@@ -1760,7 +1879,6 @@ fn configure_project_type(machine: &Machine, kind: &str) {
 
 fn start_work_pull(machine: &Machine, ticket: &str) -> (Peer, String) {
     schedule_card(machine, ticket);
-    machine.exec(&["go", ticket, "--owner"]);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offered = peer.next();
@@ -2323,6 +2441,8 @@ fn an_ordinary_ask_cannot_close_work_with_its_records_merge() {
     allow_records_merges(&machine);
     let ticket = machine.ticket("Change code");
     let (mut peer, run) = start_work_pull(&machine, &ticket);
+    let before = card(&machine, &ticket);
+    assert_eq!(before.column(), Column::InProgress);
     let branch = format!("chore/{ticket}-records");
     let pull_path = machine.home.join("pull.json");
     let mut pull = records_pull(OLD_HEAD, &branch, &machine.base, "SUCCESS");
@@ -2345,7 +2465,8 @@ fn an_ordinary_ask_cannot_close_work_with_its_records_merge() {
     peer.send(&finish);
     peer.refused(RefusalCode::NotAllowed);
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
-    assert_eq!(shown.status, "in_progress");
+    assert_ne!(shown.status, "closed");
+    assert_eq!(card(&machine, &ticket), before);
     peer.disconnect();
 }
 
@@ -2412,7 +2533,9 @@ fn a_required_install_can_finish_at_the_approved_merged_head() {
     peer.refused(RefusalCode::OutOfDate);
     machine.pull(&ticket, NEW_HEAD, "MERGED");
     machine.exec(&["pull", "show", PULL]);
-    assert_eq!(card(&machine, &ticket).column(), Column::Review);
+    let before = card(&machine, &ticket);
+    assert_eq!(before.column(), Column::Review);
+    assert_eq!(before.pull(), Some(PULL));
     peer.send(&report("blank", " "));
     peer.refused(RefusalCode::Invalid);
     let mut absent = serde_json::to_value(finish(
@@ -2443,8 +2566,16 @@ fn a_required_install_can_finish_at_the_approved_merged_head() {
         };
         assert_eq!(message.lines().last(), Some(r#"missing: "task install""#));
         let shown: Shown = machine.read(&["show", &ticket, "--json"]);
-        assert_eq!(shown.status, "in_progress");
+        assert_ne!(shown.status, "closed");
+        assert_eq!(card(&machine, &ticket), before);
     }
+    machine.exec(&["column", "wait", &ticket, "--reason", "Verify install"]);
+    let blocked = card(&machine, &ticket);
+    assert_eq!(blocked.column(), Column::Blocked);
+    machine.exec(&["pull", "show", PULL]);
+    assert_eq!(card(&machine, &ticket), blocked);
+    machine.exec(&["column", "clear", &ticket]);
+    assert_eq!(card(&machine, &ticket).column(), Column::Review);
     peer.apply(&report("f1", "  task install\t"), "f1");
     let shown: Shown = machine.read(&["show", &ticket, "--json"]);
     assert_eq!(shown.status, "closed");
@@ -2458,7 +2589,6 @@ fn merge_and_finish() {
     let machine = Machine::new();
     let ticket = machine.ticket("Change code");
     schedule_card(&machine, &ticket);
-    machine.exec(&["go", &ticket, "--owner"]);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offered = peer.next();

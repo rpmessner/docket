@@ -5,7 +5,6 @@ use std::path::Path;
 #[derive(Clone, Copy)]
 pub(in crate::view) enum Tab {
     Steps,
-    Approvals,
     Answers,
 }
 
@@ -14,8 +13,6 @@ impl Tab {
         match (self, empty) {
             (Self::Steps, false) => "Choose a project to see your steps.",
             (Self::Steps, true) => "No open steps in any project.",
-            (Self::Approvals, false) => "Choose a project to review work approvals.",
-            (Self::Approvals, true) => "No work awaiting approval or approved in any project.",
             (Self::Answers, false) => "Choose a project to see answered questions.",
             (Self::Answers, true) => "No answered questions in any project.",
         }
@@ -29,8 +26,6 @@ impl Shell {
         }
         if self.desk.decision == State::Steps {
             Some(Tab::Steps)
-        } else if self.desk.decision == State::Go {
-            Some(Tab::Approvals)
         } else if self.desk.decision == State::Questions
             && self.desk.answers == crate::answered::State::List
         {
@@ -65,20 +60,6 @@ impl Shell {
                 1 => Some("1 answer".into()),
                 n => Some(format!("{n} answers")),
             },
-            Tab::Approvals => {
-                let ready = self.go_count(index);
-                // Count the same set as Work approvals after include_blocked,
-                // without computing pickup and slot details for every checkout.
-                let n = repo
-                    .list(None, None)
-                    .into_iter()
-                    .filter(|ticket| {
-                        repo.go_source(&ticket.id).is_some()
-                            && repo.finished_epic(&ticket.id).is_none()
-                    })
-                    .count();
-                (ready > 0 || n > 0).then(|| format!("{ready} ready · {n} approved"))
-            }
         }
     }
 
@@ -89,7 +70,6 @@ impl Shell {
         }
         match tab {
             Tab::Steps => self.navigate(Event::ShowSteps, cx),
-            Tab::Approvals => self.navigate(Event::ShowGo, cx),
             Tab::Answers => self.show_answers(cx),
         }
     }
@@ -151,7 +131,7 @@ impl Shell {
                 .p_4()
                 .gap(px(12.))
                 .text_sm()
-                .on_key_down(cx.listener(Self::approval_tab))
+                .on_key_down(cx.listener(Self::decision_tab_key))
                 .child(div().map(crate::hit!(prompt)).child(prompt))
                 .children(rows),
         )

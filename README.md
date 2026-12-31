@@ -26,9 +26,9 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
-that checkout. In version 4, only the dotfiles guard hook must declare compatibility. Update
-it before installing Docket or publishing an install receipt. After checking the candidate,
-the guard hook installer writes `{"version":4}` to
+that checkout. Only the dotfiles guard hook must declare compatibility. Update it to version 5
+before installing Docket or publishing an install receipt. After checking the candidate,
+the guard hook installer writes `{"version":5}` to
 `~/.config/docket/consumer-contract/guard-hook.json`.
 
 Use that path even if `XDG_CONFIG_HOME` is set. A valid declaration is a JSON object with only
@@ -38,14 +38,15 @@ updated yet.
 
 If an installer refuses, update the guard hook so it writes the declaration, then retry. To
 proceed despite the warning, pass `--accept-behind guard-hook` to the manual installer.
-`docket ready --go` warns on stderr without changing the command's result. The scheduled
+`docket ready` warns on stderr without changing the command's result. The scheduled
 updater has no override. **Waiting for hook update** clears on the next poll after the guard
 hook declares a compatible version.
 
-Version 4 drops the install requirement for the retired consumer and its launcher-only
-inventory entries. The CLI commands and their replies still work as before. Version 3 added
-the `paused` pickup, pause records in `ready --go` and `stalled`, and the `pause` and `resume`
-commands.
+Version 5 removes the legacy queue and its pickup values. Use `docket ready --json` to read
+Ready and `docket capacity --json` to read slot grants. Use `docket column wait` and
+`docket column clear` for work that is blocked. The `docket guard paths --json` keys are
+unchanged. Its `owner_ui_send` list is now just `answer`; old Go and hold records remain
+protected migration inputs. Exact-head pull approval does not change.
 
 A script command error with explicit `--json` writes `{"code":"…","message":"…"}` to stdout and the existing
 diagnostic to stderr. Branch on `code`, not `message`: `no_matching_ask` means a slot withdrawal found
@@ -65,7 +66,7 @@ Adding optional fields to `launcher_fields` keeps contract version 1 and leaves 
 unchanged (owner decision `docket-q-659d19e4b869019b`). Removing or changing a listed field, or
 making any other contract change, requires a new version and a new test snapshot. Before removing a
 pickup value, list it in `retired_pickup_values` with the retirement version. Keep the old spelling
-working and listed for that release. Remove it only in a later version.
+working and listed for that release if the endpoint is still available.
 
 ## Set up this machine
 
@@ -98,15 +99,18 @@ to focus it. If focus is unavailable, the command reports that the window is alr
 
 ## What the window shows
 
-`docket ui` opens one window over every repo in its config. On the left, switch between
-**Home**, **List**, **Graph**, **Triage** and **Backlog**. On the right, the Decisions tabs are
-**Inbox**, **Questions**, **Your steps**, **Pull requests**, **Work approvals** and **Answered**.
-Questions opens by default. The panes scroll independently. Click the sidebar icon at the
-right end of the ticket tabs to **Hide decisions** or **Show decisions**. When you hide
-Decisions, the icon still shows how many items need you. Below 860 logical pixels,
-switch panes with **Tickets** and **Decisions**. Questions, Pull requests and Answered
-keep their scroll positions when you switch tabs.
-Home opens first. Opening an epic on Home and switching to Graph opens the same epic.
+`docket ui` opens on the **Board**. Choose a project or **All projects** from the project
+picker. Ready, In progress, Review and Blocked sit side by side. Click the Backlog or Done
+strip to open that column. Long columns scroll independently. **Review desk** opens over
+the board for questions, steps and pull requests. Use **List** or **Graph** to see the same
+saved columns another way.
+
+The Board replaces Go, Triage and project parking. On first load, Docket saves the
+migration in `tickets/.board-cutover.json` in the main checkout. No command or switch
+is needed. Running builds and work in review keep their places; closed work goes to
+Done. Unscheduled, parked, paused or uncertain work goes to Backlog. Open owner asks
+keep their step IDs, and binding Stops keep their instruction targets in Blocked.
+Nothing becomes Ready on its own. Commit the migration record; it is not a switch.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 The ticket fills the Decisions pane. The number and **Close** stay at the top and the
@@ -115,7 +119,7 @@ or Escape returns from a document to its ticket, then to the previous decision v
 If you hid Decisions, closing the ticket restores full width. In a narrow window the
 ticket fills the column until you close it.
 
-To copy a ticket ID without opening the ticket, hover over a Home card and click the
+To copy a ticket ID without opening the ticket, hover over a Board card and click the
 **Copy number** icon. A check mark means **Copied**.
 
 Changing repos closes the ticket or document. When you return, each repo remembers its
@@ -130,35 +134,31 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 ### What needs your attention?
 
-- **What needs a decision?** Choose a project and open **Work approvals** to approve work, **Questions**
-  to answer a question or **Pull requests** to approve a merge. **Your steps** is for things
-  only you can do, such as trying a build.
-- **What's moving?** In **Work approvals**, look under **Approved**. Expand a row in **In hand**
-  to check on a build, a hold or a wait for a build slot.
-- **What's stuck?** Click **N stuck** in the local footer to open Home at the top without changing projects. The **Stuck** section names the tickets and what stopped each one.
-- **What didn't arrive?** An answer, approval notice or Go mark that didn't reach its
-  coordinator is a priority row at the top of the Review desk, with **Resend**. Resend sends
-  the notice again after rechecking what it depends on; it never writes a second answer or
-  approval. A Go mark that may already have arrived offers **Open decision** instead. The
-  project tab's **!** tooltip points to the desk.
+- **What needs a decision?** Open the **Review desk** for **Questions**, **Pull requests** or
+  **Your steps**. Approve a merge on its pull request. To put work on the queue instead,
+  move its card to Ready.
+- **What's moving or stuck?** Check **In progress**, **Review** or **Blocked**. Open the card
+  for its latest move and any recorded wait.
+- **What didn't arrive?** The Review desk shows answers and approval notices that did not
+  reach the coordinator. **Resend** retries delivery without writing a second decision.
 - **Away from the window?** `docket inbox` shows what needs you in a terminal, for example on
   a phone over SSH. On a terminal whose owner setup docket has verified, you can answer a
   question, mark a step **Done** or **Cannot do**, and approve a pull request for exactly the
   head shown (`a` to review, then capital `A`). Each write has a separate review before it
   sends. Anywhere else every write key says **Owner access required** and changes nothing.
-- **What's finished?** On the **Epic map**, choose **Finished**. When every descendant is
-  closed, an open epic still needs **Close epic**. Review the count and confirm. A full
-  progress bar counts direct children only.
+- **What's finished?** On the **Epic map**, choose **Finished** to see epics whose descendant
+  cards are all Done. Epics group cards; they do not have a Board card of their own.
 
 ### Ticket and decision tabs
 
-- **Home**: see what's stuck, building, finishing up, on deck or blocked. **Epics and other work** shows progress and work outside epics. Click an epic to see its own tickets and sub-epics.
+- **Board**: drag a card to move it, or focus it and use Space, the arrow keys and Enter.
+  The owner moves Backlog cards to Ready. A decision card does not get a slot.
+  **Epic: all** filters the board to an epic's work.
 - **Graph**: see dependencies within an epic. **Epic map** shows the epics; the **Epic status** menu filters them by **All**, **Active**, **Cross-blocked**, **Idle** or **Finished**. The trigger shows the current choice. Click a tile or use Tab and Enter to open it.
   Above the graph, use the arrows to switch epics or click the counter
   (for example, **2 of 6**) to jump to another epic in the same category. The total
   includes only epics the arrows can reach. Use **Zoom out** and **Zoom in** or click the
-  percentage to reset the view. On Graph, **Approve N** on the map covers ready, legacy unmarked
-  tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  percentage to reset the view.
   On Graph, **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
   all blocking tickets or open the graph to see them above the chain. A local link
   highlights the blocking tile or opens its graph if the filter hides it. Escape or
@@ -167,23 +167,6 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   along each edge to what it unblocks.
 - **List**: search by ID or title. Use **Status** to filter tickets, including closed work,
   and **Sort by** to change their order.
-- **Triage**: choose what goes first and see what’s holding it up. Select an epic or ticket
-  to see what it waits for and what it holds up. Use **Do first** and the arrows to order
-  the **First** list. This changes what starts next, not what’s approved. **Pause** prevents
-  new starts without revoking approval or stopping running builds. A pause can end when
-  another ticket or epic is done, or when you choose **Resume**.
-  The selected card’s **⋯** menu has **Move to Backlog** and **Close as stale**. Unapproved
-  work moved to Backlog stays there until it’s approved. Undoing a stale close on
-  unapproved work puts it in Backlog rather than reopening it.
-- **Backlog**: tickets are grouped under their epics, with a **No epic** group last. Each
-  heading shows a count and **Hide tickets** or **Show tickets**, and each row says **New**,
-  **Kept** or **Parked with epic**. A parked epic's heading has **Bring back epic**, which
-  stays visible when folded; afterwards a receipt offers **Undo**, which refuses if any of
-  those tickets changed since. On a new ticket, choose **Approve** or **Keep in Backlog**. **Approve epic + N** includes the eligible
-  descendants, not the ones you chose to keep. Click a title to read the ticket, then
-  **Close** to return. On a kept ticket, **Use epic approval** reopens it under an approved
-  epic. **Approve** reopens and approves it. One **Undo** reverses both changes.
-  Confirm **Close as stale** to close it instead.
 - **Inbox**: messages from agents. The badge counts unread messages, separately from
   decisions. Open a message to mark it read. **Mark unread** puts the dot back.
   **Save** moves it to **Saved**. After **Dismiss**, you have 30 days to **Restore** it
@@ -204,51 +187,17 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Approve on Local** records the owner's assent in docket. The button shows **Saving…**
   while docket saves it. It does not merge or submit a GitHub review.
   The selected repo and repos with something waiting are read every minute; other repos every
-  5 minutes, and parked repos not in the background. When GitHub refuses a read, docket waits
-  before trying again and records the refusal in its interaction log.
+  5 minutes. When GitHub refuses a read, Docket waits before trying again and logs the refusal.
 
-- **Work approvals**: **Needs your decision** lists new tickets, finished epics awaiting
-  closure and older tickets without approval. Click a title to read the ticket.
-  **Approve** lets the coordinator pick up work. **Keep in Backlog** leaves a new ticket
-  parked. Either choice offers **Undo**. Finished epics don't count toward the tab badge.
-  The window sends one notice per batch of arrivals.
-  Each ticket says who raised it and from what (**Raised by**, **Source**) when it was filed
-  with `docket new --provenance`, and otherwise when it was filed. Expanding a ticket shows
-  **If approved now** under the queue counts: its place in line, or that a slot is free.
-  On older tickets, choose **Move to Backlog** or, for a complete proposal, **Approve**.
-  Approving blocked work doesn't start it.
-  Hover over **Approve all ready** to preview the eligible ready tickets, then click and
-  confirm. Under **Approved**, follow a link in **Waiting on you** to the step, question,
-  design options or pull request. **View step** opens the request in Your steps.
-  For an owner hold, you can also choose **Done** or **Cannot do** directly in Approved
-  or on the ticket.
 - **Answered**: past answers, newest first. The count includes legacy merge answers. Choose **Merge approvals**
   to see just those approvals or **All** to include them with other answers. Press **/** to search
   by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
   Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
   **Back to list** returns to your place.
 
-On a ticket, **Approved through epic** names the epic that granted approval. Open **Approval**
-and choose **Approve separately** to keep permission even if that epic loses it. **Remove Go**
-removes the ticket's own approval. Without inherited approval, it returns to Backlog.
-
-To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approvals or in
-Triage’s **⋯** menu. On an approved ticket the reader parks it straight away and offers **Undo**.
-If a reason field opens, type an optional reason and press Enter or click **Park**.
-Escape cancels. The ticket leaves Work approvals and the Home lanes.
-To park a whole epic, choose **Move to Backlog** in its **⋯** menu on Home. A review beneath the row
-says how many tickets move, how many separately approved tickets stay approved, and which
-running builds are not stopped. Confirm to park the group, then **Undo** on the receipt if
-needed. In Backlog, **Bring back epic** restores the epic and the tickets that moved with it.
-
-The Backlog tab counts both new and kept tickets. Like other triage edits, the date and reason
-stay in the selected checkout’s ticket file for the coordinator to commit.
-
-```sh
-docket triage app-1 park --owner --reason 'Waiting for the new design'
-docket triage --backlog --json
-docket triage app-1 bring-back --owner
-```
+New tickets start in Backlog. Move a card back there to take it off the queue. A running
+worker must hand off or acknowledge Stop before work is put aside. A move never grants merge
+approval.
 
 Switch machines and projects with the tabs at the top. Click **Projects** for the full
 picker. Type part of a name, use ↑ and ↓ to move, then press Enter to choose or Escape
@@ -257,20 +206,11 @@ the tab row gives priority to pinned projects and those waiting on you. Pins are
 with window state, not in the repos.
 
 One number beside a project tells you how many items need you. Click the number on a
-project tab or picker row to see the breakdown on the **Decisions** tabs:
-**Questions**, **Your steps**, **Pull requests** and **Work approvals**. Waiting pull requests open
-first. If the tabs don't fit, the arrow shows the count on hidden tabs. Click it to see them.
-Zero stays hidden. Project badges show **9+** for ten or more. Tab arrows show **99+**
-for a hundred or more.
+project tab or picker row to open the **Review desk** for questions, steps and pull requests.
+Waiting pull requests open first. Zero stays hidden; project badges show **9+** for ten or more.
 New questions and pull requests also raise desktop notifications while the window is open.
 
-Choose **Park** beside a project to pause new work and notices. Its shortcuts and
-badges disappear, even if pinned. Open it under **Parked** or choose **Bring back**
-to resume. Running builds continue. Tickets, Go marks, questions and pins stay intact.
-Only the owner may do this, in the picker or from the checkout with `docket park --owner`
-and `docket unpark --owner`. Docket saves `parked` in the user config, not in Git.
-
-Each project row also has a **type button** beside Park. It shows the project's merge type
+Each project row has a **type button**. It shows the project's merge type
 and opens the types the shared factory defines, plus Production, each with what a pull
 request needs before it merges. A project with no type counts as Production; a type docket
 doesn't know shows as **Unknown type** and is never offered. Moving away from Production
@@ -280,13 +220,12 @@ need Approve. The same change from a terminal is `docket project-type TYPE --own
 Docket writes the type to `projects.local.toml` beside the project list on this machine,
 which wins over `projects.toml`, and keeps every other line as it was.
 
-Choose **All projects** to see active projects in both panes. **Pull requests**
-also includes parked projects, labelled by project. Inbox lists the newest messages first.
+Choose **All projects** to see the board across all registered projects. Pull requests
+are labelled by project. Inbox lists the newest messages first.
 The oldest questions come first. The **Pull requests** tab keeps the same action order
 across projects. Open a row to answer, approve or send back in the project named there.
-On the left, Home's epic overview, List and Backlog are grouped by project. Graph shows each project's epics as tiles. A ticket action acts in
-that ticket's own project. Choose a project to return to its saved view and to see that
-project’s Your steps, Work approvals and Answered tabs.
+A ticket action applies in that ticket's own project. Choose a project again to return
+to its saved view.
 
 The mouse Back and Forward buttons, and Alt+Left and Alt+Right, move through the places
 you have been like a browser: project, tab, map filter, focused epic, ticket, question
@@ -380,8 +319,8 @@ pull requests until both guards pass the same exact-version tests and enable wat
 
 List both checkouts in `repos` (see Configure) and give each a unique ticket prefix.
 From the waiting checkout, run `docket dep add app-1 lib-2`. Only `tickets/app-1.md`
-changes. Use `docket show app-1` or `docket tree` to see the blocker’s repo. In Work approvals,
-open the blocked ticket and click the blocker under **Waiting on**.
+changes. Use `docket show app-1` or `docket tree` to see the blocker’s repo. In the window,
+open the blocked ticket and look under **Waiting on**.
 
 | Blocker | Effect on readiness |
 | --- | --- |
@@ -395,12 +334,12 @@ checkout with “missing blocker” until you upgrade or remove the edge.
 
 ## Keeping work moving
 
-The owner approves work ahead of time; a coordinating agent picks it up.
+The owner moves work to Ready on the board. Coordinators read the queue and start
+builds only on a live slot grant.
 
 ```sh
-docket go app-1 --owner          # approve a ticket, or an epic and everything under it
-docket ready --go                # approved, unblocked, not yet started
-docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
+docket ready --json
+docket capacity --json
 ```
 
 Every ticket needs a proposal. Bugs and chores need only `## For you`, `## How to check`
@@ -415,73 +354,42 @@ docket new 'Fix search' --type bug --body "$(cat proposal.md)"
 Under `## Visual change`, write `No` for no visible change, or `Yes` with `design` in
 `--labels` for a visible change (including copy). If the owner already specified the look,
 write `Specified` and quote their words on the next line, starting each quote line with
-`> `. This skips mockups, not work approval. Neither `No` nor `Specified` takes `design`.
+`> `. This skips mockups. Neither `No` nor `Specified` takes `design`.
 
-When you ask for work directly, your chat can add `--owner-request 'your exact words'` to
-`docket new`. Look under **Work approvals → Started from your message** to check the quote.
-Pickup waits 30 seconds. **Undo** moves the ticket to Backlog until you approve it separately.
-Undo locks when a build starts or its state is unknown. Pull requests still need your approval.
+`docket check` warns about incomplete proposals. Read `docket show ID` and repair with
+`docket update ID --body TEXT`. Keep Notes after the answers and preserve labels:
+`--body` and `--labels` replace their contents.
 
-`docket check` warns about incomplete waiting tickets.
-Before retrying approval, read `docket show ID` and repair with `docket update ID --body TEXT`.
-Keep Notes after the answers and preserve labels: `--body` and `--labels` replace their contents.
-
-New tickets inherit approval from an approved epic or start in Backlog. Filing with `docket new`
-asks for a decision in Work approvals when there is no approval. No separate question or step is needed.
-Until approved, the ticket stays out of Ready and the build queue. Keep decisions live in
-`<git common dir>/docket/kept/`, shared by the clone’s worktrees. Removing the last
-approval parks affected work with a dated note. To park one ticket, the owner runs
-`docket triage app-1 park --owner`. Parking clears the ticket's own Go mark
-and suspends inheritance. **Use epic approval** needs an approved epic. **Approve** or
-`docket go ID --owner` brings the ticket back with its own approval.
-
-For older repos, see `docket help migration` for upgrades and repairs. Run `docket check`
-and review the tickets without Go. The coordinator
-can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
-epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
-a warning naming both tickets. Graph labels the blocker **in review**.
-
-When you close an epic's last open ticket, `docket close` names the epic on stderr.
-`docket check` repeats the warning in the main checkout. Home, Graph and Work approvals show
-**Finished** with the count. Choose **Close epic** and confirm, or add the remaining work.
-**Undo** reopens the epic without restoring Go. Unless it inherits Go, it returns to Backlog.
-An empty epic isn't finished. Neither is one with parked work or an open sub-epic.
-
-If `docket check` finds
-an old mark on a Backlog ticket, it stays parked. The owner can run `docket go ID --clear --owner`
-to remove the mark.
+`docket new` files a card in Backlog. It does not inherit scheduling from the parent epic.
+Run `docket check` to find missing proposal headings or invalid ticket links. When the last open
+child closes, `docket close` names the epic on stderr.
 
 Label each Herdr build terminal with the ticket it works on. For two tickets, use
 `hc run --bg --label ticket=app-1,app-2 …` (one label, no spaces). Both tickets show as
 building, but the group takes one build slot. `docket capacity` counts each first ID once,
 even if several terminals share it. A repo cap applies if any ID belongs to that repo.
 
-The window sends the coordinator a one-line notice when a ticket enters the approved queue and
-when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
-assertion, not authentication: agents are told never to pass it.
+Docket records slot grants. It does not start agents. `--owner` is an assertion, not
+authentication: agents must not pass it.
 
 ### Build slots
 
-Build slots are shared by the projects on one machine, not across machines. Each
-unparked project can claim one slot inside the machine's total. The rest are shared.
-Other projects can borrow an unused guaranteed slot. If that project needs it back,
-it gets the next free slot ahead of shared work. Running builds are never stopped to
-make room. Parking a project stops new grants, not running builds.
+Build slots are shared by the projects on one machine, not across machines. Each project
+can claim one slot inside the machine's total. Other projects can borrow that slot while it
+is unused. If the project needs its slot back, it gets the next free slot ahead of shared
+work. Running builds are never stopped to make room.
 
 The owner sets the total in **Builds** in the footer or with `docket capacity set N --owner`.
 Zero pauses dispatch. **Clear** leaves the total unset, so nothing new starts. An
 optional repo cap (`docket capacity set N --repo --owner`) can only reduce that repo's
-slots. To change shared-slot priority, open **Projects** and drag an unparked project's
-row by its grip, or select it with the arrow keys and press **Alt+Up** or **Alt+Down**.
-Docket saves the order on this machine. P0, finishing work, and unblock value take
-precedence over project order in the shared queue.
+slots. To change shared-slot priority, open **Projects** and drag a project's row by its
+grip, or select it and press **Alt+Up** or **Alt+Down**. Docket saves the order on this machine.
+Continuations and higher-priority cards rank ahead of project order.
 
 From the project's main checkout, run `docket capacity --json`. `next` lists this
-project's live grants, not all ready approvals. Start only on a live grant for the
-matching job. Free capacity alone is not permission to start. If Herdr is unavailable
-or the total is unset, no new grants are available. A grant expires if unused for ten
-minutes. **Work approvals → Approved** shows tickets waiting for a slot. Don't put a
-ticket on hold just because it's waiting for a slot.
+project's live grants, not all cards in Ready. Start only on a live grant for the matching
+job. Free capacity alone is not permission to start. If Herdr is unavailable or the total
+is unset, no new grants are available. Leave cards waiting for a slot in Ready.
 
 New starts and design rounds join the queue when they can start. For a fix round,
 resume, model step-up, or build after a design pick, use `docket slot ask <id> <kind>`.
@@ -490,33 +398,21 @@ grant with `docket slot self <id>` and holds it until `docket slot release <id>`
 review, or close. A working turn without a grant still counts and appears in
 `ungranted`.
 
-`docket capacity report` reads the saved wait history without ranking or granting
-slots. It reports slot wait and Go to start by project and job kind, even after
-closed tickets lose their Go marks. See the [first live-week results](notes/2026-12-27-check-build-slots-live-week.md).
+`docket capacity report` summarizes saved slot waits and time to start by project and
+job kind. It reads history without ranking or granting slots.
 
 ### Find stalled work
 
-A build can finish its turn without closing its terminal. An open question, owner step,
-hold or pending review takes priority over a stopped turn. Home separates active builds from finishing work and stopped builds. Only running turns use build slots.
-Check the terminal before dispatching again. Scratch terminals (`scratch=1`)
-never count as builds.
+Run `docket stalled` to see builds that need attention, such as a stopped turn or
+an In progress card with no live worker. A saved Blocked wait, an open question or step,
+a pull under Review, or a card waiting for a slot is not itself a stall. Check the card
+and terminal before dispatching again. Scratch terminals (`scratch=1`) do not count.
 
-Run `docket stalled` in the checkout. Tickets waiting for a build slot are accounted for.
-It lists stopped builds and otherwise unaccounted approved tickets with no running build,
-open question or owner step, active hold, or open pull request naming the ticket in its
-branch, title or body. A re-scope hold older than an hour counts as stalled.
-A stalled blocker stalls the whole chain. The report groups those
-tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
-a legacy unmarked ticket does not. Wayfinder work (`wayfinder:*` labels) is accounted for as
-`map`, naming its `wayfinder:map` epic when it has one. The window shows the nonzero count beside Builds.
-
-For scripts, `docket stalled --json` returns every open non-epic ticket with direct or inherited
-Go. Check `skipped` for unavailable Herdr or pull request reads before acting. Missing data
-can make work look stalled. Exit 0 means the read succeeded, even if tickets stalled; invalid
-arguments and failed reads exit 2.
+For scripts, use `docket stalled --json`. Check `skipped` for unavailable Herdr or pull
+request reads before acting. Exit 0 means the read succeeded, even if it found stalled work.
 
 ```sh
-docket stalled --json | jq '.tickets[] | select(.accounted.kind | IN("stalled", "turn_ended", "build_blocked", "build_error"))'
+docket stalled --json | jq '{needs_attention, skipped}'
 ```
 
 `docket ui state` reports `stalled` (rows with `id`, `title`, `why`, `root`) and
@@ -570,58 +466,20 @@ kind: install before creating the first one. The window card for reviewing and p
 the launch gate and the pull request check are described in
 [docs/specs/design-approval.md](docs/specs/design-approval.md) and arrive in later slices.
 
-### Hold approved work
+### Record a blocker
 
-From a Herdr session, record what needs to happen before a build can start:
+In the main checkout, name what stops a scheduled card or what will unblock it:
 
 ```sh
-docket hold app-1 --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'
-docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
-docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
-docket hold app-4 --reason 'Wait for review' --waits-on https://github.com/demo/app/pull/12
-docket hold app-5 --reason 'Wait for the library project to return' --waits-on 'parked-repo:/absolute/main/checkout'
-docket hold --list --json
-docket release app-2
+docket column wait app-1 --reason 'Wait for the new API' --waits-on lib-7
+docket column wait app-2 --reason 'Verify the wheel on the test machine' --waits-on app-s-0123456789abcdef
+docket column clear app-1
 ```
 
-Holds live in the shared Git folder under `docket/hold/`. Release removes a hold immediately
-without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In the main
-checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
-The owner sees `--reason` as an instruction. Say what to do and what to expect.
-For a command to copy, use `docket step create --copy` instead, with no hold.
-
-The open pull request itself asks for approval. Use its URL instead of `owner` or
-`step create`. This adds nothing to Your steps. `ready --go --json` shows `held`
-and the URL in `hold.waits_on` without checking GitHub. After merge or close, run
-`docket pull show <url>` to clear matching holds in that repository’s main checkout.
-Until then, the usual release, ticket closure and Go revocation rules apply.
-
-An open question or step already accounts for its ticket. To record why work waits,
-use `--waits-on` with the open question or step ID from a configured repo instead of
-`owner`. This adds no step. `ready --go --json` shows `waiting_on_you`, the ID in
-`hold.waits_on`, the question title or step instruction in `hold.ask_text` and your note
-in `hold.reason`. `hold --list --json` includes `other_open_ask` when another open ask
-exists on the ticket. Check that ID before releasing a duplicate.
-
-For `parked-repo:`, use the exact absolute main checkout path from `docket coordinator --json`.
-The target must be parked. This hold creates no owner step and does not expire.
-`docket hold --list --json` and `docket stalled --json` (under `parked_holds`, keyed by ticket ID)
-include `parked_repo` and `waits_on`. They add `ready_to_resume: true` only when a successful
-coordinator read confirms the project is no longer parked. If the read fails or the checkout is
-missing, the signal is absent. Run `docket release <ticket-id>` to lift the hold when you resume.
-
-Otherwise the main checkout removes a hold only after two full reads agree:
-the held ticket closed, the awaited ticket or ask closed, or the owner revoked the original Go.
-A blocked or temporarily missing ticket keeps its hold. An owner hold shows as **waiting on you**
-even on an `in_progress` ticket unless a live build is running. It appears in `ready --go` with
-the instruction in `hold.reason`, not in plain `ready`. Other held claims show as building.
-The window skips held work, open linked steps and questions, and open pull requests whose branch names
-include the ticket ID. It sends one ready notice when the last such wait ends.
-
-After ten minutes unclaimed, look for **!** on the repo and check Work approvals for who was told and
-when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. Receipts last
-only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
-offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
+`column wait` moves a scheduled card to Blocked. Give the reason and link an existing
+question, step or blocker when there is one. It does not create another ask. Use
+`column clear` when the wait is resolved. For a pull request, `docket pull show <url>`
+records its current state. A board move never grants permission to merge.
 
 ### Record an abandonment
 
@@ -685,7 +543,7 @@ footer then names the epic; use **Start coordinator** there. That session carrie
 `role=coordinator` and `scope=<epic id>`. It launches, reviews and publishes the epic's
 work, and notices about tickets under the epic go to it. Everything else stays with the
 repo coordinator, including every merge, install and relaunch. Builds share the global
-and repo limits. `docket ready --go --json --scope <epic id>` lists one epic's queue and
+and repo limits. `docket ready --json --scope <epic id>` lists one epic's Ready cards and
 `--scope repo` the rest. A second coordinator for the same epic is a conflict; that epic's
 notices fall back to the repo coordinator.
 
@@ -694,19 +552,14 @@ For a repo, use **Start coordinator** in the footer (**Start** when space is sho
 
 Click **Focus** beside the coordinator's name to visit that repo's coordinator. When the
 global coordinator covers the repo, notices go to the global terminal and say the repo
-has no coordinator. You can still start a repo session. An unlabelled agent isn't automatically chosen. To use an existing
-agent, open **Work approvals** and click **Use this one**. Only that choice changes labels.
+has no coordinator. You can still start a repo session. An unlabelled agent isn't automatically chosen.
 
 For one release, `coordinator` and `[coordinators]` remain deprecated fallbacks when
 the corresponding label is absent. Label separate sessions, then remove the old address
 settings. Never assign both roles to one address.
 
 `docket coordinator --json` keeps the checkout paths at the top level and adds `global`.
-A parked checkout maps to `{"source":"parked"}` with no address. Skip it, even if
-`global` is available. In that checkout, `docket stalled --json` returns
-`{"tickets":[],"skipped":[]}`. `docket capacity --json` returns `status: "parked"`,
-`next: []` and `excluded: null`. Limits and remaining slots still describe physical
-capacity; running builds still count. Do not dispatch until the owner brings it back.
+Ready and slot grants, not the coordinator route, determine what may start.
 
 Only `own` and `repo_config` expose a repo `address`. `covered` carries `global_address`
 for notifications only. The old `agent` source is gone. The global source is `global`,
@@ -725,7 +578,7 @@ For `/code/blog`, the only terminal labeled `role=coordinator` cannot receive no
 The global coordinator gets them instead. Only this fallback adds `warning` to the
 checkout's JSON. `docket coordinator`, `docket check` in that repo and the window
 also show the warning. Without a reachable global coordinator, the repo stays
-`unreachable`. Parked repos stay silent.
+`unreachable`.
 
 If the last labeled coordinator ended by hang-up, the status line says **Coordinator ended**
 and how long ago. A global fallback still receives notices. Click **Resume coordinator** to
@@ -776,12 +629,8 @@ as Start. Docket waits up to 60 seconds for the command, then 15 seconds for Her
 confirm the address (and `role=coordinator` for Start). A timeout does not stop the
 command. Check Herdr before trying again.
 
-Keep the window open. When a new coordinator appears, it gets one line listing
-ready, unclaimed Go marks. For new work, the window checks again on the next
-full refresh (after about 15 seconds if nothing else changes). It sends one
-notice only if the ticket is still ready, approved and unclaimed. A live build,
-hold, linked open step or question, or matching open pull request suppresses it.
-Step outcomes go out as soon as they’re saved, without waiting for a refresh.
+Use `docket ready --json` to read the Ready column and `docket capacity --json` to find
+live grants. The Ready list is not permission to start. Step outcomes are sent when saved.
 
 After the window delivers a pull request approval, it tells that coordinator
 once when it sees the merge: `[docket] alpha #7 is merged.` No action is needed.
@@ -795,27 +644,12 @@ terminal is gone or renamed, the coordinator gets a pointer, not the answer text
 If delivery fails, the answer stays saved. Open the question in **Answered** and choose **Resend**.
 For a question still in **Questions**, choose **Resend** there. The CLI warns on stderr and reports `"delivered": false` in JSON.
 
-### Troubleshooting a missing Go notice
-
-Check the coordinator terminal for an unsent draft. Herdr can hold a notice for
-up to 60 seconds by default while you type. Submit or clear the draft. A busy
-agent alone doesn’t prevent delivery.
-
-Docket waits up to 75 seconds for Herdr to acknowledge a send. If a check fails
-before the paste or Herdr explicitly refuses it, the window retries a ready Go
-notice after 1, 2 and 4 seconds. If the paste might have happened, Docket won’t
-repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
-
-When no coordinator can receive a notice, Docket keeps it in the checkout and shows it
-as waiting. It survives a restart and goes once to the next coordinator that comes up
-for that epic or repo.
-
 ### Where approvals and steps live
 
 For ticket repos the Git common directory holds `docket/approvals/` for pull
 receipts, `docket/questions/` for questions and `docket/steps/` for owner steps. All worktrees see the same files. Answering
-or completing a step leaves the checkout clean. Ticket edits such as parking or reopening
-work still need a commit. Docket does not back up these records. Deleting the clone loses
+a question or completing a step leaves the checkout clean. Ticket edits and Board moves
+still need a commit. Docket does not back up these records. Deleting the clone loses
 local decisions, and another machine does not receive them.
 
 **Upgrading questions and steps:** Update the CLI and window together. Run `docket copy-records`
@@ -825,31 +659,17 @@ work. A local record always wins, even if a merge changes its old copy. Old bina
 clones may show stale approvals. Verify decisions with the updated `docket question show ID`
 in the clone where the owner answered.
 
-All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
-A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
-in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
-under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Closing in a linked worktree keeps the mark so the open ticket in main stays approved.
-Closing in the main checkout clears it. Run `go` (including `--clear` and `--migrate`),
-`triage` edits, `check --clean-go --owner` and `park-unmarked` in the main checkout.
-A linked worktree shows the main checkout path and the command to run there instead.
-You can still use `triage --list` and `triage --backlog` in any worktree.
-When a closed ticket file arrives in main, the coordinator runs `docket check --clean-closed ID`
-there to clear its leftover Go mark. This is safe to repeat. It refuses a linked checkout or
-a missing or non-closed ticket. `docket check` names this repair for closed tickets. Only main
-warns about marks for missing tickets: a linked checkout may predate them. The broader
-`docket check --clean-go --owner` still removes both kinds in main.
+All worktrees of a clone share the build limit in `docket/build-limit` under the Git common
+directory. Git does not track it. A fresh clone or second machine has no repo limit. Ticket
+columns and moves live under `tickets/` in the main checkout and are committed with the tickets.
 
 From any worktree, `docket check` also warns about new or edited ticket files left uncommitted
 in the main checkout for more than 24 hours since their last edit. The coordinator publishes
 these edits in a records pull request.
 
-**Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
-in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,
-without editing them. Older branches still read legacy fields, but a cleared migrated mark stays
-cleared. If you used `[builds.repos]`, have the owner reapply each cap with
-`docket build-limit N --repo --owner` before resuming dispatch. Remove the old table; it no
-longer controls capacity. Verify with `docket ready --go` and `docket capacity --json`.
+**Upgrading:** Read [First load after updating](docs/coordinator.md#first-load-after-updating).
+Commit the initial columns in the main checkout. Do not remove old shared records as part of the
+upgrade. Use `docket ready --json` and `docket capacity --json` to check the new queue.
 
 ## Configure
 
@@ -946,7 +766,7 @@ the requester, prefix and ticket count come from the request, not a verified ide
 **Add** saves the path in `repos` and loads it without restarting. **Decline**
 suppresses future requests for that path. **Not now** leaves it pending.
 The requester can retract a pending request with `docket repo withdraw`.
-Questions, steps and holds stay out of the window until the repo is listed.
+The repo's Board, questions and steps stay out of the window until it is listed.
 For pull requests alone, use `watch` instead.
 
 The owner can also edit `~/.config/docket/config.toml` directly, even after declining:

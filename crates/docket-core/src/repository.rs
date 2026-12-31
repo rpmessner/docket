@@ -1,16 +1,11 @@
 mod blockers;
 mod columns;
 pub use blockers::ForeignBlocker;
-pub use columns::CutoverRow;
 mod store;
 pub(crate) use store::work_branch;
-pub use store::{FirstReceipt, PauseBuilds, PauseImpact, PauseReceipt, message, steps};
+pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
-pub use write::{
-    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Triage, TriageReceipt,
-    WindowTriageUndo, Withdrawal,
-};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,8 +59,7 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
 
 #[derive(Debug, Default)]
 struct HoldSnapshot {
-    records: BTreeMap<String, crate::pickup::Hold>,
-    unreadable: BTreeSet<String>,
+    records: BTreeMap<String, crate::legacy_hold::Hold>,
     approvals: BTreeSet<String>,
 }
 
@@ -75,6 +69,8 @@ struct EpicWork {
     children: usize,
     closed: usize,
     open_descendants: usize,
+    board_descendants: usize,
+    done_cards: usize,
 }
 
 #[derive(Debug)]
@@ -85,15 +81,8 @@ pub struct Repository {
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
     legacy: BTreeMap<String, ticket::GoMark>,
-    kept: BTreeMap<String, ticket::GoMark>,
-    pub(crate) conflicts: BTreeSet<String>,
-    stale: Vec<String>,
-    unknown: Vec<String>,
     holds: Box<HoldSnapshot>,
-    pauses: BTreeMap<String, crate::pause::Pause>,
-    first: crate::first::List,
     hashes: BTreeMap<String, String>,
-    parked_epics: Vec<ParkedEpic>,
     pub repo_limit: Option<u32>,
     pub(crate) dependency_errors: Vec<(String, String)>,
     /// Set only for a project that follows its settings (docket-n0r.4).
@@ -178,41 +167,15 @@ impl Repository {
     /// # Errors
     /// Reports the same local failures as `load`.
     pub fn load_with(root: &Path, roots: Option<&[PathBuf]>) -> Result<Self, RepositoryError> {
-        Self::load_with_pause_cleanup(root, roots, true)
-    }
-
-    /// Read the migration inputs without removing superseded pauses from disk.
-    /// # Errors
-    /// Reports the same local read errors as `load_with`.
-    pub fn load_for_column_preview(
-        root: &Path,
-        roots: &[PathBuf],
-    ) -> Result<Self, RepositoryError> {
-        Self::load_with_pause_cleanup(root, Some(roots), false)
-    }
-
-    fn load_with_pause_cleanup(
-        root: &Path,
-        roots: Option<&[PathBuf]>,
-        cleanup: bool,
-    ) -> Result<Self, RepositoryError> {
+        Self::migrate_columns(root)?;
         let mut repo = if root.join(".git").try_exists().map_err(|e| io(root, e))? {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            let mut repo =
-                Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?;
-            repo.read_parked_epics();
-            repo
+            Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?
         } else {
             Self::local_snapshot(root, None, None)?
         };
-        if !repo.board_active() {
-            repo.first = docket_platform::data_dir()
-                .and_then(|data| crate::first::List::read(&data))
-                .unwrap_or_else(|_| crate::first::List::default());
-            repo.settle_pauses(roots, cleanup)?;
-        }
         repo.resolve_with(roots);
         Ok(repo)
     }
@@ -244,36 +207,6 @@ impl Repository {
         true
     }
 
-    /// Record that the project's settings started `id`, so its type is fixed from here on
-    /// (a later relabel neither starts nor stops it). A project that does not follow its
-    /// settings, or a ticket they did not start, records nothing.
-    /// # Errors
-    /// A failed write.
-    pub fn record_started_alone(&self, id: &str) -> std::io::Result<bool> {
-        let Some(follows) = &self.follows else {
-            return Ok(false);
-        };
-        if !matches!(
-            self.get(id).map(Ticket::decision),
-            Some(Decision::Go(Approval::Settings { .. }))
-        ) {
-            return Ok(false);
-        }
-        fs::create_dir_all(&follows.started)?;
-        let mut file = tempfile::NamedTempFile::new_in(&follows.started)?;
-        // Line one is the type that made it start alone; a marker that names anything else
-        // keeps nothing going.
-        let ticket_type = self.get(id).map_or("", |t| t.ticket_type.as_str());
-        std::io::Write::write_all(
-            &mut file,
-            format!("{ticket_type}\n{}\n", jiff::Timestamp::now()).as_bytes(),
-        )?;
-        file.as_file().sync_all()?;
-        file.persist(follows.started.join(id))
-            .map_err(|e| e.error)?;
-        Ok(true)
-    }
-
     fn source_hash(path: &Path, text: &str) -> Result<String, RepositoryError> {
         use sha2::{Digest as _, Sha256};
         Sha256::digest(text.as_bytes()).iter().try_fold(
@@ -292,11 +225,6 @@ impl Repository {
         store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
         let mut repo = Self::local_snapshot(root, sources, store)?;
-        if !repo.board_active()
-            && let Some(store) = store
-        {
-            repo.settle_local_pauses_locked(store)?;
-        }
         repo.resolve_blockers();
         Ok(repo)
     }
@@ -401,15 +329,8 @@ impl Repository {
             root: root.into(),
             work: BTreeMap::new(),
             legacy,
-            kept: BTreeMap::new(),
-            conflicts: BTreeSet::new(),
-            stale: Vec::new(),
-            unknown: Vec::new(),
             holds: Box::default(),
-            pauses: BTreeMap::new(),
-            first: crate::first::List::default(),
             hashes,
-            parked_epics: Vec::new(),
             repo_limit: None,
             dependency_errors: Vec::new(),
             follows: None,
@@ -418,25 +339,18 @@ impl Repository {
         };
         repository.load_board()?;
         repository.validate()?;
-        repository.load_admission(root, store)?;
+        if let Some(store) = store {
+            repository.read_build_limit(store)?;
+        }
         Ok(repository)
     }
 
-    fn load_admission(&mut self, root: &Path, store: Option<&Path>) -> Result<(), RepositoryError> {
+    fn load_legacy_admission(&mut self, root: &Path, store: &Path) -> Result<(), RepositoryError> {
         let mut marks = self.legacy.clone();
-        if let Some(dir) = store {
-            self.join_store(dir, &mut marks)?;
-        }
-        if self.board_active() {
-            return Ok(());
-        }
+        self.read_legacy_admission(store, &mut marks)?;
         for (id, go) in marks {
             if let Some(ticket) = self.tickets.get_mut(&id) {
-                if ticket.is_backlogged() {
-                    self.conflicts.insert(id);
-                } else {
-                    ticket.load_mark(go);
-                }
+                ticket.load_mark(go);
             }
         }
         self.read_follows(root);
@@ -499,42 +413,7 @@ impl Repository {
 
     #[must_use]
     pub fn ready(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
-        self.ready_with_live(status, ticket_type, None)
-    }
-
-    #[must_use]
-    pub fn ready_with_live(
-        &self,
-        status: Option<&str>,
-        ticket_type: Option<&str>,
-        live: Option<&BTreeSet<String>>,
-    ) -> Vec<&Ticket> {
-        if self.board_active() {
-            return self.ready_columns(status, ticket_type);
-        }
-        let mut tickets = self.list(status, ticket_type);
-        tickets.retain(|ticket| {
-            ticket.ticket_type != TicketType::Epic
-                && matches!(
-                    crate::graph::state(self, ticket, live),
-                    crate::graph::State::Ready
-                )
-        });
-        tickets.sort_by(|a, b| {
-            a.priority
-                .cmp(&b.priority)
-                .then_with(|| a.created.cmp(&b.created))
-                .then_with(|| natural_cmp(&a.id, &b.id))
-        });
-        tickets
-    }
-
-    pub(crate) fn approved_work(&self) -> impl Iterator<Item = &Ticket> {
-        self.tickets.values().filter(|t| {
-            t.ticket_type != TicketType::Epic
-                && t.status() != Status::Closed
-                && matches!(t.decision(), Decision::Go(_))
-        })
+        self.ready_cards(status, ticket_type)
     }
 
     /// Closed dependants and their known, still-open blockers (including foreign edges).
@@ -560,6 +439,15 @@ impl Repository {
         self.open_ticket(id)?;
         let work = self.work.get(id)?;
         (work.open_descendants == 0).then_some(work.children)
+    }
+
+    /// Whether a non-deferred epic has saved work and every descendant card is Done.
+    #[must_use]
+    pub fn epic_cards_done(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|epic| !epic.is_backlogged())
+            && self.work.get(id).is_some_and(|work| {
+                work.board_descendants > 0 && work.done_cards == work.board_descendants
+            })
     }
 
     /// Counts the closed and total direct children of an epic, including Backlog.
@@ -590,24 +478,7 @@ impl Repository {
         None
     }
 
-    #[must_use]
-    pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
-        let mut rows: Vec<_> = self
-            .tickets
-            .values()
-            .filter(|t| !self.work.contains_key(&t.id) && t.unmarked())
-            .collect();
-        rows.sort_by(|a, b| {
-            b.created
-                .cmp(&a.created)
-                .then_with(|| natural_cmp(&a.id, &b.id))
-        });
-        rows.sort_by_cached_key(|t| {
-            crate::graph::state(self, t, live) != crate::graph::State::Ready
-        });
-        rows
-    }
-
+    // Resolve historical approval only while importing old owner steps.
     fn resolve_inheritance(&mut self) {
         let plans: Vec<_> = self
             .tickets
@@ -626,10 +497,20 @@ impl Repository {
         }
     }
 
-    /// What covers `t` when it has no Go of its own. Without the settings marker this is
-    /// today's rule: the Go of an approved epic above it.
+    fn legacy_approved_ancestor(&self, ticket: &Ticket) -> Option<&Ticket> {
+        let mut ancestor = ticket.parent.as_deref();
+        while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
+            if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
+                return Some(parent);
+            }
+            ancestor = parent.parent.as_deref();
+        }
+        None
+    }
+
+    /// Recover historical inheritance and settings starts for migration only.
     fn plan(&self, t: &Ticket) -> Option<Plan> {
-        let epic = self.approved_ancestor(t).map(|p| p.id.clone());
+        let epic = self.legacy_approved_ancestor(t).map(|p| p.id.clone());
         let inherited = || {
             if epic.is_some() {
                 Some(Plan::Inherit(epic.clone()))
@@ -683,8 +564,7 @@ impl Repository {
         }
     }
 
-    #[must_use]
-    pub fn go_source(&self, id: &str) -> Option<&Ticket> {
+    fn legacy_approval_source(&self, id: &str) -> Option<&Ticket> {
         let ticket = self.get(id)?;
         match ticket.decision() {
             Decision::Go(Approval::Own { .. } | Approval::Settings { .. }) => Some(ticket),
@@ -693,67 +573,14 @@ impl Repository {
         }
     }
 
-    /// The ticket whose Go covers `id`. A settings start is nobody's Go, so it has none.
+    /// Work cards in the saved Ready column, in their scheduling order.
     #[must_use]
-    pub fn go_approver(&self, id: &str) -> Option<&str> {
-        if matches!(
-            self.get(id).map(Ticket::decision),
-            Some(Decision::Go(Approval::Settings { .. }))
-        ) {
-            return None;
-        }
-        self.go_source(id).map(|t| t.id.as_str())
-    }
-
-    #[must_use]
-    pub fn ready_go(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
-        self.ready_go_with_live(status, ticket_type, None)
-    }
-
-    #[must_use]
-    pub fn ready_go_with_live(
-        &self,
-        status: Option<&str>,
-        ticket_type: Option<&str>,
-        live: Option<&BTreeSet<String>>,
-    ) -> Vec<&Ticket> {
-        if self.board_active() {
-            return Vec::new();
-        }
-        let mut tickets = self.list(status, ticket_type);
-        tickets.retain(|t| {
-            t.ticket_type != TicketType::Epic
-                && self.go_source(&t.id).is_some()
-                && crate::graph::eligibility(self, t, live) == crate::graph::State::Ready
-        });
-        tickets.sort_by(|a, b| {
-            a.priority
-                .cmp(&b.priority)
-                .then_with(|| natural_cmp(&a.id, &b.id))
-        });
-        tickets
-    }
-
-    fn ready_columns(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+    pub fn ready_cards(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
         let mut tickets = self.list(status, ticket_type);
         tickets
             .retain(|ticket| ticket.on_board() && ticket.column() == crate::column::Column::Ready);
         tickets.sort_by_key(|ticket| (ticket.priority, &ticket.created));
         tickets
-    }
-
-    /// The graph state an open, non-epic ticket that has no Go would have once
-    /// approved, for the forecast of approving it. `None` for any other ticket.
-    #[must_use]
-    pub fn unapproved_state(
-        &self,
-        ticket: &Ticket,
-        live: Option<&BTreeSet<String>>,
-    ) -> Option<crate::graph::State> {
-        (ticket.ticket_type != TicketType::Epic
-            && ticket.status() != Status::Closed
-            && self.go_source(&ticket.id).is_none())
-        .then(|| crate::graph::state_if_approved(self, ticket, live))
     }
 
     #[must_use]
@@ -801,6 +628,12 @@ impl Repository {
                     }
                     if ticket.status() != Status::Closed {
                         entry.open_descendants = entry.open_descendants.saturating_add(1);
+                    }
+                    if ticket.on_board() {
+                        entry.board_descendants = entry.board_descendants.saturating_add(1);
+                        if ticket.column() == crate::column::Column::Done {
+                            entry.done_cards = entry.done_cards.saturating_add(1);
+                        }
                     }
                 }
                 if ancestor.ticket_type == TicketType::Epic

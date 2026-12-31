@@ -197,7 +197,7 @@ impl Viewport {
                     s.navigate(event, cx);
                     // A disabled Rail tool leaves the tab order. Keep graph shortcuts live.
                     if !s.graph.tool_enabled(event)
-                        && let Some(root) = &s.graph.batch.root
+                        && let Some(root) = &s.graph.root_focus
                     {
                         root.focus(w, cx);
                     }

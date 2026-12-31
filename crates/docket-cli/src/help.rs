@@ -96,17 +96,14 @@ Questions and steps for the owner
   inbox, message        Open the Needs you inbox, or file or read a message.
   question, step        Ask for a decision or request an action.
   step create           Group instructions with --action, --run and --expect.
-Approval
-  go                    Give or remove approval as the owner.
-  triage                Review idle work or park a ticket in Backlog.
-  park, unpark          Pause this whole project or bring it back as the owner.
+Board and review
+  column wait, clear    Record or clear what's blocking a card.
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
   branch, work-branch   Show the target branch or register it as the owner.
   instruction           Record or read build instructions, stops and abandon.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
-  hold, release         Record why work is waiting or lift a hold.
 Setup
   init, repo            Run docket init --prefix app or add a repo locally.
   registry adopt        Copy Foreman's project registry without overwriting.
@@ -127,29 +124,11 @@ Run these commands in the main checkout. Only the owner may use --owner.
 Copy old records
   docket copy-records
     Copy questions and steps without replacing existing local records.
-  docket go --migrate --owner
-    Copy Go marks to the shared store and list ticket files to clean up.
 
-Repair legacy tickets
-  docket ready --unmarked
-    List unmarked work except epics. Run docket check to include epics.
-  docket park-unmarked
-    Move all open tickets without Go to Backlog, including epics.
-    Review and commit the ticket changes.
-
-Remove stale Go marks
-  docket check --clean-closed ID
-    Coordinators only: once the ticket is closed in the main checkout,
-    run there to remove only its stale Go mark.
-  docket check --clean-go --owner
-    Remove all marks for closed or missing tickets."
-    )
-}
-
-fn migration_flag(path: &str, flag: &str) -> bool {
-    matches!(
-        (path, flag),
-        ("go", "--migrate") | ("ready", "--unmarked") | ("check", "--clean-go" | "--owner")
+Load the board
+  The first load of a legacy project saves its initial columns in the main checkout.
+  Inspect tickets/.board-cutover.json and commit it with the ticket records.
+  No owner action is needed. Legacy scheduling records are left untouched."
     )
 }
 
@@ -165,11 +144,7 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
         entry(out, child)?;
     }
     writeln!(out, "\nOptions")?;
-    let mut flags = c
-        .flags
-        .iter()
-        .filter(|(flag, _, _)| !migration_flag(c.path, flag));
-    for (flag, value, description) in flags.clone() {
+    for (flag, value, description) in c.flags {
         let label = format!("{flag} {value}");
         writeln!(out, "  {:23} {description}", label.trim_end())?;
     }
@@ -179,7 +154,9 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
             "  --                      Treat remaining words as literal arguments."
         )?;
     }
-    if matches!(c.job, Job::Write | Job::Read) && flags.any(|(_, value, _)| !value.is_empty()) {
+    if matches!(c.job, Job::Write | Job::Read)
+        && c.flags.iter().any(|(_, value, _)| !value.is_empty())
+    {
         writeln!(out, "  Value options also accept --name=value.")?;
     }
     if !matches!(c.job, Job::Window | Job::Inbox) {
@@ -203,12 +180,9 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, Job, lookup, migration, migration_flag, page};
+    use super::{COMMANDS, Job, lookup, page};
     #[test]
     fn every_parser_entry_has_help_examples_and_all_its_flags() {
-        let mut topic = Vec::new();
-        migration(&mut topic).expect("render migration help");
-        let repairs = String::from_utf8(topic).expect("text");
         for c in COMMANDS {
             let mut parent = None;
             for word in c.path.split_whitespace() {
@@ -227,16 +201,7 @@ mod tests {
             }
             for (flag, _, description) in c.flags {
                 assert_ne!(*description, "");
-                if migration_flag(c.path, flag) {
-                    assert!(
-                        repairs
-                            .lines()
-                            .any(|line| line.starts_with(&format!("  docket {} ", c.path))
-                                && line.split_whitespace().any(|word| word == *flag))
-                    );
-                } else {
-                    assert!(text.contains(&format!("  {flag} ")));
-                }
+                assert!(text.contains(&format!("  {flag} ")));
             }
             assert!(text.contains("  --help "));
             if !matches!(c.job, Job::Window | Job::Inbox) {

@@ -19,35 +19,20 @@ Use `docket repo withdraw` to retract a pending request.
 
 ## Pick and finish work
 
-`docket ready` means unblocked, not approved. Use `docket ready --go --json`
-for work approved directly, via an epic or from the owner's message. Never start
-`pickup: waiting_for_undo` or `pickup: paused`. A `pause` names the ticket or
-epic where the owner set it and the ticket or epic it waits for (`until: null`
-means manual Resume). A pause is not a hold; don't release it. Builds that
-already began can continue, including their finishing rounds. Agents must never grant or revoke
-Go on real repos. Never pass `--owner`. `docket ui send go ID` and
-`docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
+`docket ready --json` lists cards in Ready. New tickets start in Backlog.
+Only the owner schedules a Backlog card. Read `docket capacity --json` for a
+live build grant. A Ready card is not itself a grant. Never pass `--owner`.
+A required design pick must cover the current proposal. Never use a cached pick.
 
-Plain `ready` omits tickets labelled `design` without a current pictured owner pick.
-With `ready --go --json`, skip `pickup: needs_design`. Read `why`: `missing`
-needs a proposal, `incomplete` needs evidence, `pending` awaits the owner and
-`not_approved` needs revision or a change of scope. Never use a cached pick.
-
-Only an open window sends coordinator wakes. It notices new `ready --go`
-entries on reload (including CLI edits) and checks previously listed pull
-requests for merge or closure when they disappear. Startup sets a baseline,
-not a replay. A new coordinator gets the ready Go queue once. Notices can fail. With the window closed,
-CLI edits send nothing. Read `docket ready --go --json` at every wake.
+Use `docket column wait TICKET --reason TEXT [--waits-on ID]` to record a
+blocker. Use `docket column clear TICKET` only after checking it has cleared.
+Use an existing question or step ID when work genuinely waits on that ask.
 
 Before going quiet, run `docket stalled`. For automation use
 `docket stalled --json`: filter tickets by accounted.kind == "stalled" and inspect skipped for
 missing terminal or pull request reads. A successful read always exits 0.
-`accounted.kind == "blocked_by"` means the ticket is outside the ready queue waiting on approved work.
 Read `accounted.ticket` for the blocker ID and `accounted.reason` for context.
-Act on the stalled root, not each dependant. Backlog and unapproved blockers still cause stalls.
-
-A `parked` coordinator source or capacity status means the owner paused the project.
-Do not dispatch, warn, park or unpark. Leave existing builds running.
+Act on the stalled root, not each dependant.
 
 Read `docket branch --json` in the ticket checkout. Use `work_branch` as the
 pull request base. If the ticket main checkout's committed `docket.toml` sets
@@ -60,14 +45,11 @@ unless `docket.toml` on that branch sets it or the owner registered one with
 `docket work-branch`. Agents never change that registration. Local edits do not
 count. The command never fetches. Stop on failure. Do not guess a base.
 
-Before each go dispatch, coordinators run `docket capacity --json`. Start only
-IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
-on one terminal use `--label ticket=app-1,app-2` (no spaces). Both count as
-building, using one slot. Capacity counts each first ID once. This is a
-snapshot, not a reservation. Both global and repo limits apply. If `status`
-is `global limit unset`, wait for the owner to set it in Builds. A null
-`remaining` never authorizes a launch. If `running` is null,
-Herdr is unavailable: wait and retry. Never change build limits as an agent.
+Before dispatch, coordinators run `docket capacity --json`. Find the matching
+job and grant in `granted`. Redeem with `docket slot redeem TICKET JOB GRANT_ID`
+before opening the terminal. Label the terminal `ticket=<id>` and
+`docket.launch=<grant-id>`. Both global and repo limits apply. If the limit or
+`running` is null, wait and retry. Never change build limits as an agent.
 `scores` in that JSON gives a ticket's size and builder model when Jev or an
 override set them; a missing ticket is medium on the default builder. To
 correct one, run `docket score <id> --size <small|medium|large>` and/or
@@ -76,15 +58,12 @@ correct one, run `docket score <id> --size <small|medium|large>` and/or
 A fix round, resume, model step-up or the build after a design pick is a
 finishing job: run `docket slot ask <id> fix_round|resume|step_up|after_pick`
 and start it only once `granted` in `docket capacity --json` lists it.
-Docket refuses the ask when no build exists. New starts and design rounds
-join by themselves. A `--self` build takes its ticket's grant with
-`docket slot self <id>` and holds the slot until `docket slot release <id>`,
-review or close. A turn working without a grant still counts; capacity
+Docket refuses the ask when no build exists. Ready work joins the slot queue.
+For a coordinator's own build, add `--self` to `docket slot redeem`. A turn working without a grant still counts; capacity
 lists it in `ungranted` and warns "Started without a slot grant".
 
     docket ready
     docket show app-1
-    docket update app-1 --status in_progress
     docket note app-1 'Reproduced with an empty index'
     docket close app-1 --reason 'Fixed empty search; regression test passes'
     docket check
@@ -93,18 +72,8 @@ Use `docket check --all` before staging documents. Plain `check` validates
 all tickets, newly staged documents and legacy folders. New documents in
 legacy folders fail both checks even before staging.
 
-Coordinators only: once a ticket is closed in the main checkout, run
-`docket check --clean-closed ID` there to remove only its stale Go mark.
-No `--owner` flag is needed.
-
-Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
-`docket ls --status in_progress` and `docket tree`. Verify the work before
-closing. File with `docket new 'Fix search' --body "$proposal"` and keep the returned id.
-Only a live role=owner-chat session in its own main checkout may add --owner-request TEXT
-for one new non-epic ticket. Quote the owner's direct message exactly. Never use this for
-forwarded or discovered work, as a coordinator or build, or without Herdr. Dotfiles must
-enforce the session restriction. Work approvals shows the quote and Undo. A message grant
-has go.by=owner_request. Wait for pickup=unclaimed, never start during waiting_for_undo.
+Verify the work before closing. File with `docket new 'Fix search' --body "$proposal"`
+and keep the returned ID. Filing does not schedule the card.
 Follow `docket new --help`. Put prose below each exact ## heading in order:
 For you, Why now, Touches, Leaves alone, How to check, Risk or cost, Visual change.
 Bugs and chores need only For you, How to check and Visual change. Keep optional
@@ -117,10 +86,9 @@ replace their contents. Keep Notes after the answers and preserve other labels.
 
 ## Merge approval on the Pull requests screen
 
-For approved work waiting on a pull request, use
-`docket hold <id> --reason <text> --waits-on <pull-request-url>`, never an owner
-hold or `step create`. The open pull request itself asks for approval. After
-merge or close, run `docket pull show <url>` to clear matching holds.
+The open pull request itself asks for approval. Run `docket pull show <url>`
+to read its exact head and record the review outcome on the card. Do not file
+a step or a question for merge approval.
 
 Open the pull request with “What to try” steps in the body, then stop. It appears
 on the Pull requests tab. Only the owner clicks Approve there. If the repo isn't
@@ -201,7 +169,7 @@ Use 40 lowercase hex digits. For local pictures use a relative PNG path such as
 To revise, withdraw an unanswered proposal first; pass --supersedes QUESTION
 on the new one. Only a current owner pick of a pictured option counts.
 Check question show QUESTION --json for design_approved, proposal and
-approved_option. This is neither Go nor permission to merge.
+approved_option. A design pick is not permission to start or merge.
 
 ## Window notifications
 
@@ -214,8 +182,7 @@ In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
 Check docket coordinator --json. The global key identifies the one
 role=global-coordinator outside the repos. A repo's address identifies
 only its own coordinator (role=coordinator in the main checkout). Covered
-repos have global_address instead, for notices only. Unlabelled agents
-need an explicit owner choice in Go. Address settings are deprecated.
+repos have global_address instead, for notices only. Address settings are deprecated.
 Answers go to the original live asker first, otherwise the coordinator gets
 a pointer. delivered=false means saved but not delivered. Set notifications = false
 at the top level to silence desktop alerts, not terminal notices.
@@ -233,7 +200,6 @@ resend on the user's behalf.
 Omit --summary for raw JSON lines.
 Use `docket ui send pulls` for open GitHub pull requests. Only the owner clicks
 Approve. It records a local answer, not a GitHub review or merge.
-Use `docket ui send triage` to see what goes first, what waits and what’s paused.
 Try `docket ui send graph`, `docket ui send select app-1.2`, then
 `docket ui send home` (`board` is an alias). See `docket help ui send` for all actions. With
 multiple windows set DOCKET_WINDOW_PID first. Events include all window PIDs.

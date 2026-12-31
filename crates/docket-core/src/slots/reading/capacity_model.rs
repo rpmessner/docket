@@ -486,6 +486,7 @@ fn read(
     read_with_collisions(
         lines,
         &Seen {
+            scheduling: None,
             now: world.now(),
             settings: &bounds.settings(),
             working: &sight.working,

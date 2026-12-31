@@ -14,6 +14,7 @@ mod tests {
 
     fn sample(history: &History, at: &str, total: usize) {
         let seen = Seen {
+            scheduling: None,
             now: at.parse().unwrap(),
             settings: &SlotSettings {
                 total,

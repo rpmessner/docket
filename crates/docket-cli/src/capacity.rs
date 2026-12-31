@@ -6,7 +6,6 @@ use docket_core::{
     capacity::{BuildSettings, Capacity, Limits},
     coordinator::Config,
     herdr,
-    pickup::Pickup,
     slots::{
         JobKind,
         admission::AdmissionGrant,
@@ -121,8 +120,6 @@ fn scores(repo: &Repository) -> BTreeMap<String, Scored> {
 struct Excluded {
     held: usize,
     needs_design: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    paused: Option<usize>,
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
@@ -130,8 +127,6 @@ struct Excluded {
     #[serde(skip_serializing_if = "Option::is_none")]
     held_by_collision: Option<usize>,
     building: usize,
-    #[serde(flatten)]
-    stopped: BTreeMap<&'static str, usize>,
 }
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
@@ -145,13 +140,12 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let repo = machine
         .as_ref()
         .map_or(repo, |machine| machine.reader_repo(repo));
-    let parked = !repo.board_active() && config.is_parked(&repo.root);
-    let (snapshot, facts, slots, settings) = if let Some(machine) = &machine {
+    let (snapshot, slots, settings) = if let Some(machine) = &machine {
         let settings = BuildSettings::new(&limits, &config, machine.caps(repo));
-        let (snapshot, facts, slots) = machine.read(repo, &config, &settings, None)?;
-        (snapshot, facts, slots, settings)
+        let (snapshot, slots) = machine.read(repo, &config, &settings, None)?;
+        (snapshot, slots, settings)
     } else {
-        read_unranked(repo, &limits, &config)?
+        read_unranked(repo, &limits, &config)
     };
     let status = if snapshot.is_some() {
         "available"
@@ -165,7 +159,6 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let builds = snapshot.as_ref().map(|s| counted(&s.builds, reading));
     let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds.as_deref());
     let status = match capacity.remaining {
-        _ if parked => "parked",
         Some(0) => "limit reached",
         None if capacity.limit.is_none() => "global limit unset",
         _ => status,
@@ -187,8 +180,8 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .map_or(&[][..], |admission| admission.launching.as_slice());
     let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
-    let (next, excluded) = if snapshot.is_some() && !parked {
-        let (next, counts) = queue(repo, &facts, &granted, &waiting, &waits);
+    let (next, excluded) = if let Some(snapshot) = &snapshot {
+        let (next, counts) = queue(repo, snapshot, &granted, &waiting, &waits);
         (next, Some(counts))
     } else {
         (Vec::new(), None)
@@ -218,7 +211,6 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             &mut io::stdout().lock(),
             &capacity,
             &settings,
-            parked,
             &next,
             &Notes {
                 paused: slots_paused.as_deref(),
@@ -236,7 +228,7 @@ fn read_unranked(
     repo: &Repository,
     limits: &Limits,
     config: &Config,
-) -> io::Result<(Option<herdr::Snapshot>, output::Facts, Slots, BuildSettings)> {
+) -> (Option<herdr::Snapshot>, Slots, BuildSettings) {
     let caps = repo
         .repo_limit
         .map(|cap| (repo.root.clone(), cap))
@@ -244,11 +236,7 @@ fn read_unranked(
         .collect();
     let settings = BuildSettings::new(limits, config, caps);
     let snapshot = herdr::snapshot().into_iter().next();
-    let mut facts = output::Facts::read(repo, None)?;
-    if let Some(observed) = snapshot.as_ref() {
-        facts.observe(repo, observed);
-    }
-    Ok((snapshot, facts, Slots::Unranked, settings))
+    (snapshot, Slots::Unranked, settings)
 }
 
 fn waiting_rows<'a>(line: Vec<&'a Queued>, held: Vec<&'a CollisionWait>) -> Vec<Waiting<'a>> {
@@ -378,7 +366,7 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let config = Config::read()?;
     let machine = crate::slots::Machine::load(&repo, &config)?;
     let settings = BuildSettings::new(&limits, &config, machine.caps(&repo));
-    let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
+    let (_snapshot, slots) = machine.read(&repo, &config, &settings, Some(action))?;
     let reading = match slots {
         Slots::Ranked(reading) => reading,
         Slots::Refused(reason) => {
@@ -439,9 +427,7 @@ fn redundant_ask(
         return None;
     };
     // The refusal stands as its plain message if this second read can't rank.
-    let Ok((_snapshot, _facts, Slots::Ranked(reading))) =
-        machine.read(repo, config, settings, None)
-    else {
+    let Ok((_snapshot, Slots::Ranked(reading))) = machine.read(repo, config, settings, None) else {
         return None;
     };
     if let Some(grant) = reading.granted.iter().find(|grant| grant.ticket == ticket) {
@@ -666,10 +652,10 @@ const fn job_words(job: JobKind) -> &'static str {
     }
 }
 
-/// This project's grants to start now and what keeps the rest of its Go queue.
+/// This project's grants to start now and what keeps its other Ready cards waiting.
 fn queue<'a>(
     repo: &'a Repository,
-    facts: &output::Facts,
+    snapshot: &herdr::Snapshot,
     grants: &[&Live],
     line: &[&Queued],
     collision_waits: &BTreeMap<&str, &CollisionVerdict>,
@@ -682,66 +668,20 @@ fn queue<'a>(
     let waiting: BTreeSet<_> = line.iter().map(|w| w.ticket.as_str()).collect();
     let mut next = Vec::new();
     let mut counts = Excluded::default();
-    // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
-    let candidates = if repo.board_active() {
-        repo.ready(None, None)
-    } else {
-        repo.ready_go_with_live(None, None, Some(&BTreeSet::new()))
-    };
-    for ticket in candidates {
+    let terminals = snapshot.terminals_for(repo);
+    for ticket in repo.ready_cards(None, None) {
         if collision_waits.contains_key(ticket.id.as_str()) {
             let count = counts.held_by_collision.get_or_insert(0);
             *count = count.saturating_add(1);
             continue;
         }
-        if repo.board_active() {
-            if granted.contains(ticket.id.as_str()) && !facts.terminal(ticket) {
-                next.push(ticket.id.as_str());
-            } else if waiting.contains(ticket.id.as_str()) {
-                counts.waiting_for_slot = counts.waiting_for_slot.saturating_add(1);
-            } else {
-                counts.unclaimed = counts.unclaimed.saturating_add(1);
-            }
-            continue;
+        if granted.contains(ticket.id.as_str()) && !terminals.contains_key(&ticket.id) {
+            next.push(ticket.id.as_str());
+        } else if waiting.contains(ticket.id.as_str()) {
+            counts.waiting_for_slot = counts.waiting_for_slot.saturating_add(1);
+        } else {
+            counts.unclaimed = counts.unclaimed.saturating_add(1);
         }
-        if facts.pauses.contains(&ticket.id) && !facts.terminal(ticket) {
-            let count = counts.paused.get_or_insert(0);
-            *count = count.saturating_add(1);
-            continue;
-        }
-        let count = match facts.base_pickup(ticket) {
-            stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
-                counts.stopped.entry(stopped.key()).or_default()
-            }
-            Pickup::Held | Pickup::WaitingForUndo | Pickup::Paused => &mut counts.held,
-            // A design round with no terminal starts like a new start.
-            Pickup::NeedsDesign
-                if granted.contains(ticket.id.as_str()) && !facts.terminal(ticket) =>
-            {
-                next.push(ticket.id.as_str());
-                continue;
-            }
-            Pickup::NeedsDesign if waiting.contains(ticket.id.as_str()) => {
-                &mut counts.waiting_for_slot
-            }
-            Pickup::NeedsDesign => &mut counts.needs_design,
-            Pickup::InReview => &mut counts.in_review,
-            Pickup::WaitingOnYou => &mut counts.waiting_on_you,
-            Pickup::Building => &mut counts.building,
-            // A startable ticket starts only with a live grant.
-            Pickup::Unclaimed | Pickup::WaitingForSlot if granted.contains(ticket.id.as_str()) => {
-                next.push(ticket.id.as_str());
-                continue;
-            }
-            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted
-                if waiting.contains(ticket.id.as_str()) =>
-            {
-                &mut counts.waiting_for_slot
-            }
-            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => &mut counts.unclaimed,
-            Pickup::Map => continue,
-        };
-        *count = count.saturating_add(1);
     }
     (next, counts)
 }
@@ -750,7 +690,6 @@ fn text(
     out: &mut impl Write,
     capacity: &Capacity,
     slots: &BuildSettings,
-    parked: bool,
     next: &[&str],
     notes: &Notes<'_>,
 ) -> io::Result<()> {
@@ -833,11 +772,7 @@ fn text(
     if let Some(paused) = notes.paused {
         writeln!(out, "{paused}.")?;
     }
-    if parked {
-        writeln!(out, "Project parked. Do not start new builds.")
-    } else {
-        writeln!(out, "Next: {}", next.join(", "))
-    }
+    writeln!(out, "Next: {}", next.join(", "))
 }
 
 pub(super) fn collision_reason(verdict: &CollisionVerdict) -> String {
@@ -1047,7 +982,6 @@ mod tests {
             &mut out,
             &capacity,
             &settings,
-            false,
             &[],
             &Notes {
                 paused: None,
@@ -1086,7 +1020,6 @@ mod tests {
             &mut out,
             &capacity,
             &settings,
-            false,
             &[],
             &Notes {
                 paused: Some("Slots paused: history not saved (Permission denied)"),

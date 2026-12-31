@@ -3,7 +3,8 @@
 #[cfg(test)]
 mod tests {
     use docket_core::{
-        Repository, Role,
+        Repository,
+        column::{Actor, Change, Column, Event, Run},
         instruction::{self, Decision, Entry, Kind, Status},
     };
     use std::{fs, io::Write, path::Path};
@@ -321,26 +322,46 @@ mod tests {
     }
 
     #[test]
-    fn a_completed_resume_releases_the_stop_hold_once() {
+    fn a_completed_resume_clears_the_linked_board_stop_once() {
         let dir = repo();
         let root = dir.path();
         let stop = record_stop(root);
         stop_move(root, &stop, Status::Acting, "checking").unwrap();
         stop_move(root, &stop, Status::Done, "interrupted").unwrap();
-        let mut repo = Repository::load(root).expect("load");
-        repo.edit_go(TICKET, true, Some(Role::Owner))
-            .expect("approve");
+        let repo = Repository::load(root).expect("load");
+        let change = |cause, actor, public_reason| Change {
+            cause,
+            actor,
+            run: Run::Idle,
+            public_reason,
+            at: jiff::Timestamp::now(),
+        };
+        let ready = Repository::move_column(
+            root,
+            TICKET,
+            repo.get(TICKET).unwrap().column_move(),
+            change(Event::Schedule, Actor::Owner, None),
+        )
+        .unwrap();
         let target = format!("instruction:{stop}");
-        repo.hold(TICKET, "Owner stop", &target, "t1", &[])
-            .expect("hold");
-        assert!(Repository::load(root).unwrap().waits_on(TICKET, &target));
+        Repository::move_wait_column(
+            root,
+            TICKET,
+            &ready,
+            change(Event::Wait, Actor::Coordinator, Some("Owner stop")),
+            &target,
+        )
+        .unwrap();
         let resume = record(root, &instruction::resume_text(TICKET));
         outcome(root, &resume, Status::Seen, "read").unwrap();
         outcome(root, &resume, Status::Acting, "resuming").unwrap();
         let done =
             instruction::outcome(root, &entry(), &resume, Status::Done, "resumed", false).unwrap();
         assert!(done.released && done.written);
-        assert!(!Repository::load(root).unwrap().waits_on(TICKET, &target));
+        let repo = Repository::load(root).unwrap();
+        let card = repo.get(TICKET).unwrap().column_move().unwrap();
+        assert_eq!(card.column(), Column::Ready);
+        assert_eq!(card.wait_target(), None);
         let again =
             instruction::outcome(root, &entry(), &resume, Status::Done, "resumed", false).unwrap();
         assert!(!again.released && !again.written);

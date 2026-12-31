@@ -9,12 +9,9 @@ use std::{fs, io::Write, time::Duration};
 
 use crate::pulls::tests::HEAD;
 mod answered;
-mod backlog_groups;
-mod backlog_layout;
 mod board_lanes;
 mod checkins;
 mod colours;
-mod defect_pictures;
 mod design;
 mod divider;
 mod dock;
@@ -155,17 +152,13 @@ pub(super) fn bounds(cx: &gpui::App, label: &str) -> gpui::Bounds<gpui::Pixels> 
 #[test]
 fn split_preserves_ticket_while_answering() {
     use docket_wire::{Action, Reply, Response};
-    for view in [
-        Action::Board,
-        Action::List,
-        Action::Graph(None),
-        Action::Triage,
-    ] {
+    for view in [Action::Board, Action::List, Action::Graph(None)] {
         let mut s = Session::open();
         let (_, id) = s.ask(None);
         s.shell.update(&mut s.app, |shell, _| {
             shell.request(Request::Send(view));
-            let ticket = shell.state().screen;
+            let ticket = shell.state().tickets;
+            shell.request(Request::Send(Action::Question(id.clone())));
             let reply = shell
                 .request(Request::Send(Action::Answer(id, Response::Accept)))
                 .0;
@@ -219,7 +212,7 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
 #[test]
 fn repo_change_restores_evidence_and_blocks_stale_answers() {
     use docket_wire::{Action, Reply, Response};
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     let (store, id) = s.ask(None);
     s.shell.update(&mut s.app, |shell, _| {
         shell.request(Request::Send(Action::Evidence(id.clone(), 0)));
@@ -269,13 +262,13 @@ fn repo_switch_restores_question_draft_and_finder() {
             });
         })
         .expect("type answer");
-    s.hit("Triage");
+    s.hit("List");
     s.hit("beta");
     assert_eq!(s.state().question, None);
     s.hit("List");
     s.hit("Pull requests");
     s.hit("alpha");
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "List");
     assert_eq!(s.state().decisions, "Questions");
     assert_eq!(s.state().question, Some(id.clone()));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -303,7 +296,7 @@ const ALPHA_PULL: &str = "https://github.com/demo/alpha/pull/7";
 #[test]
 fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::sized(1198., 689.);
+    let mut s = Session::sized(1198., 689.).on_list();
     let long = SAMPLE.replace(
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
@@ -332,8 +325,10 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     let beta = SAMPLE.replace("alpha", "beta");
     stub(s.dir.path(), &format!("echo '{beta}'"));
     s.hit("beta");
-    s.draw();
-    assert_eq!(s.state().screen, "Pulls");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.shell
+        .update(&mut s.app, |shell, _| assert!(shell.desk.pull.is_none()));
+    s.hit("List");
     s.hit("Pull requests");
     s.hit("Approve");
     s.draw();
@@ -343,7 +338,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     stub(s.dir.path(), &format!("printf '%s' '{long}'"));
     s.hit("alpha");
     s.draw();
-    assert_eq!(s.state().screen, "PullReading");
+    assert_eq!(s.state().decisions, "PullReading");
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(
             shell.desk.pull.as_deref(),
@@ -364,7 +359,7 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
-    s.hit("Triage");
+    s.hit("List");
     assert_eq!(s.state().decisions, "PullReading");
     s.reveal("Questions", "‹");
     s.hit("Questions");
@@ -372,14 +367,14 @@ fn pull_card_survives_ticket_and_question_navigation() {
     s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     assert_eq!(s.state().screen, "PullReading");
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "List");
     s.hit("Approve");
 }
 #[test]
 fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
     use crate::pulls::tests::{SAMPLE, stub};
     for width in [760., 1198.] {
-        let mut s = Session::sized(width, 689.);
+        let mut s = Session::sized(width, 689.).on_list();
         let (store, _) = s.ask(None);
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.shell.update(&mut s.app, Shell::start_pulls);
@@ -398,7 +393,7 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
 #[test]
 fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::sized(1198., 490.);
+    let mut s = Session::sized(1198., 490.).on_list();
     let sample = SAMPLE.replace(
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Long paragraph.\\n\\n".repeat(30)),
@@ -447,11 +442,11 @@ fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
 }
 #[test]
 fn narrow_toggle_remembers_pulls() {
-    let mut s = Session::sized(750., 610.);
+    let mut s = Session::sized(750., 610.).on_list();
     s.hit("Decisions");
     s.hit("Pull requests");
     s.hit("Tickets");
-    assert_eq!(s.state().screen, "Home");
+    assert_eq!(s.state().screen, "List");
     s.hit("Decisions");
     assert_eq!(s.state().screen, "Pulls");
 }
@@ -460,11 +455,11 @@ fn narrow_remembers_ticket() {
     use docket_wire::Action;
     let mut s = Session::sized(859., 600.);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.request(Request::Send(Action::Triage));
+        shell.request(Request::Send(Action::List));
         shell.request(Request::Send(Action::Questions));
         let state = serde_json::to_value(shell.state()).expect("state");
         assert_eq!(state["layout"], "NarrowDecisions");
-        assert_eq!(state["tickets"], "Triage");
+        assert_eq!(state["tickets"], "List");
     });
 }
 mod step_results;
@@ -472,61 +467,28 @@ mod wake;
 pub(crate) use wake::isolated_case as isolated_herdr_case;
 
 #[test]
-fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
+fn ticket_reader_preserves_each_finder_and_needs_you_opens_questions() {
     let mut s = Session::sized(1198., 689.);
     drop(s.ask(None));
-    for finder in ["Graph", "Triage", "List", "Home"] {
+    for finder in ["Graph", "List", "Board"] {
         s.hit(finder);
         let before = s.state().tickets;
-        s.reveal("Work approvals", "›");
-        s.hit("Work approvals");
-        s.hit("read go test-1.1");
+        s.open_fixture_ticket("test-1.1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
         s.hit("Close");
         assert_eq!(s.state().tickets, before);
-        assert_eq!(s.state().screen, "Go");
-        s.hit("needs you alpha");
+        if finder == "Board" {
+            s.click_target("Open Review desk");
+            s.hit("Questions");
+        } else {
+            s.click_target("needs you alpha");
+        }
         assert_eq!(s.state().screen, "Questions");
     }
 }
 
 #[test]
-fn go_tab_reads_and_marks_in_the_selected_checkout() {
-    for width in [658., 860., 1198., 1600.] {
-        let mut s = Session::sized(width, 689.);
-        s.hit("needs you beta");
-        assert_eq!(s.state().decisions, "Go");
-        s.hit("read go test-1.1");
-        assert_eq!(s.state().close_to.as_deref(), Some("Go"));
-        s.hit("Close");
-        assert_eq!(s.state().screen, "Go");
-        let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
-        s.reveal_work_target("Approve");
-        s.hit("Approve");
-        assert!(mark.exists());
-        assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
-        s.reveal_work_target("Undo");
-        s.hit("Undo");
-        assert!(!mark.exists());
-        s.hit("alpha");
-        s.hit("Questions");
-        s.hit("beta");
-        assert_eq!(s.state().decisions, "Go");
-        assert_eq!(s.state().backlog_by_repo[&s.dir.path().join("beta")], 1);
-        let mut s = Session::sized(width, 689.);
-        s.hit("needs you beta");
-        let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
-        s.hit("Approve all ready");
-        assert!(!mark.exists());
-        s.hit("Confirm");
-        assert!(mark.exists());
-        s.hit("Undo");
-        assert!(!mark.exists());
-    }
-}
-
-#[test]
-fn foreign_blocker_opens_from_go_and_ticket_reader() {
+fn foreign_blocker_opens_from_the_ticket_reader() {
     for width in [658., 1198.] {
         let dir = tempfile::tempdir().expect("fixture");
         let mut model = Model::default();
@@ -565,23 +527,13 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
         shell.model = Some(model);
         let mut s = Session::with_shell(shell, dir, width, 689.);
-        if width < 800. {
-            s.hit("Decisions");
-        }
-        s.reveal("Work approvals", "›");
-        s.hit("Work approvals");
-        s.bounds("context aa-1: Work in beta");
-        s.hit("read go aa-1");
+        s.click_target("List");
+        s.hit("aa-1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
         s.hit("Waiting on bb-1");
         assert_eq!(s.state().repo.as_deref(), Some("beta"));
         assert_eq!(s.state().ticket_selection.as_deref(), Some("bb-1"));
-        s.hit("Close");
-        if width < 800. && !s.visible("Review desk") {
-            s.hit("Decisions");
-        }
-        s.hit("Work approvals");
-        s.bounds("context bb-1: Work in alpha");
+        s.bounds("Reader status Backlog");
     }
 }
 
@@ -644,12 +596,10 @@ mod reader_empty;
 mod reader_park;
 mod requests;
 mod results;
-mod scope_card;
 mod scroll_padding;
 mod stale_focus;
 mod stalled_asks;
 mod stalled_display;
-mod triage_page;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
@@ -661,11 +611,67 @@ fn decision_route(label: &str) -> Option<(&'static str, &'static str, Option<&'s
         "Questions" => Some(("Open", "Questions", Some("Review questions"))),
         "Your steps" => Some(("Open", "Your steps", Some("Review steps"))),
         "Pull requests" => Some(("Open", "Pull requests", Some("Review pull requests"))),
-        "Work approvals" => Some(("Open", "Go approvals", Some("Review work approvals"))),
         "Answered" => Some(("Done", "Questions", Some("Browse question history"))),
         "Inbox" => Some(("Open", "To read", None)),
         _ => None,
     }
+}
+
+fn schedule_card(root: &std::path::Path, id: &str) -> docket_core::column::Move {
+    use docket_core::column::{Actor, Change, Event, Run};
+    // First load performs the one-time migration; owner moves follow it.
+    let repo = docket_core::Repository::load(root).expect("load fixture before moving cards");
+    let expected = repo.get(id).expect("fixture card").column_move();
+    docket_core::Repository::move_column(
+        root,
+        id,
+        expected,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap_or_else(|error| panic!("schedule {id}: {error}"))
+}
+
+fn start_card(root: &std::path::Path, id: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    let ready = schedule_card(root, id);
+    docket_core::Repository::move_column(
+        root,
+        id,
+        Some(&ready),
+        Change {
+            actor: Actor::Coordinator,
+            cause: Event::PickUp,
+            run: Run::Running,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap_or_else(|error| panic!("start {id}: {error}"));
+}
+
+fn block_card(root: &std::path::Path, id: &str, reason: &str, target: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    let scheduled = schedule_card(root, id);
+    docket_core::Repository::move_wait_column(
+        root,
+        id,
+        &scheduled,
+        Change {
+            actor: Actor::Coordinator,
+            cause: Event::Wait,
+            run: Run::Idle,
+            public_reason: Some(reason),
+            at: jiff::Timestamp::now(),
+        },
+        target,
+    )
+    .unwrap_or_else(|error| panic!("wait for {target} on {id}: {error}"));
 }
 
 fn proposed_task(
@@ -683,6 +689,10 @@ fn proposed_task(
 impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)
+    }
+    fn on_list(mut self) -> Self {
+        self.hit("List");
+        self
     }
     fn assert_primary(&mut self, text: &str) {
         let primary = self.app.update(|cx| docket_platform::primary_text(cx));
@@ -814,8 +824,11 @@ impl Session {
         assert!(!self.state().all_projects);
     }
     fn reveal(&mut self, label: &str, edge: &str) {
-        if self.visible("Review desk") && decision_route(label).is_some() {
-            // Local queues no longer have an offscreen tab to reveal.
+        if !self.visible(label)
+            && decision_route(label).is_some()
+            && (self.visible("Review desk") || self.visible("Open Review desk"))
+        {
+            // `hit` opens the local Review desk and selects the queue.
             return;
         }
         for _ in 0..4 {
@@ -848,19 +861,6 @@ impl Session {
         assert_eq!(self.clipboard().as_deref(), Some(id), "{position:?}");
         assert!(self.visible(&format!("Copied {id}")));
     }
-    fn reader_action(&mut self, label: &str) {
-        self.shell.update(&mut self.app, |s, _| {
-            s.live = Some(std::collections::BTreeSet::new());
-        });
-        self.draw();
-        if label == "Approve" {
-            self.hit(label);
-        } else {
-            let id = self.state().selection.expect("ticket reader");
-            self.row_action(&id, label);
-        }
-        self.draw();
-    }
     fn open_fixture_ticket(&mut self, id: &str) {
         let reply = self.shell.update(&mut self.app, |shell, _| {
             shell
@@ -892,22 +892,6 @@ impl Session {
         assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
         self.draw();
     }
-    fn focus_fixture_epic(&mut self, id: &str) {
-        let graph_target = format!("tile-{id}");
-        if self.visible(&graph_target) {
-            self.hit(&graph_target);
-        } else {
-            let title = self.shell.update(&mut self.app, |shell, _| {
-                shell
-                    .repo()
-                    .and_then(|repo| repo.get(id))
-                    .expect("fixture epic")
-                    .title
-                    .clone()
-            });
-            self.hit(&title);
-        }
-    }
     fn filter_fixture_graph(&mut self, label: &str) {
         let selected = self
             .shell
@@ -920,8 +904,45 @@ impl Session {
         self.hit(&format!("{label} {id}"));
     }
     fn hit(&mut self, label: &str) {
+        if label == "All projects" && self.visible("Choose All projects") {
+            self.click_target("Choose All projects");
+            return;
+        }
+        if label == "Home" && !self.visible(label) && self.visible("Board") {
+            self.click_target("Board");
+            return;
+        }
+        if label == "All projects tab" && !self.visible(label) && self.visible("Project picker") {
+            self.click_target("Project picker");
+            self.click_target("Choose All projects");
+            return;
+        }
+        if !self.visible(label)
+            && self.visible("Project picker")
+            && self.shell.read_with(&self.app, |shell, _| {
+                shell.model.as_ref().is_some_and(|model| {
+                    model
+                        .repos
+                        .iter()
+                        .any(|row| crate::model::name(&row.root) == label)
+                })
+            })
+        {
+            self.click_target("Project picker");
+            self.click_target(&format!("Choose {label}"));
+            return;
+        }
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.
+        if (matches!(label, "Needs you" | "Decisions") || decision_route(label).is_some())
+            && !self.visible("Review desk")
+            && self.visible("Open Review desk")
+        {
+            self.click_target("Open Review desk");
+            if matches!(label, "Needs you" | "Decisions") {
+                return;
+            }
+        }
         if self.visible("Review desk") {
             match label {
                 "Needs you" => {
@@ -976,10 +997,7 @@ impl Session {
             }
         }
         // A remote or watched queue can still have a whole-tab edge.
-        if matches!(label, "Pull requests" | "Work approvals")
-            && !self.visible(label)
-            && self.visible("›")
-        {
+        if label == "Pull requests" && !self.visible(label) && self.visible("›") {
             self.reveal(label, "›");
         }
         // A project row's tools show on the hovered row, so reach for them the way a hand does.
@@ -1075,16 +1093,6 @@ impl Session {
     fn click(&mut self, x: f32, y: f32) {
         self.press(x, y);
         self.release(x, y);
-    }
-    fn click_graph(&mut self, label: &str) {
-        let point = self.shell.update(&mut self.app, |shell, _| {
-            *shell
-                .graph
-                .graph_targets
-                .get(label)
-                .expect("rendered graph target")
-        });
-        self.click(point.x.into(), point.y.into());
     }
     fn graph(&mut self) {
         self.hit("Graph");
@@ -1526,7 +1534,8 @@ fn unreadable_repo_alerts_once_and_recovers_on_reload() {
 #[test]
 fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
     use crate::pulls::tests::stub;
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
+    s.hit("Questions");
     let (tx, rx) = std::sync::mpsc::channel();
     stub(s.dir.path(), "echo '[]'");
     s.shell.update(&mut s.app, |shell, cx| {
@@ -1589,7 +1598,7 @@ fn desktop_alerts_report_denial_once_and_stop_sending() {
 #[test]
 fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     let (tx, rx) = std::sync::mpsc::channel();
     stub(s.dir.path(), "echo '[]'");
     s.shell.update(&mut s.app, |shell, cx| {
@@ -1704,7 +1713,7 @@ fn host_link_opens_the_selected_checkout_even_without_rows() {
 #[test]
 fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     let alpha = s.dir.path().join("alpha");
     let beta = s.dir.path().join("beta");
     let both = format!(
@@ -1716,7 +1725,10 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
         shell.pulls.path = Some(s.dir.path().into());
     });
     s.hit("Pull requests");
-    s.draw();
+    s.hit("beta");
+    s.hit("List");
+    s.hit("Pull requests");
+    s.hit("alpha");
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "echo '[]'");
     s.hit("beta");
@@ -2272,71 +2284,29 @@ fn approve_pull_preserves_open_confirm() {
     );
 }
 #[test]
-fn go_failure_explains_a_busy_checkout_and_can_retry() {
-    let mut s = Session::open();
-    s.ask(None);
-    let lock = s.dir.path().join("alpha/.git/.docket-write-lock");
-    fs::create_dir(&lock).expect("busy");
-    s.open_fixture_ticket("test-1.1");
-    s.draw();
-    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.reader_action("Approve");
-    assert!(
-        s.visible("Not saved. Another write has locked this repo. Try again.")
-            || s.visible("reader error")
-    );
-    s.draw();
-    s.assert_ink("reader error", |t| t.colors[2]);
-    fs::remove_dir(lock).expect("unlock");
-    s.draw();
-    s.reader_action("Approve");
-    assert!(!s.visible("reader error"));
-    s.shell.update(&mut s.app, |shell, _| {
-        assert!(shell.evidence.error.is_none());
-        assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
-    });
-}
+fn board_move_explains_a_busy_checkout_and_can_retry() {
+    use docket_core::column::Column;
 
-#[test]
-fn drawer_go_click_updates_queue_and_logs_both_directions() {
-    let mut session = Session::open();
-    let root = session.dir.path().join("alpha");
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&root)
-            .status()
-            .expect("git")
-            .success()
-    );
-    session.open_fixture_ticket("test-1.1");
-    session.draw();
-    let ready = || {
-        docket_core::Repository::load(&root)
-            .expect("load")
-            .ready_go(None, None)
-            .len()
-    };
-    session.reader_action("Approve");
-    assert_eq!(ready(), 1);
-    session.draw();
-    session.reader_action("Remove approval");
-    assert_eq!(ready(), 0);
-    for name in ["Go", "Ungo"] {
-        assert!(session.records().iter().any(|r| {
-            matches!(&r.detail, Detail::Navigation(t) if t.event == name
-                && t.target.as_deref() == Some("test-1.1") && t.refused.is_none())
-        }));
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let lock = root.join(".git/.docket-write-lock");
+    fs::create_dir(&lock).expect("busy");
+    s.click_target("Column Backlog");
+    saved_board::drag_card(&mut s, "test-1.1", "Ready");
+    let message = "Another write has locked this repo";
+    for _ in 0..100 {
+        if s.visible(message) {
+            break;
+        }
+        s.wait(10);
+        std::thread::yield_now();
+        s.draw();
     }
-    session.draw();
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.title = "Changed scope".into();
-        Ok(ticket)
-    })
-    .expect("concurrent update");
-    session.reader_action("Approve");
-    assert_eq!(ready(), 0);
+    s.bounds(message);
+    assert_eq!(saved_board::saved(&root, "test-1.1"), Column::Backlog);
+    fs::remove_dir(lock).expect("unlock");
+    saved_board::drag_card(&mut s, "test-1.1", "Ready");
+    saved_board::moved(&mut s, &root, "test-1.1", Column::Ready);
 }
 
 #[test]
@@ -2457,7 +2427,7 @@ fn right_reader_replaces_then_returns_to_open_pull() {
 }
 #[test]
 fn right_reader_focus_narrow_and_repo_change() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     s.hit("Hide decisions");
     s.open_fixture_ticket("test-1.1");
     assert!(!s.visible("Questions"));
@@ -2469,6 +2439,9 @@ fn right_reader_focus_narrow_and_repo_change() {
     assert_eq!(s.state().decisions, "Questions");
     s.hit("alpha");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    assert_eq!(s.state().layout, "Focused");
+    assert_eq!(s.state().ticket_selection, None);
+    s.hit("Show decisions");
     s.hit("Questions");
     assert_eq!(s.state().ticket_selection, None);
     let (_, id) = s.ask(None);
@@ -2548,6 +2521,7 @@ fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
     use docket_core::question::Action;
     let mut session = Session::open();
     session.hit("beta");
+    session.hit("List");
     let alpha = session.dir.path().join("alpha");
     let beta = session.dir.path().join("beta");
     let counts = |session: &mut Session, expected| {
@@ -2985,9 +2959,9 @@ fn drawer_document_and_back_from_both_screens() {
         test.open_fixture_ticket("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
-        assert!(test.visible("reader footer"));
+        assert!(test.visible("Chat about this"));
         test.hit("brief.md");
-        assert!(!test.visible("reader footer"));
+        assert!(!test.visible("Chat about this"));
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }
@@ -3006,7 +2980,8 @@ fn build_limit_click_survives_an_in_flight_reload() {
         model.add_repo(docket_core::Repository::load(&root).expect("load"));
         model
     };
-    s.hit("Set limit for all projects");
+    s.hit("List");
+    s.hit("build indicator");
     let started = std::time::Instant::now();
     let stale = snapshot();
     s.hit("Repo (test)-+");
@@ -3028,7 +3003,8 @@ fn build_limit_click_survives_an_in_flight_reload() {
 #[test]
 fn build_limit_clicks_before_redraw_accumulate() {
     let mut s = Session::open();
-    s.hit("Set limit for all projects");
+    s.hit("List");
+    s.hit("build indicator");
     let position = s.bounds("Repo (test)-+").center();
     s.app
         .update_window(s.handle.into(), |_, window, cx| {
@@ -3063,12 +3039,12 @@ fn build_limit_clicks_before_redraw_accumulate() {
 
 #[test]
 fn builds_button_opens_limit_controls() {
-    let mut session = Session::open();
+    let mut session = Session::open().on_list();
     let path = session.dir.path().join("config.toml");
     session.shell.update(&mut session.app, |shell, _| {
         shell.model.as_mut().expect("loaded").config_path = path.clone();
     });
-    session.hit("Set limit for all projects");
+    session.hit("build indicator");
     session.draw();
     assert!(session.records().iter().any(
         |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
@@ -3163,13 +3139,16 @@ fn clicks_name_the_list_ticket_repo_and_controls() {
 #[test]
 fn graph_frames_stop_for_idle_reduced_and_hidden_views() {
     let mut test = Session::open();
+    let root = test.dir.path().join("alpha");
     test.graph();
     let pending = |test: &mut Session| {
         test.shell
             .update(&mut test.app, |s, _| s.graph.frame_pending())
     };
     assert!(!pending(&mut test));
+    start_card(&root, "test-1.1");
     test.shell.update(&mut test.app, |s, _| {
+        s.model.as_mut().unwrap().repos[0] = docket_core::Repository::load(&root).unwrap().into();
         s.live = Some(std::collections::BTreeSet::from([String::from("test-1.1")]));
         s.graph.invalidate();
     });

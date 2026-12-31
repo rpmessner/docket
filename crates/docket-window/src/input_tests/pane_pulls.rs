@@ -27,7 +27,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         if width == 658 {
             fs::remove_file(bin.join("resting")).unwrap();
         }
-        let mut s = Session::sized(f32::from(width), 480.);
+        let mut s = Session::sized(f32::from(width), 480.).on_list();
         let (store, id) = s.ask(None);
         let config = s.dir.path().join("config.toml");
         writeln!(

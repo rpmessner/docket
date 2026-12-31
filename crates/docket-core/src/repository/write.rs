@@ -5,22 +5,10 @@ use docket_platform::write_lock::WriteLock;
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
-mod batch;
-mod decision;
-mod epic_park;
-pub use epic_park::{EpicParkPreview, EpicRestore, EpicRestoreReceipt, ParkedEpic};
-mod withdrawal;
-pub use withdrawal::Withdrawal;
-mod keep;
-mod triage;
-pub use batch::GoReceipt;
-pub use triage::{Triage, TriageReceipt, WindowTriageUndo};
-
 enum Proposal {
     Required,
     IfWaiting,
     Exempt,
-    ParkEpic,
 }
 
 const WRITE_LOCK: &str = ".docket-write-lock";
@@ -56,6 +44,7 @@ impl Repository {
             ticket_type: crate::TicketType::Task,
             record: crate::ticket::Record::new(crate::Status::Open, ""),
             column_move: None,
+            previous_wait: None,
             priority: 2,
             parent,
             blocked_by: Vec::new(),
@@ -124,17 +113,11 @@ impl Repository {
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
-                let mut ticket = edit(repo)?;
+            Self::write_record(root, dir, |repo| {
+                let ticket = edit(repo)?;
                 let previous = repo.get(&ticket.id);
                 crate::question::review::check_write(root, repo, previous, &ticket)?;
-                if ticket.is_backlogged() && previous.and_then(Ticket::own_go).is_some() {
-                    return Err(std::io::Error::other(format!(
-                        "Only the owner can park marked work. Run docket triage {} park --owner",
-                        ticket.id
-                    )));
-                }
-                let proposal = repo.proposal_policy(previous, &ticket);
+                let proposal = Self::proposal_policy(previous, &ticket);
                 if !matches!(proposal, Proposal::Required)
                     && let Some(old) = previous
                 {
@@ -148,113 +131,13 @@ impl Repository {
                         crate::work_approval::require_specified(&ticket)?;
                     }
                 }
-                if ticket.is_backlogged() && !previous.is_some_and(Ticket::is_backlogged) {
-                    ticket.park("Deferred by request");
-                }
                 Ok((ticket, proposal))
             })
-            .map(|(ticket, _)| ticket)
         })
     }
 
-    /// File one fresh ticket and publish a message grant last under the same lock.
-    /// # Errors
-    /// Rejects missing provenance, existing or non-open work and incomplete proposals.
-    pub fn file_request(
-        root: &Path,
-        quote: &str,
-        create: impl FnOnce(&Self) -> std::io::Result<Ticket>,
-    ) -> Result<Ticket, RepositoryError> {
-        use crate::owner_request::{Event, Request, State, step};
-        use crate::ticket::{GoMark, Source};
-        let terminal = match std::env::var("HC_TERMINAL_ID") {
-            Ok(id) if !id.trim().is_empty() => id,
-            _ => {
-                return Err(invalid(
-                    root,
-                    "--owner-request requires HC_TERMINAL_ID; file normally instead",
-                ));
-            }
-        };
-        if quote.trim().is_empty() {
-            return Err(invalid(root, "--owner-request requires a nonblank quote"));
-        }
-        Self::with_store(root, |dir| {
-            let go = dir.join(crate::store_paths::GO);
-            let history = go.join("history");
-            let (ticket, _) = Self::write_locked(root, dir, |repo| {
-                let mut t = create(repo)?;
-                crate::question::review::check_write(root, repo, None, &t)?;
-                let state = if repo.get(&t.id).is_some()
-                    || go.join(&t.id).try_exists()?
-                    || history.join(&t.id).try_exists()?
-                {
-                    State::OwnerApproved
-                } else {
-                    State::NotFiled
-                };
-                step(state, Event::File)
-                    .map_err(|_existing| std::io::Error::other("request requires a new ticket"))?;
-                if t.ticket_type == crate::TicketType::Epic || t.status() != crate::Status::Open {
-                    return Err(std::io::Error::other(
-                        "request requires one open non-epic ticket",
-                    ));
-                }
-                let record = Request {
-                    id: t.id.clone(),
-                    terminal,
-                    quote: quote.to_owned(),
-                    at: jiff::Timestamp::now().to_string(),
-                };
-                t.load_mark(GoMark {
-                    by: Source::OwnerRequest,
-                    at: record.at.clone(),
-                    request: Some(record),
-                });
-                Ok((t, Proposal::Required))
-            })?;
-            let publish = || {
-                for folder in [&go, &history] {
-                    if folder.is_symlink() {
-                        return Err(invalid(folder, "expected a directory"));
-                    }
-                    if !folder.is_dir() {
-                        fs::create_dir(folder).map_err(|e| io(folder, e))?;
-                    }
-                }
-                let record = ticket
-                    .owner_request()
-                    .ok_or_else(|| invalid(root, "missing request"))?;
-                let text =
-                    serde_json::to_string(record).map_err(|e| invalid(root, e.to_string()))?;
-                let mark = ticket
-                    .own_go()
-                    .ok_or_else(|| invalid(root, "missing approval"))?;
-                let path = go.join(&ticket.id);
-                let data = super::store::encode(&path, mark)?;
-                Self::publish(
-                    &history.join(&ticket.id),
-                    &text,
-                    false,
-                    "request history",
-                    || Ok(()),
-                )?;
-                Self::publish(&path, &data, false, "request approval", || Ok(()))?;
-                Ok(())
-            };
-            publish().map_err(|error| {
-                super::store::forget_filer(dir, &ticket.id);
-                super::store::remove(&root.join("tickets").join(format!("{}.md", ticket.id)))
-                    .err()
-                    .unwrap_or(error)
-            })?;
-            Ok(ticket)
-        })
-    }
-
-    // Check both sides: replacing Notes can hide a waiting row, and reconciliation
-    // can move a previously approved ticket back to New.
-    fn proposal_policy(&self, previous: Option<&Ticket>, ticket: &Ticket) -> Proposal {
+    // Check both sides: replacing Notes can remove a historical deferral.
+    fn proposal_policy(previous: Option<&Ticket>, ticket: &Ticket) -> Proposal {
         let Some(old) = previous else {
             return Proposal::Required;
         };
@@ -272,7 +155,7 @@ impl Repository {
         {
             return Proposal::Exempt;
         }
-        if self.waiting_for_approval(old) {
+        if crate::work_approval::needs_proposal(old) {
             Proposal::Required
         } else {
             Proposal::IfWaiting
@@ -284,7 +167,7 @@ impl Repository {
     /// Refuses a missing ticket or failed write.
     pub fn note(root: &Path, id: &str, actor: &str, text: &str) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
+            Self::write_record(root, dir, |repo| {
                 let mut ticket = repo
                     .get(id)
                     .cloned()
@@ -292,7 +175,6 @@ impl Repository {
                 ticket.add_note(actor, text);
                 Ok((ticket, Proposal::Exempt))
             })
-            .map(|(ticket, _)| ticket)
         })
     }
 
@@ -306,7 +188,7 @@ impl Repository {
         build: impl FnOnce(&Ticket) -> Result<Option<String>, String>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
+            Self::write_record(root, dir, |repo| {
                 let mut ticket = repo
                     .get(id)
                     .cloned()
@@ -316,7 +198,6 @@ impl Repository {
                 }
                 Ok((ticket, Proposal::Exempt))
             })
-            .map(|(ticket, _)| ticket)
         })
     }
 
@@ -379,158 +260,55 @@ impl Repository {
         Ok(text)
     }
 
-    fn check_mark(&self, ticket: &Ticket, mark: &Path) -> Result<(), RepositoryError> {
-        if ticket.ticket_type == crate::TicketType::Epic
-            && self
-                .get(&ticket.id)
-                .and_then(Ticket::owner_request)
-                .is_some()
-        {
-            return Err(invalid(mark, "a message approval cannot cover an epic"));
-        }
-        if self.conflicts.contains(&ticket.id) {
-            return Err(invalid(
-                &self.root,
-                format!(
-                    "Backlog has a Go mark. First run docket go {} --clear --owner",
-                    ticket.id
-                ),
-            ));
-        }
-        if !ticket.is_backlogged()
-            && self.legacy.contains_key(&ticket.id)
-            && self.get(&ticket.id).is_some_and(|t| t.own_go().is_some())
-            && !mark.try_exists().map_err(|e| io(mark, e))?
-        {
-            return Err(invalid(
-                &self.root,
-                "ask the owner to run docket go --migrate before editing this ticket",
-            ));
-        }
-        Ok(())
-    }
-
-    fn write_locked(
+    // A ticket edit does not alter a saved card or any migration input.
+    fn write_record(
         root: &Path,
         store: &Path,
         edit: impl FnOnce(&Self) -> std::io::Result<(Ticket, Proposal)>,
-    ) -> Result<(Ticket, Option<TriageReceipt>), RepositoryError> {
+    ) -> Result<Ticket, RepositoryError> {
         let mut sources = BTreeMap::new();
         let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
         let (ticket, proposal) = edit(&repo).map_err(|error| io(root, error))?;
-        if !ticket.unmarked() && repo.get(&ticket.id) == Some(&ticket) {
-            if matches!(proposal, Proposal::Required) {
-                crate::work_approval::require(&ticket).map_err(|e| io(root, e))?;
-            }
-            return Ok((ticket, None));
-        }
-        let mark = store.join(crate::store_paths::GO).join(&ticket.id);
-        repo.check_mark(&ticket, &mark)?;
-        let closing = ticket.status() == crate::Status::Closed || repo.stale.contains(&ticket.id);
-        let added = ticket.blocked_by.iter().any(|id| {
-            repo.get(&ticket.id)
-                .is_none_or(|old| !old.blocked_by.contains(id))
-        });
         let id = ticket.id.clone();
-        let affected = repo.affected(Some(&id));
-        let reason = repo.edit_reason(&ticket);
-        let epic = if matches!(proposal, Proposal::ParkEpic) {
-            repo.get(&id).cloned().map(|epic| {
-                let approval = repo.go_source(&id).and_then(|source| {
-                    source
-                        .own_go()
-                        .cloned()
-                        .map(|mark| (source.id.clone(), mark))
-                });
-                (epic, approval)
-            })
-        } else {
-            None
-        };
-        repo.tickets.insert(id.clone(), ticket);
+        let added_dep = ticket.blocked_by.iter().any(|blocker| {
+            repo.get(&id)
+                .is_none_or(|old| !old.blocked_by.contains(blocker))
+        });
+        let previous = repo.tickets.insert(id.clone(), ticket);
         repo.validate()?;
-        let mut parked = repo.reconcile(affected, &reason);
-        parked.retain(|other| other != &id);
         repo.resolve_blockers();
         let ticket = repo
-            .get(&id)
-            .cloned()
+            .tickets
+            .remove(&id)
             .ok_or_else(|| invalid(root, "missing edited ticket"))?;
         if matches!(proposal, Proposal::Required)
-            || (matches!(proposal, Proposal::IfWaiting) && repo.waiting_for_approval(&ticket))
+            || (matches!(proposal, Proposal::IfWaiting)
+                && crate::work_approval::needs_proposal(&ticket))
         {
             crate::work_approval::require(&ticket).map_err(|error| io(root, error))?;
         }
-        let text = Self::checked_text(root, &ticket)?;
-        let dir = root.join("tickets");
-        let path = dir.join(format!("{}.md", ticket.id));
-        let original = sources.get(&path);
-        if original == Some(&text) {
-            return Ok((ticket, None));
-        }
-        if added
-            && let Some((_, reason)) = repo
-                .dependency_errors
-                .iter()
-                .find(|(id, _)| id == &ticket.id)
+        let path = root.join("tickets").join(format!("{id}.md"));
+        if added_dep
+            && let Some((_, reason)) = repo.dependency_errors.iter().find(|(key, _)| key == &id)
         {
             return Err(invalid(&path, reason.clone()));
         }
-        let mut cascade = decision::Parking::default();
-        let mut epic_park = None;
-        Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
-            let mut current = BTreeMap::new();
-            Self::load_snapshot(root, Some(&mut current), Some(store))?;
-            if current != sources {
-                return Err(invalid(root, "tickets changed since read"));
-            }
-            let edits = repo.parking_edits(&parked)?;
-            if let Some((epic, approval)) = epic {
-                epic_park = Some(epic_park::save(
-                    &repo, &epic, approval, &sources, &text, &edits,
-                )?);
-            }
-            cascade = Self::save_edits(edits, &sources)?;
-            Ok(())
-        })
-        .map_err(|e| cascade.rollback(e))?;
-        if original.is_none() {
-            super::store::record_filer(store, &ticket.id);
+        if previous.as_ref() == Some(&ticket) {
+            return Ok(ticket);
         }
-        let receipt = sources.remove(&path).map(|before| {
-            let mut receipt = TriageReceipt::new(path, before, text);
-            receipt.epic_park = epic_park;
-            receipt
-        });
-        if closing {
-            if Self::is_main_checkout(root)? {
-                super::store::remove(&mark)?;
-                super::store::forget_filer(store, &ticket.id);
-            }
-        } else if ticket.is_backlogged()
-            && let Some(saved) = &receipt
-        {
-            repo.revoke_parked_mark(&ticket.id, store, &mark, saved, &cascade)?;
+        let text = Self::checked_text(root, &ticket)?;
+        let original = sources.get(&path);
+        if original != Some(&text) {
+            Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
+                let mut current = BTreeMap::new();
+                Self::load_snapshot(root, Some(&mut current), Some(store))?;
+                if current != sources {
+                    return Err(invalid(root, "tickets changed since read"));
+                }
+                Ok(())
+            })?;
         }
-        Ok((ticket, receipt))
-    }
-
-    fn revoke_parked_mark(
-        &self,
-        id: &str,
-        store: &Path,
-        mark: &Path,
-        saved: &TriageReceipt,
-        cascade: &decision::Parking,
-    ) -> Result<(), RepositoryError> {
-        let consume = self.legacy.get(id).map_or(Ok(()), |old| {
-            super::store::save(&store.join(crate::store_paths::MIGRATED).join(id), &old.at)
-        });
-        if let Err(error) = consume.and_then(|()| super::store::remove(mark)) {
-            saved.restore_ticket()?;
-            return Err(cascade.rollback(error));
-        }
-        Ok(())
+        Ok(ticket)
     }
 
     fn stage(

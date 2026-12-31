@@ -1,8 +1,4 @@
-use crate::{
-    Shell, kit,
-    theme::{Icon, Theme},
-    view::FooterFit,
-};
+use crate::{Shell, kit, theme::Theme, view::FooterFit};
 use docket_core::{
     Repository,
     coordinator::{
@@ -10,7 +6,7 @@ use docket_core::{
         link::{Effect, Event, Link, State, step},
     },
 };
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Div, div, prelude::*, rgb};
 use std::path::Path;
 
 fn initiative_button(
@@ -109,68 +105,7 @@ fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
     Coverage { label, action }
 }
 
-// Keep the full label's intrinsic width for flex layout. Only the final slot knows
-// what remains after the ticket number, counts, action and build controls.
-fn fitted(
-    id: impl Into<gpui::ElementId>,
-    full: String,
-    short: &'static str,
-    t: Theme,
-) -> gpui::Stateful<Div> {
-    let tip = full.clone();
-    let measure = div().opacity(0.).child(full.clone());
-    let text = gpui::canvas(
-        move |bounds, window, cx| {
-            let style = window.text_style();
-            let line = window.text_system().shape_line(
-                full.clone().into(),
-                style.font_size.to_pixels(window.rem_size()),
-                &[style.to_run(full.len())],
-                None,
-            );
-            let shown = if line.width <= bounds.size.width {
-                full
-            } else {
-                short.to_owned()
-            };
-            let mut label = div()
-                .w(bounds.size.width)
-                .truncate()
-                .map(crate::hit!(format!("shown {shown}")))
-                .child(shown)
-                .into_any_element();
-            label.prepaint_as_root(
-                bounds.origin,
-                bounds.size.map(gpui::AvailableSpace::Definite),
-                window,
-                cx,
-            );
-            label
-        },
-        |_, mut label, window, cx| label.paint(window, cx),
-    )
-    .absolute()
-    .inset_0();
-    div()
-        .id(id)
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .aria_label(tip.clone())
-        .tooltip(move |_, cx| cx.new(|_| super::Tip(tip.clone(), t)).into())
-        .child(measure)
-        .child(text)
-}
-
 impl Coverage {
-    fn short(&self) -> &'static str {
-        match self.label {
-            "Covered by the repo coordinator" => "Covered",
-            "Own coordinator · Live" => "Own coordinator",
-            label => label.split_once(" · ").map_or(label, |(short, _)| short),
-        }
-    }
-
     fn detail(&self, link: &Link) -> String {
         if matches!(link.route, Route::Ambiguous { .. }) {
             format!("{}. Remove the extra coordinator label.", self.label)
@@ -208,35 +143,6 @@ impl Shell {
             link.state(false),
             repo.route.own_address().is_some(),
         ))
-    }
-
-    pub(crate) fn coverage_chip(&self, repo: &Repository, ticket: &str, t: Theme) -> Option<Div> {
-        let id = repo.initiative(ticket)?;
-        let coverage = self.coverage(&repo.root, id)?;
-        let color = coverage.color(t);
-        Some(
-            div()
-                .flex()
-                .min_w_0()
-                .max_w_full()
-                .items_center()
-                .gap_1()
-                .px(px(6.))
-                .rounded(px(4.))
-                .bg(rgb(t.wash(color, 12)))
-                .text_color(rgb(color))
-                .text_size(px(12.))
-                .line_height(px(19.))
-                .whitespace_nowrap()
-                .child(Icon::Terminal.draw(13., color))
-                .child(fitted(
-                    gpui::SharedString::from(format!("coverage-{ticket}")),
-                    coverage.label.into(),
-                    coverage.short(),
-                    t,
-                ))
-                .map(crate::hit!(format!("cover {id}"))),
-        )
     }
 
     fn selected_initiative(&self) -> Option<&str> {

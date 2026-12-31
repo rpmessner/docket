@@ -1,12 +1,12 @@
 //! Jev scores (docs/specs/build-slots.md, decisions 16, 17 and 25).
 //!
-//! An opted-in project's open, approved ticket is scored once per ticket text
-//! before it starts: the model it needs and its size bucket, as two Choices in
-//! one request. Records live beside the Go marks in Git's common directory and
-//! outlive them. Ranking reads stored records only; nothing here runs at slot
+//! An opted-in project's Ready card is scored once per ticket text before it
+//! starts: the model it needs and its size bucket, as two Choices in one
+//! request. Records live in Git's common directory and outlast the card's Ready
+//! interval. Ranking reads stored records only; nothing here runs at slot
 //! time. The request itself goes through a [`Scorer`]; tests use [`Fake`].
 use crate::{
-    Decision, Repository, RepositoryError, Status, TicketType,
+    Repository, RepositoryError, Status,
     repository::{invalid, io},
     slots::Size,
     store_paths, valid_id,
@@ -469,12 +469,12 @@ fn save(dir: &Path, id: &str, record: &JevScore) -> Result<(), RepositoryError> 
     docket_platform::write_private_atomic(dir, &path, text.as_bytes()).map_err(|e| io(&path, e))
 }
 
-/// Tickets due a score: open (not started), approved, not epics, in the main
-/// checkout, whose text has no score yet.
+/// Ready cards with no score for their current text. Never score a legacy
+/// claim that already started.
 fn due(repo: &Repository, records: &BTreeMap<String, JevScore>) -> Vec<(String, String)> {
-    repo.list(Some(Status::Open.as_str()), None)
+    repo.ready_cards(None, None)
         .into_iter()
-        .filter(|t| t.ticket_type != TicketType::Epic && matches!(t.decision(), Decision::Go(_)))
+        .filter(|ticket| ticket.schedulable() && ticket.status() != Status::InProgress)
         .filter_map(|ticket| {
             let text = state(ticket);
             let scored = records
@@ -554,8 +554,8 @@ pub fn set_override(
     })
 }
 
-/// After a Go or a ticket edit: score what is due with this machine's
-/// settings and the hosted scorer. Best effort; Go never waits on its result.
+/// After a ticket write or check, score Ready work with this machine's settings.
+/// Scoring is best-effort and never modifies the saved card.
 pub fn after_write(root: &Path) {
     let Ok(settings) = docket_platform::window_config().and_then(|config| Settings::read(&config))
     else {

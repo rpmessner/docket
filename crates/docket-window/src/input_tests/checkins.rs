@@ -208,7 +208,7 @@ fn configure_checkins(s: &mut Session, registry: Result<Registry, String>, open:
 #[test]
 fn footer_trigger_toggles_popover_mutually_excludes_limits_and_dismisses_on_escape_and_outside_click()
  {
-    let mut s = Session::sized(1198., 810.);
+    let mut s = Session::sized(1198., 810.).on_list();
     configure_checkins(&mut s, Ok(failed_registry()), false);
 
     assert!(s.visible("Check-ins: 1 failed"));
@@ -227,7 +227,7 @@ fn footer_trigger_toggles_popover_mutually_excludes_limits_and_dismisses_on_esca
     s.release(inside.x.into(), inside.y.into());
     assert!(s.visible("checkins popover"));
 
-    s.hit("Set limit for all projects");
+    s.hit("build indicator");
     assert!(!s.visible("checkins popover"));
     assert!(s.visible("Global-+"));
 
@@ -260,7 +260,7 @@ fn footer_trigger_toggles_popover_mutually_excludes_limits_and_dismisses_on_esca
 
 #[test]
 fn unreadable_registry_shows_notice_and_never_claims_zero_enrolled() {
-    let mut s = Session::sized(1198., 810.);
+    let mut s = Session::sized(1198., 810.).on_list();
     configure_checkins(
         &mut s,
         Err("Could not read machine check-ins.".into()),
@@ -287,7 +287,7 @@ fn large_fleet_caps_popover_list_height_with_scroll() {
             "2026-12-17T19:58:00Z",
         ));
     }
-    let mut s = Session::sized(1198., 810.);
+    let mut s = Session::sized(1198., 810.).on_list();
     configure_checkins(&mut s, Ok(apply_all(&reports)), true);
     assert!(s.visible("Check-ins: 8 current"));
     let list = s.bounds("checkins list");
@@ -302,7 +302,7 @@ fn large_fleet_caps_popover_list_height_with_scroll() {
 
 #[test]
 fn narrow_658_footer_fits_checkins_trigger_without_clipping() {
-    let mut s = Session::sized(658., 810.);
+    let mut s = Session::sized(658., 810.).on_list();
     configure_checkins(&mut s, Ok(failed_registry()), false);
     let panel = s.bounds("footer panel");
     let trigger = s.bounds("1 failed");

@@ -250,10 +250,6 @@ impl Shell {
         let mut body = div().flex().flex_1().min_h_0();
         if self.screen.list() {
             body = body.child(self.list_view(t, cx));
-        } else if self.screen.backlog() {
-            body = body.child(self.backlog_view(t, cx));
-        } else if self.screen.triage() {
-            body = body.child(self.triage_view(t, cx));
         } else if self.screen.graph() {
             body = body.child(
                 div()
@@ -268,21 +264,14 @@ impl Shell {
     }
     fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let [questions, steps, pulls, approvals] = self.project_counts(index);
-        let approvals = if self.saved_columns_view() {
-            0
-        } else {
-            approvals
-        };
+        let [questions, steps, pulls, _] = self.project_counts(index);
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
-        } else if questions > 0 {
-            Event::ShowQuestions
-        } else if steps > 0 {
+        } else if questions == 0 && steps > 0 {
             Event::ShowSteps
         } else {
-            Event::ShowGo
+            Event::ShowQuestions
         };
         if self.repo != index || self.all_projects() {
             self.change_repo(index);
@@ -295,9 +284,9 @@ impl Shell {
             self.begin_visit();
             self.desk.pull = None;
         }
-        if event == Event::ShowGo && approvals == 0 && self.project_review_count(index) > 0 {
+        if pulls == 0 && questions == 0 && steps == 0 && self.project_review_count(index) > 0 {
             self.show_results(cx);
-        } else if event != Event::ShowGo || !self.saved_columns_view() {
+        } else {
             self.navigate(event, cx);
         }
     }
@@ -437,25 +426,13 @@ impl Shell {
             });
         }
         root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-            if s.backlog
-                .editor
-                .as_ref()
-                .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
-                || s.composer_focused(window, cx)
-            {
-                return;
-            }
-            if !s.saved_columns_view() && s.first_open_key(e, window, cx) {
-                cx.stop_propagation();
-                window.prevent_default();
+            if s.composer_focused(window, cx) {
                 return;
             }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if !s.first_escape(window, cx) {
-                    s.navigate(Event::Close, cx);
-                }
+                s.navigate(Event::Close, cx);
             } else if e.keystroke.key == "tab" {
                 if e.keystroke.modifiers.shift {
                     window.focus_prev(cx);
@@ -1025,7 +1002,7 @@ impl Shell {
                     .into_iter()
                     .map(|n| div().map(crate::hit!(n)).px_4().text_sm().child(n)),
             );
-        } else if !self.screen.triage() {
+        } else {
             body = div()
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));
@@ -1280,13 +1257,13 @@ impl Shell {
                     && self.decisions_visible()
                     && (matches!(
                         self.desk.decision,
-                        State::Go | State::Steps | State::Pulls | State::PullReading
+                        State::Steps | State::Pulls | State::PullReading
                     ) || self.desk.mail.active
                         || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                         if s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
-                            s.approval_tab(e, w, cx);
+                            s.decision_tab_key(e, w, cx);
                         }
                     }))
                 },

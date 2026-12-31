@@ -14,7 +14,7 @@ use std::{
 };
 
 const ROLE: agy::Role = agy::Role::Coordinator;
-const PROMPT: &str = "You are the coordinator for this repo. Run the orient skill read-only, consulting a standing handoff only if present. After orient, you have approval to switch to the dispatch skill without waiting: read docket ready --go --json and docket instruction pending --json, follow dispatch, then report actions and blockers.";
+const PROMPT: &str = "You are the coordinator for this repo. Run the orient skill read-only, consulting a standing handoff only if present. After orient, you have approval to switch to the dispatch skill without waiting: read docket ready --json, docket capacity --json, and docket instruction pending --json, follow dispatch, then report actions and blockers. A Ready card is not a launch grant.";
 const MISSING_HOOKS: &str = "Antigravity coordinator didn’t start: guard hooks are missing. Run task dot:symlink in dotfiles, then retry.";
 const MERGE_GUARD_OFF: &str = "Antigravity coordinator didn’t start: merge approval is off. See Merge approval in dotfiles/agents/README.md.";
 const NO_CONVERSATION: &str = "No Antigravity conversation was recorded for this terminal. Use Start fresh to open a new one.";

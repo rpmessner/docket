@@ -26,12 +26,20 @@ fn stale_focus_after_project_click_keeps_answered_search_slash_and_escape_workin
 
     // Put beta on Answered, switch to alpha, then return via beta's tab (which leaves
     // focus on the inactive tab's anonymous handle once beta becomes active).
+    s.click_target("List");
     s.hit("beta");
+    if s.visible("Open Review desk") {
+        s.click_target("List");
+    }
     s.reveal("Answered", "›");
     s.hit("Answered");
     s.draw();
+    s.bounds("answer search");
     s.hit("alpha");
     s.hit("beta");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    assert_eq!(s.state().tickets, "List");
+    s.bounds("answer search");
 
     s.list_key("/");
     let editor = s.shell.update(&mut s.app, |shell, _| {
@@ -109,13 +117,27 @@ fn stale_focus_keeps_text_selection_copy_and_escape_working() {
     }
 }
 
+fn with_beta_badge() -> Session {
+    let mut s = Session::open().on_list();
+    s.ask(None);
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    s.shell.update(&mut s.app, |shell, _| {
+        let questions = &mut shell.model.as_mut().unwrap().questions;
+        let fixture = questions.remove(&alpha).unwrap();
+        questions.insert(beta, fixture);
+    });
+    s.draw();
+    s
+}
+
 #[test]
 fn badge_click_keeps_history_keys_working() {
     for (keymap, back, forward) in [
         (docket_platform::KeyMap::Control, "alt-left", "alt-right"),
         (docket_platform::KeyMap::Command, "cmd-[", "cmd-]"),
     ] {
-        let mut s = Session::open();
+        let mut s = with_beta_badge();
         s.app.update(|cx| cx.set_global(keymap));
         assert_eq!(s.state().repo.as_deref(), Some("alpha"));
         s.hit("needs you beta");
@@ -131,7 +153,7 @@ fn badge_click_keeps_history_keys_working() {
 
 #[test]
 fn badge_click_keeps_tab_navigation_working() {
-    let mut s = Session::open();
+    let mut s = with_beta_badge();
     s.hit("needs you beta");
     let before = s
         .app

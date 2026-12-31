@@ -324,20 +324,14 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
 /// The only non-question lines allowed on the unguarded resting-agent path.
 #[derive(Debug)]
 pub enum Wake {
-    Triage(String, Option<crate::Triage>),
-    RemovedGo(String),
-    Proposal(std::sync::Arc<crate::work_approval::Incomplete>),
-    Ready(Vec<String>),
     Granted {
         ticket: String,
         job: crate::slots::JobKind,
         start_by: String,
     },
-    NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
     SentBack(Box<crate::pull::sent_back::Record>),
-    Unparked(String),
     Advisory {
         pull: String,
         head: String,
@@ -444,40 +438,6 @@ impl Wake {
 
     fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
         let line = match self {
-            Self::RemovedGo(id) if crate::valid_id(id) => {
-                format!(
-                    "[docket] triage: {id} removed direct Go. Recheck capacity before dispatch."
-                )
-            }
-            Self::Proposal(problem) if crate::valid_id(&problem.id) => {
-                format!(
-                    "[docket] Backlog: owner tried to approve {}. Complete its proposal. {}",
-                    problem.id,
-                    problem.diagnostics()
-                )
-            }
-            Self::Triage(id, action) if crate::valid_id(id) => {
-                format!(
-                    "[docket] triage: {id} {}",
-                    action.map_or("undo", crate::Triage::name)
-                )
-            }
-            Self::NewTickets(ids)
-                if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) =>
-            {
-                let line = format!("[docket] needs your decision in Go: {}", ids.join(" "));
-                if line.len().saturating_add(suffix.len()) > 4096 {
-                    format!(
-                        "[docket] {} new tickets need your decision in Go",
-                        ids.len()
-                    )
-                } else {
-                    line
-                }
-            }
-            Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
-                format!("[docket] ready: {}", ids.join(" "))
-            }
             Self::Granted {
                 ticket,
                 job,
@@ -511,9 +471,6 @@ impl Wake {
                 };
                 format!("[docket] {repo} #{number} {verb}")
             }
-            Self::Unparked(project) if valid_repo(project) => {
-                format!("[docket] unparked: {project}")
-            }
             Self::ResultsAccepted {
                 ticket,
                 question,
@@ -524,16 +481,10 @@ impl Wake {
                     "[docket] {ticket}: the owner accepted the results{next}. Follow-up work may start; proposals cite note sections. Run: docket question show {question}"
                 )
             }
-            Self::Triage(..)
-            | Self::RemovedGo(_)
-            | Self::Proposal(_)
-            | Self::Ready(_)
-            | Self::NewTickets(_)
-            | Self::Merged(..)
+            Self::Merged(..)
             | Self::Advisory { .. }
             | Self::Approved(_)
             | Self::Closed(..)
-            | Self::Unparked(_)
             | Self::ResultsAccepted { .. } => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
@@ -639,14 +590,12 @@ mod tests {
     #[test]
     fn wake_rejects_text_and_oversized_lines_before_contacting_herdr() {
         for notice in [
-            Wake::Ready(vec!["test-1\nnext".into()]),
             Wake::Closed("alpha; next".into(), 1),
             Wake::Approved("https://github.com/o/r/pull/7; next".into()),
-            Wake::Unparked(String::new()),
-            Wake::Unparked(".".into()),
-            Wake::Unparked("..".into()),
-            Wake::Unparked("alpha; next".into()),
-            Wake::Unparked("alpha\nnext".into()),
+            Wake::Closed(String::new(), 1),
+            Wake::Closed(".".into(), 1),
+            Wake::Closed("..".into(), 1),
+            Wake::Closed("alpha\nnext".into(), 1),
             Wake::Granted {
                 ticket: "alpha; next".into(),
                 job: crate::slots::JobKind::New,
@@ -678,10 +627,6 @@ mod tests {
                 Err("invalid wake identifier".into())
             );
         }
-        assert_eq!(
-            Wake::Ready(vec!["test-1".into(); 600]).send(String::new()),
-            Err("wake exceeds 4096 bytes".into())
-        );
         let invalid_send_back = crate::pull::sent_back::Record {
             pull: "https://github.com/demo/alpha/pull/7".into(),
             head: "a".repeat(40),
@@ -696,7 +641,7 @@ mod tests {
             Err("Invalid send-back record".into())
         );
         assert_eq!(
-            Wake::Unparked("a".repeat(4100)).send(String::new()),
+            Wake::Closed("a".repeat(4100), 1).send(String::new()),
             Err("wake exceeds 4096 bytes".into())
         );
     }

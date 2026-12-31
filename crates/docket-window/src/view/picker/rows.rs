@@ -187,32 +187,19 @@ impl Shell {
             })
     }
 
-    /// A row's tools: settings, pin and park, or Bring back for a parked one; a pinned row
-    /// that isn't hovered keeps its filled pin mark.
+    /// A pinned row that isn't hovered keeps its filled pin mark.
     fn tools(
         i: usize,
         root: &std::path::Path,
         name: &str,
-        (shown, parked, pinned): (bool, bool, bool),
+        (shown, _parked, pinned): (bool, bool, bool),
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
         let tools = div().flex().flex_none().items_center().gap(px(2.));
-        if shown && parked {
-            let path = root.to_path_buf();
-            tools.child(tool(
-                t,
-                ("restore", i),
-                &format!("Bring back {name}"),
-                format!("Bring back {name}"),
-                Icon::Restore,
-                false,
-                cx.listener(move |s, _, _, cx| s.park_project(&path, true, cx)),
-            ))
-        } else if shown {
+        if shown {
             let settings = root.to_path_buf();
             let pin = root.to_path_buf();
-            let park = root.to_path_buf();
             let verb = if pinned { "Unpin" } else { "Pin" };
             tools
                 .child(tool(
@@ -232,15 +219,6 @@ impl Shell {
                     if pinned { Icon::PinFilled } else { Icon::Pin },
                     pinned,
                     cx.listener(move |s, _, _, cx| s.pin(&pin, cx)),
-                ))
-                .child(tool(
-                    t,
-                    ("park", i),
-                    &format!("Park {name}"),
-                    format!("Park {name}"),
-                    Icon::Archive,
-                    false,
-                    cx.listener(move |s, _, _, cx| s.park_project(&park, false, cx)),
                 ))
         } else if pinned {
             tools.child(

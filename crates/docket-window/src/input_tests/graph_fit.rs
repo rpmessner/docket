@@ -50,6 +50,11 @@ fn harbor(width: f32) -> Session {
         "bay-201",
         &ticket("bay-201", "Check the gauge").replace("parent: null", "parent: bay-200"),
     );
+    for [running, waiting] in [["bay-016", "bay-017"], ["bay-022", "bay-023"]] {
+        start_card(&repo, running);
+        block_card(&repo, waiting, "Waiting for the previous station", running);
+    }
+    schedule_card(&repo, "bay-201");
     let mut model = Model::default();
     model.add_repo(Repository::load(&repo).unwrap());
     shell.model = Some(model);
@@ -66,9 +71,7 @@ fn harbor_nodes() -> impl Iterator<Item = (i32, i32, &'static str)> {
             let attention = matches!(first, 13 | 19);
             let last = if attention { 4 } else { 5 };
             (0..=last).map(move |col| {
-                let status = if attention && col == 3 {
-                    "in_progress"
-                } else if col == last {
+                let status = if col == last || attention && col == 3 {
                     "open"
                 } else {
                     "closed"

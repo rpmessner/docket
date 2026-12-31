@@ -1,5 +1,5 @@
-use super::{Filter, Kind, Shell, Target, Theme, chrome::activate, kit, row, stack};
-use crate::{questions::AnswerDelivery, wake::receipt::State as Receipt};
+use super::{Filter, Shell, Theme, chrome::activate, kit, row, stack};
+use crate::questions::AnswerDelivery;
 use gpui::{Div, ElementId, Stateful, Window, div, prelude::*, rgb};
 use std::path::Path;
 
@@ -10,11 +10,6 @@ impl Shell {
                 self.answer_deliveries(&checkout.root)
                     .count()
                     .saturating_add(self.approval_deliveries(checkout).count())
-                    .saturating_add(
-                        checkout
-                            .readable()
-                            .map_or(0, |repo| self.go_deliveries(repo).count()),
-                    )
             })
             .fold(0, usize::saturating_add)
     }
@@ -85,73 +80,8 @@ impl Shell {
                     button,
                 ));
             }
-            let Some(repo) = checkout.readable() else {
-                continue;
-            };
-            rows.extend(
-                self.go_deliveries(repo)
-                    .map(|notice| Self::go_delivery_row(root, &notice, project.as_deref(), t, cx)),
-            );
         }
         rows
-    }
-
-    fn go_delivery_row(
-        root: &Path,
-        notice: &crate::wake::GoDelivery<'_>,
-        project: Option<&str>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let id = key("go", root, notice.id);
-        let (label, note, button) = if notice.state == Receipt::Uncertain {
-            let target = Target {
-                kind: Kind::Go,
-                root: root.to_owned(),
-                id: notice.id.to_owned(),
-                title: notice.title.to_owned(),
-            };
-            let button = activate(
-                kit::navigation_link(
-                    t,
-                    id,
-                    "Open decision".into(),
-                    kit::LinkArrow::Forward,
-                    kit::State::Rest,
-                )
-                .map(crate::hit!("Open decision"))
-                .aria_label(format!("Open decision: {}", notice.title))
-                .flex_none(),
-                cx,
-                move |s, w, cx| {
-                    s.review_desk_history(Filter::Done, w, cx);
-                    s.ledger_open(&target, w, cx);
-                },
-            );
-            let note = notice.target.map_or_else(
-                || "The Go mark may not have reached the coordinator.".to_owned(),
-                |address| format!("The Go mark may not have reached {address}."),
-            );
-            ("Go mark delivery not confirmed", note, button)
-        } else {
-            let button = resend(
-                t,
-                id,
-                format!("Resend Go notice: {}", notice.title),
-                notice.state == Receipt::Resending,
-                cx,
-                {
-                    let (root, id) = (root.to_owned(), notice.id.to_owned());
-                    move |s, cx| s.resend_desk_go(&root, &id, cx)
-                },
-            );
-            (
-                "Go mark not delivered",
-                "Your Go mark is saved.".into(),
-                button,
-            )
-        };
-        priority_row(t, label, notice.title, &note, project, button)
     }
 }
 

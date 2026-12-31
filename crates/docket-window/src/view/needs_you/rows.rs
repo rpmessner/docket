@@ -1,9 +1,5 @@
 use super::{Filter, Kind, Shell};
-use docket_core::{
-    message, question,
-    stalled::{self, ledger::Row as Work},
-    steps,
-};
+use docket_core::{message, question, steps};
 use jiff::Timestamp;
 use std::path::Path;
 
@@ -160,68 +156,6 @@ fn steps<'a>(
         })
 }
 
-pub(super) fn listed_go(repo: &docket_core::Repository, id: &str) -> bool {
-    repo.go_source(id).is_some() && repo.finished_epic(id).is_none()
-}
-
-fn go<'a>(shell: &'a Shell, repo: &'a docket_core::Repository, done: bool) -> Vec<Entry<'a>> {
-    let root = &repo.root;
-    if !done {
-        return repo
-            .new_tickets()
-            .into_iter()
-            .chain(repo.waiting_go(shell.live.as_ref()))
-            .map(|ticket| {
-                Entry::new(
-                    Kind::Go,
-                    root,
-                    &ticket.id,
-                    &ticket.title,
-                    &ticket.created,
-                    ticket.id.clone(),
-                )
-            })
-            .collect();
-    }
-    let Some(evidence) = shell.work_evidence(repo) else {
-        return Vec::new();
-    };
-    let accounts = stalled::account(repo, &evidence);
-    let unreadable = shell
-        .model
-        .as_ref()
-        .is_some_and(|m| m.unreadable_questions.contains(root));
-    repo.list(None, None)
-        .into_iter()
-        .filter_map(|ticket| {
-            let id = &ticket.id;
-            if !listed_go(repo, id) {
-                return None;
-            }
-            let status = match evidence.ledger_row(
-                ticket,
-                accounts.get(id),
-                shell.live.as_ref(),
-                unreadable,
-            ) {
-                Work::Owner(_) => "Waiting on you",
-                Work::InHand(..) => "In hand",
-                Work::Waiting(..) => "Blocked",
-                Work::Stuck(_) if crate::go::named_map(repo, accounts.get(id)).is_some() => "Map",
-                Work::Stuck(_) => "Stuck",
-            };
-            Some(Entry::new(
-                Kind::Go,
-                root,
-                id,
-                &ticket.title,
-                &ticket.created,
-                metadata(Some(id), Some(status)),
-            ))
-        })
-        .collect()
-}
-
 fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zoned) {
     let ledger = &shell.desk.needs_you;
     let done = ledger.filter == Filter::Done;
@@ -239,7 +173,7 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
                     }),
             );
         }
-        let Some(repo) = checkout.readable() else {
+        let Some(_repo) = checkout.readable() else {
             continue;
         };
         if aside || (!done && include(Kind::Question)) {
@@ -261,13 +195,6 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
         if include(Kind::Step) {
             entries.extend(
                 steps(shell, index, root, done).map(|row| if done { row } else { row.dated(now) }),
-            );
-        }
-        if !shell.saved_columns_view() && include(Kind::Go) {
-            entries.extend(
-                go(shell, repo, done)
-                    .into_iter()
-                    .map(|row| if done { row } else { row.dated(now) }),
             );
         }
     }

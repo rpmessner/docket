@@ -142,18 +142,33 @@ impl Ticket {
             && !self.labels.iter().any(|label| label == "wayfinder:map")
     }
 
+    /// Decision cards track decisions, not work that can be scheduled for a build.
+    #[must_use]
+    pub const fn schedulable(&self) -> bool {
+        !matches!(self.ticket_type, TicketType::Decision)
+    }
+
     /// The board column, independent of Go and all legacy or live projections.
     #[must_use]
     pub const fn column(&self) -> crate::column::Column {
+        use crate::column::Column;
         match &self.column_move {
-            Some(saved) => saved.column(),
-            None => crate::column::Column::Backlog,
+            Some(saved) if self.schedulable() || !matches!(saved.column(), Column::Ready) => {
+                saved.column()
+            }
+            Some(_) | None => Column::Backlog,
         }
     }
 
     #[must_use]
     pub const fn column_move(&self) -> Option<&crate::column::Move> {
         self.column_move.as_ref()
+    }
+
+    /// Historical context from the board cutover, not an active wait.
+    #[must_use]
+    pub const fn previous_wait(&self) -> Option<&crate::column::PreviousWait> {
+        self.previous_wait.as_ref()
     }
 
     pub(crate) fn load_mark(&mut self, go: GoMark) {
@@ -215,10 +230,6 @@ impl Ticket {
         &self.record.decision
     }
 
-    pub(crate) fn unmarked(&self) -> bool {
-        self.status() != Status::Closed && matches!(self.decision(), Decision::Undecided)
-    }
-
     #[must_use]
     pub const fn is_backlogged(&self) -> bool {
         matches!(self.decision(), Decision::Backlog { .. })
@@ -239,32 +250,31 @@ impl Ticket {
         self.record.status
     }
 
-    /// Like question answers, the owner role is asserted by the caller.
-    /// # Errors
-    /// Refuses agent edits and approval of closed tickets.
-    pub fn set_go(&mut self, enabled: bool, role: Option<Role>) -> std::io::Result<()> {
-        if role != Some(Role::Owner) {
-            return Err(std::io::Error::other(
-                "only the owner may change go marks (requires --owner)",
-            ));
+    pub fn add_note(&mut self, actor: &str, text: &str) {
+        let line = format!("- {} {actor}: {text}\n", crate::status::today());
+        let mut section = false;
+        let mut before = String::new();
+        let mut lines = self.body.split_inclusive('\n');
+        while let Some(part) = lines.next() {
+            if section && part.starts_with("## ") {
+                self.body = format!(
+                    "{}\n{line}\n{part}{}",
+                    before.trim_end_matches('\n'),
+                    lines.collect::<String>()
+                );
+                return;
+            }
+            section |= part.trim_end_matches([' ', '\t', '\r', '\n']) == "## Notes";
+            before.push_str(part);
         }
-        if enabled && self.status() == Status::Closed {
-            return Err(std::io::Error::other("cannot mark a closed ticket go"));
-        }
-        if enabled && self.is_backlogged() {
-            return Err(std::io::Error::other("Bring it back first"));
-        }
-        if enabled && self.own_go().is_none() {
-            crate::work_approval::require(self)?;
-            self.load_mark(GoMark {
-                by: Source::Owner,
-                request: None,
-                at: jiff::Timestamp::now().to_string(),
-            });
-        } else if !enabled && self.own_go().is_some() {
-            self.record.decision = Decision::Undecided;
-        }
-        Ok(())
+        let body = before.trim_end_matches('\n');
+        self.body = if section {
+            format!("{body}\n{line}")
+        } else if body.is_empty() {
+            format!("## Notes\n{line}")
+        } else {
+            format!("{body}\n\n## Notes\n{line}")
+        };
     }
 }
 
@@ -280,6 +290,7 @@ pub struct Ticket {
     pub close_reason: Option<String>,
     #[serde(skip)]
     pub(crate) column_move: Option<crate::column::Move>,
+    pub(crate) previous_wait: Option<crate::column::PreviousWait>,
     pub closed: Option<String>,
     pub created: String,
     pub discovered_from: Option<String>,

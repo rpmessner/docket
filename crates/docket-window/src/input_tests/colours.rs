@@ -71,7 +71,7 @@ impl Session {
 }
 
 #[test]
-fn zero_count_has_a_neutral_tile() {
+fn empty_board_column_has_a_neutral_body() {
     use docket_platform::Appearance::{Dark, Light};
     for appearance in [Light, Dark] {
         let mut s = Session::sized(1198., 720.);
@@ -80,7 +80,7 @@ fn zero_count_has_a_neutral_tile() {
                 Theme::default().resolve(Some(appearance)).pinned();
         });
         s.draw();
-        s.assert_ink("Home Blocked 0", |t| t.background);
+        s.assert_ink("Column Blocked (0)", |t| t.surface);
     }
 }
 
@@ -91,10 +91,8 @@ fn review_desk_title_is_a_heading_not_a_tab() {
         let font = |s: &mut Session, label: &str| {
             s.app.update(|cx| cx.global::<super::Targets>().1[label])
         };
-        let size = font(&mut s, "Home");
-        if !s.visible("Review desk") {
-            s.hit("Decisions");
-        }
+        let size = font(&mut s, "Board");
+        s.click_target("Open Review desk");
         let heading = s.bounds("Review desk");
         assert!(font(&mut s, "Review desk") > size);
         assert!(s.bounds("Decision strip").contains(&heading.center()));
@@ -106,7 +104,7 @@ fn review_desk_title_is_a_heading_not_a_tab() {
 #[test]
 fn default_split_keeps_the_review_desk_controls_whole() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::sized(1198., 720.);
+    let mut s = Session::sized(1198., 720.).on_list();
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, super::Shell::start_pulls);
@@ -117,19 +115,25 @@ fn default_split_keeps_the_review_desk_controls_whole() {
         let element = s.bounds(label);
         assert!(element.left() >= strip.left() && element.right() <= strip.right());
     }
-    s.assert_desk_count(3);
+    s.assert_desk_count(2);
     assert!(!s.visible("›"));
 }
 
 #[test]
-fn home_and_question_signals() {
+fn board_and_question_signals() {
     let mut s = Session::sized(658., 720.);
-    s.ask(None);
+    let (_, id) = s.ask(None);
+    let root = s.dir.path().join("alpha");
+    super::block_card(&root, "test-1.1", "Wait for the answer", &id);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().repos[0] =
+            docket_core::Repository::load(&root).unwrap().into();
+    });
     s.draw();
-    s.assert_ink("Home Blocked 1", |t| t.colors[2]);
+    s.assert_ink("Column Blocked (1)", |t| t.colors[2]);
     s.open_fixture_question();
     s.draw();
-    s.assert_desk_count(2);
+    s.assert_desk_count(1);
     s.assert_ink("recommendation", |t| t.wash(t.accent, 15));
 }
 

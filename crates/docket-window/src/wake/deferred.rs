@@ -10,13 +10,13 @@ use docket_core::owner_ops::{
         MAX_RESENDS, capped_approval, record_approval, stable_cap, try_approval_attempt,
     },
 };
-use docket_core::{Repository, Status, Triage, coordinator::Route};
+use docket_core::{Repository, coordinator::Route};
 use gpui::{AppContext, Context};
 use std::{path::Path, sync::Arc, time::Duration};
 
 trait SubjectView {
     fn ticket(&self) -> Option<&str>;
-    fn notice(&self, repo: &Repository) -> Option<Wake>;
+    fn notice(&self) -> Option<Wake>;
 }
 
 impl SubjectView for Subject {
@@ -32,35 +32,9 @@ impl SubjectView for Subject {
         }
     }
 
-    fn notice(&self, repo: &Repository) -> Option<Wake> {
+    fn notice(&self) -> Option<Wake> {
         match self {
-            Self::Decision(id) => repo
-                .new_tickets()
-                .iter()
-                .any(|t| t.id == *id)
-                .then(|| Wake::NewTickets(vec![id.clone()])),
-            Self::Removed(id) => repo
-                .get(id)?
-                .own_go()
-                .is_none()
-                .then(|| Wake::RemovedGo(id.clone())),
-            Self::Proposal(id) => docket_core::work_approval::incomplete(repo.get(id)?)
-                .map(|p| Wake::Proposal(p.into())),
-            Self::Triage(id, action) => {
-                let ticket = repo.get(id)?;
-                let current = match action {
-                    Some(Triage::MarkGo) => ticket.own_go().is_some(),
-                    Some(Triage::Park) => ticket.is_backlogged(),
-                    Some(Triage::CloseFinished | Triage::CloseStale) => {
-                        ticket.status() == Status::Closed
-                    }
-                    Some(Triage::BringBack | Triage::StillWanted) => {
-                        !ticket.is_backlogged() && ticket.status() != Status::Closed
-                    }
-                    None => true,
-                };
-                current.then(|| Wake::Triage(id.clone(), *action))
-            }
+            Self::Decision(_) | Self::Removed(_) | Self::Proposal(_) | Self::Triage(..) => None,
             Self::Closed(repo, number, _) => Some(Wake::Closed(repo.clone(), *number)),
             Self::SentBack(pull, head, _) => {
                 let Ok(Some(record)) = docket_core::pull::sent_back::read(pull, head) else {
@@ -84,10 +58,6 @@ impl SubjectView for Subject {
 
 fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
     vec![match notice {
-        Wake::NewTickets(ids) => return ids.iter().cloned().map(Subject::Decision).collect(),
-        Wake::Triage(id, action) => Subject::Triage(id.clone(), *action),
-        Wake::RemovedGo(id) => Subject::Removed(id.clone()),
-        Wake::Proposal(problem) => Subject::Proposal(problem.id.clone()),
         Wake::Closed(repo, n) => Subject::Closed(repo.clone(), *n, ticket.map(str::to_owned)),
         Wake::SentBack(record) => Subject::SentBack(
             record.pull.clone(),
@@ -100,13 +70,10 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
             check.clone(),
             ticket.map(str::to_owned),
         ),
-        // Ready has its own receipts. A merger replacement is never owed a copy.
-        // Unparked is best-effort only. An accepted review is recorded in its
-        // question; the notice is best-effort. Grants are sent by the slot read, not here.
-        Wake::Ready(_)
-        | Wake::Granted { .. }
+        // A replacement merger is never owed a copy. An accepted review is
+        // recorded in its question. Grants are sent by the slot read.
+        Wake::Granted { .. }
         | Wake::Merged(..)
-        | Wake::Unparked(_)
         | Wake::Approved(_)
         | Wake::ResultsAccepted { .. } => {
             return Vec::new();
@@ -244,8 +211,8 @@ impl RecordReplay for Record {
             self.apply(root, Receipt::Waiting, Response::Retire)?;
             return Ok(None);
         }
-        let repo = Repository::load(root).map_err(|e| DeliveryError::Invalid(e.to_string()))?;
-        let Some(mut notice) = self.subject.notice(&repo).filter(|_| !stale) else {
+        Repository::load(root).map_err(|e| DeliveryError::Invalid(e.to_string()))?;
+        let Some(mut notice) = self.subject.notice().filter(|_| !stale) else {
             self.apply(root, Receipt::Waiting, Response::Retire)?;
             return Ok(None);
         };
@@ -268,13 +235,6 @@ impl RecordReplay for Record {
         };
         if !self.apply(root, Receipt::Waiting, Response::Reachable)? {
             return Ok(None);
-        }
-        if let Wake::NewTickets(ids) = &mut notice {
-            Repository::filter_decision_notice(root, ids, route.address());
-            if ids.is_empty() {
-                self.apply(root, Receipt::Sending, Response::Success)?;
-                return Ok(None);
-            }
         }
         let result = notice.attempt(route);
         self.apply(root, Receipt::Sending, super::response(&result, true))?;
@@ -340,6 +300,13 @@ fn replay_round(
         .collect()
 }
 
+fn active(subject: &Subject) -> bool {
+    matches!(
+        subject,
+        Subject::Advisory(..) | Subject::Closed(..) | Subject::SentBack(..) | Subject::Approval(..)
+    )
+}
+
 impl Receipts {
     pub(crate) fn reserved_advisory(&self, key: &(String, String, String)) -> bool {
         self.saved.as_ref().is_some_and(|book| book.other.iter().any(|row| {
@@ -364,19 +331,19 @@ impl Receipts {
         self.saved.as_ref().map_or(0, |b| {
             b.other
                 .iter()
-                .filter(|r| r.outcome == Outcome::Waiting)
+                .filter(|r| r.outcome == Outcome::Waiting && active(&r.subject))
                 .count()
         })
     }
 
     pub(crate) fn reload_other(&mut self, root: &Path) {
-        if let Ok(book) = store::load(root) {
-            self.observe_capped(root, &book);
-            if let Some(saved) = &mut self.saved {
-                saved.other = book.other;
-            } else {
+        match store::load(root) {
+            Ok(book) => {
+                self.observe_capped(root, &book);
                 self.saved = Some(book);
+                self.problem = None;
             }
+            Err(error) => self.problem = Some(error.to_string()),
         }
     }
 }
@@ -408,7 +375,7 @@ impl Receipts {
         let mut records = Vec::new();
         let root = &repo.root;
         for row in &book.other {
-            if row.outcome != Outcome::Waiting {
+            if row.outcome != Outcome::Waiting || !active(&row.subject) {
                 continue;
             }
             let stale = match &row.subject {
@@ -433,7 +400,7 @@ impl Receipts {
                 || model.pull_coordinator(root),
                 |id| model.ready_coordinator(repo, id),
             );
-            if !stale && address.is_none() && row.subject.notice(repo).is_some() {
+            if !stale && address.is_none() && row.subject.notice().is_some() {
                 continue;
             }
             let branch = if let Subject::Approval(url, head, _) | Subject::SentBack(url, head, _) =
@@ -456,11 +423,9 @@ impl Receipts {
         delays: &'static [u64],
         cx: &Context<Shell>,
     ) {
-        if self.saved.is_none() {
+        if self.problem.is_some() {
             return;
         }
-        // A refused approval is saved straight to disk; the loaded book would miss it.
-        self.reload_other(&repo.root);
         let Some(book) = &self.saved else { return };
         let records = Self::candidates(book, repo, model, pulls);
         if records.is_empty() || self.replay.apply(Event::Refresh) != Some(Effect::Start) {
@@ -497,9 +462,6 @@ impl Receipts {
                     match result {
                         Ok(Some(Wake::Advisory { pull, head, check })) => {
                             shell.pulls.advisory_sent((pull, head, check));
-                        }
-                        Ok(Some(Wake::Proposal(problem))) => {
-                            shell.proposal_replayed(&root, &problem, cx);
                         }
                         Ok(Some(Wake::SentBack(record))) => {
                             shell.pulls.finish_fix(*record, true);
@@ -563,6 +525,39 @@ impl Receipts {
 mod tests {
     use super::*;
     use crate::wake::{Receipt, Response};
+
+    #[test]
+    fn historical_work_notices_are_not_pending_or_rewritten() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        store::update(root, |book| {
+            book.ready.insert(
+                "test-1".into(),
+                docket_core::owner_ops::notice_book::Ready {
+                    mark: "2026-12-13T00:00:00Z".into(),
+                    claimed: false,
+                    outcome: Outcome::Waiting,
+                },
+            );
+            for subject in [
+                Subject::Removed("test-1".into()),
+                Subject::SentBack("pull".into(), "head".into(), None),
+            ] {
+                book.other.push(Record {
+                    subject,
+                    outcome: Outcome::Waiting,
+                    resends: 0,
+                });
+            }
+        })
+        .unwrap();
+        let before = store::load(root).unwrap();
+        let mut receipts = Receipts::default();
+        receipts.reload_other(root);
+        assert_eq!(receipts.waiting_count(), 1);
+        assert_eq!(store::load(root).unwrap(), before);
+    }
 
     #[test]
     fn approval_is_kept_on_failure_and_dropped_on_delivery() {

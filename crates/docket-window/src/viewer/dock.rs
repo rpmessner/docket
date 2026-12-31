@@ -35,14 +35,8 @@ impl Viewer {
             None
         }
     }
-    pub(super) fn external_button(
-        &self,
-        index: usize,
-        t: Theme,
-        cx: &Context<Shell>,
-    ) -> Option<kit::Tool> {
+    pub(super) fn external_button(&self, index: usize, t: Theme, cx: &Context<Shell>) -> kit::Tool {
         let name = match self.gallery {
-            Gallery::Defect(_) => return None,
             Gallery::Files(..)
             | Gallery::Screenshots {
                 local_root: Some(_),
@@ -54,7 +48,7 @@ impl Viewer {
             }
             | Gallery::Stream(None) => "Open in browser",
         };
-        Some(kit::icon_button(
+        kit::icon_button(
             t,
             ("original", index),
             name,
@@ -67,7 +61,6 @@ impl Viewer {
                     return;
                 };
                 let target = match &v.gallery {
-                    Gallery::Defect(_) => return,
                     Gallery::Files(root, _)
                     | Gallery::Screenshots {
                         local_root: Some(root),
@@ -88,7 +81,7 @@ impl Viewer {
                 }
                 cx.notify();
             }),
-        ))
+        )
     }
     fn page(&self, comparisons: bool, name: Option<String>) -> Option<(usize, usize, String)> {
         if !comparisons {
@@ -180,7 +173,7 @@ impl Viewer {
             .child(tool("Zoom in", Icon::Plus, Event::Enlarge));
         let end = row()
             .when(!comparisons, |d| {
-                d.children(self.external_button(self.index, t, cx))
+                d.child(self.external_button(self.index, t, cx))
             })
             .child(tool("Close", Icon::Error, Event::Close));
         row()

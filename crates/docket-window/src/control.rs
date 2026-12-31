@@ -6,7 +6,6 @@ use std::{io, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Scroll {
-    pub backlog: ScrollHandle,
     pub questions: ScrollHandle,
     pub answer: ScrollHandle,
     pub pulls: ScrollHandle,
@@ -24,7 +23,6 @@ impl Scroll {
             new
         }
         Self {
-            backlog: copy(&self.backlog),
             questions: copy(&self.questions),
             answer: copy(&self.answer),
             pulls: copy(&self.pulls),
@@ -46,11 +44,8 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowSteps => "Your steps",
-        Event::ShowTriage => "Triage",
-        Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
-        Event::ShowGo => "Go",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
         Event::ZoomIn => "Zoom in",
@@ -65,8 +60,6 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         | Event::Defer
         | Event::Reopen
         | Event::Resend
-        | Event::Go
-        | Event::Ungo
         | Event::Mark
         | Event::OpenDocument
         | Event::Pick
@@ -119,9 +112,7 @@ impl Shell {
             .collect()
     }
     fn current_selection(&self, graph_selection: Option<&str>) -> Option<String> {
-        if self.current() == State::Go {
-            None
-        } else if self.current().pulls() {
+        if self.current().pulls() {
             self.desk.pull.clone()
         } else if self.current() == self.desk.decision {
             self.desk.question.clone()
@@ -131,6 +122,33 @@ impl Shell {
             self.selected.clone()
         }
     }
+    pub(super) fn stalled(
+        &self,
+        repo: &docket_core::Repository,
+    ) -> Vec<docket_wire::StalledTicket> {
+        repo.list(None, None)
+            .into_iter()
+            .filter(|ticket| ticket.on_board() && self.card_is_stuck(repo, ticket))
+            .map(|ticket| docket_wire::StalledTicket {
+                id: ticket.id.clone(),
+                title: ticket.title.clone(),
+                why: self
+                    .terminals
+                    .get(&ticket.id)
+                    .and_then(|build| {
+                        build
+                            .gate
+                            .as_ref()?
+                            .stalled(build.terminal.clone(), self.ticket_clock().as_second())
+                    })
+                    .and_then(|problem| problem.problem(&ticket.id).map(|(_, why)| why))
+                    .or_else(|| self.column_display(repo, ticket).reason)
+                    .unwrap_or_else(|| "Build needs attention".into()),
+                root: ticket.id.clone(),
+            })
+            .collect()
+    }
+
     fn stalled_by_root(
         &self,
     ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<docket_wire::StalledTicket>> {
@@ -139,6 +157,86 @@ impl Shell {
             .flat_map(|m| m.repos.iter())
             .filter_map(|r| r.readable())
             .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect()
+    }
+
+    pub(super) fn pickup_by_repo(
+        &self,
+    ) -> std::collections::BTreeMap<
+        std::path::PathBuf,
+        std::collections::BTreeMap<String, docket_wire::Pickup>,
+    > {
+        use docket_core::column::Column;
+        self.model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .filter_map(model::Checkout::readable)
+            .map(|repo| {
+                let rows = repo
+                    .list(None, None)
+                    .into_iter()
+                    .filter(|ticket| {
+                        ticket.on_board()
+                            && !matches!(ticket.column(), Column::Done | Column::Backlog)
+                    })
+                    .map(|ticket| {
+                        let slot = self.slot_detail(repo, ticket);
+                        let pickup = slot.as_ref().map_or_else(
+                            || {
+                                ticket
+                                    .column()
+                                    .label()
+                                    .to_ascii_lowercase()
+                                    .replace(' ', "_")
+                            },
+                            |slot| slot.state.to_owned(),
+                        );
+                        let (reason, warning) = slot.map_or_else(
+                            || (self.column_display(repo, ticket).reason, None),
+                            |slot| {
+                                if matches!(
+                                    slot.tone,
+                                    crate::display_state::SlotTone::Error
+                                        | crate::display_state::SlotTone::Warning
+                                ) {
+                                    (None, Some(slot.text))
+                                } else {
+                                    (Some(slot.text), None)
+                                }
+                            },
+                        );
+                        (
+                            ticket.id.clone(),
+                            docket_wire::Pickup {
+                                pickup,
+                                reason,
+                                warning,
+                                pulls_checked: self.pulls.checked(&repo.root),
+                            },
+                        )
+                    })
+                    .collect();
+                (repo.root.clone(), rows)
+            })
+            .collect()
+    }
+
+    fn backlog_ids(&self) -> std::collections::BTreeMap<std::path::PathBuf, Vec<String>> {
+        self.model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .filter_map(model::Checkout::readable)
+            .map(|repo| {
+                let cards = repo
+                    .list(None, None)
+                    .into_iter()
+                    .filter(|ticket| {
+                        ticket.on_board() && ticket.column() == docket_core::column::Column::Backlog
+                    })
+                    .map(|ticket| ticket.id.clone())
+                    .collect();
+                (repo.root.clone(), cards)
+            })
             .collect()
     }
 
@@ -213,9 +311,7 @@ impl Shell {
                 .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
                 .collect(),
             pickup_by_repo: self.pickup_by_repo(),
-            go_by_repo: repos()
-                .map(|(index, repo)| (repo.root.clone(), self.go_count(index)))
-                .collect(),
+            go_by_repo: std::collections::BTreeMap::new(),
             waiting_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
                 .collect(),
@@ -323,7 +419,6 @@ impl Shell {
         if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
                 repo,
-                self.live.as_ref(),
                 card_live.as_deref(),
                 &mut self.selected,
                 model.stages.get(&repo.root),
@@ -339,7 +434,7 @@ impl Shell {
     ) -> Result<(), String> {
         if matches!(
             event,
-            Event::ShowQuestions | Event::ShowSteps | Event::ShowPulls | Event::ShowGo
+            Event::ShowQuestions | Event::ShowSteps | Event::ShowPulls
         ) {
             return self.decision_transition(event, target);
         }
@@ -372,10 +467,8 @@ impl Shell {
         if matches!(
             event,
             Event::Home
-                | Event::ShowBacklog
                 | Event::ShowGraph
                 | Event::ShowList
-                | Event::ShowTriage
                 | Event::Pick
                 | Event::Toggle
                 | Event::Next
@@ -388,16 +481,7 @@ impl Shell {
             self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
-        if result.is_ok()
-            && matches!(
-                event,
-                Event::Home
-                    | Event::Switch
-                    | Event::ShowList
-                    | Event::ShowBacklog
-                    | Event::ShowTriage
-            )
-        {
+        if result.is_ok() && matches!(event, Event::Home | Event::Switch | Event::ShowList) {
             self.home.epic = None;
         }
         self.log_transition(
@@ -409,7 +493,6 @@ impl Shell {
         result
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
-        self.epic_park.leave_for(event);
         if event == Event::Switch {
             self.graph = graph::Viewport::default();
         } else if event == Event::ShowGraph && target.is_some() {
@@ -445,9 +528,6 @@ impl Shell {
                 return Ok(());
             }
             self.route_reader(event, next.to);
-            if from.graph() {
-                self.graph.dismiss_batch();
-            }
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
@@ -475,7 +555,6 @@ impl Shell {
                         self.document = None;
                     }
                     Effect::Preview => self.selected = target.map(str::to_owned),
-                    Effect::WriteGo => return self.write_go(target, event == Event::Go),
                     Effect::Respond => (),
                 }
             }
@@ -589,24 +668,6 @@ impl Shell {
                 }
                 return Err("not a list target".into());
             }
-            if self.screen.backlog() && event == Event::Pick {
-                if self.finder_visible()
-                    && self
-                        .repo()
-                        .and_then(|r| r.get(id))
-                        .is_some_and(docket_core::Ticket::is_backlogged)
-                {
-                    return Ok(());
-                }
-                return Err("not a Backlog target".into());
-            }
-            if self.screen.triage() && event == Event::Pick {
-                return if self.repo().is_some_and(|repo| repo.get(id).is_some()) {
-                    Ok(())
-                } else {
-                    Err("not a Triage target".into())
-                };
-            }
             if !self.finder_visible()
                 || !self
                     .repo()
@@ -649,19 +710,12 @@ impl Shell {
             {
                 self.desk.layout.decisions()
             }
-            Action::Board
-            | Action::Home
-            | Action::Graph(_)
-            | Action::List
-            | Action::Triage
-            | Action::Backlog => false,
+            Action::Board | Action::Home | Action::Graph(_) | Action::List => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
             | Action::FollowBlocker { .. }
             | Action::GraphBack
             | Action::Select(_)
-            | Action::Go(_)
-            | Action::Ungo(_)
             | Action::Document(_)
             | Action::Back
             | Action::Close
@@ -714,8 +768,6 @@ impl Shell {
             Action::Board | Action::Home => return self.select_home(),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
-            Action::Triage => (Event::ShowTriage, None),
-            Action::Backlog => (Event::ShowBacklog, None),
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);
@@ -726,8 +778,6 @@ impl Shell {
             Action::Answer(id, response) => {
                 return self.question_action(&id, crate::questions::Command::Reply(response));
             }
-            Action::Go(id) => (Event::Go, Some(id)),
-            Action::Ungo(id) => (Event::Ungo, Some(id)),
             Action::Close => (Event::Close, None),
             Action::Document(name) => (Event::OpenDocument, Some(name)),
             Action::Back => (Event::Back, None),
@@ -827,10 +877,7 @@ mod tests {
                 shell.screen = from;
                 let result = shell.transition(row.event, None);
                 // Approval also requires a real ticket in the drawer.
-                assert_eq!(
-                    result.is_ok(),
-                    row.result.is_ok() && !matches!(row.event, Event::Go | Event::Ungo)
-                );
+                assert_eq!(result.is_ok(), row.result.is_ok());
                 let records = shell.records().expect("log");
                 let entry = records
                     .iter()

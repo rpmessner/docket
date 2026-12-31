@@ -54,7 +54,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
     } else {
         Ok(docket_core::herdr::Snapshot::default())
     });
-    let mut s = Session::with_shell(shell, dir, width.into(), height);
+    let mut s = Session::with_shell(shell, dir, width.into(), height).on_list();
     if width == 658 {
         s.hit("Decisions");
     }
@@ -78,7 +78,6 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
         s.shell
             .update(&mut s.app, |shell, _| shell.set_split(Some(47)).unwrap());
         s.draw();
-        s.hit("Home");
         if page == "step-1198" {
             s.hit("Your steps");
         }
@@ -375,10 +374,6 @@ fn chat_round() {
         ("failed-658", 658, 910.),
     ] {
         let mut s = fixture(page, width, height);
-        if page == "starting-658" {
-            s.shell
-                .update(&mut s.app, |shell, _| shell.fixture_error(ID));
-        }
         s.shell
             .update(&mut s.app, |shell, _| shell.chat_fixture(ID, page));
         fs::create_dir_all(dir.join(page)).unwrap();

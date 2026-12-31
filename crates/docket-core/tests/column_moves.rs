@@ -73,6 +73,62 @@ mod tests {
         temp
     }
 
+    #[test]
+    fn epic_completion_uses_cards_at_every_depth_and_respects_deferral() {
+        docket_core::herdr::isolate_client(None).unwrap();
+        let temp = checkout();
+        let root = temp.path();
+        for (id, parent, epic, deferred) in [
+            ("test-1", None, true, false),
+            ("test-1.1", Some("test-1"), true, false),
+            ("test-1.1.1", Some("test-1.1"), false, false),
+            ("test-1.2", Some("test-1"), false, false),
+            ("test-2", None, true, true),
+            ("test-2.1", Some("test-2"), false, false),
+        ] {
+            let task = LEGACY.replace("id: test-1", &format!("id: {id}"));
+            let task = parent.map_or(task.clone(), |parent| {
+                task.replace("parent: null", &format!("parent: {parent}"))
+            });
+            let task = if epic {
+                task.replace("type: task", "type: epic")
+            } else {
+                task
+            };
+            let task = if deferred {
+                task.replace("status: open", "status: deferred")
+            } else {
+                task
+            };
+            fs::File::create(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(task.as_bytes())
+                .unwrap();
+        }
+        Repository::load(root).unwrap();
+        let close = |id| {
+            Repository::move_column(
+                root,
+                id,
+                None,
+                Change {
+                    public_reason: Some("No longer needed"),
+                    ..change(Event::CloseWithoutDelivery, Actor::Owner, Run::Idle, FIRST)
+                },
+            )
+            .unwrap();
+        };
+        close("test-1.2");
+        assert!(!Repository::load(root).unwrap().epic_cards_done("test-1"));
+        close("test-1.1.1");
+        close("test-2.1");
+        let repo = Repository::load(root).unwrap();
+        assert!(repo.epic_cards_done("test-1"));
+        assert!(repo.epic_cards_done("test-1.1"));
+        assert!(!repo.epic_cards_done("test-2"));
+        assert!(repo.get("test-1").unwrap().column_move().is_none());
+    }
+
     fn change(cause: Event, actor: Actor, run: Run, at: &str) -> Change<'static> {
         Change {
             cause,

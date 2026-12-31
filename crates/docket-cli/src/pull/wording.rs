@@ -35,7 +35,7 @@ pub(crate) fn check_instruction(instruction: &str, copy: Option<&str>) -> io::Re
     }) && fields.into_iter().any(mentions_pull)
     {
         return Err(crate::usage(
-            "The open pull request itself asks for approval. Use docket hold <id> --reason <text> --waits-on <pull-request-url>. For a real owner step, describe the machine action and expected result instead of asking for approval or merge.",
+            "The open pull request itself asks for approval. Hand off the card to Review. For a real owner step, describe the machine action and expected result instead of asking for approval or merge.",
         ));
     }
     Ok(())

@@ -3,7 +3,7 @@ use gpui::NavigationDirection::{self, Back, Forward};
 
 impl Session {
     pub(super) fn side(&mut self, direction: NavigationDirection) {
-        self.side_over(direction, "Home");
+        self.side_over(direction, "Board");
     }
     pub(super) fn side_over(&mut self, direction: NavigationDirection, region: &str) {
         let position = self.bounds(region).center();
@@ -26,7 +26,7 @@ impl Session {
 
 // GPUI macOS 0.3.0 events.rs:224–248 emits only a down for an ended Swipe.
 fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
-    let position = s.bounds("Home").center();
+    let position = s.bounds("Board").center();
     s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
         position,
         button: MouseButton::Navigate(direction),
@@ -38,8 +38,8 @@ fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
 
 #[test]
 fn review_desk_heading_leaves_two_finger_swipe_to_history() {
-    let mut s = Session::open();
-    s.hit("Triage");
+    let mut s = Session::open().on_list();
+    s.hit("Graph");
     s.hit("Needs you");
     let before = s.state().history_position;
     assert!(before > 0);
@@ -65,13 +65,13 @@ fn review_desk_heading_leaves_two_finger_swipe_to_history() {
 #[test]
 fn ended_swipe_moves_one_visit_without_a_mouse_up() {
     let mut s = Session::open();
-    s.hit("Triage");
+    s.hit("Graph");
     s.hit("List");
     for (direction, index, tab) in [
-        (Back, 1, "Triage"),
+        (Back, 1, "Graph"),
         (Back, 0, "Home"),
         (Back, 0, "Home"),
-        (Forward, 1, "Triage"),
+        (Forward, 1, "Graph"),
         (Forward, 2, "List"),
         (Forward, 2, "List"),
     ] {
@@ -88,10 +88,10 @@ fn scroll_without_navigate_never_travels() {
     // Cancelled scroll and momentum both look like Moved, not Navigate.
     use gpui::TouchPhase::{Ended, Moved, Started};
     let mut s = Session::open();
-    s.hit("Triage");
+    s.hit("Graph");
     s.hit("List");
     ended_swipe(&mut s, Back);
-    let position = s.bounds("Home").center();
+    let position = s.bounds("Board").center();
     for (phase, dx) in [
         (Started, 0.),
         (Moved, 450.),
@@ -110,13 +110,19 @@ fn scroll_without_navigate_never_travels() {
         }));
         let state = s.state();
         assert_eq!((state.history_position, state.history_length), (1, 3));
-        assert_eq!(state.tickets, "Triage");
+        assert_eq!(state.tickets, "Graph");
     }
 }
 
 #[test]
 fn map_graph_and_reader_are_distinct_visits() {
     let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    schedule_card(&root, "test-1.1");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().repos[0] =
+            docket_core::Repository::load(&root).unwrap().into();
+    });
     s.graph();
     s.hit("Epic map");
     s.filter_fixture_graph("Active");
@@ -147,7 +153,7 @@ fn projects_and_combined_scope_branch_at_the_current_visit() {
     let mut s = Session::open();
     s.hit("List");
     s.hit("beta");
-    s.side_over(Back, "alpha");
+    s.side_over(Back, "Project picker");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     assert_eq!(s.state().tickets, "List");
     s.side_over(Forward, "beta");
@@ -160,10 +166,10 @@ fn projects_and_combined_scope_branch_at_the_current_visit() {
     s.side(Forward);
     assert!(s.state().all_projects);
     s.side(Back);
-    s.hit("Triage");
+    s.hit("Graph");
     s.side(Forward);
     assert!(!s.state().all_projects);
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "Graph");
 }
 
 #[test]
@@ -173,7 +179,8 @@ fn combined_question_history_keeps_the_ticket_project() {
     let row = format!("decision alpha {id}");
     s.hit("beta");
     s.hit("Project picker");
-    s.hit("All projects");
+    s.click_target("Choose All projects");
+    s.click_target("Open Review desk");
     s.hit(&row);
     assert!(s.visible("Accept"));
     s.side(Back);
@@ -212,29 +219,29 @@ fn search_is_frozen_per_visit_and_picker_does_not_block_back() {
 }
 
 #[test]
-fn back_and_forward_across_backlog() {
+fn back_and_forward_across_board_and_finders() {
     let mut s = Session::open();
-    s.hit("Backlog tab");
-    s.hit("Triage");
+    s.hit("List");
+    s.hit("Graph");
     s.side(Back);
-    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().tickets, "List");
     s.side(Back);
     assert_eq!(s.state().tickets, "Home");
     s.side(Forward);
-    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().tickets, "List");
     s.side(Forward);
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "Graph");
 }
 
 #[test]
 fn alt_arrows_branch_and_defer_to_the_editor() {
     let mut s = Session::open();
-    s.hit("Triage");
-    s.hit("Triage");
+    s.hit("Graph");
+    s.hit("Graph");
     s.hit("List");
     assert_eq!(s.state().history_length, 3);
     s.list_key("alt-left");
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "Graph");
     s.list_key("alt-right");
     assert_eq!(s.state().tickets, "List");
     s.type_search("test");
@@ -242,18 +249,17 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
     assert_eq!(s.state().tickets, "List");
     assert_eq!(s.state().history_length, 3);
     s.side(Back);
-    s.reveal("Work approvals", "›");
-    s.hit("Work approvals");
+    s.hit("Your steps");
     s.side(Forward);
     let state = s.state();
     assert_eq!((state.history_length, state.history_position), (4, 3));
-    assert_eq!(state.screen, "Go");
+    assert_eq!(state.decisions, "Steps");
 }
 
 #[test]
 fn narrow_history_restores_the_active_side_without_changing_width() {
     let mut s = Session::sized(760., 689.);
-    s.hit("Triage");
+    s.hit("List");
     s.hit("Decisions");
     s.list_key("alt-left");
     assert_eq!(s.state().layout, "NarrowTickets");
@@ -264,7 +270,7 @@ fn narrow_history_restores_the_active_side_without_changing_width() {
 #[test]
 fn alt_arrows_do_not_resize_the_focused_divider() {
     let mut s = Session::open();
-    s.hit("Triage");
+    s.hit("List");
     let split = s.state().split_basis_points;
     s.list_key("f6");
     s.list_key("alt-left");
@@ -345,8 +351,7 @@ fn selected_question_scroll_and_removed_target() {
     s.draw();
     let offset = s.state().scroll.questions;
     assert!(offset[1] < 0.);
-    s.reveal("Work approvals", "›");
-    s.hit("Work approvals");
+    s.hit("Your steps");
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.questions.set_offset(point(px(0.), px(0.)));
     });
@@ -369,7 +374,7 @@ fn selected_question_scroll_and_removed_target() {
     assert_eq!(s.state().question, None);
     s.side(Forward);
     s.side(Forward);
-    assert_eq!(s.state().screen, "Go");
+    assert_eq!(s.state().decisions, "Steps");
 }
 
 #[test]
@@ -397,50 +402,26 @@ fn pull_ticket_document_and_close_keep_their_return_destinations() {
 }
 
 #[test]
-fn go_is_not_a_visit_and_history_does_not_replay_it() {
+fn board_moves_are_not_visits_and_history_does_not_replay_them() {
+    use docket_core::column::Column;
+
     let mut s = Session::open();
     let root = s.dir.path().join("alpha");
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&root)
-            .status()
-            .expect("git")
-            .success()
-    );
-    s.open_fixture_ticket("test-1.1");
-    s.reader_action("Approve");
-    s.side(Back);
-    assert_eq!(s.state().history_position, 0);
-    assert_eq!(
-        docket_core::Repository::load(&root)
-            .expect("repo")
-            .ready_go(None, None)
-            .len(),
-        1
-    );
-    s.side(Forward);
-    s.reader_action("Remove approval");
-    s.side(Back);
-    s.side(Forward);
+    s.click_target("Column Backlog");
+    let before = s.state().history_length;
+    saved_board::drag_card(&mut s, "test-1.1", "Ready");
+    saved_board::moved(&mut s, &root, "test-1.1", Column::Ready);
+    assert_eq!(s.state().history_length, before);
+    let path = root.join("tickets/test-1.1.column.json");
+    let saved = fs::read(&path).unwrap();
+    s.hit("List");
     for _ in 0..2 {
         ended_swipe(&mut s, Back);
-        assert_eq!(s.state().history_position, 0);
+        assert_eq!(s.state().tickets, "Home");
         ended_swipe(&mut s, Forward);
-        assert_eq!(s.state().history_position, 1);
+        assert_eq!(s.state().tickets, "List");
     }
-    assert_eq!(
-        docket_core::Repository::load(&root)
-            .expect("repo")
-            .ready_go(None, None)
-            .len(),
-        0
-    );
-    assert_eq!(s.state().history_length, 2);
-    let writes = s.records().into_iter().filter(
-        |r| matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" || t.event == "Ungo"),
-    );
-    assert_eq!(writes.count(), 2);
+    assert_eq!(fs::read(path).unwrap(), saved);
 }
 
 #[test]
@@ -448,7 +429,7 @@ fn bounded_history_evicts_the_oldest_place() {
     let mut s = Session::open();
     s.shell.update(&mut s.app, |shell, _| {
         for _ in 0..105 {
-            shell.request(Request::Send(docket_wire::Action::Triage));
+            shell.request(Request::Send(docket_wire::Action::Graph(None)));
             shell.request(Request::Send(docket_wire::Action::List));
         }
     });
@@ -456,29 +437,26 @@ fn bounded_history_evicts_the_oldest_place() {
     let state = s.state();
     assert_eq!((state.history_length, state.history_position), (200, 199));
     s.side(Back);
-    assert_eq!(s.state().tickets, "Triage");
+    assert_eq!(s.state().tickets, "Graph");
 }
 
 #[test]
-fn graph_reader_and_go_return_across_repos() {
+fn graph_reader_returns_across_repos() {
     let mut s = Session::open();
     s.graph();
     let epic = s.state().epic.expect("epic");
-    s.reveal("Work approvals", "›");
-    s.hit("Work approvals");
-    s.hit("read go test-1.1");
+    s.hit("test-1.1");
     s.hit("beta");
     s.side(Back);
     assert_eq!(s.state().epic, Some(epic));
     assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
-    assert_eq!(s.state().close_to.as_deref(), Some("Go"));
     s.hit("Close");
-    assert_eq!(s.state().screen, "Go");
+    assert_eq!(s.state().screen, "Graph");
 }
 
 #[test]
 fn side_buttons_retrace_reader_close_and_repo_switch() {
-    let mut s = Session::open();
+    let mut s = Session::open().on_list();
     s.hit("Hide decisions");
     s.open_fixture_ticket("test-1.1");
     s.hit("Close");

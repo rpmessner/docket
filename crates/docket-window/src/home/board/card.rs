@@ -6,9 +6,10 @@ use crate::{
 };
 use docket_core::{
     Repository, Ticket as Record,
+    board_evidence::{Cause, Wait},
     column::{Column, Event, Move},
     graph::State,
-    ticket_state::{Cause, Facts, Slot, Wait},
+    slots::line::Slot,
 };
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 use jiff::Timestamp;
@@ -24,16 +25,14 @@ fn ordinal(place: usize) -> String {
     format!("{place}{suffix}")
 }
 
-fn metadata(ticket: &Record, facts: &Facts<'_>, now: Timestamp) -> Option<String> {
+fn metadata(ticket: &Record, gate_running: bool, slot: Slot, now: Timestamp) -> Option<String> {
     match ticket.column() {
-        Column::Review if facts.pending_gate_at.is_some() => {
-            Some(docket_core::ticket_state::TESTS_RUNNING.into())
-        }
+        Column::Review if gate_running => Some("Tests running".into()),
         Column::Review | Column::InProgress => {
             nonnegative_age(now.duration_since(ticket.column_move()?.at()).as_secs())
                 .map(crate::view::elapsed_label)
         }
-        Column::Ready => match facts.slot {
+        Column::Ready => match slot {
             Slot::Granted { .. } => Some("Starting".into()),
             Slot::Queued { place: 1, .. } => Some("Next".into()),
             Slot::Queued { place, .. } => Some(ordinal(place)),
@@ -43,7 +42,11 @@ fn metadata(ticket: &Record, facts: &Facts<'_>, now: Timestamp) -> Option<String
     }
 }
 
-fn saved_wait<'a>(ticket: &'a Record, facts: &Facts<'a>) -> Option<Wait<'a>> {
+fn saved_wait<'a>(
+    ticket: &'a Record,
+    blocker: Option<Wait<'a>>,
+    ask: Option<Wait<'a>>,
+) -> Option<Wait<'a>> {
     let moved = ticket.column_move()?;
     let explanation = moved.public_reason()?;
     let cause = if let Some(url) = moved.pull() {
@@ -58,8 +61,8 @@ fn saved_wait<'a>(ticket: &'a Record, facts: &Facts<'a>) -> Option<Wait<'a>> {
     {
         Cause::Ticket { id }
     } else if moved.cause() == Event::ScheduleBlocked {
-        return facts.blocker;
-    } else if let Some(wait) = facts.wait
+        return blocker;
+    } else if let Some(wait) = ask
         && let Cause::Question { id } = wait.cause
         && explanation
             .strip_prefix("Waiting for the owner to answer ")
@@ -193,15 +196,23 @@ impl Shell {
             id: ticket.id.clone(),
         };
         let now = self.ticket_clock();
-        let facts = self.ticket_facts(repo, ticket);
         let blocked = (ticket.column() == Column::Blocked).then(|| {
-            let wait = if repo.board_active() {
-                saved_wait(ticket, &facts)
-            } else {
-                facts.wait.or(facts.blocker)
-            };
+            let wait = saved_wait(
+                ticket,
+                self.status_blockers(repo, ticket).next(),
+                self.status_asks(repo, ticket).next(),
+            );
             blocked_line(repo, ticket, wait, t, cx)
         });
+        let gate_running = self
+            .build_record(repo, ticket)
+            .is_some_and(|record| record.pending_gate_at.is_some());
+        let caption = metadata(
+            ticket,
+            gate_running,
+            self.status_slot(repo, &ticket.id),
+            now,
+        );
         let face = stack()
             .group("card-number")
             .flex_none()
@@ -221,10 +232,16 @@ impl Shell {
                     .child(ticket.title.clone()),
             )
             .children(blocked)
-            .child(self.board_card_meta(repo, ticket, metadata(ticket, &facts, now), t, cx));
+            .child(self.board_card_meta(repo, ticket, caption, t, cx));
         let id = gpui::SharedString::from(format!("board:{}:{}", repo.root.display(), ticket.id));
         let label = format!("{} · {}", ticket.id, ticket.title);
+        let previous_wait = ticket
+            .previous_wait()
+            .map(|wait| format!("Previous wait ({}): {}", wait.waits_on, wait.reason));
         let element = crate::kit::flat_button(t, id, &label, face)
+            .when_some(previous_wait, |d, note| {
+                d.tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(note.clone(), t)).into())
+            })
             .hover(|d| d.bg(rgb(t.wash(t.foreground, 9))))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.cancel_board_move(cx);
@@ -269,11 +286,11 @@ impl Shell {
                             .flex_none()
                             .whitespace_nowrap()
                             .child(ticket.id.clone()),
-                    ),
+                    )
+                    .when(ticket.priority < 2, |line| {
+                        line.child(div().flex_none().child(format!("P{}", ticket.priority)))
+                    }),
             )
-            .when(ticket.priority < 2, |line| {
-                line.child(format!("P{}", ticket.priority))
-            })
             .children(build)
             .child(crate::number::beside_number(&ticket.id, t))
             .children(epic_badge(repo, ticket, t, cx))

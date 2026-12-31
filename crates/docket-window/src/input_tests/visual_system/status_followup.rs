@@ -1,7 +1,9 @@
+use super::super::{block_card, schedule_card, start_card};
 use super::{ATLAS, CLAIM, Session, Shell, TicketSpec, atlas_shell, go_action};
 use docket_core::{
-    Repository, Role,
+    Repository,
     herdr::{Build, Turn},
+    steps::Steps,
 };
 use docket_platform::Appearance;
 use docket_wire::Action;
@@ -81,13 +83,24 @@ fn atlas(appearance: Appearance) -> (Shell, tempfile::TempDir) {
     super::super::isolate_herdr();
     let (mut shell, dir) = atlas_shell(EXTRA, appearance);
     let root = dir.path().join("atlas");
-    let mut repo = Repository::load(&root).unwrap();
-    for id in [LIVE, CLAIM, SLOT, ENDED, HELD] {
-        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
+    schedule_card(&root, SLOT);
+    start_card(&root, ENDED);
+    for id in ["atlas-2.1", "atlas-2.2"] {
+        block_card(
+            &root,
+            id,
+            "Wait for the preceding card",
+            if id == "atlas-2.1" { LIVE } else { "atlas-2.1" },
+        );
     }
-    repo.hold(HELD, "Confirm the rollout date", "owner", "t30", &[])
+    let instruction = "Confirm the rollout date";
+    let step = Steps::open(&root)
+        .unwrap()
+        .create(Some(HELD), instruction, "Report the date.", None, "t30")
         .unwrap();
+    block_card(&root, HELD, instruction, &step.id);
     let model = shell.model.as_mut().unwrap();
+    model.steps.insert(root.clone(), vec![step]);
     model.repos.clear();
     model.add_repo(Repository::load(&root).unwrap());
     model.limits.global = Some(1);

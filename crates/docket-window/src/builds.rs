@@ -1,3 +1,5 @@
+pub(crate) mod slots;
+
 use crate::{
     Shell, kit,
     theme::{Icon, Theme},

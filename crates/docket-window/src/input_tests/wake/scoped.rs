@@ -1,4 +1,4 @@
-use super::{SAMPLE, Session, approve_epic, isolated, messages, reload, stub};
+use super::{SAMPLE, Session, isolated, messages, reload, stub};
 use std::{collections::BTreeMap, env, fs, io::Write};
 
 fn scoped(s: &Session) {
@@ -32,12 +32,15 @@ fn mac_focus_is_independent_of_live_labels_and_wake() {
     assert!(!crate::connection::app_running(path));
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, None);
-    approve_epic(&s.dir.path().join("alpha"));
-    reload(&mut s, None);
-    reload(&mut s, None);
-    assert_eq!(
-        messages(),
-        "send --json --if working t41 [docket] ready: test-1.1\n"
+    let (store, id) = s.ask(None);
+    s.hit("Questions");
+    s.hit("Accept");
+    s.draw();
+    assert!(store.show(&id).unwrap().header.answer.is_some());
+    let sent = messages();
+    assert!(
+        sent.contains(&format!("[docket question {id}] answered.")),
+        "{sent}"
     );
     fs::File::create(bin.join("build")).unwrap();
     let snapshot = docket_core::herdr::snapshot().unwrap();
@@ -45,10 +48,7 @@ fn mac_focus_is_independent_of_live_labels_and_wake() {
     fs::remove_file(bin.join("app-down")).unwrap();
     assert!(crate::connection::app_running(path));
     restart(&mut s);
-    assert_eq!(
-        messages(),
-        "send --json --if working t41 [docket] ready: test-1.1\n"
-    );
+    assert_eq!(messages(), sent);
 }
 
 #[test]
@@ -73,307 +73,6 @@ fn missing_hc_keeps_local_answer_after_restart() {
         Some(docket_core::question::Action::Accept)
     );
     assert_eq!(messages(), "");
-}
-
-#[test]
-fn offline_restart() {
-    if !isolated("scoped::offline_restart") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    let root = s.dir.path().join("alpha");
-    approve_epic(&root);
-    reload(&mut s, None);
-    reload(&mut s, None);
-    assert!(s.state().coordinator_warnings[&root].contains("waiting"));
-    assert_eq!(messages(), "");
-    scoped(&s);
-    restart(&mut s);
-    reload(&mut s, None);
-    restart(&mut s);
-    fs::remove_file(env::temp_dir().join("scoped")).unwrap();
-    restart(&mut s);
-    scoped(&s);
-    reload(&mut s, None);
-    assert_eq!(
-        messages(),
-        "send --json --if working t41 [docket] ready: test-1.1\n"
-    );
-}
-
-#[test]
-fn offline_claim() {
-    if !isolated("scoped::offline_claim") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    let root = s.dir.path().join("alpha");
-    approve_epic(&root);
-    reload(&mut s, None);
-    restart(&mut s);
-    assert!(s.state().coordinator_warnings[&root].contains("waiting"));
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").unwrap().clone();
-        ticket.transition(docket_core::status::Event::Start, "");
-        Ok(ticket)
-    })
-    .unwrap();
-    scoped(&s);
-    restart(&mut s);
-    reload(&mut s, None);
-    assert_eq!(messages(), "");
-    let receipt = fs::read_to_string(root.join(".git/docket/notices.json")).unwrap();
-    assert!(receipt.contains("ticket already claimed"), "{receipt}");
-}
-
-#[test]
-fn ready_and_exit() {
-    if !isolated("scoped::ready_and_exit") {
-        return;
-    }
-    let mut s = Session::open();
-    scoped(&s);
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    approve_epic(&s.dir.path().join("alpha"));
-    reload(&mut s, None);
-    reload(&mut s, None);
-    assert!(
-        messages().contains("t41 [docket] ready: test-1.1"),
-        "{}",
-        messages()
-    );
-    fs::File::create(env::temp_dir().join("ended-a")).unwrap();
-    reload(&mut s, None);
-    assert!(messages().contains("t99 [docket] ready: test-1.1"));
-}
-
-#[test]
-fn mixed_ready_then_move() {
-    use docket_core::{Repository, Role};
-    if !isolated("scoped::mixed_ready_then_move") {
-        return;
-    }
-    let mut s = Session::open();
-    scoped(&s);
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    for (original, id, parent) in [
-        ("test-1", "test-2", None),
-        ("test-1.1", "test-2.1", Some("test-2")),
-        ("test-1.1", "test-3", None),
-    ] {
-        Repository::write(&root, |repo| {
-            let mut ticket = repo.get(original).unwrap().clone();
-            ticket.id = id.into();
-            ticket.parent = parent.map(str::to_owned);
-            Ok(ticket)
-        })
-        .unwrap();
-    }
-    s.shell.update(&mut s.app, |shell, _| shell.model = None);
-    reload(&mut s, None);
-    for id in ["test-1.1", "test-2.1", "test-3"] {
-        Repository::load(&root)
-            .unwrap()
-            .edit_go(id, true, Some(Role::Owner))
-            .unwrap();
-    }
-    reload(&mut s, None);
-    reload(&mut s, None);
-    let log = messages();
-    for notice in [
-        "t41 [docket] ready: test-1.1",
-        "t42 [docket] ready: test-2.1",
-        "t99 [docket] ready: test-3",
-    ] {
-        assert!(log.lines().any(|l| l.ends_with(notice)), "{log}");
-    }
-    assert_eq!(log.lines().count(), 3, "{log}");
-    Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").unwrap().clone();
-        ticket.parent = Some("test-2".into());
-        Ok(ticket)
-    })
-    .unwrap();
-    reload(&mut s, None);
-    reload(&mut s, None);
-    let sent = messages();
-    assert!(sent.ends_with("t42 [docket] ready: test-1.1\n"), "{sent}");
-    assert_eq!(sent.lines().count(), 4);
-}
-
-#[test]
-fn uncertain_is_not_retried_at_repo() {
-    if !isolated("scoped::uncertain_is_not_retried_at_repo") {
-        return;
-    }
-    let mut s = Session::open();
-    scoped(&s);
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    fs::File::create(env::temp_dir().join("fail")).unwrap();
-    approve_epic(&s.dir.path().join("alpha"));
-    reload(&mut s, None);
-    reload(&mut s, None);
-    fs::File::create(env::temp_dir().join("ended-a")).unwrap();
-    reload(&mut s, None);
-    restart(&mut s);
-    fs::remove_file(env::temp_dir().join("ended-a")).unwrap();
-    reload(&mut s, None);
-    assert_eq!(messages().lines().count(), 1);
-    assert!(messages().contains("t41 [docket] ready: test-1.1"));
-}
-
-fn backlog(count: usize) -> Session {
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    let root = s.dir.path().join("alpha");
-    for n in 0..count {
-        let id = format!("test-x{n}");
-        let task = super::super::COMPLETE
-            .replace("test-1", &id)
-            .replace("status: open", "status: deferred");
-        fs::File::create(root.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(task.as_bytes())
-            .unwrap();
-    }
-    reload(&mut s, None);
-    assert_eq!(waiting(&s), count);
-    s
-}
-
-fn waiting(s: &Session) -> usize {
-    fs::read_to_string(s.dir.path().join("alpha/.git/docket/notices.json"))
-        .unwrap()
-        .matches("Waiting")
-        .count()
-}
-
-#[test]
-fn decision_backlog() {
-    if !isolated("scoped::decision_backlog") {
-        return;
-    }
-    let mut s = backlog(300);
-    scoped(&s);
-    let listings = env::temp_dir().join("listings");
-    for expected in [2, 1] {
-        fs::File::create(&listings).unwrap();
-        restart(&mut s);
-        let calls = fs::read_to_string(&listings).unwrap().lines().count();
-        // One model refresh; only the first load also has a replay round.
-        assert_eq!(calls, expected);
-        assert_eq!(waiting(&s), 0);
-        let sent = messages();
-        assert_eq!(sent.lines().count(), 300);
-        assert_eq!(
-            sent.lines()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            300
-        );
-        assert!(
-            sent.lines()
-                .all(|line| line.contains("t99 [docket] needs your decision"))
-        );
-    }
-}
-
-#[test]
-fn failed_round_backs_off() {
-    if !isolated("scoped::failed_round_backs_off") {
-        return;
-    }
-    let mut s = backlog(12);
-    scoped(&s);
-    let bin = env::temp_dir();
-    let listings = bin.join("listings");
-    let calls = || fs::read_to_string(&listings).unwrap().lines().count();
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.model.as_mut().unwrap().refresh_routes().unwrap();
-        fs::remove_file(bin.join("scoped")).unwrap();
-        fs::File::create(bin.join("offline")).unwrap();
-        fs::File::create(&listings).unwrap();
-        shell.refresh_ready(false, cx);
-        shell.refresh_ready(false, cx);
-    });
-    s.wait(0);
-    assert_eq!(calls(), 1);
-    assert_eq!(waiting(&s), 12);
-    s.shell
-        .update(&mut s.app, |shell, cx| shell.refresh_ready(false, cx));
-    s.wait(999);
-    assert_eq!(calls(), 1);
-    s.wait(1);
-    assert_eq!(calls(), 2);
-    assert_eq!(waiting(&s), 12);
-    scoped(&s);
-    s.wait(1999);
-    assert_eq!(messages(), "");
-    s.wait(1);
-    assert_eq!(calls(), 3);
-    assert_eq!(waiting(&s), 0);
-    assert_eq!(messages().lines().count(), 12);
-}
-
-#[test]
-fn offline_decisions() {
-    if !isolated("scoped::offline_decisions") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    let root = s.dir.path().join("alpha");
-    for parent in [Some("test-1".into()), None] {
-        docket_core::Repository::write(&root, |repo| {
-            super::super::proposed_task(repo, "Remember tab".into(), parent)
-        })
-        .unwrap();
-    }
-    reload(&mut s, None);
-    restart(&mut s);
-    assert_eq!(messages(), "");
-    assert!(s.state().coordinator_warnings[&root].contains("waiting"));
-    scoped(&s);
-    reload(&mut s, None);
-    reload(&mut s, None);
-    restart(&mut s);
-    let sent = messages();
-    assert!(sent.contains("t41 [docket] needs your decision"), "{sent}");
-    assert!(sent.contains("t99 [docket] needs your decision"));
-    assert_eq!(sent.lines().count(), 2);
-}
-
-#[test]
-fn mixed_decisions() {
-    if !isolated("scoped::mixed_decisions") {
-        return;
-    }
-    let mut s = Session::open();
-    scoped(&s);
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    let root = s.dir.path().join("alpha");
-    for parent in [Some("test-1".into()), None] {
-        docket_core::Repository::write(&root, |repo| {
-            super::super::proposed_task(repo, "Remember tab".into(), parent)
-        })
-        .unwrap();
-    }
-    reload(&mut s, None);
-    reload(&mut s, None);
-    let sent = messages();
-    assert!(sent.contains("t41 [docket] needs your decision"), "{sent}");
-    assert!(sent.contains("t99 [docket] needs your decision"));
-    assert_eq!(sent.lines().count(), 2);
 }
 
 #[test]
@@ -520,7 +219,6 @@ fn pull(listing: &str) -> Session {
     stub(s.dir.path(), &format!("echo '{listing}'"));
     reload(&mut s, None);
     s.draw();
-    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     s

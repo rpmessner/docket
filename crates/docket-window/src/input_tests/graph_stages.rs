@@ -1,11 +1,15 @@
 use super::*;
+use docket_core::{
+    Repository,
+    column::{Actor, Change, Column, Event, Run},
+};
 use docket_wire::{Action, Reply};
 
 const TICKET: &str = "test-1.1";
 const REVIEW: &str = r#"- Stage log: {"at":"2026-12-19T10:00:00Z","kind":"stage","from":"build","to":"review","graph":"allowed"}
 "#;
 
-fn open(log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) {
+fn open(column: Column, log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) {
     let (mut shell, dir) = Session::fixture_shell();
     let repo = dir.path().join("alpha");
     let config = dir.path().join("config.toml");
@@ -13,8 +17,7 @@ fn open(log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) 
     writeln!(fs::File::create_new(&config).unwrap(), "repos = [{repo:?}]").unwrap();
     let ticket = COMPLETE
         .replace("test-1", TICKET)
-        .replace("parent: null", "parent: test-1")
-        .replace("status: open", "status: in_progress");
+        .replace("parent: null", "parent: test-1");
     fs::File::create(repo.join("tickets/test-1.1.md"))
         .unwrap()
         .write_all(ticket.as_bytes())
@@ -23,6 +26,23 @@ fn open(log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) 
         write!(
             fs::File::create_new(&path).unwrap(),
             "# Loop: {TICKET} (factory blueprint pilot)\n\n- 2026-12-19 Fixture\n{log}"
+        )
+        .unwrap();
+    }
+    start_card(&repo, TICKET);
+    if column == Column::Review {
+        let loaded = Repository::load(&repo).unwrap();
+        Repository::move_column(
+            &repo,
+            TICKET,
+            loaded.get(TICKET).unwrap().column_move(),
+            Change {
+                actor: Actor::Worker,
+                cause: Event::HandOff,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
         )
         .unwrap();
     }
@@ -55,10 +75,10 @@ fn hover_reason(s: &mut Session, status: &str, reason: &str) {
 
 #[test]
 fn building_node_follows_the_latest_logged_move() {
-    let (mut s, config, path) = open(Some(REVIEW));
-    assert!(s.visible("Graph node test-1.1 Finishing up"));
-    assert!(!s.visible("Graph node test-1.1 Building"));
-    hover_reason(&mut s, "Finishing up", "In review");
+    let (mut s, config, path) = open(Column::Review, Some(REVIEW));
+    assert!(s.visible("Graph node test-1.1 Review"));
+    assert!(!s.visible("Graph node test-1.1 In progress"));
+    hover_reason(&mut s, "Review", "In review");
     let watch = s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_ref().unwrap().watch.clone().unwrap()
     });
@@ -80,26 +100,29 @@ fn building_node_follows_the_latest_logged_move() {
         assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
     });
     s.draw();
-    hover_reason(&mut s, "Finishing up", "At Try it");
+    hover_reason(&mut s, "Review", "At Try it");
     assert!(!s.visible("node test-1.1 Off graph"));
 }
 
 #[test]
 fn off_graph_move_marks_the_building_node() {
-    let (mut s, _, _) = open(Some(concat!(
-        r#"- Stage log: {"at":"2026-12-19T10:10:00Z","kind":"stage","from":"try-it","to":"correct","graph":"off-graph"}
+    let (mut s, _, _) = open(
+        Column::InProgress,
+        Some(concat!(
+            r#"- Stage log: {"at":"2026-12-19T10:10:00Z","kind":"stage","from":"try-it","to":"correct","graph":"off-graph"}
 "#,
-        r#"- Stage log: {"at":"2026-12-19T10:11:00Z","kind":"event","event":"note","stage":"correct"}
+            r#"- Stage log: {"at":"2026-12-19T10:11:00Z","kind":"event","event":"note","stage":"correct"}
 "#,
-    )));
-    assert!(s.visible("Graph node test-1.1 Building"));
-    hover_reason(&mut s, "Building", "Fixing");
+        )),
+    );
+    assert!(s.visible("Graph node test-1.1 In progress"));
+    hover_reason(&mut s, "In progress", "Fixing");
     assert!(s.visible("node test-1.1 Off graph"));
 }
 
 #[test]
 fn graph_reason_can_be_read_without_a_pointer() {
-    let (mut s, _, _) = open(Some(REVIEW));
+    let (mut s, _, _) = open(Column::Review, Some(REVIEW));
     for _ in 0..30 {
         s.app
             .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
@@ -113,18 +136,21 @@ fn graph_reason_can_be_read_without_a_pointer() {
 }
 
 #[test]
-fn a_building_node_without_a_log_still_says_building() {
-    let (mut s, _, _) = open(None);
-    assert!(s.visible("Graph node test-1.1 Building"));
+fn a_building_node_without_a_log_still_shows_its_saved_column() {
+    let (mut s, _, _) = open(Column::InProgress, None);
+    assert!(s.visible("Graph node test-1.1 In progress"));
     assert!(!s.visible("node test-1.1 Off graph"));
 }
 
 #[test]
 fn epic_map_counts_the_off_graph_build_as_part_of_its_stage() {
-    let (mut s, config, _) = open(Some(
-        r#"- Stage log: {"at":"2026-12-19T10:10:00Z","kind":"stage","from":"try-it","to":"correct","graph":"off-graph"}
+    let (mut s, config, _) = open(
+        Column::InProgress,
+        Some(
+            r#"- Stage log: {"at":"2026-12-19T10:10:00Z","kind":"stage","from":"try-it","to":"correct","graph":"off-graph"}
 "#,
-    ));
+        ),
+    );
     let staged = s.dir.path().join("alpha/tickets/test-1.1.md");
     let fallback = staged.with_file_name("test-1.2.md");
     let text = fs::read_to_string(&staged).unwrap();
@@ -132,6 +158,7 @@ fn epic_map_counts_the_off_graph_build_as_part_of_its_stage() {
         .unwrap()
         .write_all(text.replace(TICKET, "test-1.2").as_bytes())
         .unwrap();
+    start_card(&s.dir.path().join("alpha"), "test-1.2");
     s.shell.update(&mut s.app, |shell, cx| {
         shell.live = Some([TICKET.to_owned(), "test-1.2".into()].into());
         assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));

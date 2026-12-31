@@ -64,6 +64,7 @@ mod tests {
                 "# Live delays\n\n## Summary\n\nText.\n",
             );
             put(&repo.cwd.join("docket.toml"), "prefix = 'test'\n");
+            repo.ok(&["ls", "--json"]);
             repo
         }
 
@@ -241,17 +242,12 @@ mod tests {
             &["doc", "path", "plan", "test-1.1"],
             "waits for its parent test-1's review",
         );
-        repo.refused(
-            &["update", "test-1.1", "--status", "in_progress"],
-            "Builds for a research ticket's children",
-        );
         repo.ok(&["doc", "path", "brief", "test-1", "--next"]);
         repo.ok(&["doc", "path", "report", "test-1.1"]);
         repo.ok(&["doc", "path", "brief", "test-2", "--next"]);
         let id = repo.report();
         repo.finish(&id, Decision::Accept);
         repo.ok(&["doc", "path", "brief", "test-1.1", "--next"]);
-        repo.ok(&["update", "test-1.1", "--status", "in_progress"]);
     }
 
     #[test]

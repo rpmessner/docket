@@ -71,6 +71,7 @@ mod tests {
             let none = BTreeSet::new();
             let reports = BTreeMap::new();
             f(&Seen {
+                scheduling: None,
                 now: now(),
                 settings: &self.settings,
                 working: &self.working,

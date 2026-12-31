@@ -1,9 +1,10 @@
-//! Jev scores at Go: opt-in, one request per body before start, overrides,
+//! Jev scores Ready cards: opt-in, one request per body before start, overrides,
 //! failures. Every test uses the fake scorer; nothing reaches the network.
 #[cfg(test)]
 mod tests {
     use docket_core::{
-        Repository, Role,
+        Repository,
+        column::{Actor, Change, Column, Event, Run},
         jev::{self, Answer, Fake, JevScore, Model, Override, Settings},
         slots::Size,
     };
@@ -55,11 +56,26 @@ mod tests {
         );
     }
 
-    fn go(root: &Path, id: &str) {
-        Repository::load(root)
-            .expect("load")
-            .edit_go(id, true, Some(Role::Owner))
-            .expect("go");
+    fn change(root: &Path, id: &str, actor: Actor, cause: Event, run: Run) {
+        let repo = Repository::load(root).expect("load");
+        let card = repo.get(id).expect("ticket");
+        Repository::move_column(
+            root,
+            id,
+            card.column_move(),
+            Change {
+                actor,
+                cause,
+                run,
+                public_reason: (cause == Event::CloseWithoutDelivery).then_some("done"),
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .expect("move card");
+    }
+
+    fn schedule(root: &Path, id: &str) {
+        change(root, id, Actor::Owner, Event::Schedule, Run::Idle);
     }
 
     fn opted_in() -> Settings {
@@ -85,7 +101,7 @@ mod tests {
     #[test]
     fn a_project_not_opted_in_sends_nothing_and_ranks_medium() {
         let dir = repo(&["test-1"]);
-        go(dir.path(), "test-1");
+        schedule(dir.path(), "test-1");
         let mut fake = Fake::answering(answer(Size::Small, 0.9));
         let others = Settings::parse("[jev]\nprojects = [\"docket\"]\n")
             .expect("settings")
@@ -101,7 +117,7 @@ mod tests {
     #[test]
     fn no_key_sends_nothing() {
         let dir = repo(&["test-1"]);
-        go(dir.path(), "test-1");
+        schedule(dir.path(), "test-1");
         let mut fake = Fake::answering(answer(Size::Small, 0.9));
         let settings = Settings::parse("[jev]\nprojects = [\"test\"]\n").expect("settings");
         jev::refresh(dir.path(), &settings, &mut fake).expect("refresh");
@@ -147,14 +163,14 @@ mod tests {
     }
 
     #[test]
-    fn scores_once_at_go_and_again_only_after_a_body_edit_before_start() {
+    fn scores_ready_once_and_rescores_body_edits_only_before_start() {
         let dir = repo(&["test-1", "test-2"]);
         let mut fake = Fake::answering(answer(Size::Small, 0.9));
         let settings = opted_in();
         jev::refresh(dir.path(), &settings, &mut fake).expect("refresh");
-        assert_eq!(fake.calls(), 0, "nothing has Go yet");
+        assert_eq!(fake.calls(), 0, "nothing is Ready yet");
 
-        go(dir.path(), "test-1");
+        schedule(dir.path(), "test-1");
         jev::refresh(dir.path(), &settings, &mut fake).expect("refresh");
         assert_eq!(fake.calls(), 1);
         jev::refresh(dir.path(), &settings, &mut fake).expect("refresh");
@@ -175,9 +191,14 @@ mod tests {
             second.score.expect("second").body_hash
         );
 
-        let started = BASE
-            .replace("Hello.", "Hello, started.")
-            .replace("status: open", "status: in_progress");
+        change(
+            dir.path(),
+            "test-1",
+            Actor::Coordinator,
+            Event::PickUp,
+            Run::Running,
+        );
+        let started = BASE.replace("Hello.", "Hello, started.");
         write(dir.path(), "test-1", &started);
         jev::refresh(dir.path(), &settings, &mut fake).expect("refresh");
         assert_eq!(fake.calls(), 2, "after start, no request");
@@ -186,14 +207,14 @@ mod tests {
     #[test]
     fn each_record_names_the_pinned_model_and_low_confidence_ranks_medium() {
         let dir = repo(&["test-1", "test-2"]);
-        go(dir.path(), "test-1");
+        schedule(dir.path(), "test-1");
         jev::refresh(
             dir.path(),
             &opted_in(),
             &mut Fake::answering(answer(Size::Large, 0.9)),
         )
         .expect("refresh");
-        go(dir.path(), "test-2");
+        schedule(dir.path(), "test-2");
         jev::refresh(
             dir.path(),
             &opted_in(),
@@ -222,7 +243,7 @@ mod tests {
     #[test]
     fn an_override_with_a_reason_wins_and_survives_a_rescore() {
         let dir = repo(&["test-1"]);
-        go(dir.path(), "test-1");
+        schedule(dir.path(), "test-1");
         let mut fake = Fake::answering(answer(Size::Large, 0.95));
         jev::refresh(dir.path(), &opted_in(), &mut fake).expect("refresh");
         let set = Override::new(
@@ -277,49 +298,48 @@ mod tests {
     }
 
     #[test]
-    fn jev_down_leaves_go_in_place_and_ranks_medium() {
+    fn jev_down_leaves_the_card_ready_and_ranks_medium() {
         let dir = repo(&["test-1", "test-2"]);
-        go(dir.path(), "test-1");
-        go(dir.path(), "test-2");
+        schedule(dir.path(), "test-1");
+        schedule(dir.path(), "test-2");
         let mut fake = Fake::failing();
         jev::refresh(dir.path(), &opted_in(), &mut fake).expect("refresh");
         assert_eq!(fake.calls(), 1, "the first failure ends the pass");
         assert!(scores(dir.path()).is_empty());
         let repo = Repository::load(dir.path()).expect("load");
-        assert!(repo.get("test-1").expect("ticket").own_go().is_some());
+        assert_eq!(repo.get("test-1").expect("ticket").column(), Column::Ready);
         assert_eq!(jev::size(scores(dir.path()).get("test-1")), Size::Medium);
     }
 
     #[cfg(unix)]
     #[test]
-    fn records_outlive_the_go_mark_at_close() {
+    fn records_outlive_the_ready_card_at_close() {
         let dir = repo(&["test-1"]);
         let alias = tempfile::tempdir().expect("alias folder");
         let root = alias.path().join("checkout");
         // Git reports the physical path, as with macOS's /var -> /private/var.
         std::os::unix::fs::symlink(dir.path(), &root).expect("checkout alias");
-        go(&root, "test-1");
+        schedule(&root, "test-1");
         jev::refresh(
             &root,
             &opted_in(),
             &mut Fake::answering(answer(Size::Large, 0.9)),
         )
         .expect("refresh");
-        write(
+        change(
             &root,
             "test-1",
-            &BASE
-                .replace("status: open", "status: closed")
-                .replace("closed: null", "closed: 2026-12-20")
-                .replace("close_reason: null", "close_reason: done"),
+            Actor::Owner,
+            Event::CloseWithoutDelivery,
+            Run::Idle,
         );
-        Repository::clean_closed(&root, "test-1").expect("clean");
-        assert!(!root.join(".git/docket/go/test-1").exists());
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(repo.get("test-1").unwrap().column(), Column::Done);
         assert_eq!(jev::size(scores(&root).get("test-1")), Size::Large);
     }
 
     #[test]
-    fn epics_are_not_scored_but_their_approved_children_are() {
+    fn grouping_tickets_are_not_scored_but_ready_children_are() {
         let dir = repo(&["test-1", "test-2"]);
         write(
             dir.path(),
@@ -331,14 +351,10 @@ mod tests {
             "test-2",
             &BASE.replace("parent: null", "parent: test-1"),
         );
-        go(dir.path(), "test-1");
+        schedule(dir.path(), "test-2");
         let mut fake = Fake::answering(answer(Size::Small, 0.9));
         jev::refresh(dir.path(), &opted_in(), &mut fake).expect("refresh");
         assert_eq!(fake.calls(), 1);
-        assert_eq!(
-            scores(dir.path()).keys().collect::<Vec<_>>(),
-            ["test-2"],
-            "the child inherits Go"
-        );
+        assert_eq!(scores(dir.path()).keys().collect::<Vec<_>>(), ["test-2"]);
     }
 }

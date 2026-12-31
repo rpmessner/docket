@@ -256,51 +256,15 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "column",
-        "Preview, switch or record a wait on the saved board.",
-        "preview | switch | wait | clear",
+        "Record or clear a wait on the board.",
+        "wait | clear",
         GROUP,
         &[],
-        ["column preview", "column preview --json"],
-        GROUP_OUT
-    ),
-    command!(
-        Read,
-        "column preview",
-        "Preview the migration to saved ticket columns.",
-        "",
-        "Proposes one column per ticket and lists uncertain cases. Does not save moves or change legacy records.",
-        &[],
-        ["column preview", "column preview --json"],
-        "tickets: one proposal per card, with reason and evidence; uncertain: cases to resolve before switching."
-    ),
-    command!(
-        Write,
-        "column switch",
-        "Switch this project to the saved board (one-way).",
-        "<preview-file> --owner --legacy-stopped [--resolve <file>]",
-        "In the main checkout, save column preview --json before switching. Stop all legacy launchers for the project, including old windows, and let pending launches settle. The command rechecks the preview. Resolve every uncertain card in a JSON object mapping ticket IDs to columns. Do not run an older launcher after switching.",
-        &[
-            (
-                "--owner",
-                "",
-                "Required. The owner decides whether to switch."
-            ),
-            (
-                "--legacy-stopped",
-                "",
-                "Required. Confirm the old launchers are stopped."
-            ),
-            (
-                "--resolve",
-                "<file>",
-                "JSON object of owner resolutions, one for each uncertain card."
-            )
-        ],
         [
-            "column switch preview.json --owner --legacy-stopped",
-            "column switch preview.json --owner --legacy-stopped --resolve answers.json"
+            "column wait app-1 --reason 'Waiting for test hardware'",
+            "column clear app-1"
         ],
-        "The board cutover record to commit. Questions, merge receipts and build history are unchanged."
+        GROUP_OUT
     ),
     command!(
         Write,
@@ -337,7 +301,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ticket-state",
         "Read the state of every open ticket.",
         "[--all-projects]",
-        "Reads this checkout's tickets, or all configured projects. Includes Backlog, where tickets have no state. Does not check pull requests, rank slots or write records.",
+        "Reads saved columns in this checkout or all configured projects, including Backlog. Adds observed pull and slot information without reserving a slot.",
         &[(
             "--all-projects",
             "",
@@ -349,12 +313,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "stalled",
-        "List Go tickets with no visible progress.",
+        "List board work with no visible progress.",
         "",
         "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
         &[SCOPE],
         ["stalled", "stalled --json"],
-        "tickets: open non-epic Go tickets and paused work, with id, title and accounted.kind. A pause gives its source ticket and completion condition; it never counts as stalled. skipped: unavailable reads."
+        "Tickets and their accounted reasons, slot waits and any unavailable project reads."
     ),
     command!(
         Read,
@@ -441,30 +405,11 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "ready",
-        "Find unblocked work in priority order.",
+        "Read the Ready column in priority order.",
         "[options]",
-        "New work qualifies when it is open, not paused, and has no unfinished blockers or closed parent. Epics are containers, not builds.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them until then. With --go, JSON reports pickup needs_design and why. It also reports paused work (even blocked or unapproved), its source ticket or epic, and its completion condition.",
-        &[
-            STATUS,
-            TYPE,
-            SCOPE,
-            (
-                "--unmarked",
-                "",
-                "Legacy work without Go or Backlog. Should be empty; see park-unmarked."
-            ),
-            (
-                "--go",
-                "",
-                "Approved work, including via an epic, plus owner pauses. JSON includes pickup and any pause."
-            ),
-            (
-                "--unclaimed",
-                "",
-                "With --go, omit pauses, known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
-            )
-        ],
-        ["ready", "ready --type bug", "ready --go --json"],
+        "Filters match exactly. Read docket capacity for slot admission and grants.",
+        &[STATUS, TYPE, SCOPE],
+        ["ready", "ready --type bug", "ready --json"],
         LIST
     ),
     command!(
@@ -549,26 +494,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all] [--clean-closed ID]",
+        "[--all]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
-        &[
-            (
-                "--all",
-                "",
-                "Check tracked and non-ignored untracked paths on disk."
-            ),
-            (
-                "--clean-closed",
-                "ID",
-                "Coordinators only: once the ticket is\n                          closed in the main checkout, run there to remove\n                          only its stale Go mark."
-            ),
-            (
-                "--clean-go",
-                "",
-                "Delete Go marks for closed or missing tickets in the main checkout."
-            ),
-            ("--owner", "", "Required for --clean-go.")
-        ],
+        &[(
+            "--all",
+            "",
+            "Check tracked and non-ignored untracked paths on disk."
+        )],
         ["check", "check --all"],
         "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
     ),
@@ -691,12 +623,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> --body TEXT [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nOrdinary filing inherits Go from an approved epic; otherwise starts in Backlog.\nFor one new non-epic ticket, --owner-request starts work approved from your\nmessage. Pickup waits 30 seconds. Requires HC_TERMINAL_ID. Dotfiles must allow\nonly a live role=owner-chat session in its own main checkout, never a coordinator\nor build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nNew cards start in Backlog. Only the owner can move them to Ready.\n--owner-request attributes the ticket to the owner without storing the quote or granting permission to start. Do not combine it with --provenance.\nRequires HC_TERMINAL_ID. Dotfiles must allow only a live role=owner-chat session\nin its own main checkout, never a coordinator or build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
         fields!(
             (
                 "--owner-request",
                 "TEXT",
-                "Quote the owner's direct message exactly. Creation only."
+                "Supply the owner's direct quote for attribution; the quote itself is not saved. Creation only."
             ),
             PICTURE,
             (
@@ -796,7 +728,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "instruction outcome",
         "Record that a typed instruction was handled.",
         "ID --acceptance TOKEN --detail TEXT | TICKET ID seen|acting|paused|done --evidence TEXT [--actor NAME] [--json]",
-        "Run in the main checkout. With one word it records an abandon outcome once, after verifying the result. With TICKET ID STATUS it moves an ordinary instruction: seen then acting then done or paused; after paused only lookup evidence (starting 'lookup ') reconciles it. A done resume releases the stop hold. This does not run the instruction.",
+        "Run in the main checkout. With one word it records an abandon outcome once, after verifying the result. With TICKET ID STATUS it moves an ordinary instruction: seen then acting then done or paused; after paused only lookup evidence (starting 'lookup ') reconciles it. A done resume clears the card's matching Stop wait. A Foreman run holds its slot until Finish. This does not run the instruction.",
         &[
             (
                 "--acceptance",
@@ -936,30 +868,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["reopen app-1", "reopen app-1.2 --json"],
         TICKET
-    ),
-    command!(
-        Write,
-        "park",
-        "Park this project (owner only).",
-        "--owner",
-        "Pause new work and notices. Running builds and pull requests stay.",
-        &[("--owner", "", "Required. Agents must not park projects.")],
-        ["park --owner", "park --owner --json"],
-        "True if parked."
-    ),
-    command!(
-        Write,
-        "unpark",
-        "Bring back this project (owner only).",
-        "--owner",
-        "Restore shortcuts, notices and new work.",
-        &[(
-            "--owner",
-            "",
-            "Required. Agents must not bring back projects."
-        )],
-        ["unpark --owner", "unpark --owner --json"],
-        "True if parked."
     ),
     command!(
         Read,
@@ -1444,135 +1352,13 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
-        "park-unmarked",
-        "Move all open tickets without Go to Backlog.",
-        "",
-        "Repair legacy tickets in the main checkout, including epics. Adds dated notes and never changes Go marks.",
-        &[],
-        ["park-unmarked", "park-unmarked --json"],
-        "JSON array of parked ticket IDs."
-    ),
-    command!(
-        Write,
-        "triage",
-        "List idle tickets or record an owner decision.",
-        "--list | --backlog | <id> (still-wanted|park|bring-back|bring-back-epic|close-stale) --owner",
-        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic. Bring-back-epic restores a recorded epic park and names changed members it skipped.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
-        &[
-            ("--list", "", "Longest idle first, Backlog last."),
-            ("--backlog", "", "List parked tickets, oldest first."),
-            ("--reason", "TEXT", "Optional one-line reason for park."),
-            ("--owner", "", "Required for edits.")
-        ],
-        [
-            "triage --list",
-            "triage app-1 park --owner",
-            "triage app-1 bring-back-epic --owner"
-        ],
-        "JSON array of age facts or Backlog entries, the edited ticket, or restored IDs and skipped titles for bring-back-epic."
-    ),
-    command!(
-        Write,
-        "first",
-        "Change the machine-wide First order without changing approval.",
-        "<id> (add|earlier|later|remove) --owner",
-        "Add puts a ticket or epic at the end of First and clears its own pause. Earlier and later move one place at a time. Run in the ticket's main checkout.",
-        &[("--owner", "", "Required.")],
-        ["first app-1 add --owner", "first app-1 earlier --owner"],
-        "Ticket ID, First place and total (null if removed), and whether it resumed."
-    ),
-    command!(
-        Write,
-        "pause",
-        "Pause new builds for a ticket or epic without changing approval.",
-        "<id> [--until <ticket-id>] --owner",
-        "A build that has begun carries on. Without --until, the pause lasts until you resume it.",
-        &[
-            ("--until", "ID", "Resume when this ticket or epic closes."),
-            ("--owner", "", "Required.")
-        ],
-        ["pause app-1 --owner", "pause app-1 --until other-2 --owner"],
-        "The saved pause record."
-    ),
-    command!(
-        Write,
-        "resume",
-        "End the owner's pause on a ticket or epic.",
-        "<id> --owner",
-        "Use the ID where the pause was set. Approval and coordinator holds stay unchanged.",
-        &[("--owner", "", "Required.")],
-        ["resume app-1 --owner", "resume app-1 --owner --json"],
-        "The resumed ticket or epic ID."
-    ),
-    command!(
-        Write,
-        "hold",
-        "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|instruction:<id>|condition:<auth|quota|harness>|until:<timestamp>|machine:<name>|parked-repo:<absolute-main-checkout>|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] [--recheck <command>] [--reset-at <timestamp>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nFor an owner stop, use instruction:<id> (12 lowercase hex digits). This creates no step and has no time limit. Run docket release <ticket-id> on resume.\nFor a machine condition the coordinator clears itself, use condition:auth, condition:quota or condition:harness with --recheck and/or --reset-at (UTC RFC 3339 ending in Z). Docket records the recheck and reports clearable once --reset-at passes.\nTo wait for a date, use until:<timestamp> with a future UTC RFC 3339 timestamp, such as until:2099-01-01T00:00:00Z. At that time the hold reports as clearable; run docket release <ticket-id> to lift it.\nTo wait for a named machine, use machine:<name> with the exact name from hc machine ls. It does not expire; run docket release <ticket-id> to lift it.\nFor a parked project, use parked-repo:<absolute-main-checkout> with the exact path from docket coordinator --json. This creates no owner step and does not expire. When a coordinator read confirms the project is back, JSON reports ready_to_resume. Run docket release <ticket-id> to lift the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
-        &[
-            ("--reason", "TEXT", "What needs to happen."),
-            (
-                "--waits-on",
-                "TARGET",
-                "owner, instruction:<id>, condition:<auth|quota|harness>, until:<UTC RFC 3339 timestamp>, machine:<name>, parked-repo:<absolute-main-checkout>, a ticket, question or step ID, or a GitHub pull request URL."
-            ),
-            (
-                "--recheck",
-                "COMMAND",
-                "Command a coordinator or skill runs to recheck a condition hold."
-            ),
-            (
-                "--reset-at",
-                "TIMESTAMP",
-                "UTC RFC 3339 timestamp ending in Z after which a condition hold reports as clearable."
-            ),
-            ("--list", "", "Show active holds.")
-        ],
-        ["hold app-1 --reason 'Split the task'", "hold --list --json"],
-        "Hold or active holds keyed by ticket ID."
-    ),
-    command!(
-        Write,
-        "release",
-        "Release a hold without clearing Go.",
-        "<id>",
-        "The window can announce the ticket again when it is ready.",
-        &[],
-        ["release app-1", "release app-1 --json"],
-        "Released ticket ID."
-    ),
-    command!(
-        Write,
         "copy-records",
         "Copy legacy questions and steps to the shared store.",
         "",
-        "Reads the main checkout. Keeps existing local records and checkout files\nunchanged. See docket help migration for Go marks.",
+        "Reads the main checkout. Keeps existing local records and checkout files unchanged.",
         &[],
         ["copy-records", "copy-records --json"],
         "Copied paths, as a JSON array when piped."
-    ),
-    command!(
-        Write,
-        "go",
-        "Give or remove approval (owner only).",
-        "<id> [--clear] --owner",
-        "Run in the main checkout. Agents must never set or clear Go marks.\nGo brings a ticket out of Backlog. An approved epic also approves its\ndescendants unless parked. Removing the last approval parks the ticket.\nClosing in the main checkout removes the direct mark.",
-        &[
-            (
-                "--migrate",
-                "",
-                "Copy legacy marks to Git's common directory and list ticket files to clean."
-            ),
-            ("--clear", "", "Remove direct approval from this ticket."),
-            (
-                "--owner",
-                "",
-                "Required. Only the owner may change go marks."
-            )
-        ],
-        ["go app-1 --owner", "go app-1 --clear --owner"],
-        TICKET
     ),
     command!(
         Write,
@@ -1753,7 +1539,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "step create",
         "Request an owner action.",
         "INSTRUCTION --then TEXT [--ticket ID [--one-ask]] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
-        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
+        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, hand off the card to Review. The pull request itself is the ask.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
@@ -2118,7 +1904,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "home (alias: board) | list | graph [epic ID] | questions | triage | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID.\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "home (alias: board) | list | graph [epic ID] | questions | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID.\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

@@ -1,6 +1,9 @@
 //! Hover- and focus-revealed controls must not change any element's bounds.
 use super::*;
-use docket_core::{Repository, Role, status::Event};
+use docket_core::{
+    Repository,
+    column::{Actor, Change, Event, Run},
+};
 use docket_platform::Appearance::{Dark, Light};
 use std::collections::BTreeMap;
 
@@ -21,39 +24,38 @@ fn reload(s: &mut Session, appearance: Option<docket_platform::Appearance>) {
     s.draw();
 }
 
-// A Finished epic with a title long enough to wrap beside its revealed ID.
+// Done cards, one with a title long enough to wrap in the Board column.
 fn finished_board(width: f32, appearance: Option<docket_platform::Appearance>) -> Session {
     let mut s = Session::sized(width, 689.);
     let root = s.dir.path().join("alpha");
-    Repository::load(&root)
-        .unwrap()
-        .edit_go("test-1", true, Some(Role::Owner))
-        .unwrap();
-    Repository::write(&root, |repo| {
-        let mut epic = repo.get("test-1").unwrap().clone();
-        epic.title = TITLE.into();
-        Ok(epic)
+    let long = Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.title = TITLE.into();
+        Ok(ticket)
     })
     .unwrap();
-    for index in 0..2 {
-        Repository::write(&root, |repo| {
-            let mut ticket = if index == 0 {
-                repo.get("test-1.1").unwrap().clone()
-            } else {
-                proposed_task(repo, "Print the legend".into(), Some("test-1".into()))?
-            };
-            ticket.transition(Event::Close, "2026-12-14");
-            ticket.close_reason = Some("Verified".into());
-            Ok(ticket)
-        })
+    let short = Repository::write(&root, |repo| {
+        proposed_task(repo, "Print the legend".into(), Some("test-1".into()))
+    })
+    .unwrap();
+    for ticket in [long, short] {
+        Repository::move_column(
+            &root,
+            &ticket.id,
+            ticket.column_move(),
+            Change {
+                actor: Actor::Owner,
+                cause: Event::CloseWithoutDelivery,
+                run: Run::Idle,
+                public_reason: Some("Verified"),
+                at: jiff::Timestamp::now(),
+            },
+        )
         .unwrap();
     }
     reload(&mut s, appearance);
-    if width < 800. {
-        s.hit("Tickets");
-    }
-    s.hit("Home");
-    s.draw();
+    s.hit("Open Done (2)");
+    assert!(s.visible("Board card test-1.1"));
     s
 }
 
@@ -119,8 +121,6 @@ fn reader_header_keeps_bounds_on_hover() {
     }
 }
 
-// Rest captures of the Finished card for the report. The offscreen shot opens a fresh window,
-// so it cannot show the hovered state; hover is asserted by the bounds tests above.
 #[test]
 fn pull_cards_keep_bounds_on_hover() {
     for width in [1198, 658] {
@@ -141,8 +141,8 @@ fn topbar_chips_keep_bounds_on_hover() {
     }
 }
 
-// Whole-window shots of the five evidence views, named by side: DOCKET_EVIDENCE_OUT=dir,
-// DOCKET_EVIDENCE_SIDE=before|after. Made-up fixture data only.
+// The fresh offscreen window captures rest, not hover. Use DOCKET_EVIDENCE_OUT=dir
+// and DOCKET_EVIDENCE_SIDE=before|after to capture the sample Board and List.
 fn set_tone(s: &mut Session, appearance: docket_platform::Appearance) {
     s.shell.update(&mut s.app, |shell, _| {
         if let Some(model) = shell.model.as_mut() {
