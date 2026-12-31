@@ -150,11 +150,14 @@ impl Catalog {
         if docket_platform::checkout::installed_command("claude").is_some() {
             listed.extend(CLAUDE.map(str::to_owned));
         }
-        let guard = home
-            .join(".agents/skills/dispatch")
-            .canonicalize()
-            .ok()
-            .and_then(|dispatch| Some(dispatch.ancestors().nth(2)?.join("pi/house-guard")));
+        let guard = if let Ok(dispatch) = home.join(".agents/skills/dispatch").canonicalize() {
+            dispatch
+                .ancestors()
+                .nth(2)
+                .map(|root| root.join("pi/house-guard"))
+        } else {
+            None
+        };
         let build_agy = guard
             .as_ref()
             .is_some_and(|dir| dir.join("agy-hook.py").is_file());
