@@ -334,12 +334,13 @@ fn resolve_tilde(raw: &str, decoded: &str) -> String {
     if !prefix.starts_with('~') || prefix.contains(['\'', '"', '\\']) {
         return decoded.to_owned();
     }
-    if prefix == "~"
-        && let Some(home) = std::env::home_dir()
-        && let Some(home) = home.to_str()
-        && let Some(suffix) = decoded.strip_prefix('~')
-    {
-        return format!("{home}{suffix}");
+    if prefix == "~" {
+        let expanded = docket_platform::expand_home(PathBuf::from(decoded));
+        if expanded.is_absolute()
+            && let Some(path) = expanded.to_str()
+        {
+            return path.to_owned();
+        }
     }
     // Other users' homes and directory-stack expansions aren't available to the hook.
     COMPUTED.to_string()

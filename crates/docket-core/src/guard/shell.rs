@@ -94,7 +94,8 @@ fn invocation(
                 .iter()
                 .any(|arg| *arg == "-" || arg.contains([COMPUTED, '*', '?', '[']));
             let path = match args {
-                [] => std::env::home_dir(),
+                [] => Some(docket_platform::expand_home(PathBuf::from("~")))
+                    .filter(|path| path.is_absolute()),
                 ["-"] => std::env::var_os("OLDPWD").map(PathBuf::from),
                 _ => args
                     .iter()
@@ -366,7 +367,8 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "checkout" | "restore" if broad || computed => RESTORE,
         "push" => return push(args),
-        "add" | "am" | "apply" | "mv" | "commit" | "update-index" => {
+        "add" | "am" | "apply" | "checkout" | "commit" | "mv" | "reset" | "restore"
+        | "update-index" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout
                 || dir.as_os_str().as_encoded_bytes().contains(&0)
@@ -381,7 +383,10 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                     batch.git_writes = GitWrites::WithoutIndexCheck;
                 }
                 // These forms can change what a later Git write selects, without a path preflight.
-                batch.unchecked_effects |= matches!(verb, "am" | "apply" | "update-index");
+                batch.unchecked_effects |= matches!(
+                    verb,
+                    "am" | "apply" | "checkout" | "reset" | "restore" | "update-index"
+                );
             }
             return Ok(());
         }

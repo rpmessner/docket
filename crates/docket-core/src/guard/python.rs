@@ -1,5 +1,6 @@
 mod move_paths;
 mod patch;
+mod tree_paths;
 
 use crate::{Repository, config};
 use std::{
@@ -217,6 +218,7 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         "update-index" => direct_index_write(args),
         "mv" => move_paths::check(cwd, &root, args),
         "apply" => patch::check(cwd, &root, args),
+        "checkout" | "reset" | "restore" => tree_paths::check(cwd, subcommand, args),
         _ => check_add(cwd, &root, args),
     }
 }
@@ -357,9 +359,11 @@ fn resolve_path(cwd: &Path, raw: &str) -> Result<PathBuf, String> {
         }
         return Ok(PathBuf::from(path.as_ref()));
     }
-    if let Some(relative) = raw.strip_prefix("~/") {
-        return std::env::home_dir()
-            .map(|home| home.join(relative))
+    if raw.starts_with("~/") {
+        let expanded = docket_platform::expand_home(PathBuf::from(raw));
+        return expanded
+            .is_absolute()
+            .then_some(expanded)
             .ok_or_else(|| "cannot resolve home directory".into());
     }
     Ok(cwd.join(raw))

@@ -728,6 +728,89 @@ mod tests {
         }
     }
 
+    #[test]
+    fn restoring_paths_from_another_tree_cannot_stage_new_python_without_opt_in() {
+        let dir = repo();
+        let root = dir.path();
+        git(root, &["switch", "-c", "fixture"]);
+        put(root.join("newly_added.py"), "# on fixture only\n");
+        put(root.join("other.txt"), "text on fixture only\n");
+        git(root, &["add", "newly_added.py", "other.txt"]);
+        git(root, &["commit", "-qm", "files on fixture"]);
+        git(root, &["switch", "--detach", "HEAD^"]);
+        put(root.join("paths.txt"), "newly_added.py\n");
+        for command in [
+            "git restore --staged --source=fixture -- newly_added.py",
+            "git restore -S -s fixture '*.py'",
+            "git restore --sta --sou=fixture -- newly_added.py",
+            "git restore --staged --source=fixture --pathspec-from-file=paths.txt",
+            "git checkout fixture -- newly_added.py",
+            "git checkout fixture newly_added.py",
+            "git reset fixture -- newly_added.py",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("newly_added.py"),
+                "{command}: {out:?}"
+            );
+        }
+        for command in [
+            "git restore --source=fixture -- newly_added.py",
+            "git restore -p existing.py",
+            "git restore --staged -- existing.py",
+            "git restore --staged --source=fixture -- other.txt",
+            "git checkout -- existing.py",
+            "git checkout -p existing.py",
+            "git reset -p existing.py",
+            "git checkout fixture",
+            "git checkout fixture -- other.txt",
+            "git reset fixture -- other.txt",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        for args in [
+            &[
+                "restore",
+                "--staged",
+                "--source=fixture",
+                "--",
+                "newly_added.py",
+            ][..],
+            &["checkout", "fixture", "--", "newly_added.py"][..],
+            &["reset", "fixture", "--", "newly_added.py"][..],
+        ] {
+            git(root, args);
+            let out = docket(root).args(["check", "--json"]).output().unwrap();
+            let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                report
+                    .errors
+                    .into_iter()
+                    .map(|finding| finding.file)
+                    .collect::<Vec<_>>(),
+                ["newly_added.py"],
+                "{out:?}"
+            );
+            git(root, &["restore", "--staged", "--", "newly_added.py"]);
+        }
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        assert!(
+            shell(root, "git checkout fixture -- newly_added.py")
+                .status
+                .success()
+        );
+        assert!(
+            shell(root, "git restore -S -s fixture newly_added.py")
+                .status
+                .success()
+        );
+    }
+
     fn git(root: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(root)
