@@ -215,7 +215,8 @@ fn file_question(
         evidence: question.evidence.clone(),
     };
     let store = Questions::open(&run.root).map_err(repo_refusal)?;
-    let lookup = || crate::stalled::open_review_at(&run.root, &run.ticket);
+    // A build's question is its own ask even while its pull request is open.
+    let lookup = || Ok(None);
     match store
         .file_for_connection(
             draft,
