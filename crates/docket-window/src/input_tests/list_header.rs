@@ -344,6 +344,7 @@ fn shared_header_fits_with_notices() {
                 "Board",
                 "List",
                 "Graph",
+                "Epic filter",
                 "Project picker",
                 "Open Review desk",
                 "1 repo request",
@@ -353,7 +354,7 @@ fn shared_header_fits_with_notices() {
             let mut edge = header.left();
             for target in shared.into_iter().chain(
                 match view {
-                    "Board" => [Some("Epic filter"), None],
+                    "Board" => [None, None],
                     "List" => [Some("Search shortcut /"), Some("List status menu")],
                     _ => [Some("Graph zoom"), None],
                 }

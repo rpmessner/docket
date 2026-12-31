@@ -893,11 +893,15 @@ impl Session {
         self.draw();
     }
     fn filter_fixture_graph(&mut self, label: &str) {
-        let selected = self
-            .shell
-            .update(&mut self.app, |shell, _| shell.graph.map.filter());
-        self.hit(&format!("Epic status: {selected}"));
-        self.hit(label);
+        let reply = self.shell.update(&mut self.app, |shell, _| {
+            shell
+                .request(Request::Send(docket_wire::Action::EpicMap(Some(
+                    label.into(),
+                ))))
+                .0
+        });
+        assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
+        self.draw();
     }
     fn row_action(&mut self, id: &str, label: &str) {
         self.hit(&format!("More actions for {id}"));
