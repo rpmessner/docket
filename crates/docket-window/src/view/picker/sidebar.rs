@@ -34,20 +34,18 @@ impl Shell {
             || format!("Project sidebar: {name}"),
             |n| format!("Project sidebar: {name}, {n} needs you"),
         );
+        // The epic menu and Graph's zoom keys share this row, so give up room.
+        let tight = self.single_width() < 546;
         let face = row()
             .flex_none()
             .h(px(28.))
-            .w(px(if self.single_width() < 546 {
-                112.
-            } else {
-                152.
-            }))
+            .w(px(if tight { 84. } else { 120. }))
             .gap_1()
             .px_2()
             .rounded_md()
             .border_1()
             .border_color(rgb(t.control_border()))
-            .child(Icon::Layers.draw(13., t.muted))
+            .when(!tight, |d| d.child(Icon::Layers.draw(13., t.muted)))
             .child(div().min_w_0().truncate().child(name))
             .when_some(count, |d, n| d.child(t.dot(n).flex_none().ml_auto()));
         kit::flat_button(t, "project-sidebar-trigger", &label, face)
@@ -60,7 +58,7 @@ impl Shell {
             .hover(|d| d.bg(rgb(t.surface)))
             .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(label.clone(), t)).into())
             .on_click(cx.listener(|s, _, w, cx| {
-                s.dismiss_board_epics(cx);
+                s.dismiss_epics(cx);
                 s.picker.sidebar_open = true;
                 if let Some(focus) = &s.picker.sidebar_needs_you {
                     focus.focus(w, cx);
@@ -102,7 +100,7 @@ impl Shell {
             .hover(|d| d.bg(rgb(t.wash(ink, 15))))
             .on_click(cx.listener(|s, _, w, cx| {
                 s.picker.dismiss();
-                s.dismiss_board_epics(cx);
+                s.dismiss_epics(cx);
                 s.cancel_board_move(cx);
                 if let Some(focus) = &s.desk_focus {
                     focus.focus(w, cx);
@@ -157,11 +155,10 @@ impl Shell {
             )),
         };
         let choice = choice.clone();
-        kit::flat_button(t, ("sidebar-project", pos), &label, face)
+        let button = kit::flat_button(t, ("sidebar-project", pos), &label, face);
+        kit::list_tab(button, current)
             .relative()
             .children(project_menu)
-            .role(gpui::Role::Tab)
-            .aria_selected(current)
             .tab_stop(tabbable)
             .when_some(
                 self.picker.project_focus.as_ref().filter(|_| tabbable),

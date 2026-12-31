@@ -546,6 +546,11 @@ pub(crate) fn menu_choice(
     menu_item(face.cursor_pointer(), id, caption).aria_selected(chosen)
 }
 
+/// Makes a caller-drawn row one tab of a vertical list.
+pub(crate) fn list_tab(button: Button, selected: bool) -> Button {
+    button.role(Role::Tab).aria_selected(selected)
+}
+
 pub(crate) fn menu_panel(t: Theme) -> Div {
     div()
         .occlude()
