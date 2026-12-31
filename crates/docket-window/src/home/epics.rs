@@ -1,3 +1,5 @@
+mod start;
+
 use super::BOARD_COLUMNS;
 use crate::{
     Shell,
@@ -15,8 +17,10 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Default)]
 pub(super) struct Picker {
     trigger: Option<FocusHandle>,
+    panel_focus: Option<FocusHandle>,
     bounds: Option<Bounds<Pixels>>,
     menu: Option<Menu>,
+    start: start::Start,
 }
 
 struct Menu {
@@ -37,6 +41,7 @@ impl Picker {
                 finished: m.finished,
                 scroll: super::snapshot_scroll(&m.scroll),
             }),
+            start: self.start.clone(),
             ..Self::default()
         }
     }
@@ -105,7 +110,10 @@ impl Row<'_> {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Progress([usize; 6]);
+struct Progress {
+    lanes: [usize; 6],
+    startable: usize,
+}
 
 fn finished(repo: &Repository, epic: &Ticket) -> bool {
     epic.status() == docket_core::Status::Closed || repo.epic_cards_done(&epic.id)
@@ -113,7 +121,7 @@ fn finished(repo: &Repository, epic: &Ticket) -> bool {
 
 impl Progress {
     fn add(&mut self, column: Column) {
-        for (lane, count) in BOARD_COLUMNS.into_iter().zip(&mut self.0) {
+        for (lane, count) in BOARD_COLUMNS.into_iter().zip(&mut self.lanes) {
             if column == lane {
                 *count = count.saturating_add(1);
             }
@@ -121,15 +129,15 @@ impl Progress {
     }
 
     fn done(self) -> usize {
-        self.0.last().copied().unwrap_or_default()
+        self.lanes.last().copied().unwrap_or_default()
     }
 
     fn total(self) -> usize {
-        self.0.into_iter().sum()
+        self.lanes.into_iter().sum()
     }
 
     fn detail(self) -> String {
-        let [backlog, ready, working, review, blocked, _] = self.0;
+        let [backlog, ready, working, review, blocked, _] = self.lanes;
         [
             (working, "in progress"),
             (review, "in review"),
@@ -236,9 +244,16 @@ impl Shell {
         let trigger = picker
             .trigger
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        let panel_focus = picker.panel_focus.get_or_insert_with(|| cx.focus_handle());
+        if let Some(model) = &self.model {
+            picker.start.observe(&model.repos);
+        }
         if let Some(menu) = &mut picker.menu {
             if let Some(query) = &menu.query {
-                if !query.read(cx).focus.is_focused(w) && !trigger.is_focused(w) {
+                if !query.read(cx).focus.is_focused(w)
+                    && !panel_focus.contains_focused(w, cx)
+                    && !trigger.is_focused(w)
+                {
                     picker.menu = None;
                 }
             } else {
@@ -294,6 +309,8 @@ impl Shell {
             }
         })
         .detach();
+        self.home.picker.start.report = None;
+        self.home.picker.start.last_epic = None;
         self.home.picker.menu = Some(Menu {
             query: Some(query),
             text: String::new(),
@@ -402,6 +419,12 @@ impl Shell {
                 if let Some(parent) = &child.parent {
                     counts.entry(parent).or_default().add(child.column());
                 }
+                if self.home.picker.start.includes(repo, child) {
+                    for epic in super::work::parents(repo, child) {
+                        let progress = counts.entry(&epic.id).or_default();
+                        progress.startable = progress.startable.saturating_add(1);
+                    }
+                }
             }
             for epic in epics
                 .into_iter()
@@ -440,15 +463,30 @@ impl Shell {
             Choice::Epic(repo.root.clone(), epic.id.clone())
         });
         let active = menu.active(&rows);
+        let start = &self.home.picker.start;
+        let with_actions = start.last_epic.is_some()
+            || rows
+                .iter()
+                .any(|row| matches!(row, Row::Epic(_, _, p) if p.startable > 0));
+        let width = u32::from(self.size.width)
+            .saturating_sub(12)
+            .min(if with_actions { 420 } else { 340 });
+        let width = px(f32::from(u16::try_from(width).unwrap_or(420)));
         let height = u32::from(self.size.height)
             .saturating_sub(120)
             .clamp(96, 376);
         let height = px(f32::from(u16::try_from(height).unwrap_or(376)));
         kit::menu_panel(t)
             .id("epic-filter-menu")
+            .when_some(
+                self.home.picker.panel_focus.as_ref(),
+                InteractiveElement::track_focus,
+            )
+            .tab_group()
+            .tab_stop(false)
             .role(gpui::Role::Menu)
             .aria_label("Epics")
-            .w(px(340.))
+            .w(width)
             .gap_1()
             .p_2()
             .on_mouse_down_out(cx.listener(|s, e: &gpui::MouseDownEvent, _, cx| {
@@ -473,6 +511,7 @@ impl Shell {
                         .overflow_y_scroll()
                         .track_scroll(&menu.scroll)
                         .children(rows.into_iter().enumerate().map(|(i, row)| {
+                            let action = self.epic_action(i, &row, t, cx);
                             let choice = row.choice();
                             let (label, face) = row.face(self.all_projects(), menu.finished, t);
                             let Some(choice) = choice else {
@@ -483,14 +522,26 @@ impl Shell {
                                 .when(Some(i) == active, |d| d.bg(rgb(t.wash(t.accent, 13))))
                                 .when(chosen, |d| d.text_color(rgb(t.accent)))
                                 .hover(|d| d.bg(rgb(t.wash(t.accent, 19))));
-                            kit::menu_choice(face, ("epic-option", i), label, chosen)
+                            let option = kit::menu_choice(face, ("epic-option", i), label, chosen)
                                 .when(choice == Choice::Finished, |i| {
                                     i.aria_expanded(menu.finished)
                                 })
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.choose_epic(choice.clone(), w, cx);
-                                }))
-                                .into_any_element()
+                                }));
+                            if let Some(action) = action {
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap_2()
+                                    .pr_1()
+                                    .child(option.flex_1().min_w_0())
+                                    .child(action)
+                                    .into_any_element()
+                            } else {
+                                option.into_any_element()
+                            }
                         })),
                     &menu.scroll,
                     t.chrome,
@@ -498,6 +549,38 @@ impl Shell {
                 )
                 .map(crate::hit!("Epic menu rows")),
             )
+            .children(self.home.picker.start.feedback(t))
+    }
+
+    fn epic_action(
+        &self,
+        i: usize,
+        row: &Row<'_>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let Row::Epic(repo, epic, progress) = row else {
+            return None;
+        };
+        if progress.startable > 0 {
+            return Some(
+                self.epic_start_button(i, repo, epic, progress.startable, t, cx)
+                    .into_any_element(),
+            );
+        }
+        // A second click at the old button must not select the epic.
+        self.home
+            .picker
+            .start
+            .last_epic
+            .as_ref()
+            .filter(|(root, id)| root == &repo.root && id == &epic.id)
+            .map(|_| {
+                div()
+                    .flex_none()
+                    .w(px(start::BUTTON_WIDTH))
+                    .into_any_element()
+            })
     }
 
     fn choose_epic(&mut self, choice: Choice, w: &mut Window, cx: &mut Context<Self>) {
@@ -527,7 +610,15 @@ impl Shell {
         };
         match k.key.as_str() {
             "escape" => self.close_epics(w, cx),
-            "up" | "down" | "enter" => {
+            "up" | "down" | "enter"
+                if !self.home.picker.panel_focus.as_ref().is_some_and(|panel| {
+                    panel.contains_focused(w, cx)
+                        && !menu
+                            .query
+                            .as_ref()
+                            .is_some_and(|query| query.read(cx).focus.is_focused(w))
+                }) =>
+            {
                 let rows = self.epic_rows(menu);
                 let active = menu.active(&rows);
                 let step = match k.key.as_str() {
