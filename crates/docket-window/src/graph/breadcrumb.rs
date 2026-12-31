@@ -211,6 +211,36 @@ impl Viewport {
             && (event != Nav::ZoomOut || self.camera().percent > Camera::MIN)
     }
 
+    pub(crate) fn zoom_controls(&self, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+        if !self.tool_enabled(Nav::Reset) {
+            return None;
+        }
+        let fit = kit::secondary(t, "reset-graph", "Fit".into(), State::Rest)
+            .w(px(38.))
+            .px_1()
+            .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
+            .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
+        let zoom_percent = format!("{}%", self.camera().percent);
+        Some(
+            kit::group(t)
+                .flex_none()
+                .map(crate::hit!("Graph zoom"))
+                .child(self.tool(t, Nav::ZoomOut, "Zoom out", Icon::ZoomOut, 32., cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(37.))
+                        .text_center()
+                        .text_xs()
+                        .text_color(rgb(t.foreground))
+                        .map(crate::hit!(zoom_percent.clone()))
+                        .child(zoom_percent),
+                )
+                .child(self.tool(t, Nav::ZoomIn, "Zoom in", Icon::ZoomIn, 32., cx))
+                .child(fit),
+        )
+    }
+
     pub(super) fn focus_bar(
         &self,
         t: Theme,
@@ -233,28 +263,6 @@ impl Viewport {
             drop(s.epic_map(None, None));
             cx.notify();
         }));
-        let fit = kit::secondary(t, "reset-graph", "Fit".into(), State::Rest)
-            .w(px(38.))
-            .px_1()
-            .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
-            .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
-        let zoom_percent = format!("{}%", self.camera().percent);
-        let zoom = kit::group(t)
-            .flex_none()
-            .map(crate::hit!("Graph zoom"))
-            .child(self.tool(t, Nav::ZoomOut, "Zoom out", Icon::ZoomOut, 32., cx))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(37.))
-                    .text_center()
-                    .text_xs()
-                    .text_color(rgb(t.foreground))
-                    .map(crate::hit!(zoom_percent.clone()))
-                    .child(zoom_percent),
-            )
-            .child(self.tool(t, Nav::ZoomIn, "Zoom in", Icon::ZoomIn, 32., cx))
-            .child(fit);
         let tight = width < 630;
         let arrow = if tight { 32. } else { 40. };
         let nav = kit::group(t)
@@ -304,9 +312,7 @@ impl Viewport {
                     .gap_3()
                     .py(px(6.))
                     .when(tight, Styled::px_2)
-                    .child(counts(t, d, shell).map(crate::hit!("Graph counts")))
-                    .child(div().w(px(1.)).h(px(18.)).bg(rgb(t.border)))
-                    .child(zoom),
+                    .child(counts(t, d, shell).map(crate::hit!("Graph counts"))),
             )
     }
 }

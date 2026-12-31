@@ -410,14 +410,10 @@ fn document_header_bookends_scroll_and_back_navigation() {
         let doc_close = s.bounds("Close");
         assert_eq!(doc_header, ticket_header);
         assert_eq!(doc_close, ticket_close);
-        if width == 658 {
-            assert!(!s.visible("List"), "{width}: Tickets sub-tabs should hide");
-        } else {
-            assert!(
-                s.visible("List"),
-                "{width}: Split left pane keeps Tickets sub-tabs"
-            );
-        }
+        assert!(
+            s.bounds("Ticket header")
+                .contains(&s.bounds("List").center())
+        );
         assert!(
             !s.visible("Questions"),
             "{width}: Decisions tabs should hide"

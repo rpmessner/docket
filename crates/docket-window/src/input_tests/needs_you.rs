@@ -379,7 +379,9 @@ fn local_count_tracks_not_now_and_reopen() {
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
     let row = format!("decision {title}");
     s.bounds("1 needs you");
-    s.bounds("repo 0 needs you 1");
+    s.click_target("Project picker");
+    s.bounds("alpha badge 1");
+    s.list_key("escape");
     s.assert_desk_count(1);
     s.hit(&row);
     s.row_action(&id, "Not now");
@@ -388,10 +390,13 @@ fn local_count_tracks_not_now_and_reopen() {
     s.wait(201);
     local_count_shot(&mut s, "local-set-aside");
     assert!(
-        s.visible("0 needs you"),
+        s.visible("Needs you") && !s.visible("1 needs you"),
         "the count still includes the set-aside question"
     );
-    assert!(!s.visible("repo 0 needs you 1") && !s.visible(&row));
+    assert!(!s.visible(&row));
+    s.click_target("Project picker");
+    assert!(!s.visible("alpha badge 1"));
+    s.list_key("escape");
     s.assert_desk_count(0);
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(shell.waiting_question("test-1.1").unwrap().header.id, id);
@@ -413,7 +418,9 @@ fn local_count_tracks_not_now_and_reopen() {
         question::State::Open
     );
     s.bounds("1 needs you");
-    s.bounds("repo 0 needs you 1");
+    s.click_target("Project picker");
+    s.bounds("alpha badge 1");
+    s.list_key("escape");
     s.hit("Back to list");
     s.bounds(&row);
 }
@@ -451,7 +458,7 @@ fn local_count_opens_other_projects_decisions() {
     s.bounds("1 needs you");
     assert!(!s.state().all_projects && !s.visible(&row));
     local_count_shot(&mut s, "local-click-start");
-    s.hit("Local decisions");
+    s.click_target("Open Review desk");
     local_count_shot(&mut s, "local-click-result");
     assert!(
         s.state().all_projects,

@@ -481,7 +481,7 @@ fn ticket_reader_preserves_each_finder_and_needs_you_opens_questions() {
             s.click_target("Open Review desk");
             s.hit("Questions");
         } else {
-            s.click_target("needs you alpha");
+            s.hit("needs you alpha");
         }
         assert_eq!(s.state().screen, "Questions");
     }
@@ -903,42 +903,73 @@ impl Session {
         self.hit(&format!("More actions for {id}"));
         self.hit(&format!("{label} {id}"));
     }
-    fn hit(&mut self, label: &str) {
+    fn hit_project_target(&mut self, label: &str) -> bool {
         if label == "All projects" && self.visible("Choose All projects") {
             self.click_target("Choose All projects");
-            return;
+            return true;
         }
-        if label == "Home" && !self.visible(label) && self.visible("Board") {
-            self.click_target("Board");
-            return;
+        if self.visible(label) || !self.visible("Project picker") {
+            return false;
         }
-        if label == "All projects tab" && !self.visible(label) && self.visible("Project picker") {
+        if let Some(name) = label.strip_prefix("needs you ") {
             self.click_target("Project picker");
-            self.click_target("Choose All projects");
-            return;
+            self.click_project_badge(name);
+            return true;
         }
-        if !self.visible(label)
-            && self.visible("Project picker")
-            && self.shell.read_with(&self.app, |shell, _| {
+        let badge = label.rsplit_once(" badge ");
+        let name = badge.map_or(label, |(name, _)| name);
+        let target = match label {
+            "Projects" => None,
+            "All projects tab" => Some("Choose All projects".into()),
+            _ if self.shell.read_with(&self.app, |shell, _| {
                 shell.model.as_ref().is_some_and(|model| {
                     model
                         .repos
                         .iter()
-                        .any(|row| crate::model::name(&row.root) == label)
+                        .any(|row| crate::model::name(&row.root) == name)
                 })
-            })
-        {
-            self.click_target("Project picker");
-            self.click_target(&format!("Choose {label}"));
+            }) =>
+            {
+                Some(if badge.is_some() {
+                    label.into()
+                } else {
+                    format!("Choose {name}")
+                })
+            }
+            _ => return false,
+        };
+        self.click_target("Project picker");
+        if let Some(target) = target {
+            self.click_target(&target);
+        }
+        true
+    }
+
+    fn hit(&mut self, label: &str) {
+        if label == "Home" && !self.visible(label) && self.visible("Board") {
+            self.click_target("Board");
             return;
         }
-        // Detailed queue tests still exercise the real click paths. Only the
-        // route to the queue changed; bounds/visible always inspect raw targets.
+        if self.hit_project_target(label) {
+            return;
+        }
+        if label == "Decisions" && self.visible(label) {
+            self.click_target(label);
+            return;
+        }
+        // These routes refer to the current project's pane, not the shared
+        // Needs you button (which switches to All projects).
         if (matches!(label, "Needs you" | "Decisions") || decision_route(label).is_some())
             && !self.visible("Review desk")
             && self.visible("Open Review desk")
         {
-            self.click_target("Open Review desk");
+            let reply = self.shell.update(&mut self.app, |shell, _| {
+                shell
+                    .request(Request::Send(docket_wire::Action::Decisions))
+                    .0
+            });
+            assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
+            self.draw();
             if matches!(label, "Needs you" | "Decisions") {
                 return;
             }
@@ -1016,6 +1047,19 @@ impl Session {
             ..Default::default()
         }));
         self.draw();
+    }
+    fn click_project_badge(&mut self, name: &str) {
+        let prefix = format!("{name} badge ");
+        let label = self.app.update(|cx| {
+            cx.global::<Targets>()
+                .0
+                .keys()
+                .find(|label| label.starts_with(&prefix))
+                .cloned()
+        });
+        self.click_target(
+            &label.unwrap_or_else(|| panic!("No Needs you badge for {name} in the project picker")),
+        );
     }
     fn choose_desk_queue(&mut self, label: &str) {
         if !self.visible("Switch queue") {

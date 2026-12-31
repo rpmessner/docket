@@ -93,12 +93,14 @@ fn menu_pairs_at_both_widths() {
         s.draw();
         s.hit("List");
         s.pair(width, "list", "test-1.1", "Open ticket");
-        s.menu_evidence(width, "chip", "before");
-        let chip = s.bounds("repo frame beta");
-        s.right_at(point(chip.center().x, chip.bottom() - px(2.)));
-        s.assert_menu_stays_open("menu Pin project");
-        s.menu_evidence(width, "chip", "after");
-        s.list_key("escape");
+        let mut watched = Session::sized(f32::from(width), 580.);
+        topbar::watch_selected(&mut watched);
+        watched.menu_evidence(width, "chip", "before");
+        let chip = watched.bounds("repo frame beta");
+        watched.right_at(point(chip.center().x, chip.bottom() - px(2.)));
+        watched.assert_menu_stays_open("menu Pin project");
+        watched.menu_evidence(width, "chip", "after");
+        watched.list_key("escape");
         if width == 658 {
             s.hit("Decisions");
         }
@@ -138,20 +140,23 @@ fn tabs_list_and_project_use_the_right_clicked_target() {
     s.right("test-1.1");
     s.hit("menu Open ticket");
     assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    topbar::watch_selected(&mut s);
     s.right("beta");
     assert!(s.visible("menu Switch to beta"));
     s.hit("menu Pin project");
     s.right("beta");
     assert!(s.visible("menu Unpin project"));
     s.hit("menu Switch to beta");
-    s.right("beta");
-    assert!(!s.visible("menu Switch to beta"));
-    assert!(s.visible("menu Unpin project"));
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.click_target("Project picker");
+    s.hover_row("beta");
+    assert!(s.visible("Unpin beta"));
 }
 
 #[test]
 fn menu_highlight_follows_pointer_and_arrows_without_taking_focus() {
     let mut s = Session::sized(658., 540.).on_list();
+    topbar::watch_selected(&mut s);
     let focus = |s: &mut Session| {
         s.app
             .update_window(s.handle.into(), |_, w, cx| w.focused(cx))

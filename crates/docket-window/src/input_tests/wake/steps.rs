@@ -207,12 +207,7 @@ fn links_and_results() {
 }
 fn queue_badges(s: &mut Session) {
     s.choose_desk_queue("All decisions");
-    for name in [
-        "Your steps 6",
-        "Questions 1",
-        "Pull requests 1",
-        "8 needs you",
-    ] {
+    for name in ["Your steps 6", "Questions 1", "Pull requests 1"] {
         s.bounds(name);
     }
     s.assert_desk_count(8);
@@ -275,7 +270,6 @@ fn clicks() {
             Some("The display is in storage.")
         );
         s.assert_desk_count(7);
-        s.bounds("7 needs you");
         s.hit(&format!("Done {first}"));
         s.draw();
         s.bounds("Delivered");

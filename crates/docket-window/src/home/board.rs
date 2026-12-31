@@ -116,8 +116,14 @@ pub(crate) fn board_control(
 }
 
 impl Shell {
-    pub(crate) fn board_pull_notice(&self, t: Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let age = self.home.scope.iter().find_map(|root| {
+    pub(crate) fn board_pull_notice(
+        &self,
+        t: Theme,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let scope = self.home_scope();
+        let age = scope.iter().find_map(|root| {
             self.pulls
                 .home_pull_outage(root)
                 .map(|outage| outage.age)
@@ -133,7 +139,23 @@ impl Shell {
                 )
             },
         );
-        Some(
+        let button = if compact {
+            crate::kit::flat_button(
+                t,
+                "board-pull-notice",
+                label,
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(27.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(t.needs_you))
+                    .child(Icon::Refresh.draw(14., t.needs_you)),
+            )
+        } else {
             board_control(
                 t,
                 "board-pull-notice",
@@ -141,28 +163,39 @@ impl Shell {
                 t.needs_you,
                 false,
             )
-            .aria_label(label)
-            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-            .on_click(cx.listener(|s, _, _, cx| {
-                let scope = s.home.scope.clone();
-                s.home.landed.retain(|root, _| !scope.contains(root));
-                s.retry_home_pulls(&scope, cx);
-            })),
+        };
+        Some(
+            button
+                .aria_label(label)
+                .map(crate::hit!("Pull details unavailable"))
+                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+                .on_click(cx.listener(|s, _, _, cx| {
+                    let scope = s.home_scope();
+                    s.home.landed.retain(|root, _| !scope.contains(root));
+                    s.retry_home_pulls(&scope, cx);
+                })),
         )
     }
 
-    pub(crate) fn board_epic_control(&self, t: Theme, cx: &Context<Self>) -> Stateful<Div> {
+    pub(crate) fn board_epic_control(&self, t: Theme, compact: bool, cx: &Context<Self>) -> Div {
         let label = self
             .home_epic()
             .map_or_else(|| "Epic: all".into(), |(_, e)| format!("Epic: {}", e.title));
-        board_control(t, "board-epic", label, t.foreground, true)
-            .map(crate::hit!("Epic filter"))
-            .aria_expanded(self.home.board.epic_menu)
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.home.board.epic_menu = !s.home.board.epic_menu;
-                s.home.board.epic_scroll = ScrollHandle::new();
-                cx.notify();
-            }))
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                board_control(t, "board-epic", label, t.foreground, true)
+                    .when(compact, |button| button.max_w(px(132.)))
+                    .map(crate::hit!("Epic filter"))
+                    .aria_expanded(self.home.board.epic_menu)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.home.board.epic_menu = !s.home.board.epic_menu;
+                        s.home.board.epic_scroll = ScrollHandle::new();
+                        cx.notify();
+                    })),
+            )
+            .children(self.epic_picker(t, cx))
     }
 
     pub(crate) fn dismiss_board_epics(&mut self, cx: &mut Context<Self>) -> bool {
@@ -196,10 +229,10 @@ impl Shell {
             .id("epic-filter-menu")
             .occlude()
             .absolute()
-            .top_0()
-            .right(px(100.))
+            .top_full()
+            .mt_1()
+            .right_0()
             .w(px(288.))
-            .max_w_full()
             .max_h(px(290.))
             .p(px(6.))
             .gap(px(4.))
@@ -314,7 +347,7 @@ impl Shell {
             .gap(px(5.))
             .on_key_down(crate::kit::tab_key)
             .children(epic.and_then(|(repo, epic)| self.home_epic_coordinator(repo, epic, t, cx)))
-            .child(lanes.children(self.epic_picker(t, cx)))
+            .child(lanes)
             .children(self.board_feedback(t, cx))
     }
 

@@ -162,7 +162,7 @@ fn zoom_matches_wheel_and_fit_restores_the_whole_map() {
     s.hit("Fit");
     let fit = s.state();
     for (name, direction, limit) in [("Zoom in", 1., 300), ("Zoom out", -1., 25)] {
-        let position = s.bounds("Graph surface").center().map(|v| v.floor());
+        let position = s.bounds("Graph surface").center();
         s.dispatch(PlatformInput::Scroll(ScrollEvent {
             position,
             delta: ScrollDelta::Lines(point(0., direction)),
@@ -174,7 +174,12 @@ fn zoom_matches_wheel_and_fit_restores_the_whole_map() {
         s.hit("Fit");
         assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
         s.hit(name);
-        assert_eq!((s.state().zoom, s.state().pan), (wheel.zoom, wheel.pan));
+        assert_eq!(s.state().zoom, wheel.zoom);
+        // Window input rounds the pointer and the viewport origin separately.
+        // The two centers can differ by one logical pixel (10 hundredths at one zoom step).
+        for (button, wheel) in s.state().pan.unwrap().into_iter().zip(wheel.pan.unwrap()) {
+            assert!(button.abs_diff(wheel) <= 10);
+        }
         for _ in 0..21 {
             s.hit(name);
         }
@@ -225,9 +230,10 @@ fn check_row(s: &mut Session) {
     assert!(s.bounds("Epic map").left() >= pane.left());
     assert!(s.bounds("Epic map").right() <= title.left());
     assert!(title.right() <= nav.left() && nav.right() <= pane.right());
-    assert!(counts.right() <= zoom.left() && zoom.right() <= pane.right());
-    assert!(nav.bottom() <= counts.top());
-    assert_eq!(counts.center().y.round(), zoom.center().y.round());
+    let header = s.bounds("Ticket header");
+    assert!(counts.right() <= pane.right() && nav.bottom() <= counts.top());
+    assert!(zoom.right() <= header.right());
+    assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
     for (group, buttons) in [
         (nav, ["Previous epic", "1 of 1", "Next epic"]),
         (zoom, ["Zoom out", "Zoom in", "Fit"]),

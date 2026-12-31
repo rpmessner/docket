@@ -208,21 +208,22 @@ struct LocalTabs {
 }
 
 impl Shell {
-    fn local_decision_count(&self) -> Option<String> {
+    pub(in crate::view) fn local_decision_count(&self, deliveries: usize) -> Option<String> {
         self.model.as_ref().map(|m| {
-            decision_tally(m.active_projects().flat_map(|(i, repo)| {
+            let counts = m.active_projects().flat_map(|(i, repo)| {
                 [
                     (!m.unreadable_questions.contains(&repo.root))
                         .then(|| self.open_decision_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
                     self.pull_count(i),
                 ]
-            }))
+            });
+            decision_tally(std::iter::once(Some(deliveries)).chain(counts))
         })
     }
 
     fn local_decisions(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let count = self.local_decision_count();
+        let count = self.local_decision_count(0);
         let actionable = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
         let label = count
             .as_deref()

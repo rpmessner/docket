@@ -89,9 +89,9 @@ fn choose_project_tabs() {
         if width < 1000. {
             s.bounds("decision total 6");
         }
-        s.bounds("repo 0 needs you 5");
-        s.bounds("repo 1 needs you 1");
         s.hit("Project picker");
+        s.bounds("alpha badge 5");
+        s.bounds("beta badge 1");
         s.bounds("All projects badge 6");
         s.hit("All projects");
         s.assert_desk_count(6);
@@ -141,19 +141,11 @@ fn chooser_keyboard() {
             let mut s = fixture(width, true);
             s.hit(label);
             let tab = s.state().decisions;
-            let tabs = if width >= 860. {
-                // The split adds ticket and chrome controls before the chooser.
-                s.list_key("f6");
-                if label == "Answered" { 24 } else { 19 }
-            } else if project == "beta" {
-                2
-            } else {
-                1
-            };
-            for _ in 0..tabs {
+            open_build::focus_target(&mut s, "choose alpha");
+            if project == "beta" {
                 s.list_key("tab");
             }
-            s.list_key(key);
+            kit::key(&mut s, key);
             assert!(!s.state().all_projects, "{label} {width} {key}");
             assert_eq!(s.state().repo.as_deref(), Some(project));
             assert_eq!(s.state().decisions, tab);

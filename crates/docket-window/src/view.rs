@@ -935,7 +935,11 @@ impl Render for Shell {
             .as_ref()
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
-        self.fit_top_bar(t, window, cx);
+        if self.ticket_header_visible() {
+            self.picker.wrapped = false;
+        } else {
+            self.fit_top_bar(t, window, cx);
+        }
         if let Some(page) = &self.model_defaults {
             return self
                 .model_defaults_page(page, t, window, cx)
@@ -949,6 +953,10 @@ impl Render for Shell {
     }
 }
 impl Shell {
+    fn ticket_header_visible(&self) -> bool {
+        !self.watched() && self.settings.is_none()
+    }
+
     fn local_desk_page(
         &mut self,
         t: Theme,
@@ -960,11 +968,13 @@ impl Shell {
         self.prepare_local(start, t, window, cx);
         self.begin_home_frame();
         let board = self.board_page();
-        let mut header = if board {
-            self.board_header(t, cx)
+        let shared = self.ticket_header_visible();
+        let mut header = if shared {
+            self.ticket_header(t, cx)
         } else {
             self.top_bar(t, cx)
         };
+        let mut code = None;
         let mut body = self.screen_body(t, window, cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
@@ -985,7 +995,7 @@ impl Shell {
                         .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
                 },
             ));
-            if !board {
+            if !shared {
                 header = self.project_header(header, model, window, cx);
             }
             if !board
@@ -993,7 +1003,12 @@ impl Shell {
                 && let Some(repo) = model.repos.get(self.repo)
                 && let Some(link) = model.links.get(&repo.root)
             {
-                header = stack().gap_0().child(header).child(code_header(link, t));
+                let link = code_header(link, t);
+                if shared {
+                    code = Some(link);
+                } else {
+                    header = stack().gap_0().child(header).child(link);
+                }
             }
             notices = notices.children(
                 model
@@ -1015,6 +1030,7 @@ impl Shell {
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(t.frame(header.mx(Theme::inset()), false))
+            .children(code)
             .children(self.issue_chat_notice(t))
             .children(self.request_detail(t, cx))
             .child(notices)
@@ -1219,6 +1235,9 @@ impl Shell {
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                if s.screen.list() && !s.desk.layout.decisions() && e.keystroke.key == "/" {
+                    s.list_key(e, w, cx);
+                }
                 if s.board_page() && e.keystroke.key == "escape" && !e.is_held {
                     if s.cancel_board_move(cx) || s.dismiss_board_epics(cx) {
                         cx.stop_propagation();

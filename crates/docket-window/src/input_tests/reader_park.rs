@@ -119,7 +119,6 @@ fn from_step_opens_the_exact_saved_blocked_ticket() {
         model.steps.insert(root, vec![step.clone()]);
     });
     s.draw();
-    s.click_target("Open Review desk");
     s.hit("Your steps");
     s.hit(&format!("{} link {CHILD}", step.id));
     assert_eq!(s.state().ticket_selection.as_deref(), Some(CHILD));
@@ -271,7 +270,9 @@ fn closed_reader_has_no_actions() {
     });
     s.draw();
     s.hit("List");
-    s.hit("Done");
+    s.click_target("List status menu");
+    s.click_target("List status Done");
+    s.list_key("escape");
     s.hit(CHILD);
     s.bounds("reader body");
     assert!(!s.visible("Approve"));
@@ -325,7 +326,11 @@ fn reader_bookends() {
         let close = s.bounds("Close");
         let body = s.bounds("reader viewport");
         let panel = s.bounds("reader panel");
-        let top = px(if name == "658" { 102. } else { 59. });
+        let top = if name == "658" {
+            s.bounds("Tickets").bottom() + px(4.)
+        } else {
+            s.bounds("Ticket header").bottom() + px(8.)
+        };
         let inner = s
             .shell
             .update(&mut s.app, |shell, _| shell.decision_width());

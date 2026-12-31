@@ -315,7 +315,6 @@ fn grant_lapses_share_the_home_list_and_footer_stall() {
     s.draw();
     s.bounds("alpha · 3 grants ran out unused");
     s.bounds("Launcher refused: expected an unclaimed ticket.");
-    s.bounds("project stalled alpha");
     s.bounds("4 stuck");
     s.shell
         .update(&mut s.app, |shell, cx| shell.view_all(State::Stalled, cx));
@@ -324,7 +323,7 @@ fn grant_lapses_share_the_home_list_and_footer_stall() {
 }
 
 #[test]
-fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
+fn grant_started_in_time_does_not_show_lapse_warnings() {
     use docket_core::slots::{
         JobKind,
         history::{Event, GrantLapses, WaitLine},
@@ -349,7 +348,6 @@ fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
         cx.notify();
     });
     s.draw();
-    assert!(!s.visible("project stalled alpha"));
     assert!(!s.visible("alpha · 1 grant ran out unused"));
     s.type_search("harbor-11");
     s.bounds("List harbor-11 In progress");

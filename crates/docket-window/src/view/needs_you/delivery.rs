@@ -6,12 +6,22 @@ use std::path::Path;
 impl Shell {
     pub(in crate::view) fn delivery_count(&self) -> usize {
         self.ledger_checkouts()
-            .map(|(_, checkout)| {
-                self.answer_deliveries(&checkout.root)
-                    .count()
-                    .saturating_add(self.approval_deliveries(checkout).count())
-            })
+            .map(|(_, checkout)| self.project_delivery_count(checkout))
             .fold(0, usize::saturating_add)
+    }
+
+    pub(in crate::view) fn all_delivery_count(&self) -> usize {
+        self.model
+            .iter()
+            .flat_map(crate::model::Model::active_projects)
+            .map(|(_, checkout)| self.project_delivery_count(checkout))
+            .fold(0, usize::saturating_add)
+    }
+
+    fn project_delivery_count(&self, checkout: &crate::model::Checkout) -> usize {
+        self.answer_deliveries(&checkout.root)
+            .count()
+            .saturating_add(self.approval_deliveries(checkout).count())
     }
 
     pub(super) fn delivery_rows(&self, t: Theme, cx: &Context<Self>) -> Vec<Div> {

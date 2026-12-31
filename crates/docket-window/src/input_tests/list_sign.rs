@@ -172,9 +172,12 @@ fn hover(s: &mut Session, position: gpui::Point<gpui::Pixels>) {
 fn list_status_filters_and_navigation() {
     for width in [548., 658., 1198.] {
         let mut s = fixture(width);
-        s.hit("List status In progress");
+        s.click_target("List status menu");
+        s.click_target("List status In progress");
         assert!(!s.visible(CHILD));
-        s.hit("List status In progress");
+        s.click_target("List status In progress");
+        s.list_key("escape");
+        assert!(!s.visible("List status In progress"));
         s.hit("Last change");
         assert!(s.bounds(CHILD).top() > s.bounds(PARENT).top());
         s.type_search(CHILD);
