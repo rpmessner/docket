@@ -364,7 +364,7 @@ pub(super) fn git_write(
     if subcommand == "cherry-pick" && args == ["--continue"] {
         return cherry_pick::continue_sequence(&root);
     }
-    let allowed = if matches!(subcommand, "am" | "cherry-pick" | "merge" | "pull") {
+    let allowed = if matches!(subcommand, "am" | "cherry-pick" | "merge") {
         policy(&root, PolicyInput::Head)?
     } else {
         opted_in(&root)?
@@ -391,7 +391,6 @@ pub(super) fn git_write(
         "apply" => patch::check(cwd, &root, args),
         "cherry-pick" => cherry_pick::check(&root, args),
         "merge" => merge::check(&root, args),
-        "pull" => Err("docket cannot check incoming paths before git pull fetches them; use git fetch, then git merge an explicit fetched ref, or commit allow_python = true in docket.toml if the repo opts in".into()),
         "stash" => stash::check(&root, args),
         "checkout" | "reset" | "restore" => tree_paths::check(cwd, subcommand, args),
         _ => check_add(cwd, &root, args),
