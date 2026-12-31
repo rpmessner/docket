@@ -378,10 +378,7 @@ impl Shell {
     }
 
     pub(super) fn sidebar_build_count(&self) -> Option<usize> {
-        self.builds
-            .as_ref()
-            .map(Vec::len)
-            .filter(|count| *count > 0)
+        (self.building_count > 0).then_some(self.building_count)
     }
 
     fn sidebar_projects(&self, t: Theme, cx: &Context<Self>) -> Stateful<Div> {

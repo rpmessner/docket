@@ -742,6 +742,25 @@ impl Snapshot {
             .collect()
     }
 
+    /// Working terminals plus observed coordinator self-builds not covered by a working terminal.
+    /// A terminal counts once even when it carries several tickets.
+    #[must_use]
+    pub fn building_count(&self) -> usize {
+        if self.self_builds.is_empty() {
+            return self.builds.len();
+        }
+        let working = building_ids(&self.builds);
+        let extra = self
+            .self_builds
+            .iter()
+            .filter(|(id, address)| {
+                !working.contains(id.as_str())
+                    && self.terminals.get(*address).is_some_and(Terminal::live)
+            })
+            .count();
+        self.builds.len().saturating_add(extra)
+    }
+
     fn building_ids_with(&self, terminals: BTreeMap<String, Build>) -> BTreeSet<String> {
         let mut ids = building_ids(&self.builds);
         for (id, build) in terminals {

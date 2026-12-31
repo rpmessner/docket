@@ -143,6 +143,7 @@ struct Shell {
     recorded_status_stops: std::collections::BTreeMap<String, docket_core::board_evidence::Build>,
     status_slots: display_state::Slots,
     builds: Option<Vec<String>>,
+    building_count: usize,
     slots: Option<SlotReading>,
     chats: issue_chat::Chats,
     wakes: wake::Ledger,
@@ -341,6 +342,7 @@ impl Shell {
             recorded_status_stops: std::collections::BTreeMap::new(),
             status_slots: display_state::Slots::default(),
             builds: None,
+            building_count: 0,
             open_build: open_build::Builds::default(),
             slots: None,
             chats: issue_chat::Chats::for_empty_shell(),
@@ -569,6 +571,9 @@ impl Shell {
 
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
         let chat_changed = self.chats.observe(snapshot.iter().next());
+        let building_count = snapshot
+            .as_ref()
+            .map_or(0, docket_core::herdr::Snapshot::building_count);
         let factory_builds = snapshot
             .iter()
             .next()
@@ -594,7 +599,9 @@ impl Shell {
             || self.terminals != terminals
             || builds_changed
             || gate_changed
-            || self.factory_builds != factory_builds;
+            || self.factory_builds != factory_builds
+            || self.building_count != building_count;
+        self.building_count = building_count;
         self.factory_builds = factory_builds;
         self.terminals = terminals;
         self.gate_stalled = gate_stalled;

@@ -157,24 +157,6 @@ pub struct CollisionWait {
     pub held_by: CollisionVerdict,
 }
 
-/// The machine-wide part of a capacity read, for both Builds menus.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Allocation {
-    pub total: u32,
-    /// Unparked projects in allocation order.
-    pub projects: Vec<String>,
-    /// No counts when the machine could not rank slots.
-    pub usage: Option<Usage>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Usage {
-    pub running: usize,
-    pub granted: usize,
-    pub waiting: usize,
-    pub lent: usize,
-}
-
 /// The warning for a running job that started without a grant.
 pub const UNGRANTED: &str = "Started without a slot grant";
 

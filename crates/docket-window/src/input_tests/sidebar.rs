@@ -74,7 +74,9 @@ fn projects_menu_offers_chat_for_each_project_without_switching_scope() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 720.);
         s.shell.update(&mut s.app, |shell, _| {
-            shell.builds = Some(vec!["test-1".into(), "other-1".into()]);
+            let mut observed = docket_core::herdr::Snapshot::default();
+            observed.builds = vec!["test-1".into(), "other-1".into()];
+            shell.set_builds(Ok(observed));
         });
         s.open_project_picker();
         s.list_key("down");

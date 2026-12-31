@@ -2196,6 +2196,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
         return;
     }
     let mut s = Session::open();
+    assert!(!s.visible("Building count"));
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     let path = root.join("tickets/test-1.1.md");
@@ -2220,6 +2221,10 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
 
     // Coordinator t99 is live: self-build is building, not stale_claim, not stalled.
     reload_override(&mut s);
+    s.bounds("1 building");
+    if let Some(dir) = env::var_os("DOCKET_PROJECT_CHAT_SHOTS") {
+        s.save_offscreen_fixture(dir, "self-build-sidebar");
+    }
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();
@@ -2243,6 +2248,19 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
             .any(|row| row.id == "test-1.1")
     );
 
+    let bin = env::temp_dir();
+    fs::File::create_new(bin.join("parallel")).unwrap();
+    for (labels, expected) in [
+        ("test-2,test-3", "2 building"),
+        ("test-1.1,test-2", "1 building"),
+    ] {
+        writeln!(fs::File::create(bin.join("build")).unwrap(), "{labels}").unwrap();
+        reload_override(&mut s);
+        s.bounds(expected);
+    }
+    fs::remove_file(bin.join("parallel")).unwrap();
+    fs::remove_file(bin.join("build")).unwrap();
+
     // Coordinator t99 finishes ($TMPDIR/root makes t99 finished and t42 live): stalled again.
     writeln!(
         fs::File::create(env::temp_dir().join("root")).unwrap(),
@@ -2251,6 +2269,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
     )
     .unwrap();
     reload_override(&mut s);
+    assert!(!s.visible("Building count"));
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();
