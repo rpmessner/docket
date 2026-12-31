@@ -4,9 +4,13 @@ mod chips_evidence;
 mod request_evidence;
 mod running_hidden;
 
-pub(super) fn watch_selected(s: &mut Session) {
+pub(super) fn show_legacy_settings_bar(s: &mut Session) {
     s.shell.update(&mut s.app, |shell, cx| {
-        shell.model.as_mut().unwrap().repos[shell.repo].health = crate::model::Health::Watched;
+        let model = shell.model.as_mut().unwrap();
+        let project = &mut model.repos[shell.repo];
+        project.health = crate::model::Health::Watched;
+        let root = project.root.clone();
+        shell.settings = Some(crate::view::SettingsScreen::open(model, &root));
         cx.notify();
     });
     s.draw();
@@ -138,7 +142,7 @@ fn topbar_capture() {
 fn board_project_picker_can_select_a_hidden_project_by_keyboard() {
     let mut s = sample(658.);
     s.click_target("Board");
-    s.click_target("Project picker");
+    s.open_project_picker();
     assert!(s.visible("Choose jazz"));
     for key in ["j", "a", "z", "z"] {
         s.list_key(key);
@@ -146,7 +150,7 @@ fn board_project_picker_can_select_a_hidden_project_by_keyboard() {
     s.list_key("enter");
     assert_eq!(s.state().repo.as_deref(), Some("jazz"));
     assert!(!s.state().all_projects);
-    s.bounds("Project picker");
+    s.bounds("Open project sidebar");
 }
 
 #[test]
@@ -167,7 +171,7 @@ fn normal_topbar_only_shows_this_machines_decisions() {
         ] {
             assert!(!s.visible(retired), "{retired} at {width}×{height}");
         }
-        s.click_target("Open Review desk");
+        s.open_global_review_desk();
         assert!(s.state().all_projects);
     }
 }
@@ -192,12 +196,11 @@ fn six_waiting_projects_keep_the_last_selection() {
             cx.notify();
         });
         s.draw();
-        let picker = s.bounds("Project picker");
-        assert!(picker.right() <= px(width));
-        assert!(s.bounds("Open Review desk").right() <= px(width));
         let current = names.last().unwrap();
         assert_eq!(s.state().repo.as_ref(), Some(current));
-        s.click_target("Project picker");
+        s.open_project_picker();
+        assert!(s.bounds("Project picker").right() <= px(width));
+        assert!(s.bounds("Open Review desk").right() <= px(width));
         for name in &names {
             s.bounds(&format!("{name} badge 1"));
         }
@@ -207,20 +210,16 @@ fn six_waiting_projects_keep_the_last_selection() {
 }
 
 #[test]
-fn selected_project_and_global_queue_share_one_header() {
-    for width in [658., 1198.] {
-        let mut s = sample(width);
-        for label in ["Board", "List", "Graph"] {
-            s.click_target(label);
-            let picker = s.bounds("Project picker");
-            let needs_you = s.bounds("Open Review desk");
-            assert_eq!(picker.top(), needs_you.top());
-            assert!(picker.right() < needs_you.left() && needs_you.right() <= px(width));
-            assert!(!s.visible("Project scroller"));
-            s.click_target("Project picker");
-            assert!(s.bounds("Choose All projects").bottom() < s.bounds("Choose docket").top());
-            s.click_target("Choose docket");
-            assert_eq!(s.state().repo.as_deref(), Some("docket"));
+fn sidebar_switches_projects_without_switching_ticket_tabs() {
+    let mut s = sample(1198.);
+    for (label, expected) in [("Graph", "Graph"), ("List", "List"), ("Board", "Home")] {
+        s.click_target(label);
+        assert!(s.bounds("Project sidebar").right() <= s.bounds("Ticket header").left());
+        for name in ["skills", "docket"] {
+            s.click_target(&format!("Sidebar project {name}"));
+            let state = s.state();
+            assert_eq!(state.repo.as_deref(), Some(name));
+            assert_eq!(state.screen, expected);
         }
     }
 }
@@ -263,10 +262,8 @@ fn repo_request_count_fits_instead_of_clipping_inline_requests() {
             "{width}: two requests must fit as one count, not a strip of clipped review labels"
         );
         let count = s.bounds("2 repo requests");
-        let pairing = s.bounds("Open Review desk");
-        let picker = s.bounds("Project picker");
-        assert!(count.left() > pairing.right() && count.right() <= px(width));
-        assert!(picker.right() <= px(width));
+        let header = s.bounds("Ticket header");
+        assert!(header.contains(&count.center()) && count.right() <= header.right());
         assert!(!s.visible("Review lookout") && !s.visible("Review papertrail"));
     }
 }
@@ -291,7 +288,6 @@ fn request_menu_aligns_to_its_trigger_and_opens_the_existing_review() {
             let review = s.bounds("1 repo request");
             let header = s.bounds("Ticket header");
             assert!(header.contains(&review.center()));
-            assert!(s.bounds("Open Review desk").right() < review.left());
             assert!(review.right() <= header.right());
 
             s.hit("1 repo request");
@@ -382,8 +378,8 @@ fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
     s.draw();
 
     let review = s.bounds(count_label);
-    let picker = s.bounds("Project picker");
-    assert!(picker.right() < review.left() && review.right() <= px(1198.));
+    let header = s.bounds("Ticket header");
+    assert!(header.contains(&review.center()) && review.right() <= header.right());
     assert_eq!(s.state().repo.as_ref(), names.last());
 
     s.hit(count_label);
@@ -443,7 +439,7 @@ fn all_projects_comes_first_in_the_picker() {
             s.draw();
 
             let tabs = ["Board", "List", "Graph"].map(|label| s.bounds(label));
-            s.click_target("Project picker");
+            s.open_project_picker();
             let all = s.bounds("Choose All projects");
             assert!(all.bottom() <= s.bounds("Choose dockyard").top());
 

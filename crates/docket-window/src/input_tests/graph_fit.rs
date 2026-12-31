@@ -127,14 +127,14 @@ fn large_graph_caption_strip_keeps_the_full_title_above_the_controls() {
         assert!(title.bottom() <= counts.top());
         let header = s.bounds("Ticket header");
         assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
-        assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Project picker").right());
+        assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Graph").right());
         assert!(s.visible("65%"));
     }
 }
 
 #[test]
 fn large_graph_fit_shows_every_ticket_by_id() {
-    for (width, zoom) in [(658., 39), (1198., 47)] {
+    for (width, zoom) in [(658., 39), (1198., 34)] {
         let mut s = harbor(width);
         assert!(s.visible("Fit"), "Fit control missing at {width}px");
         s.hit("Fit");

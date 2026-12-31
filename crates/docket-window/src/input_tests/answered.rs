@@ -442,7 +442,7 @@ fn assert_withdrawn_header(s: &mut Session, id: &str, wraps: bool) {
 #[test]
 fn withdrawn_ledger_renders_compact_expanded_and_filtered_in_both_sizes_and_themes() {
     use docket_platform::Appearance::{Dark, Light};
-    for (width, appearance) in [(1198., Dark), (658., Light), (1198., Light), (658., Dark)] {
+    for (width, appearance) in [(1408., Dark), (658., Light), (1408., Light), (658., Dark)] {
         let (mut s, id) = withdrawn_session(width, appearance, true);
         let withdrawn = format!("answer {id}");
         s.hit("History");
@@ -508,6 +508,20 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_in_both_sizes_and_them
         s.hit("No merges");
         s.draw();
         assert!(s.visible(&withdrawn));
+    }
+}
+
+#[test]
+fn withdrawn_ledger_uses_its_compact_row_beside_the_sidebar() {
+    let (mut s, id) = withdrawn_session(1198., docket_platform::Appearance::Dark, false);
+    s.hit("History");
+    s.hit("Withdrawn");
+    let title = s.bounds(&format!("answer title {id}"));
+    let subject = s.bounds(&format!("answer subject {id}"));
+    assert!(subject.top() >= title.bottom());
+    let row = s.bounds(&format!("answer {id}"));
+    for label in ["withdrawn status", "withdrawal date", "withdrawn chevron"] {
+        assert!(row.contains(&s.bounds(label).center()));
     }
 }
 

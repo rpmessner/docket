@@ -5,7 +5,7 @@ mod landed;
 mod status;
 mod work;
 
-pub(crate) use board::{COLUMNS as BOARD_COLUMNS, board_control, column_ink};
+pub(crate) use board::{COLUMNS as BOARD_COLUMNS, column_ink};
 
 use crate::{Event, Shell, State};
 use docket_core::{Repository, TicketType};

@@ -95,7 +95,7 @@ fn three_projects(width: f32) -> Session {
     }
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, width, 689.);
-    s.click_target("Project picker");
+    s.open_project_picker();
     s.click_target("Choose All projects");
     s
 }
@@ -145,7 +145,12 @@ fn grouped_finders() {
             capture(&mut s, &format!("{label}-{tab}"));
             assert!(s.visible("Section alpha"), "{label} {tab}");
             let first = s.bounds("Section alpha");
-            assert_eq!(first.left(), px(23.), "{label} {tab}");
+            let left = u32::from(s.bounds("Ticket header").left());
+            assert_eq!(
+                u32::from(first.left()),
+                left.saturating_add(16),
+                "{label} {tab}"
+            );
             assert!(
                 first.top() < s.bounds("Section beta").top(),
                 "{label} {tab}"
@@ -299,7 +304,7 @@ fn project_marks_in_the_picker() {
 fn small_project_picker_marks_only_a_named_project() {
     for width in [658., 1198.] {
         let mut s = projects(width, 2);
-        s.click_target("Project picker");
+        s.open_project_picker();
         for name in ["alpha", "beta"] {
             assert_project_mark(&mut s, &format!("Choose {name}"), name);
         }
@@ -315,7 +320,7 @@ fn small_project_picker_marks_only_a_named_project() {
             cx.notify();
         });
         s.draw();
-        assert!(s.visible("Project picker"));
+        assert!(s.visible("Project picker") || s.visible("Open project sidebar"));
         assert!(!s.visible("project mark alpha AL") && !s.visible("project mark Projects PR"));
     }
 }
@@ -327,9 +332,8 @@ fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
         let mut s = seven_projects(width, names, 3);
         s.draw();
         capture(&mut s, &format!("overflow-{width}"));
-        let button = s.bounds("Project picker");
-        assert!(button.right() <= s.bounds("Open Review desk").left());
-        s.click_target("Project picker");
+        s.open_project_picker();
+        assert!(s.bounds("Open Review desk").bottom() < s.bounds("Project picker").top());
         for name in names {
             let row = format!("Choose {name}");
             assert_project_mark(&mut s, &row, name);
@@ -341,7 +345,7 @@ fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
 #[test]
 fn pinned_project_opens_from_more() {
     let mut s = seven_projects(485., overflow_names(485.), 3);
-    topbar::watch_selected(&mut s);
+    topbar::show_legacy_settings_bar(&mut s);
     s.opens_from_more("+3 more need you", "build-automation", false);
 }
 
@@ -464,8 +468,8 @@ fn wide_project_badges() {
 fn narrow_project_badges() {
     for width in [520., 658.] {
         let mut s = waiting_projects(width);
+        s.open_project_picker();
         assert!(s.bounds("Project picker").right() <= px(width));
-        s.click_target("Project picker");
         capture(&mut s, &format!("{width}-badges"));
         for (name, count) in [("project-05", 3), ("project-06", 2), ("project-03", 1)] {
             let row = s.bounds(&format!("Choose {name}"));
@@ -599,7 +603,7 @@ fn all_projects_question_opens_its_own_ticket() {
         s.hit("Project picker");
         s.hit("All projects");
         if s.visible("Open Review desk") {
-            s.click_target("Open Review desk");
+            s.open_global_review_desk();
         } else if s.visible("Decisions") {
             s.click_target("Decisions");
         }

@@ -347,7 +347,7 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     );
 }
 
-fn local_count_fixture() -> Session {
+pub(super) fn local_count_fixture() -> Session {
     let mut s = Session::sized(1198., 786.).on_list();
     for (index, name) in ["alpha", "beta"].into_iter().enumerate() {
         let root = s.dir.path().join(name);
@@ -379,7 +379,7 @@ fn local_count_tracks_not_now_and_reopen() {
     let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
     let row = format!("decision {title}");
     s.bounds("1 needs you");
-    s.click_target("Project picker");
+    s.open_project_picker();
     s.bounds("alpha badge 1");
     s.list_key("escape");
     s.assert_desk_count(1);
@@ -394,7 +394,7 @@ fn local_count_tracks_not_now_and_reopen() {
         "the count still includes the set-aside question"
     );
     assert!(!s.visible(&row));
-    s.click_target("Project picker");
+    s.open_project_picker();
     assert!(!s.visible("alpha badge 1"));
     s.list_key("escape");
     s.assert_desk_count(0);
@@ -423,7 +423,7 @@ fn local_count_tracks_not_now_and_reopen() {
     });
     s.draw();
     s.bounds("1 needs you");
-    s.click_target("Project picker");
+    s.open_project_picker();
     s.bounds("alpha badge 1");
     s.list_key("escape");
     s.hit("Back to list");
@@ -463,7 +463,7 @@ fn local_count_opens_other_projects_decisions() {
     s.bounds("1 needs you");
     assert!(!s.state().all_projects && !s.visible(&row));
     local_count_shot(&mut s, "local-click-start");
-    s.click_target("Open Review desk");
+    s.open_global_review_desk();
     local_count_shot(&mut s, "local-click-result");
     assert!(
         s.state().all_projects,
@@ -530,7 +530,7 @@ fn step_reader_resolves_only_the_checked_out_record() {
     });
     s.draw();
     s.hit("All projects tab");
-    s.click_target("Open Review desk");
+    s.open_global_review_desk();
     s.hit(&format!("decision beta {}", picked.id));
     s.hit(&format!("Done {}", picked.id));
     assert_eq!(alpha.list().unwrap()[0].state, steps::State::Open);

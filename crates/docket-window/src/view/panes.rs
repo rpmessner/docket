@@ -138,96 +138,32 @@ impl Shell {
             )
     }
 
-    fn header_project(&self, t: Theme, compact: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let project: String = if self.all_projects() {
-            "All projects".into()
-        } else {
-            self.checkout_root().map_or_else(
-                || "Projects".into(),
-                |root| {
-                    let name = crate::model::name(root);
-                    let mut chars = name.chars();
-                    chars
-                        .next()
-                        .into_iter()
-                        .flat_map(char::to_uppercase)
-                        .chain(chars)
-                        .collect()
-                },
-            )
-        };
-        crate::home::board_control(t, "header-projects", project.clone(), t.foreground, true)
-            .when(compact, |button| {
-                button
-                    .px_1()
-                    .min_w(gpui::px(26.))
-                    .max_w(gpui::px(96.))
-                    .flex_shrink(1.)
-            })
-            .aria_label(format!("Projects: {project}"))
-            .map(crate::hit!("Project picker"))
-            .tooltip(move |_, cx| {
-                cx.new(|_| crate::connection::Tip(project.clone(), t))
-                    .into()
-            })
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.dismiss_epics(cx);
-                s.open_picker(Vec::new(), w, cx);
-            }))
-    }
-
-    fn header_needs_you(&self, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let count = self.local_decision_count(self.all_delivery_count());
-        let pending = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
-        let label = count
-            .filter(|n| n != "0")
-            .map_or_else(|| "Needs you".into(), |n| format!("{n} needs you"));
-        crate::home::board_control(
-            t,
-            "header-needs-you",
-            label.clone(),
-            if pending {
-                t.color(docket_core::graph::State::Ready)
-            } else {
-                t.foreground
-            },
-            false,
-        )
-        .when(self.compact_bar(), Styled::px_1)
-        .when(self.single_width() < 546, |button| {
-            button.max_w(gpui::px(70.))
-        })
-        .map(crate::hit!("Open Review desk"))
-        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(label.clone(), t)).into())
-        .on_click(cx.listener(|s, _, w, cx| {
-            s.dismiss_epics(cx);
-            s.cancel_board_move(cx);
-            if let Some(focus) = s.desk_focus.clone() {
-                focus.focus(w, cx);
-            }
-            s.open_all_local_decisions(w, cx);
-        }))
-    }
-
-    pub(super) fn ticket_header(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let compact = self.compact_bar();
+    pub(super) fn ticket_header(
+        &mut self,
+        t: Theme,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let compact = self.single_width() < 900;
         let board = self.board_page();
+        let watched = self.watched();
         let tools = row()
             .min_w_0()
             .when(compact && self.screen.graph(), Styled::flex_none)
             .ml_auto()
             .gap_1()
             .children(
-                self.screen
-                    .list()
-                    .then(|| self.list_header_tools(t, compact, cx)),
+                (!watched && self.screen.list()).then(|| self.list_header_tools(t, compact, cx)),
             )
             .children(
-                (self.screen.graph() && self.finder_visible())
+                (!watched && self.screen.graph() && self.finder_visible())
                     .then(|| self.graph.zoom_controls(t, cx))
                     .flatten(),
             )
-            .children((!board && !self.desk.layout.narrow()).then(|| self.decisions_toggle(t, cx)));
+            .children(
+                (!watched && !board && !self.desk.layout.narrow())
+                    .then(|| self.decisions_toggle(t, cx)),
+            );
         row()
             .tab_group()
             .tab_index(2)
@@ -238,21 +174,31 @@ impl Shell {
             .flex_none()
             .bg(rgb(t.chrome))
             .map(crate::hit!("Ticket header"))
-            .child(self.header_tabs(t, cx))
-            .child(self.epic_control(t, compact, cx))
-            .child(self.header_project(t, compact, cx))
-            .child(
-                div()
-                    .relative()
-                    .when(compact, |group| group.min_w(gpui::px(44.)))
-                    .when(!compact, Styled::flex_none)
-                    .child(self.header_needs_you(t, cx))
-                    .children(self.revision_marker(t, cx))
-                    .children(self.revision_card(t, cx)),
-            )
+            .children(self.compact_bar().then(|| self.sidebar_trigger(t, cx)))
+            .child(if watched {
+                self.decision_tabs(t, w, cx).flex_none()
+            } else {
+                row().child(self.header_tabs(t, cx))
+            })
+            .children((!watched).then(|| self.epic_control(t, compact, cx)))
+            .when_some(self.revision_marker(t, cx), |header, marker| {
+                header.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(gpui::px(24.))
+                        .h(gpui::px(14.))
+                        .child(marker)
+                        .children(self.revision_card(t, cx)),
+                )
+            })
             .children(self.request_control_in_header(t, compact, cx))
             .children(self.update_pill_in_header(t, compact, cx))
-            .children(self.board_pull_notice(t, compact, cx))
+            .children(
+                (!watched)
+                    .then(|| self.board_pull_notice(t, compact, cx))
+                    .flatten(),
+            )
             .child(tools)
             .on_key_down(crate::kit::tab_key)
     }
@@ -714,7 +660,7 @@ impl Shell {
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let right_active = layout.decisions() || layout.reading();
-        // Keep the absolute divider's origin at the viewport edge.
+        // The absolute divider starts at the ticket area's left edge.
         let mut panes = Self::pane_row();
         let image_visible = if self.decision_image() {
             self.decisions_visible()
@@ -761,7 +707,9 @@ impl Shell {
         if layout.split() || layout.decisions() {
             let right = self
                 .pane_frame(t, right_active, false)
-                .when(!bookends, |pane| pane.child(self.decision_tabs(t, w, cx)))
+                .when(!bookends && !self.watched(), |pane| {
+                    pane.child(self.decision_tabs(t, w, cx))
+                })
                 .map(|right| {
                     if layout.reading()
                         && let Some(repo) = self.repo()
@@ -777,6 +725,14 @@ impl Shell {
         if self.split_visible() {
             panes = panes.child(self.divider_view(t, cx));
         }
+        // Paired pictures were sized to both panes before the sidebar was added.
+        let modal = modal.map(|panel| {
+            if let Ok(inset) = i32::try_from(self.sidebar_inset()) {
+                panel.left(gpui::Pixels::from(f64::from(inset.saturating_neg())))
+            } else {
+                panel
+            }
+        });
         desk.child(panes.children(modal))
     }
 }

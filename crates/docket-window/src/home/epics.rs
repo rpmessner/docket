@@ -314,36 +314,37 @@ impl Shell {
         );
         let open = self.home.picker.menu.is_some();
         let shell = cx.entity();
-        let trigger = super::board_control(t, "epic-filter", label.clone(), t.foreground, true)
-            .when(compact, |button| button.px_1().max_w(px(108.)))
-            .when(self.single_width() < 546 && epic.is_some(), |button| {
-                button.max_w(px(84.))
-            })
-            .map(crate::hit!("Epic filter"))
-            .map(crate::hit!(format!("Epic filter: {label}")))
-            .aria_label(format!("Epic filter: {label}"))
-            .aria_expanded(open)
-            .when_some(
-                self.home.picker.trigger.as_ref(),
-                InteractiveElement::track_focus,
-            )
-            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-            .on_click(cx.listener(move |s, _, w, cx| {
-                if s.home.picker.menu.is_some() {
-                    s.close_epics(w, cx);
-                } else {
-                    s.open_epics(t, w, cx);
-                }
-            }))
-            .on_key_down(cx.listener(move |s, key: &KeyDownEvent, w, cx| {
-                if !key.keystroke.modifiers.modified()
-                    && matches!(key.keystroke.key.as_str(), "up" | "down")
-                {
-                    s.open_epics(t, w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
-            }));
+        let trigger =
+            super::board::board_control(t, "epic-filter", label.clone(), t.foreground, true)
+                .when(compact, |button| button.px_1().max_w(px(108.)))
+                .when(self.single_width() < 546 && epic.is_some(), |button| {
+                    button.max_w(px(84.))
+                })
+                .map(crate::hit!("Epic filter"))
+                .map(crate::hit!(format!("Epic filter: {label}")))
+                .aria_label(format!("Epic filter: {label}"))
+                .aria_expanded(open)
+                .when_some(
+                    self.home.picker.trigger.as_ref(),
+                    InteractiveElement::track_focus,
+                )
+                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if s.home.picker.menu.is_some() {
+                        s.close_epics(w, cx);
+                    } else {
+                        s.open_epics(t, w, cx);
+                    }
+                }))
+                .on_key_down(cx.listener(move |s, key: &KeyDownEvent, w, cx| {
+                    if !key.keystroke.modifiers.modified()
+                        && matches!(key.keystroke.key.as_str(), "up" | "down")
+                    {
+                        s.open_epics(t, w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }));
         div()
             .flex()
             .items_center()

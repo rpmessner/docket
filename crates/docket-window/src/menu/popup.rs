@@ -349,7 +349,7 @@ impl Shell {
             Subject::Tab(_, None) => self.show_answers(cx),
             Subject::Project(root) => {
                 if action == Action::SelectProject {
-                    self.choose_project(root, cx);
+                    self.choose_project_from_context(root, w, cx);
                 } else if matches!(action, Action::Pin | Action::Unpin) {
                     self.pin(&root, cx);
                 }

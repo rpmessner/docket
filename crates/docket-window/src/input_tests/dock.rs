@@ -189,7 +189,7 @@ fn dock_windows() {
             }
         };
         let mut s = atlas(w);
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         s.hit("brief.md");
         assert_eq!(s.state().screen, "ListDocument");
         capture(&mut s, "document");
@@ -211,7 +211,7 @@ fn dock_contains_caption_and_tools() {
     assert_eq!(LONG.len(), 160);
     for (width, minimum) in [(658, false), (1198, false), (1198, true)] {
         let mut s = atlas(width);
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         s.hit("brief.md");
         if minimum {
             s.shell
@@ -296,7 +296,7 @@ fn dock_contains_caption_and_tools() {
 fn document_dock_returns_keyboard_to_list_reader() {
     for width in [658, 1198] {
         let mut s = atlas(width);
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         s.hit("brief.md");
         for name in ["Back to ticket", "Close"] {
             let tip = format!("Tooltip {name}");
@@ -401,7 +401,7 @@ fn document_header_bookends_scroll_and_back_navigation() {
             .unwrap()
             .write_all(b"# Long report\n\nBody text.\n")
             .unwrap();
-        s.hit(ID);
+        s.open_fixture_ticket(ID);
         let ticket_header = s.bounds("reader header");
         let ticket_close = s.bounds("Close");
         s.hit("brief.md");

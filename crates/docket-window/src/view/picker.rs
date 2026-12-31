@@ -14,6 +14,7 @@ mod rows;
 mod settings;
 pub(crate) use settings::ticket_rule_words;
 mod shortcuts;
+mod sidebar;
 mod summaries;
 use order::ProjectOrder;
 pub(crate) use settings::Screen;
@@ -24,6 +25,12 @@ pub(crate) struct Picker {
     pub(crate) wrapped: bool,
     pub(crate) project_focus: Option<gpui::FocusHandle>,
     model_defaults_focus: Option<gpui::FocusHandle>,
+    sidebar_open: bool,
+    sidebar_cursor: Option<Choice>,
+    sidebar_trigger: Option<gpui::FocusHandle>,
+    sidebar_needs_you: Option<gpui::FocusHandle>,
+    sidebar_projects: Option<gpui::FocusHandle>,
+    sidebar_scroll: ScrollHandle,
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
@@ -98,9 +105,20 @@ impl Picker {
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_defaults_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.sidebar_trigger
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.sidebar_needs_you
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.sidebar_projects
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
     }
     pub(crate) fn dismiss(&mut self) {
         self.menu = None;
+        self.sidebar_resized();
+    }
+    pub(super) fn sidebar_resized(&mut self) {
+        self.sidebar_open = false;
+        self.sidebar_cursor = None;
     }
     pub(crate) fn open(&self) -> bool {
         self.menu.is_some()
@@ -155,7 +173,7 @@ impl Picker {
 }
 impl Shell {
     fn choose_scope(&mut self, choice: &Choice, cx: &mut Context<Self>) {
-        self.picker.menu = None;
+        self.picker.dismiss();
         self.settings = None;
         match choice {
             Choice::All => {
@@ -184,6 +202,18 @@ impl Shell {
     }
     pub(crate) fn choose_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.choose_scope(&Choice::Project(root), cx);
+    }
+    pub(crate) fn choose_project_from_context(
+        &mut self,
+        root: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ticket_header_visible() {
+            self.choose_sidebar_scope(&Choice::Project(root), w, cx);
+        } else {
+            self.choose_project(root, cx);
+        }
     }
     pub(crate) fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
         if !self.picker.pins.remove(root) {
@@ -227,6 +257,7 @@ impl Shell {
             _ => None,
         };
         let stale = !cx.has_active_drag();
+        let folded = self.ticket_header_visible() && self.compact_bar();
         let Some(menu) = &mut self.picker.menu else {
             return;
         };
@@ -248,12 +279,13 @@ impl Shell {
             return;
         }
         match key.key.as_str() {
-            "escape" => {
-                self.picker.menu = None;
+            "escape" if folded => {
+                self.close_sidebar(w, cx);
             }
+            "escape" => self.close_project_menu(w, cx),
             "enter" => {
                 if let Some(c) = choices.get(menu.active) {
-                    self.choose_scope(c, cx);
+                    self.choose_menu_scope(c, w, cx);
                 }
             }
             "up" | "down" => {
@@ -367,7 +399,7 @@ impl Shell {
                 cx.new(|_| crate::connection::Tip(text, t)).into()
             })
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.picker.menu = None;
+                s.picker.dismiss();
                 s.open_repo_badge(index, cx);
             }))
     }
@@ -508,7 +540,12 @@ impl Shell {
         })
     }
 
-    pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn project_menu(
+        &self,
+        t: Theme,
+        bottom_gap: gpui::Pixels,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
         let model = self.model.as_ref()?;
         let choices = self.picker.choices(model, menu);
@@ -550,8 +587,31 @@ impl Shell {
             }
             list = list.child(line);
         }
-        Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
+        Some(self.picker_overlay(list, menu, model.repos.len(), t, bottom_gap, cx))
     }
+    fn choose_menu_scope(&mut self, choice: &Choice, w: &mut Window, cx: &mut Context<Self>) {
+        let folded = self.ticket_header_visible() && self.compact_bar();
+        self.choose_scope(choice, cx);
+        if folded && let Some(focus) = &self.picker.sidebar_trigger {
+            focus.focus(w, cx);
+        }
+    }
+
+    fn close_project_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.picker.menu = None;
+        if self.ticket_header_visible() {
+            let focus = if !self.compact_bar() || self.picker.sidebar_open {
+                &self.picker.sidebar_projects
+            } else {
+                &self.picker.sidebar_trigger
+            };
+            if let Some(focus) = focus {
+                focus.focus(w, cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn model_defaults_entry(&self, t: Theme, cx: &Context<Self>) -> Div {
         row()
             .px_2()
@@ -579,22 +639,24 @@ impl Shell {
         menu: &Menu,
         total: usize,
         t: Theme,
+        bottom_gap: gpui::Pixels,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let top = px(if self.picker.wrapped { 96. } else { 52. });
+        let sidebar = self.ticket_header_visible();
+        let offset = px(if self.picker.wrapped { 96. } else { 52. });
         let panel = kit::menu_panel(t)
             .gap_2()
-            .absolute()
-            .right_3()
-            .top(top)
+            .when(sidebar, Styled::max_h_full)
+            .when(!sidebar, |d| {
+                d.absolute().right_3().top(offset).max_h(gpui::Pixels::from(
+                    u32::from(self.size.height)
+                        .saturating_sub(u32::from(offset))
+                        .saturating_sub(12),
+                ))
+            })
             .w(px(440.))
             .max_w(gpui::Pixels::from(
                 u32::from(self.size.width).saturating_sub(24),
-            ))
-            .max_h(gpui::Pixels::from(
-                u32::from(self.size.height)
-                    .saturating_sub(u32::from(top))
-                    .saturating_sub(12),
             ))
             .child(self.model_defaults_entry(t, cx))
             .child(
@@ -641,11 +703,30 @@ impl Shell {
                     .id("dismiss-picker")
                     .absolute()
                     .inset_0()
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.picker.menu = None;
-                        cx.notify();
+                    .on_click(cx.listener(move |s, e: &gpui::ClickEvent, w, cx| {
+                        if sidebar
+                            && s.compact_bar()
+                            && u32::from(e.position().x) >= sidebar::sidebar_edge()
+                        {
+                            s.close_sidebar(w, cx);
+                        } else {
+                            s.close_project_menu(w, cx);
+                        }
                     })),
             )
-            .child(panel.occlude())
+            .child(if sidebar {
+                div()
+                    .absolute()
+                    .left_3()
+                    .top_3()
+                    .bottom(gpui::Pixels::from(
+                        50_u32.saturating_add(u32::from(bottom_gap)),
+                    ))
+                    .flex()
+                    .items_end()
+                    .child(panel.occlude())
+            } else {
+                div().child(panel.occlude())
+            })
     }
 }

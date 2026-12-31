@@ -185,7 +185,7 @@ fn scrolling_one_long_column_does_not_move_the_board() {
     let viewport = s.bounds("Column Backlog");
     let other = s.bounds("Column Ready");
     let card = s.bounds("Board card test-29");
-    s.scroll_at(60., -230.);
+    s.scroll_at(viewport.center().x.into(), -230.);
     s.draw();
     assert!(s.bounds("Board card test-29").top() < card.top());
     assert_eq!(s.bounds("Column Backlog"), viewport);
