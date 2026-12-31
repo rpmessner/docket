@@ -16,6 +16,9 @@ pub(crate) struct Search {
     root: PathBuf,
     pub(crate) editor: Entity<Editor>,
     pub(crate) focus: FocusHandle,
+    status_focus: FocusHandle,
+    first_status: FocusHandle,
+    status_open: bool,
 }
 
 const COLUMN_PANE_MIN: u32 = 720;
@@ -167,13 +170,8 @@ fn ticket_meta(
 fn line() -> Div {
     div().flex().items_center().gap_2().flex_wrap()
 }
-fn saved_column_controls(
-    t: Theme,
-    f: &Filters,
-    compact: bool,
-    mut controls: Div,
-    cx: &Context<Shell>,
-) -> Div {
+fn saved_column_controls(t: Theme, f: &Filters, first: &FocusHandle, cx: &Context<Shell>) -> Div {
+    let mut controls = crate::kit::choice_group(t).flex_wrap();
     let columns = crate::home::BOARD_COLUMNS;
     for (index, col) in columns.into_iter().enumerate() {
         controls = controls.child(
@@ -185,7 +183,8 @@ fn saved_column_controls(
                 index == 0,
                 index.saturating_add(1) == columns.len(),
             )
-            .when(compact, |button| button.px(px(5.)))
+            .px(px(5.))
+            .when(index == 0, |button| button.track_focus(first))
             .map(crate::hit!(format!("List status {}", col.label())))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.change(
@@ -272,7 +271,7 @@ impl Shell {
             self.list_scroll = gpui::UniformListScrollHandle::default();
         }
         let query = self.filters().query;
-        let editor = cx.new(|cx| Editor::search_hinted(t, query, "Search ID or title", "/", cx));
+        let editor = cx.new(|cx| Editor::search_hinted(t, query, "Search", "/", cx));
         cx.observe(&editor, |s, editor, cx| {
             if s.search.as_ref().is_some_and(|search| {
                 search.editor == editor && s.repo().is_some_and(|r| r.root == search.root)
@@ -287,6 +286,9 @@ impl Shell {
             root,
             editor,
             focus,
+            status_focus: cx.focus_handle().tab_stop(true),
+            first_status: cx.focus_handle().tab_stop(true),
+            status_open: false,
         });
     }
     fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -300,7 +302,7 @@ impl Shell {
         });
         cx.notify();
     }
-    fn list_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn list_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let Some(search) = &self.search else { return };
         match e.keystroke.key.as_str() {
             "/" if !search.editor.read(cx).focus.is_focused(w) => {
@@ -335,13 +337,98 @@ impl Shell {
         self.click(Some("List filters"));
         cx.notify();
     }
-    fn status_controls(t: Theme, f: &Filters, compact: bool, cx: &Context<Self>) -> Div {
-        use crate::kit;
-        let controls = kit::choice_group(t).when(compact, Styled::flex_wrap);
-        saved_column_controls(t, f, compact, controls, cx)
+    fn dismiss_list_status(&mut self, cx: &mut Context<Self>) {
+        if let Some(search) = &mut self.search
+            && std::mem::take(&mut search.status_open)
+        {
+            cx.notify();
+        }
     }
 
-    fn list_controls(t: Theme, f: &Filters, compact: bool, cx: &Context<Self>) -> Div {
+    fn list_status(&self, t: Theme, search: &Search, cx: &Context<Self>) -> Div {
+        use crate::kit;
+        let filters = self.filters();
+        let trigger = kit::dropdown(
+            t,
+            "list-status",
+            None,
+            "Status".into(),
+            (search.status_open || filters.columns.len() != crate::home::BOARD_COLUMNS.len())
+                .into(),
+        )
+        .px_2()
+        .map(crate::hit!("List status menu"))
+        .aria_expanded(search.status_open)
+        .track_focus(&search.status_focus)
+        .on_click(cx.listener(|s, _, w, cx| {
+            if let Some(search) = &mut s.search {
+                search.status_focus.focus(w, cx);
+                search.status_open = !search.status_open;
+                cx.notify();
+            }
+        }));
+        div()
+            .relative()
+            .flex_none()
+            .child(trigger)
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                let Some(search) = s.search.as_ref().filter(|search| search.status_open) else {
+                    return;
+                };
+                match e.keystroke.key.as_str() {
+                    "escape" => {
+                        search.status_focus.focus(w, cx);
+                        s.dismiss_list_status(cx);
+                    }
+                    "tab" | "down"
+                        if !e.keystroke.modifiers.modified()
+                            && search.status_focus.is_focused(w) =>
+                    {
+                        search.first_status.focus(w, cx);
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                w.prevent_default();
+            }))
+            .when(search.status_open, |anchor| {
+                anchor.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .pt(px(34.))
+                        .w(px(330.))
+                        .on_mouse_down_out(cx.listener(|s, _, _, cx| s.dismiss_list_status(cx)))
+                        .child(kit::menu_panel(t).child(saved_column_controls(
+                            t,
+                            &filters,
+                            &search.first_status,
+                            cx,
+                        ))),
+                ))
+            })
+    }
+
+    pub(crate) fn list_header_tools(&self, t: Theme, compact: bool, cx: &Context<Self>) -> Div {
+        let Some(search) = &self.search else {
+            return div();
+        };
+        line()
+            .flex_nowrap()
+            .min_w_0()
+            .gap_1()
+            .on_key_down(cx.listener(Self::list_key))
+            .child(
+                div()
+                    .min_w_0()
+                    .w(px(if compact { 154. } else { 190. }))
+                    .child(search.editor.clone()),
+            )
+            .child(self.list_status(t, search, cx))
+    }
+
+    fn list_sort(t: Theme, f: &Filters, cx: &Context<Self>) -> Div {
         use crate::kit;
         let mut sorting = kit::choice_group(t);
         for (id, name, sort) in [
@@ -361,22 +448,7 @@ impl Shell {
                 .on_click(cx.listener(move |s, _, _, cx| s.change(|f| f.sort = sort, cx))),
             );
         }
-        line()
-            .text_xs()
-            .gap_x_4()
-            .when(compact, Styled::gap_x_2)
-            .child(
-                line()
-                    .when(compact, Styled::gap_1)
-                    .child("Status")
-                    .child(Self::status_controls(t, f, compact, cx)),
-            )
-            .child(
-                line()
-                    .when(compact, Styled::gap_1)
-                    .child("Sort by")
-                    .child(sorting),
-            )
+        line().text_xs().child("Sort by").child(sorting)
     }
     fn list_heading(t: Theme, matches: usize) -> Div {
         line().child("List").child(
@@ -412,17 +484,6 @@ impl Shell {
             .child(
                 heading
                     .child(div().flex_1())
-                    .child(t.filter("Clear filters", false).on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.search = None;
-                            s.change(Filters::clear, cx);
-                        },
-                    ))),
-            )
-            .child(
-                line()
-                    .text_sm()
-                    .child(div().flex_1().min_w_0().child(search.editor.clone()))
                     .child(
                         div()
                             .text_xs()
@@ -433,14 +494,15 @@ impl Shell {
                             } else {
                                 "Enter opens first · Esc clears"
                             }),
-                    ),
+                    )
+                    .child(t.filter("Clear filters", false).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.search = None;
+                            s.change(Filters::clear, cx);
+                        },
+                    ))),
             )
-            .child(Self::list_controls(
-                t,
-                &filters,
-                self.ticket_width() < COLUMN_PANE_MIN,
-                cx,
-            ));
+            .child(Self::list_sort(t, &filters, cx));
         if entries.is_empty() {
             return view.child(div().py_3().child(filters.empty(total)));
         }

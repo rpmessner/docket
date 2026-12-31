@@ -67,14 +67,30 @@ impl RequestMenu {
 }
 
 pub(super) fn request_trigger(t: Theme, count: usize, open: bool) -> gpui::Stateful<Div> {
+    request_button(t, count, open, false)
+}
+
+fn request_button(t: Theme, count: usize, open: bool, compact: bool) -> gpui::Stateful<Div> {
     let noun = if count == 1 { "request" } else { "requests" };
+    let label = format!("{count} repo {noun}");
     kit::dropdown(
         t,
         "repo-requests",
-        None,
-        format!("{count} repo {noun}"),
+        compact.then_some("+"),
+        if compact {
+            count.to_string()
+        } else {
+            label.clone()
+        },
         open.into(),
     )
+    .map(crate::hit!(label.clone()))
+    .when(compact, |button| {
+        button
+            .px_1()
+            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(label.clone(), t)).into())
+    })
+    .aria_label(format!("{count} repo {noun}"))
     .flex_none()
 }
 
@@ -152,12 +168,21 @@ impl Shell {
     }
 
     pub(super) fn request_control(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        self.request_control_in_header(t, false, cx)
+    }
+
+    pub(super) fn request_control_in_header(
+        &self,
+        t: Theme,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let requests = self.local_requests();
         if requests.is_empty() {
             return None;
         }
         let open = self.request_menu.state == State::Open;
-        let trigger = request_trigger(t, requests.len(), open)
+        let trigger = request_button(t, requests.len(), open, compact)
             .when_some(
                 self.request_menu.focus.as_ref(),
                 InteractiveElement::track_focus,

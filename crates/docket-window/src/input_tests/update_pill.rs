@@ -103,11 +103,10 @@ fn pill_renders_all_states_from_updater_status_and_clicks_relaunch() {
     );
     assert_eq!(pill_state(&s), PillState::Fresh);
     assert!(s.visible("Relaunch to update"));
-    let local = s.bounds("Local decisions");
+    let local = s.bounds("Open Review desk");
     let pill = s.bounds("Relaunch to update");
-    let picker = s.bounds("Project picker");
     assert!(pill.left() >= local.right());
-    assert!(pill.right() <= picker.left());
+    assert!(pill.right() <= s.bounds("Ticket header").right());
 
     // Aged (5 days) and Urgent (8 days).
     refresh_at(&mut s, READY_AT + 5 * DAY);
@@ -236,8 +235,8 @@ fn keyboard_activation_in_a_crowded_top_bar() {
     let pill = s.bounds("Ready for 5 days · Relaunch to update");
     let picker = s.bounds("Project picker");
     assert!(
-        pill.right() <= picker.left(),
-        "pill should reserve room before Projects: pill={pill:?} picker={picker:?}"
+        pill.left() >= picker.right(),
+        "pill should clear Projects: pill={pill:?} picker={picker:?}"
     );
     assert!(
         picker.right() <= px(1198.),
@@ -457,7 +456,7 @@ fn capture_update_pill_evidence() {
             s.visible(expected_label),
             "{name} after should show {expected_label}"
         );
-        let local = s.bounds("Local decisions");
+        let local = s.bounds("Open Review desk");
         let pill = s.bounds(expected_label);
         let picker = s.bounds("Project picker");
         assert!(pill.left() >= local.right());

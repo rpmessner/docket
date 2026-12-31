@@ -156,7 +156,7 @@ fn projects_and_combined_scope_branch_at_the_current_visit() {
     s.side_over(Back, "Project picker");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     assert_eq!(s.state().tickets, "List");
-    s.side_over(Forward, "beta");
+    s.side_over(Forward, "Project picker");
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
     s.hit("Project picker");
     s.hit("All projects");

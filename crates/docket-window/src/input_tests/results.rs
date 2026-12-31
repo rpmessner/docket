@@ -350,9 +350,10 @@ fn waiting_review_counts_in_the_project_and_decisions_badges() {
     let mut c = count_scene(658., Dark, true);
     c.s.click_target("Back to list");
     c.s.draw();
+    c.s.click_target("Project picker");
     assert_eq!(
         (
-            c.s.visible("repo 0 needs you 2"),
+            c.s.visible("harbour badge 2"),
             c.s.visible("decision total 2"),
             c.s.visible("Questions 1"),
         ),
@@ -378,7 +379,7 @@ fn project_badge_opens_results_when_only_a_review_waits() {
         c.s.click_target("Back to list");
         c.s.draw();
         assert!(!c.s.visible("Results header"));
-        c.s.hit("repo 0 needs you 1");
+        c.s.hit("harbour badge 1");
         c.s.draw();
         assert!(c.s.visible("Results header"), "width {width}");
     }
@@ -388,7 +389,7 @@ fn project_badge_opens_results_when_only_a_review_waits() {
 fn project_badge_opens_the_question_when_both_a_question_and_a_review_wait() {
     for width in [658., 1198.] {
         let mut c = count_scene(width, Dark, true);
-        c.s.hit("repo 0 needs you 2");
+        c.s.hit("harbour badge 2");
         c.s.draw();
         assert!(!c.s.visible("Results header"));
         assert_eq!(c.s.state().decisions, "Questions");
@@ -401,7 +402,9 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
         let mut c = count_scene(f32::from(width), appearance, true);
         let s = &mut c.s;
         assert!(s.visible("Results header"));
-        assert!(s.visible("repo 0 needs you 2"));
+        s.click_target("Project picker");
+        s.bounds("harbour badge 2");
+        s.list_key("escape");
         if width == 1198 {
             assert!(!s.visible("decision total 2"));
             s.hit("Hide decisions");
@@ -420,7 +423,9 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
         s.draw();
         assert!(!s.visible("Research results"));
         assert!(s.visible("Questions 1"));
-        assert!(s.visible("repo 0 needs you 1"));
+        s.click_target("Project picker");
+        s.bounds("harbour badge 1");
+        s.list_key("escape");
         if width == 658 {
             assert!(s.visible("decision total 1"));
         }

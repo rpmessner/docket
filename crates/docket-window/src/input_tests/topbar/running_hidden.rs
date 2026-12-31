@@ -2,11 +2,13 @@
 //! button counts them (`docket-ism`, owner's pick B) and opens the list with them first.
 use super::*;
 
-/// Five projects (ticket prefixes dy, dc, sk, hr, fb) with `dockyard` open. At 1000 px only the
-/// last, `OVERFLOW_PROJECT` (fb), loses its tab.
+const OVERFLOW_WIDTH: f32 = 960.;
+
+/// The watched project view still uses the project strip.
 fn session(width: f32, builds: &[&str]) -> Session {
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
-    let mut s = Session::with_shell(shell, dir, width, 720.).on_list();
+    let mut s = Session::with_shell(shell, dir, width, 720.);
+    watch_selected(&mut s);
     set_builds(&mut s, builds);
     s
 }
@@ -36,7 +38,7 @@ fn tabs_shown(s: &mut Session) -> usize {
 #[test]
 fn hidden_running_builds_count_on_the_projects_button() {
     // Two in the hidden project; the open project's build is on its own tab, so it isn't counted.
-    let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
+    let mut s = session(OVERFLOW_WIDTH, &["fb-1", "fb-2", "dy-1"]);
     assert!(!s.visible(&format!("repo frame {OVERFLOW_PROJECT}")));
     assert!(s.visible("Projects · 2 running"));
     assert!(!s.visible("Projects"));
@@ -54,7 +56,7 @@ fn no_running_builds_in_hidden_projects_leaves_the_button_alone() {
 
 #[test]
 fn the_count_follows_the_builds_as_they_finish() {
-    let mut s = session(1000., &["fb-1"]);
+    let mut s = session(OVERFLOW_WIDTH, &["fb-1"]);
     assert!(s.visible("Projects · 1 running"));
     set_builds(&mut s, &["fb-1", "fb-2", "fb-3"]);
     assert!(s.visible("Projects · 3 running"));
@@ -95,15 +97,15 @@ fn the_label_reserves_room_so_the_button_never_leaves_the_window() {
 
 #[test]
 fn the_list_keeps_saved_order_with_hidden_running_projects_tagged_in_place() {
-    let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
+    let mut s = session(OVERFLOW_WIDTH, &["fb-1", "fb-2", "dy-1"]);
     s.hit("Projects · 2 running");
     s.draw();
     // Saved order: the hidden project is last, not first.
     let hidden = s.bounds(&format!("Choose {OVERFLOW_PROJECT}"));
-    let open = s.bounds("Choose dockyard");
-    assert!(open.top() < hidden.top(), "running project was lifted");
+    let earlier = s.bounds("Choose dotcraft");
+    assert!(earlier.top() < hidden.top(), "running project was lifted");
     assert!(s.visible("2 running"));
-    // dockyard's one build is on its own tab: untagged.
+    // Watched projects do not contribute a running build count.
     assert!(!s.visible("1 running"));
     s.hit(&format!("Choose {OVERFLOW_PROJECT}"));
     s.draw();
@@ -137,18 +139,12 @@ fn save_order(s: &mut Session) {
 }
 
 #[test]
-fn the_running_list_has_row_tools_for_every_project() {
-    let mut s = session(1000., &["fb-1", "fb-2", "dy-1"]);
+fn the_running_list_keeps_row_tools_for_local_projects() {
+    let mut s = session(OVERFLOW_WIDTH, &["fb-1", "fb-2", "dy-1"]);
     save_order(&mut s);
     s.hit("Projects · 2 running");
     s.draw();
-    let names = [
-        "dockyard",
-        "dotcraft",
-        "skyline",
-        "herald",
-        OVERFLOW_PROJECT,
-    ];
+    let names = ["dotcraft", "skyline", "herald", OVERFLOW_PROJECT];
     for name in names {
         s.hover_row(name);
         assert!(s.visible(&format!("Reorder {name}")), "{name} grip");

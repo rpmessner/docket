@@ -1251,7 +1251,7 @@ fn scrolled_epic_links() {
         s.draw();
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
         assert!(s.state().map_scroll.expect("revealed") > offset);
-        assert!(s.bounds("tile-test-1").center().y > px(210.));
+        assert!(viewport.contains(&s.bounds("tile-test-1").center()));
         s.list_key("escape");
         assert_eq!(s.state().map_scroll, Some(offset));
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
@@ -2241,11 +2241,6 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         assert_eq!(state.undelivered_answers.get(&alpha), Some(&1));
         assert_eq!(state.coordinator_warnings.len(), 1);
         assert!(state.coordinator_warnings[&alpha].contains("1 answer is waiting"));
-        s.hit("List");
-        let mark = s.bounds("warning alpha");
-        assert!(s.bounds("repo frame alpha").contains(&mark.center()));
-        assert!(s.bounds("alpha").right() <= mark.origin.x);
-        assert!(s.bounds("repo frame alpha").right() >= mark.right());
         s.hit(repo);
         s.hit("List");
         if repo == "alpha" {
@@ -2480,19 +2475,13 @@ fn review_desk_resends_a_saved_answer() {
     s.app.run_until_parked();
     assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
     s.hit("List");
-    let warning = s.bounds("warning alpha");
-    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: warning.center(),
-        ..Default::default()
-    }));
-    s.wait(900);
-    s.bounds("Tooltip alpha\nCoordinator: t42 · t42 (role=coordinator) · Configured address unavailable: t99, t11\n\n1 answer was not delivered.\nChoose Resend on the Review desk.");
+    assert!(s.state().coordinator_warnings.contains_key(&root));
     s.choose_desk_queue("All decisions");
     s.click_target("Resend");
     s.draw();
     assert!(s.state().undelivered_answers.is_empty());
     assert!(!s.visible("Answer not delivered"));
-    assert!(!s.visible("warning alpha"));
+    assert!(!s.state().coordinator_warnings.contains_key(&root));
     assert_eq!(
         messages()
             .matches(&format!("[docket question {id}] answered."))

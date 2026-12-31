@@ -462,7 +462,8 @@ fn atlas_board(s: &mut Session) {
 fn status_vocabulary_list_words_and_filter_order() {
     let mut s = atlas_status_fixture(1198.);
     go_action(&mut s, Action::List);
-    let mut prev = gpui::px(0.);
+    s.click_target("List status menu");
+    let mut prev = None;
     for (id, word) in SHARED_STATES {
         assert!(s.visible(&format!("List {id} {word}")), "{id}: {word}");
     }
@@ -475,8 +476,12 @@ fn status_vocabulary_list_words_and_filter_order() {
         "Done",
     ] {
         let filter = s.bounds(&format!("List status {word}"));
-        assert!(filter.left() > prev, "{word} is out of order");
-        prev = filter.left();
+        let position = (filter.top(), filter.left());
+        assert!(
+            prev.is_none_or(|previous| position > previous),
+            "{word} is out of order"
+        );
+        prev = Some(position);
     }
     s.click_target("List status In progress");
     assert!(!s.visible(CLAIM));

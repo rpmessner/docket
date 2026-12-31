@@ -125,9 +125,10 @@ fn large_graph_caption_strip_keeps_the_full_title_above_the_controls() {
         let counts = s.bounds("Graph counts");
         let zoom = s.bounds("Graph zoom");
         assert!(s.bounds("Epic map").right() <= title.left() && title.right() <= pager.left());
-        assert!(pager.bottom() <= counts.top() && pager.bottom() <= zoom.top());
-        assert!(counts.right() < zoom.left() && zoom.left() <= counts.right() + px(26.));
-        assert_eq!(counts.center().y.round(), zoom.center().y.round());
+        assert!(pager.bottom() <= counts.top());
+        let header = s.bounds("Ticket header");
+        assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
+        assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Project picker").right());
         assert!(s.visible("65%"));
     }
 }

@@ -388,21 +388,22 @@ fn footer_tab_order() {
     s.app
         .update_window(s.handle.into(), |_, w, cx| w.focus_prev(cx))
         .unwrap();
-    // From Build limit, walk back through Check-ins, Focus and Projects to the selected tab.
-    for _ in 0..4 {
+    // The footer still follows the header's last focus stop.
+    let limit = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| w.focused(cx).unwrap())
+        .unwrap();
+    for _ in 0..2 {
         super::key(&mut s, "shift-tab");
     }
-    let project = s
-        .app
-        .update(|cx| s.shell.read(cx).picker.project_focus.clone().unwrap());
-    assert!(
-        s.app
-            .update_window(s.handle.into(), |_, w, _| project.is_focused(w))
-            .unwrap()
-    );
-    for _ in 0..4 {
+    for _ in 0..2 {
         super::key(&mut s, "tab");
     }
+    assert!(
+        s.app
+            .update_window(s.handle.into(), |_, w, _| limit.is_focused(w))
+            .unwrap()
+    );
     super::key(&mut s, "enter");
     assert!(s.visible("Global-+"));
     for label in [

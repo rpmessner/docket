@@ -105,7 +105,7 @@ fn ticket_filter_clicks() {
     for width in [658., 1198.] {
         let mut s = three_projects(width);
         s.hit("List");
-        s.draw();
+        s.click_target("List status menu");
         for label in ["Blocked", "In progress", "Review", "Ready", "Backlog"] {
             s.hit(&format!("List status {label}"));
             s.draw();
@@ -113,6 +113,7 @@ fn ticket_filter_clicks() {
         assert!(!s.visible("Section alpha"));
         s.click_target("List status Done");
         assert!(!s.visible("Section alpha"));
+        s.list_key("escape");
         s.hit("Clear filters");
         s.draw();
         assert!(s.visible("Section alpha"));
@@ -276,17 +277,11 @@ fn assert_project_mark(s: &mut Session, frame: &str, name: &str) {
 }
 
 #[test]
-fn project_marks_in_shortcuts_picker_and_menu() {
+fn project_marks_in_the_picker() {
     for width in [658., 1198.] {
         let mut s = seven_projects(width, REST, 1);
         capture(&mut s, &format!("rest-{width}"));
-        for name in &REST[1..4] {
-            assert_project_mark(&mut s, name, name);
-        }
-        for name in &REST[4..] {
-            assert!(!s.visible(name));
-        }
-        assert_project_mark(&mut s, "atlas", "atlas");
+        assert!(!s.visible("Project scroller"));
         s.hit("Project picker");
         s.assert_menu_stays_open("Choose atlas");
         capture(&mut s, &format!("menu-{width}"));
@@ -304,12 +299,12 @@ fn project_marks_in_shortcuts_picker_and_menu() {
 fn small_project_picker_marks_only_a_named_project() {
     for width in [658., 1198.] {
         let mut s = projects(width, 2);
-        assert_project_mark(&mut s, "repo frame alpha", "alpha");
+        s.click_target("Project picker");
         for name in ["alpha", "beta"] {
-            let button = s.bounds(&format!("repo frame {name}"));
-            assert!(button.contains(&s.bounds(name).center()));
-            assert!(button.right() <= s.bounds("Project picker").left());
+            assert_project_mark(&mut s, &format!("Choose {name}"), name);
         }
+        assert!(!s.visible("project mark All projects AP"));
+        s.list_key("escape");
         s.shell.update(&mut s.app, |shell, cx| {
             shell
                 .model
@@ -332,36 +327,21 @@ fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
         let mut s = seven_projects(width, names, 3);
         s.draw();
         capture(&mut s, &format!("overflow-{width}"));
-        let mut right = s.bounds("Project scroller").left();
-        for name in &names[1..] {
-            if !s.visible(name) {
-                continue;
-            }
-            assert_project_mark(&mut s, name, name);
-            let button = s.bounds(name);
-            assert!(right <= button.left());
-            let text = s.bounds(&format!("project text {name}"));
-            assert!(text.right() <= button.right());
-            right = button.right();
+        let button = s.bounds("Project picker");
+        assert!(button.right() <= s.bounds("Open Review desk").left());
+        s.click_target("Project picker");
+        for name in names {
+            let row = format!("Choose {name}");
+            assert_project_mark(&mut s, &row, name);
+            assert!(s.bounds(&format!("project text {name}")).right() <= s.bounds(&row).right());
         }
-        assert!(s.bounds("project text analytics-console").size.width < px(100.));
-        let hidden = names[3..6].iter().filter(|name| !s.visible(name)).count();
-        assert!(
-            hidden > 0,
-            "{width}: the fixture needs at least one hidden waiting project"
-        );
-        let more = &format!("+{hidden} more need you");
-        assert_project_mark(&mut s, names[0], names[0]);
-        assert!(right <= s.bounds(more).left());
-        assert!(s.bounds(more).right() <= s.bounds("Project picker").left());
-        assert!(s.bounds("Project picker").right() <= px(width));
     }
 }
 
 #[test]
 fn pinned_project_opens_from_more() {
     let mut s = seven_projects(485., overflow_names(485.), 3);
-    s.draw();
+    topbar::watch_selected(&mut s);
     s.opens_from_more("+3 more need you", "build-automation", false);
 }
 
@@ -417,7 +397,7 @@ fn one_needs_you_count_opens_the_breakdown() {
                 !s.visible("alpha badge 4"),
                 "picker repeats the direct count"
             );
-            s.hit("repo 0 needs you 3");
+            s.hit("alpha badge 3");
             s.draw();
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
@@ -467,68 +447,43 @@ fn mergeable_pull_uses_the_ready_colour() {
 #[test]
 fn wide_project_badges() {
     let mut s = waiting_projects(1198.);
-    capture(&mut s, "1198-badges");
-    let mut left = px(0.);
-    for (name, index, count) in [
-        ("project-05", 3, 3),
-        ("project-06", 4, 2),
-        ("project-03", 1, 1),
-    ] {
-        let button = s.bounds(name);
-        assert!(button.origin.x >= left);
+    for (name, count) in [("project-05", 3), ("project-06", 2), ("project-03", 1)] {
+        s.click_target("Project picker");
+        let row = format!("Choose {name}");
         assert!(
-            button.contains(
-                &s.bounds(&format!("repo {index} needs you {count}"))
-                    .center()
-            )
+            s.bounds(&row)
+                .contains(&s.bounds(&format!("{name} badge {count}")).center())
         );
-        left = button.right();
-    }
-    assert!(left <= s.bounds("Project picker").origin.x);
-    for name in ["project-05", "project-06", "project-03"] {
-        s.hit(name);
-        s.draw();
+        capture(&mut s, &format!("1198-badges-{name}"));
+        s.click_target(&row);
         assert_eq!(s.state().repo.as_deref(), Some(name));
-        assert!(s.visible(name));
     }
 }
 
 #[test]
 fn narrow_project_badges() {
-    let mut s = waiting_projects(658.);
-    capture(&mut s, "658-badges");
-    assert!(s.bounds("project-02").right() <= s.bounds("Project picker").left());
-    assert!(s.bounds("Project picker").right() <= px(658.));
-    assert!(!s.visible("Global coordinator: Herdr offline"));
-    let top = s.bounds("project-05");
-    assert!(top.contains(&s.bounds("repo 3 needs you 3").center()));
-    assert!(top.origin.x >= px(0.) && top.right() <= s.bounds("project-06").origin.x);
-    assert!(s.bounds("project-06").right() <= s.bounds("project-03").left());
-    let mut s = waiting_projects(520.);
-    let more = "+3 more need you";
-    assert!(s.visible("All projects tab"));
-    assert!(!s.visible("project-05"));
-    assert!(s.bounds("Project picker").right() <= px(520.));
-    assert!(s.bounds(more).right() <= s.bounds("Project picker").origin.x);
-    s.hit(more);
-    s.draw();
-    capture(&mut s, "520-overflow");
-    assert!(s.bounds("Choose project-05").bottom() <= s.bounds("Choose project-06").origin.y);
-    assert!(s.bounds("Choose project-06").bottom() <= s.bounds("Choose project-03").origin.y);
-    assert!(s.bounds("Choose project-03").bottom() <= s.bounds("All projects").origin.y);
-    s.list_key("enter");
-    assert_eq!(s.state().repo.as_deref(), Some("project-05"));
+    for width in [520., 658.] {
+        let mut s = waiting_projects(width);
+        assert!(s.bounds("Project picker").right() <= px(width));
+        s.click_target("Project picker");
+        capture(&mut s, &format!("{width}-badges"));
+        for (name, count) in [("project-05", 3), ("project-06", 2), ("project-03", 1)] {
+            let row = s.bounds(&format!("Choose {name}"));
+            let badge = s.bounds(&format!("{name} badge {count}"));
+            assert!(row.contains(&badge.center()) && row.right() <= px(width));
+        }
+    }
 }
 
 #[test]
-fn quiet_pin_precedes_waiting_projects() {
+fn quiet_pin_stays_available_in_the_picker() {
     let mut s = waiting_projects(1198.);
     s.hit("Project picker");
     s.draw();
     s.hit("Pin project-04");
-    s.list_key("escape");
-    assert!(s.bounds("project-04").right() <= s.bounds("project-05").origin.x);
-    s.hit("project-04");
+    s.hover_row("project-04");
+    assert!(s.visible("Unpin project-04"));
+    s.click_target("Choose project-04");
     assert_eq!(s.state().repo.as_deref(), Some("project-04"));
 }
 
@@ -552,7 +507,10 @@ fn twenty_projects() {
         });
         s.draw();
         capture(&mut s, &format!("{label}-pinned"));
-        s.hit("project-19");
+        s.hit("Project picker");
+        s.list_key("1");
+        s.list_key("9");
+        s.list_key("enter");
         assert_eq!(s.state().repo.as_deref(), Some("project-19"));
         s.hit("Project picker");
         s.draw();

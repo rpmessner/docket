@@ -75,25 +75,6 @@ pub(crate) fn group(t: Theme) -> Div {
         .py_1()
         .bg(rgb(t.chrome))
 }
-fn board_tabs(t: Theme, ready: u32, cx: &Context<Shell>) -> [gpui::Stateful<Div>; 3] {
-    [
-        ("Board", Event::Home),
-        ("List", Event::ShowList),
-        ("Graph", Event::ShowGraph),
-    ]
-    .map(|(label, event)| {
-        let active = event == Event::Home;
-        crate::kit::underline_tab(t, label, active, ready).on_click(cx.listener(
-            move |s, _, _, cx| {
-                s.dismiss_board_epics(cx);
-                if !active {
-                    s.navigate(event, cx);
-                }
-            },
-        ))
-    })
-}
-
 impl Shell {
     fn pane_tab(
         &self,
@@ -117,8 +98,50 @@ impl Shell {
                 }
             }))
     }
-    pub(super) fn board_header(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let project = if self.all_projects() {
+    fn header_tabs(&self, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let finder = self.finder();
+        let ink = t.color(docket_core::graph::State::Ready);
+        let tight = self.single_width() < 546;
+        row()
+            .when(tight, Styled::gap_1)
+            .flex_none()
+            .id("ticket-view-tabs")
+            .role(gpui::Role::TabList)
+            .aria_label("Ticket views")
+            .children(
+                [
+                    ("Board", Event::Home, self.home_finder()),
+                    ("List", Event::ShowList, finder.list()),
+                    ("Graph", Event::ShowGraph, finder.graph()),
+                ]
+                .map(|(label, event, active)| {
+                    crate::kit::underline_tab(t, label, active, ink)
+                        .when(tight, Styled::px_1)
+                        .when(!active, |tab| {
+                            tab.child(crate::menu::mark(
+                                cx,
+                                crate::menu::Subject::Tab(label, Some(event)),
+                            ))
+                        })
+                        .on_click(cx.listener(move |s, click: &gpui::ClickEvent, w, cx| {
+                            s.dismiss_board_epics(cx);
+                            if !click.is_keyboard()
+                                && let Some(focus) = &s.desk_focus
+                            {
+                                focus.focus(w, cx);
+                            }
+                            if event == Event::Home && !s.home_finder() && s.home_epic().is_some() {
+                                s.home_epic_tab(cx);
+                            } else if event != Event::Home || !s.board_page() {
+                                s.navigate(event, cx);
+                            }
+                        }))
+                }),
+            )
+    }
+
+    fn header_project(&self, t: Theme, compact: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let project: String = if self.all_projects() {
             "All projects".into()
         } else {
             self.checkout_root().map_or_else(
@@ -135,59 +158,91 @@ impl Shell {
                 },
             )
         };
-        let pending = self
-            .board_decision_counts()
-            .into_iter()
-            .fold(self.delivery_count(), usize::saturating_add);
-        let ready = t.color(docket_core::graph::State::Ready);
-        let control = crate::home::board_control;
+        crate::home::board_control(t, "header-projects", project.clone(), t.foreground, true)
+            .when(compact, |button| button.max_w(gpui::px(96.)))
+            .aria_label(format!("Projects: {project}"))
+            .map(crate::hit!("Project picker"))
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::connection::Tip(project.clone(), t))
+                    .into()
+            })
+            .on_click(cx.listener(|s, _, w, cx| {
+                s.dismiss_board_epics(cx);
+                s.open_picker(Vec::new(), w, cx);
+            }))
+    }
+
+    fn header_needs_you(&self, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let count = self.local_decision_count(self.all_delivery_count());
+        let pending = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
+        let label = count
+            .filter(|n| n != "0")
+            .map_or_else(|| "Needs you".into(), |n| format!("{n} needs you"));
+        crate::home::board_control(
+            t,
+            "header-needs-you",
+            label,
+            if pending {
+                t.color(docket_core::graph::State::Ready)
+            } else {
+                t.foreground
+            },
+            false,
+        )
+        .map(crate::hit!("Open Review desk"))
+        .on_click(cx.listener(|s, _, w, cx| {
+            s.dismiss_board_epics(cx);
+            s.cancel_board_move(cx);
+            if let Some(focus) = s.desk_focus.clone() {
+                focus.focus(w, cx);
+            }
+            s.open_all_local_decisions(w, cx);
+        }))
+    }
+
+    pub(super) fn ticket_header(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let compact = self.compact_bar();
+        let board = self.board_page();
+        let tools = row()
+            .min_w_0()
+            .ml_auto()
+            .gap_1()
+            .children(
+                self.screen
+                    .list()
+                    .then(|| self.list_header_tools(t, compact, cx)),
+            )
+            .children(
+                (self.screen.graph() && self.finder_visible())
+                    .then(|| self.graph.zoom_controls(t, cx))
+                    .flatten(),
+            )
+            .children((!board && !self.desk.layout.narrow()).then(|| self.decisions_toggle(t, cx)));
         row()
-            .h(gpui::px(38.))
+            .tab_group()
+            .tab_index(2)
+            .tab_stop(false)
+            .h(gpui::px(42.))
             .px_2()
-            .gap_2()
+            .gap(gpui::px(if compact { 4. } else { 8. }))
             .flex_none()
             .bg(rgb(t.chrome))
+            .map(crate::hit!("Ticket header"))
+            .child(self.header_tabs(t, cx))
+            .child(self.header_project(t, compact, cx))
             .child(
-                control(t, "board-projects", project, t.foreground, true)
-                    .map(crate::hit!("Project picker"))
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.dismiss_board_epics(cx);
-                        s.open_picker(Vec::new(), w, cx);
-                    })),
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.header_needs_you(t, cx))
+                    .children(self.revision_marker(t, cx))
+                    .children(self.revision_card(t, cx)),
             )
-            .children(board_tabs(t, ready, cx))
-            .child(div().flex_1().min_w_0())
-            .children(self.request_control(t, cx))
-            .children(self.update_pill(t, cx))
-            .children(self.board_pull_notice(t, cx))
-            .child(self.board_epic_control(t, cx))
-            .child(
-                control(
-                    t,
-                    "board-review",
-                    if pending == 0 {
-                        "Needs you".into()
-                    } else {
-                        format!("{pending} needs you")
-                    },
-                    if pending == 0 { t.foreground } else { ready },
-                    false,
-                )
-                .map(crate::hit!("Open Review desk"))
-                .on_click(cx.listener(|s, _, w, cx| {
-                    s.dismiss_board_epics(cx);
-                    s.cancel_board_move(cx);
-                    if let Some(focus) = s.desk_focus.clone() {
-                        focus.focus(w, cx);
-                    }
-                    if s.desk.layout.decisions() {
-                        drop(s.pane(Pane::Tickets));
-                        cx.notify();
-                    } else {
-                        s.show_needs_you(w, cx);
-                    }
-                })),
-            )
+            .children(self.request_control_in_header(t, compact, cx))
+            .children(self.update_pill_in_header(t, compact, cx))
+            .children(self.board_pull_notice(t, compact, cx))
+            .children(board.then(|| self.board_epic_control(t, compact, cx)))
+            .child(tools)
             .on_key_down(crate::kit::tab_key)
     }
 
@@ -228,8 +283,7 @@ impl Shell {
             "focus",
             name,
             icon,
-            // Keep the old text button's hit area, including its widest (9+) badge.
-            152.,
+            if badge.is_some() { 60. } else { 32. },
             (!hidden).into(),
             cx.listener(|s, _, _, cx| {
                 drop(s.pane(Pane::Focus));
@@ -238,40 +292,6 @@ impl Shell {
         )
         .trailing(20., badge)
         .tip_below()
-    }
-    fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = tab_row(t);
-        for (label, event, active) in [
-            ("Board", Event::Home, self.home_finder()),
-            ("List", Event::ShowList, self.screen.list()),
-            ("Graph", Event::ShowGraph, self.screen.graph()),
-        ] {
-            tabs = tabs.child(
-                tab(t, label, active && !self.desk.step_preview.is_open())
-                    .when(self.split_visible() && self.ticket_width() < 600, |tab| {
-                        tab.px(gpui::Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
-                    })
-                    .when(!active || self.desk.step_preview.is_open(), |d| {
-                        d.child(crate::menu::mark(
-                            cx,
-                            crate::menu::Subject::Tab(label, Some(event)),
-                        ))
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if event == Event::Home && s.home_epic().is_some() {
-                            s.home_epic_tab(cx);
-                        } else {
-                            s.navigate(event, cx);
-                        }
-                    })),
-            );
-        }
-        if !self.desk.layout.narrow() {
-            tabs = tabs
-                .child(div().flex_1())
-                .child(self.decisions_toggle(t, cx));
-        }
-        tabs.on_key_down(crate::kit::tab_key)
     }
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
         let watched = self.watched();
@@ -700,11 +720,7 @@ impl Shell {
             self.split_visible() && (self.showing_pairs() || self.pull_picture_browser_open());
         let bookends = layout.reading() && self.repo().is_some();
         if self.tickets_visible() {
-            let mut left = self
-                .pane_frame(t, !right_active, true)
-                .when(!(bookends && layout.narrow()), |pane| {
-                    pane.child(self.ticket_tabs(t, cx))
-                });
+            let mut left = self.pane_frame(t, !right_active, true);
             if let Some(repo) = self.repo().or_else(|| {
                 self.ticket_repos()
                     .first()

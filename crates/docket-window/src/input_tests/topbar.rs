@@ -4,6 +4,14 @@ mod chips_evidence;
 mod request_evidence;
 mod running_hidden;
 
+pub(super) fn watch_selected(s: &mut Session) {
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.model.as_mut().unwrap().repos[shell.repo].health = crate::model::Health::Watched;
+        cx.notify();
+    });
+    s.draw();
+}
+
 fn tickets(dir: &std::path::Path) {
     let write = |id: &str, text: String| {
         fs::File::create_new(dir.join(format!("{id}.md")))
@@ -147,7 +155,7 @@ fn normal_topbar_only_shows_this_machines_decisions() {
         let mut s = Session::sized(width, height).on_list();
         s.ask(None);
         s.draw();
-        s.bounds("Local decisions");
+        s.bounds("Open Review desk");
         for retired in [
             "Local machine",
             "Machine tabs",
@@ -159,7 +167,7 @@ fn normal_topbar_only_shows_this_machines_decisions() {
         ] {
             assert!(!s.visible(retired), "{retired} at {width}×{height}");
         }
-        s.hit("Local decisions");
+        s.click_target("Open Review desk");
         assert!(s.state().all_projects);
     }
 }
@@ -186,63 +194,34 @@ fn six_waiting_projects_keep_the_last_selection() {
         s.draw();
         let picker = s.bounds("Project picker");
         assert!(picker.right() <= px(width));
-        assert!(s.bounds("Local decisions").right() <= px(width));
+        assert!(s.bounds("Open Review desk").right() <= px(width));
         let current = names.last().unwrap();
-        let button = s.bounds(current);
-        assert!(button.right() < picker.left());
-        let shown = s
-            .app
-            .update(|cx| cx.global::<TextTargets>().0["selected project"].text());
-        assert!(
-            shown.ends_with('…') && current.starts_with(shown.trim_end_matches('…')),
-            "{shown}"
-        );
-        let visible = names.iter().take(5).filter(|name| s.visible(name)).count();
-        let hidden = 5_usize.saturating_sub(visible);
-        assert!(hidden > 0, "{width}: at least one long title must overflow");
-        for (i, name) in names.iter().take(5).enumerate() {
-            assert_eq!(s.visible(name), i < visible, "{width} {i}");
+        assert_eq!(s.state().repo.as_ref(), Some(current));
+        s.click_target("Project picker");
+        for name in &names {
+            s.bounds(&format!("{name} badge 1"));
         }
-        let more = s.bounds(&format!("+{hidden} more need you"));
-        assert!(more.left() >= button.right() && more.right() <= picker.left());
+        s.list_key("escape");
+        assert_eq!(s.state().repo.as_ref(), Some(current));
     }
 }
 
 #[test]
-fn selected_in_place() {
-    for width in [658_u16, 1198] {
-        let mut s = sample(f32::from(width));
-        let local = s.bounds("Local decisions");
-        // Hit targets measure inside the two-pixel underline.
-        assert_eq!(local.size.height, px(30.));
-        let mut edge = s.bounds("All projects tab").right();
-        let picker = s.bounds("Project picker");
-        assert_eq!(picker.top() > local.bottom(), width == 658);
-        let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
-        assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
-        let visible_repos: &[&str] = &["skills", "herdr", "docket"];
-        for &name in visible_repos {
-            let tab = s.bounds(&format!("repo frame {name}"));
-            assert!(tab.left() >= edge && tab.right() <= picker.left());
-            assert_eq!(
-                tab.top(),
-                if name == "docket" {
-                    picker.top() - px(1.)
-                } else {
-                    picker.top()
-                }
-            );
-            edge = tab.right();
+fn selected_project_and_global_queue_share_one_header() {
+    for width in [658., 1198.] {
+        let mut s = sample(width);
+        for label in ["Board", "List", "Graph"] {
+            s.click_target(label);
+            let picker = s.bounds("Project picker");
+            let needs_you = s.bounds("Open Review desk");
+            assert_eq!(picker.top(), needs_you.top());
+            assert!(picker.right() < needs_you.left() && needs_you.right() <= px(width));
+            assert!(!s.visible("Project scroller"));
+            s.click_target("Project picker");
+            assert!(s.bounds("Choose All projects").bottom() < s.bounds("Choose docket").top());
+            s.click_target("Choose docket");
+            assert_eq!(s.state().repo.as_deref(), Some("docket"));
         }
-        if width == 658 {
-            let hidden = ["form-engine-next", "jazz"]
-                .into_iter()
-                .filter(|name| !s.visible(&format!("repo frame {name}")))
-                .count();
-            assert!(hidden > 0);
-            s.bounds(&format!("+{hidden} more need you"));
-        }
-        assert!(picker.right() <= px(f32::from(width)));
     }
 }
 
@@ -255,7 +234,7 @@ struct SeedRequest<'a> {
     state: &'a str,
 }
 
-fn pending_request(root: &std::path::Path) -> docket_core::onboarding::Request {
+pub(super) fn pending_request(root: &std::path::Path) -> docket_core::onboarding::Request {
     let raw = serde_json::to_string(&SeedRequest {
         root,
         prefix: "atl",
@@ -284,7 +263,7 @@ fn repo_request_count_fits_instead_of_clipping_inline_requests() {
             "{width}: two requests must fit as one count, not a strip of clipped review labels"
         );
         let count = s.bounds("2 repo requests");
-        let pairing = s.bounds("Local decisions");
+        let pairing = s.bounds("Open Review desk");
         let picker = s.bounds("Project picker");
         assert!(count.left() > pairing.right() && count.right() <= px(width));
         assert!(picker.right() <= px(width));
@@ -309,41 +288,11 @@ fn request_menu_aligns_to_its_trigger_and_opens_the_existing_review() {
             });
             s.draw();
 
-            let add_machine = s.bounds("Local decisions");
             let review = s.bounds("1 repo request");
-            let picker = s.bounds("Project picker");
-            let projects = s.bounds("Project scroller");
-
-            assert_eq!(review.top(), add_machine.top(), "{width} {appearance:?}");
-            assert!(
-                review.left() > add_machine.right() + px(20.),
-                "expected request trigger away from machine group at {width}: add={add_machine:?} review={review:?}"
-            );
-            assert!(
-                picker.right() <= px(f32::from(width)),
-                "picker overflowed at {width}: {picker:?}"
-            );
-
-            if width == 1198 {
-                let divider = s.bounds("request divider");
-                assert!(
-                    review.right() < divider.left() && divider.right() < projects.left(),
-                    "expected request -> divider -> projects at 1198: review={review:?} divider={divider:?} projects={projects:?}"
-                );
-            } else {
-                assert!(
-                    !s.visible("request divider"),
-                    "wrapped narrow bar should not render a divider"
-                );
-                assert!(
-                    review.bottom() <= projects.top(),
-                    "wrapped narrow bar should place request on row 1 above projects: review={review:?} projects={projects:?}"
-                );
-                assert!(
-                    review.right() >= px(f32::from(width)) - px(24.),
-                    "wrapped narrow bar should pin request flush right: review={review:?}"
-                );
-            }
+            let header = s.bounds("Ticket header");
+            assert!(header.contains(&review.center()));
+            assert!(s.bounds("Open Review desk").right() < review.left());
+            assert!(review.right() <= header.right());
 
             s.hit("1 repo request");
             let panel = s.bounds("Repo requests menu");
@@ -374,21 +323,9 @@ fn request_menu_renders_without_repos_or_divider() {
         });
         s.draw();
 
-        let add_machine = s.bounds("Local decisions");
         let review = s.bounds("1 repo request");
-        assert_eq!(review.top(), add_machine.top(), "{width}");
-        assert!(
-            review.left() > add_machine.right() + px(20.),
-            "expected request trigger opposite machines when repos are empty at {width}"
-        );
-        assert!(
-            review.right() >= px(f32::from(width)) - px(24.),
-            "expected Review atlas-web flush right when repos are empty at {width}: {review:?}"
-        );
-        assert!(
-            !s.visible("request divider"),
-            "empty repos should not show a dead divider at {width}"
-        );
+        assert!(s.bounds("Ticket header").contains(&review.center()));
+        assert!(!s.visible("request divider"));
 
         s.hit("1 repo request");
         s.hit("menu Review atlas-web");
@@ -398,9 +335,9 @@ fn request_menu_renders_without_repos_or_divider() {
 }
 
 #[test]
-fn request_divider_hides_without_local_requests() {
+fn request_button_hides_without_local_requests() {
     let mut s = sample(1198.);
-    assert!(!s.visible("request divider"));
+    assert!(!s.visible("1 repo request"));
 
     let request = pending_request(&s.dir.path().join("atlas-web"));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -408,7 +345,7 @@ fn request_divider_hides_without_local_requests() {
         cx.notify();
     });
     s.draw();
-    assert!(s.visible("1 repo request") && s.visible("request divider"));
+    assert!(s.visible("1 repo request") && !s.visible("request divider"));
     s.hit("1 repo request");
     assert!(s.visible("Repo requests menu"));
 }
@@ -445,16 +382,9 @@ fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
     s.draw();
 
     let review = s.bounds(count_label);
-    let divider = s.bounds("request divider");
     let picker = s.bounds("Project picker");
-    let current = s.bounds(names.last().unwrap());
-    assert!(review.right() < divider.left());
-    assert!(divider.right() < current.left());
-    assert!(current.right() < picker.left());
-    assert!(
-        picker.right() <= px(1198.),
-        "project_room must account for request cluster: {picker:?}"
-    );
+    assert!(picker.right() < review.left() && review.right() <= px(1198.));
+    assert_eq!(s.state().repo.as_ref(), names.last());
 
     s.hit(count_label);
     s.hit(count_label);
@@ -497,11 +427,10 @@ fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
 }
 
 #[test]
-fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
+fn all_projects_comes_first_in_the_picker() {
     use crate::theme::Theme;
     use docket_platform::Appearance::{Dark, Light};
 
-    let mut wide_all_width = px(0.);
     for appearance in [Dark, Light] {
         for width in [1198_u16, 658] {
             let (shell, dir) = chips_evidence::fixture_shell();
@@ -513,32 +442,10 @@ fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
             });
             s.draw();
 
-            let all_before = s.bounds("All projects tab");
-            let divider = s.bounds("all projects divider");
-            let dockyard_before = s.bounds("repo frame dockyard");
-            let picker = s.bounds("Project picker");
-
-            assert!(
-                all_before.right() < divider.left() && divider.right() < dockyard_before.left(),
-                "{appearance:?} at {width}: expected All -> divider -> dockyard: all={all_before:?} divider={divider:?} dockyard={dockyard_before:?}"
-            );
-            assert!(
-                picker.right() <= px(f32::from(width)),
-                "{appearance:?} at {width}: picker overflowed: {picker:?}"
-            );
-            if width == 1198 {
-                wide_all_width = all_before.size.width;
-            } else {
-                assert!(
-                    all_before.size.width < wide_all_width,
-                    "{appearance:?}: compact All chip ({:?}) should be narrower than wide All projects ({wide_all_width:?})",
-                    all_before.size.width
-                );
-                assert!(s.visible("repo frame dockyard"));
-                assert!(s.visible("repo frame dotcraft"));
-                assert!(s.visible("repo frame skyline"));
-                s.bounds("+1 more need you");
-            }
+            let tabs = ["Board", "List", "Graph"].map(|label| s.bounds(label));
+            s.click_target("Project picker");
+            let all = s.bounds("Choose All projects");
+            assert!(all.bottom() <= s.bounds("Choose dockyard").top());
 
             let dockyard_mark = s.bounds("project mark dockyard DC");
             let dotcraft_mark = s.bounds("project mark dotcraft DT");
@@ -555,25 +462,11 @@ fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
             s.assert_frame_ink("project mark dockyard DC", &frame, dockyard_ink);
             s.assert_frame_ink("project mark dotcraft DT", &frame, dotcraft_ink);
 
-            s.hit("All projects tab");
-            s.draw();
-            assert!(
-                s.state().all_projects,
-                "{appearance:?} at {width}: clicking All projects tab should switch scope"
-            );
-            let all_after = s.bounds("All projects tab");
-            let dockyard_after = s.bounds("repo frame dockyard");
-            assert!(
-                (all_before.left() - all_after.left()).abs() <= px(2.),
-                "{appearance:?} at {width}: All projects shifted: {all_before:?} -> {all_after:?}"
-            );
-            assert!(
-                (all_before.size.width - all_after.size.width).abs() <= px(2.),
-                "{appearance:?} at {width}: All projects changed width: {all_before:?} -> {all_after:?}"
-            );
-            assert!(
-                (dockyard_before.left() - dockyard_after.left()).abs() <= px(2.),
-                "{appearance:?} at {width}: dockyard shifted: {dockyard_before:?} -> {dockyard_after:?}"
+            s.click_target("Choose All projects");
+            assert!(s.state().all_projects);
+            assert_eq!(
+                ["Board", "List", "Graph"].map(|label| s.bounds(label)),
+                tabs
             );
         }
     }

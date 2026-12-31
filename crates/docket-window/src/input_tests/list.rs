@@ -56,9 +56,11 @@ fn list_closed_filter_survives_install_and_is_saved_per_project() {
         .expect("save Done card");
     }
     s.click_target("List");
+    s.click_target("List status menu");
     for column in ["Backlog", "Ready", "In progress", "Review", "Blocked"] {
         s.click_target(&format!("List status {column}"));
     }
+    s.list_key("escape");
     s.shell.update(&mut s.app, |shell, cx| {
         let mut model = Model::default();
         for path in [s.dir.path().join("beta"), root] {

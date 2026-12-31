@@ -213,8 +213,20 @@ fn graph_tabs_through_the_toolbar() {
         let mut s = in_progress_card(width);
         refresh(&mut s);
         s.graph();
-        let toolbar = ["Epic map", "1 of 1", "Zoom out", "Zoom in", "Fit"]
-            .map(|label| (label, focus_target(&mut s, label)));
+        let zoom = focus_target(&mut s, "Zoom in");
+        let before = s.state().zoom;
+        kit::key(&mut s, "enter");
+        assert!(
+            s.state().zoom > before,
+            "{width}: keyboard zoom from header"
+        );
+        assert_eq!(focused(&mut s), zoom);
+        let fit = focus_target(&mut s, "Fit");
+        focus_target(&mut s, "Zoom in");
+        s.list_key("tab");
+        assert_eq!(focused(&mut s), fit);
+        kit::key(&mut s, "space");
+        let toolbar = ["Epic map", "1 of 1"].map(|label| (label, focus_target(&mut s, label)));
         focus_target(&mut s, "Epic map");
         for (label, stop) in toolbar.into_iter().skip(1) {
             s.list_key("tab");
@@ -302,7 +314,7 @@ fn tab_to_shortcut(s: &mut Session, pane: &str) {
     assert!(s.visible(TIP), "{pane}: keyboard must reach shortcut");
 }
 
-fn focus_target(s: &mut Session, label: &str) -> gpui::FocusHandle {
+pub(super) fn focus_target(s: &mut Session, label: &str) -> gpui::FocusHandle {
     let button = s.bounds(label).center();
     s.press(button.x.into(), button.y.into());
     let outside = point(px(1.), px(1.));

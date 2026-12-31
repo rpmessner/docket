@@ -148,7 +148,11 @@ fn seed_harbour_question(repo_root: &std::path::Path) -> Vec<docket_core::questi
 }
 
 fn harbour_session(width: f32, appearance: docket_platform::Appearance) -> Session {
-    let mut s = Session::sized(width, 780.);
+    harbour_window(width, 780., appearance)
+}
+
+fn harbour_window(width: f32, height: f32, appearance: docket_platform::Appearance) -> Session {
+    let mut s = Session::sized(width, height);
     let repo_root = s.dir.path().join("harbour");
     let repo = seed_harbour_list(&repo_root);
     let questions = seed_harbour_question(&repo_root);
@@ -191,6 +195,34 @@ fn harbour_session(width: f32, appearance: docket_platform::Appearance) -> Sessi
 }
 
 #[test]
+fn ticket_tabs_stay_put_when_switching_views() {
+    for (width, height) in [(1642., 685.), (760., 720.)] {
+        let mut s = Session::sized(width, height);
+        let tabs = ["Board", "List", "Graph"];
+        let board = tabs.map(|tab| s.bounds(tab));
+        let header = s.bounds("Ticket header");
+        let project = s.bounds("Project picker");
+        let needs_you = s.bounds("Open Review desk");
+        for view in ["List", "Graph", "Board"] {
+            s.click_target(view);
+            assert_eq!(tabs.map(|tab| s.bounds(tab)), board, "{view} at {width}");
+            assert_eq!(s.bounds("Ticket header"), header);
+            assert_eq!(s.bounds("Project picker"), project);
+            assert_eq!(s.bounds("Open Review desk"), needs_you);
+            assert!(!s.visible("Project scroller"));
+            s.click_target("Project picker");
+            assert!(s.visible("Choose beta"));
+            s.list_key("escape");
+            s.click_target("Open Review desk");
+            assert!(s.state().layout.ends_with("Decisions"));
+            assert!(s.state().all_projects);
+            s.click_target("Project picker");
+            s.click_target("Choose alpha");
+        }
+    }
+}
+
+#[test]
 fn list_header_shows_count_and_inline_search_hints() {
     let mut s = harbour_session(1198., docket_platform::Appearance::Dark);
     s.bounds("List count");
@@ -208,7 +240,7 @@ fn list_header_shows_count_and_inline_search_hints() {
         })
         .expect("window")
         .expect("editor bounds");
-    let placeholder = s.bounds("Search placeholder Search ID or title");
+    let placeholder = s.bounds("Search placeholder Search");
     let keycap = s.bounds("Search shortcut /");
     let hint = s.bounds("List search hint");
     assert!(placeholder.left() >= editor_bounds.left());
@@ -217,13 +249,16 @@ fn list_header_shows_count_and_inline_search_hints() {
     // 20 px bordered keycap minus 1 px top/bottom/left/right borders measured by inset_0().
     assert_eq!(keycap.size.height, px(18.));
     assert!(keycap.size.width >= px(18.));
-    assert!(hint.left() > editor_bounds.right());
+    let header = s.bounds("Ticket header");
+    assert!(editor_bounds.top() >= header.top() && editor_bounds.bottom() <= header.bottom());
+    assert!(hint.top() >= header.bottom());
+    assert!(s.bounds("List status menu").left() >= editor_bounds.right());
 }
 
 #[test]
 fn list_search_keycap_and_placeholder_follow_focus_typing_and_clear() {
     let mut s = harbour_session(658., docket_platform::Appearance::Light);
-    let placeholder = "Search placeholder Search ID or title";
+    let placeholder = "Search placeholder Search";
     let keycap = "Search shortcut /";
     assert!(s.visible(placeholder));
     assert!(s.visible(keycap));
@@ -266,6 +301,78 @@ fn list_search_keycap_and_placeholder_follow_focus_typing_and_clear() {
     s.hit("Clear filters");
     assert!(s.visible(placeholder));
     assert!(s.visible(keycap));
+}
+
+#[test]
+fn list_status_is_keyboard_reachable_from_search() {
+    let mut s = harbour_window(760., 720., docket_platform::Appearance::Dark);
+    assert!(s.visible("harbour-3"));
+    s.list_key("/");
+    kit::key(&mut s, "tab");
+    kit::key(&mut s, "enter");
+    assert!(s.visible("List status Backlog"));
+    kit::key(&mut s, "tab");
+    kit::key(&mut s, "space");
+    assert!(!s.visible("harbour-3"));
+    s.list_key("escape");
+    assert!(!s.visible("List status Backlog"));
+}
+
+#[test]
+fn shared_header_fits_with_notices() {
+    use docket_platform::Appearance::Dark;
+    for (width, height, size) in [(1642., 685., "wide"), (760., 720., "narrow")] {
+        let mut s = harbour_window(width, height, Dark);
+        let root = s.dir.path().join("harbour");
+        let request = topbar::pending_request(&s.dir.path().join("pier"));
+        s.shell.update(&mut s.app, |shell, cx| {
+            crate::pulls::tests::seed_pull_outage(&mut shell.pulls, &root);
+            shell.model.as_mut().unwrap().requests = vec![request];
+            shell.update.state = crate::update::State::Aged;
+            shell.update.days = 3;
+            cx.notify();
+        });
+        s.draw();
+        let pill = "Ready for 3 days · Relaunch to update";
+        for view in ["Board", "List", "Graph"] {
+            s.click_target(view);
+            if view == "Graph" {
+                s.graph();
+            }
+            let header = s.bounds("Ticket header");
+            let shared = [
+                "Board",
+                "List",
+                "Graph",
+                "Project picker",
+                "Open Review desk",
+                "1 repo request",
+                pill,
+                "Pull details unavailable",
+            ];
+            let mut edge = header.left();
+            for target in shared.into_iter().chain(
+                match view {
+                    "Board" => [Some("Epic filter"), None],
+                    "List" => [Some("Search shortcut /"), Some("List status menu")],
+                    _ => [Some("Graph zoom"), None],
+                }
+                .into_iter()
+                .flatten(),
+            ) {
+                let b = s.bounds(target);
+                assert!(
+                    b.left() >= edge && b.right() <= header.right(),
+                    "{size} {view} {target}: {b:?}, previous edge {edge:?}"
+                );
+                assert!(b.top() >= header.top() && b.bottom() <= header.bottom());
+                edge = b.right();
+            }
+            if let Some(dir) = std::env::var_os("DOCKET_SHARED_HEADER_SHOTS") {
+                s.save_offscreen_fixture(dir, &format!("{size}-{view}"));
+            }
+        }
+    }
 }
 
 #[test]

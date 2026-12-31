@@ -329,6 +329,7 @@ fn rail_keyboard() {
     let mut s = sample(658, 760., LONG);
     open(&mut s, "list");
     s.type_search("docket-dnc.37");
+    s.click_target("List status menu");
     s.click_target("List status Backlog");
     assert!(!s.visible("docket-dnc.37"));
     assert!(s.visible(ID));
@@ -337,6 +338,7 @@ fn rail_keyboard() {
     key(&mut s, "space");
     assert!(!s.visible("docket-dnc.37"));
     s.click_target("List status Backlog");
+    key(&mut s, "escape");
     let before = s.bounds(ID).top();
     s.hit("Priority");
     key(&mut s, "right");
@@ -395,7 +397,9 @@ fn rail_decisions_toggle() {
         ("Show decisions", "SplitTickets"),
     ];
     for (name, layout) in transitions {
-        assert_eq!(s.bounds(name).size, gpui::size(px(152.), px(32.)));
+        let bounds = s.bounds(name);
+        assert_eq!(bounds.size.height, px(32.));
+        assert!(bounds.size.width <= px(60.));
         s.hit(name);
         assert_eq!(s.state().layout, layout);
     }
@@ -456,9 +460,11 @@ fn rail_measure_list() {
             };
             let tool = s.bounds(name);
             let graph = s.bounds("Graph");
-            assert!(tool.left() >= graph.right() && tool.right() <= end + px(16.));
-            assert!(tool.top() >= graph.top() && tool.bottom() <= graph.bottom());
+            let header = s.bounds("Ticket header");
+            assert!(tool.left() >= graph.right() && tool.right() <= header.right());
+            assert!(tool.top() >= header.top() && tool.bottom() <= header.bottom());
         }
+        s.click_target("List status menu");
         for label in [
             "List status Blocked",
             "List status Backlog",
@@ -466,10 +472,16 @@ fn rail_measure_list() {
             "List status In progress",
             "List status Review",
             "List status Done",
-            "Priority",
-            "Age",
-            "Last change",
         ] {
+            let b = s.bounds(label);
+            assert!(
+                b.left() >= px(16.)
+                    && b.right() <= px(f32::from(width))
+                    && b.size.height >= px(24.)
+            );
+        }
+        key(&mut s, "escape");
+        for label in ["Priority", "Age", "Last change"] {
             let b = s.bounds(label);
             assert!(
                 b.left() >= px(16.) && b.right() <= end && b.size.height >= px(24.),
