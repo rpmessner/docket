@@ -247,7 +247,8 @@ mod tests {
         f.stub_cargo("exit 0");
         let out = f.install(&[]);
         assert!(out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("could not record its revision"));
+        let stderr = std::str::from_utf8(&out.stderr).unwrap();
+        assert!(stderr.contains("could not record its revision"));
         assert_eq!(fs::read_to_string(receipt).unwrap(), "corrupt");
     }
 
