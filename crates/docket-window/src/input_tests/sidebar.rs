@@ -106,6 +106,36 @@ fn sidebar_keeps_pinned_waiting_and_current_projects() {
 }
 
 #[test]
+fn sidebar_lists_a_project_with_only_a_failed_delivery() {
+    let mut s = needs_you::local_count_fixture();
+    let (store, id) = s.ask(None);
+    let answer = store
+        .respond(
+            &store.show(&id).unwrap(),
+            docket_core::question::Action::Accept,
+        )
+        .unwrap()
+        .question;
+    let alpha = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.replace_question(&alpha, answer.clone());
+        shell.queue_notice(&answer, &alpha, "The saved answer".into());
+        shell.settle_notice(&id, Err("Coordinator offline".into()));
+        cx.notify();
+    });
+    s.draw();
+    s.open_project_picker();
+    s.click_target("Choose beta");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.bounds("1 needs you");
+    assert!(
+        s.visible("Sidebar project alpha"),
+        "alpha still needs an answer delivered"
+    );
+    s.bounds("Sidebar alpha badge 1");
+}
+
+#[test]
 fn sidebar_scrolls_only_the_project_rows() {
     let (mut shell, dir) = Session::fixture_shell();
     let model = shell.model.as_mut().unwrap();

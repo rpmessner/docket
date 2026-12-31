@@ -182,7 +182,9 @@ impl Shell {
             let mut projects = model
                 .active_projects()
                 .filter_map(|(index, repo)| {
-                    let count = self.needs_you(index);
+                    let count = self
+                        .needs_you(index)
+                        .saturating_add(self.project_delivery_count(repo));
                     let pinned = self.picker.pins.contains(&repo.root);
                     (pinned || count > 0 || index == self.repo && !self.all_projects())
                         .then_some((pinned, &repo.root, count))
