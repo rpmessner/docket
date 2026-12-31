@@ -237,17 +237,25 @@ def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, cargo=None
             write(path, record)
 
 
-def revoke(root, *, platform=None, check=False):
-    record = root / 'enrollment.json'
+def _discard_record(root, name):
+    path = root / name
     try:
-        record.lstat()
+        path.lstat()
     except FileNotFoundError:
-        pass
-    else:
-        with consent_lock(root):
-            record.unlink(missing_ok=True)
+        return
+    with consent_lock(root):
+        path.unlink(missing_ok=True)
+
+
+def revoke(root, *, platform=None, check=False, clear_status=True):
+    try:
+        _discard_record(root, 'enrollment.json')
     finally:
-        schedule_os.withdraw(platform=platform, check=check)
+        try:
+            schedule_os.withdraw(platform=platform, check=check)
+        finally:
+            if clear_status:
+                _discard_record(root, 'schedule-status.json')
 
 
 def retire_automatic_updates(*, platform):

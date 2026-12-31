@@ -326,6 +326,8 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         active = self.active.resolve()
         other = self.up.root / ('build-' + '1' * 32)
         other.mkdir()
+        status = self.up.root / 'schedule-status.json'
+        status.write_text('{"version":1,"status":"retry"}')
         self.assertNotEqual(self.remove('no').returncode, 0)
         self.assertIsNotNone(grant(self.up.root))
         self.assertTrue(self.cli.is_file())
@@ -335,7 +337,7 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
             self.assertTrue(self.cli.is_file())
         result = self.remove()
         self.assertEqual(result.returncode, 0, result.stderr)
-        for path in (self.cli, self.menu, active, self.active, self.up.pending, self.up.root / 'install.json'):
+        for path in (self.cli, self.menu, active, self.active, self.up.pending, status, self.up.root / 'install.json'):
             self.assertIn(str(path), result.stdout)
             self.assertFalse(path.exists() or path.is_symlink(), path)
         self.assertTrue(other.exists())
@@ -915,6 +917,7 @@ sys.exit(2)
         self.assertEqual(self.poller.trigger('Timer'), 'Unscheduled')
         self.assertIsNone(self.poller.worker)
         self.assertTrue(all(not p.exists() for p in schedule_os.job_paths(platform='linux')))
+        self.assertFalse((update_root() / 'schedule-status.json').exists())
 
         enroll(update_root(), desktop=self.desktop)
         self.assertEqual(self.poller.trigger('Login'), 'Scheduled')

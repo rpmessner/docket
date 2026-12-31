@@ -263,6 +263,9 @@ def withdraw(*, platform=None, runner=None, check=False):
         enabled = [path.name for path in managed if path.name in LINUX_ENABLED]
         if enabled:
             _run_os(['systemctl', '--user', 'disable', '--now', *enabled], runner, check=check)
+        if check and directory / 'docket-updater.service' in managed:
+            # A previous timer firing may still be writing status with the old code.
+            _run_os(['systemctl', '--user', 'stop', 'docket-updater.service'], runner, check=True)
     for path in managed:
         path.unlink(missing_ok=True)
     if plat != 'darwin':

@@ -215,8 +215,10 @@ def read_schedule_status(root):
 
 
 def write_schedule_status(root, payload):
-    """While holding the consent lock, preserve the enrollment's notice across status changes."""
+    """Under the consent lock, write status only for an active enrollment."""
     validate(root)
+    if grant(root) is None:
+        return False
     path = root / 'schedule-status.json'
     if path.is_symlink():
         return False

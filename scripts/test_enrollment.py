@@ -40,9 +40,12 @@ class Setup(unittest.TestCase):
         data['build_source'] = enrollment.build_source(self.root)
         enrollment.write(record, data)
         paths = schedule_os.install(self.root)
+        status = self.root / 'schedule-status.json'
+        status.write_text('{"version":1,"status":"retry"}')
         self.assertEqual(self.bootstrap('--check').stdout, 'Enrolled for automatic updates\n')
         self.assertEqual(self.bootstrap('--revoke').returncode, 0)
         self.assertFalse(record.exists())
+        self.assertFalse(status.exists())
         self.assertTrue(all(not path.exists() for path in paths))
         self.assertEqual(self.bootstrap('--check').stdout, 'Automatic updates not enabled\n')
 
@@ -79,11 +82,12 @@ class Setup(unittest.TestCase):
         self.assertEqual(linux_cmds, [])
         unmanaged = self.home / 'config/systemd/user/other.service'
         unmanaged.write_text('[Unit]\nDescription=Other\n')
-        removed = schedule_os.withdraw(platform='linux', runner=linux_cmds.append)
+        removed = schedule_os.withdraw(platform='linux', runner=linux_cmds.append, check=True)
         self.assertEqual(len(removed), 4)
         self.assertTrue(all(not p.exists() for p in written))
         self.assertTrue(unmanaged.exists())
         self.assertIn(['systemctl', '--user', 'disable', '--now', *schedule_os.LINUX_ENABLED], linux_cmds)
+        self.assertIn(['systemctl', '--user', 'stop', 'docket-updater.service'], linux_cmds)
 
         mac_cmds = []
         mac_written = schedule_os.install(self.root, platform='darwin', runner=mac_cmds.append)

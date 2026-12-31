@@ -110,13 +110,17 @@ class ConsumerInstallTests(unittest.TestCase):
         unrelated.write_text('[Unit]\nDescription=Not Docket managed\n')
         settings = self.home / '.config/docket/config.toml'
         settings.write_text('# existing settings\n')
+        status = record.with_name('schedule-status.json')
 
         for _ in range(2):
+            # The second run must also clear stale status without an enrollment.
+            status.write_text('{"version":1,"status":"retry","failure_stage":"build"}')
             result = self.linux_install()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, '')
             self.assertFalse(timer.exists())
             self.assertFalse(record.exists())
+            self.assertFalse(status.exists())
             self.assertTrue(unrelated.exists())
             self.assertEqual(settings.read_text(), '# existing settings\n')
             self.assertFalse(self.cli.is_symlink())
