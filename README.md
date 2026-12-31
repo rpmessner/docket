@@ -504,8 +504,9 @@ Run `task sync` from the dotfiles checkout on that machine. On Linux, use the
 `task docket:install` from the dotfiles checkout or `scripts/mac/install.sh` from
 the Docket checkout.
 
-If Docket was open during the install, click the revision dot by **Needs you**, then
-choose **Relaunch to update**. The install also removes any leftover Docket schedule.
+If Docket was open during the install, click the revision dot in the ticket
+header and choose **Relaunch to update**. The install also removes any leftover
+Docket schedule.
 
 ### Start a coordinator
 
