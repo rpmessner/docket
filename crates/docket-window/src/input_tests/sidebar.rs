@@ -148,6 +148,7 @@ fn project_chat_launches_in_the_target_main_checkout_then_reuses_it() {
         "--cwd\n{}\n--label\nrole=owner-chat\n",
         beta.display()
     )));
+    assert!(args.contains("\n--label\nherdr.space=beta\n"));
     assert!(args.contains("\nclaude\n--model\nclaude-sonnet-5-5\n"));
     assert!(args.contains("You are owner-chat."));
     assert_eq!(
@@ -248,7 +249,7 @@ repo=$(/bin/cat "$TMPDIR/project")
 case "$*" in
   'ls --all --label role=owner-chat --json')
     if test -f "$TMPDIR/old-pi"; then
-      echo '{"terminals":[{"address":"t66","state":"finished"}]}'
+      echo '{"terminals":[{"address":"t65","state":"finished"},{"address":"t66","state":"finished"}]}'
     else
       echo '{"terminals":[]}'
     fi ;;
@@ -263,6 +264,7 @@ case "$*" in
     else
       echo '{"terminals":[]}'
     fi ;;
+  'get t65 --json') exit 3 ;;
   'get t66 --json')
     labels='{"role":"owner-chat","herdr.space":"beta","session-agent":"pi","session-model":"provider/model","session":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}'
     if test ! -f "$TMPDIR/restored" || test -f "$TMPDIR/closed"; then
@@ -345,9 +347,12 @@ fn record_same_name_chat_commands(bin: &std::path::Path) {
         bin,
         r#"
 case "$*" in
-  'ls --label role=coordinator --json') echo '{"terminals":[{"address":"t90","state":"live"}]}' ;;
+  'ls --label role=coordinator --json')
+    echo '{"terminals":[{"address":"t90","state":"live"},{"address":"t91","state":"live"},{"address":"t92","state":"live"}]}' ;;
   'get t90 --json')
     printf '{"address":"t90","state":"live","cwd":"%s/right/docket","labels":{"role":"coordinator","herdr.space":"sp3"}}\n' "$TMPDIR" ;;
+  'get t91 --json'|'get t92 --json')
+    printf '{"address":"%s","state":"live","cwd":"%s/left/docket","labels":{"role":"coordinator","herdr.space":"space-%s"}}\n' "$2" "$TMPDIR" "$2" ;;
   'ls --all --label role=owner-chat --json') echo '{"terminals":[]}' ;;
   'ls --label role=owner-chat --json')
     printf '{"terminals":['

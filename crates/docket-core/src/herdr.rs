@@ -1045,12 +1045,17 @@ pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
 }
 
 fn stale_terminal(error: &io::Error) -> bool {
+    matches!(
+        terminal_refusal(error),
+        Some("terminal not found" | "terminal finished")
+    )
+}
+
+fn terminal_refusal(error: &io::Error) -> Option<&'static str> {
     error
         .get_ref()
         .and_then(|cause| cause.downcast_ref::<Refused>())
-        .is_some_and(|Refused(reason)| {
-            matches!(*reason, "terminal not found" | "terminal finished")
-        })
+        .map(|Refused(reason)| *reason)
 }
 
 fn now_ms() -> u64 {

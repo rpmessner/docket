@@ -1,6 +1,6 @@
 use super::{
     BUDGET, Catalog, Client, Kind, LaunchReply, PROMPT, Repository, Role, Store, Terminal,
-    chat_in_space, focus, fs, interrupted_chat, io, live_chat, live_project_role,
+    chat_in_space, focus, fs, interrupted_chat, io, live_chat, live_project_roles,
     new_claude_session, scan_deadline, snapshot_client, start_agy, terminal, terminal_args,
     valid_session, workspace,
 };
@@ -45,11 +45,15 @@ fn find_or_start(hc: &Client, main: &Path) -> io::Result<String> {
     let saved = Store::open()?.read()?.chats;
     let choice = Catalog::discover().resolve(Kind::Chats, &saved, false);
     let model = choice.model.as_ref().map(|model| model.id.as_str());
-    let coordinator = live_project_role(hc, main, Role::Coordinator, scan_deadline(BUDGET)?)?;
-    let space = coordinator
-        .as_ref()
-        .and_then(|terminal| terminal.labels.as_ref()?.space.as_deref())
-        .filter(|space| !space.is_empty())
+    let coordinators = live_project_roles(hc, main, Role::Coordinator, scan_deadline(BUDGET)?)?;
+    let mut spaces = coordinators
+        .iter()
+        .filter_map(|terminal| terminal.labels.as_ref()?.space.as_deref())
+        .filter(|space| !space.is_empty());
+    let preferred = spaces
+        .next()
+        .filter(|first| spaces.all(|space| space == *first));
+    let space = preferred
         .or_else(|| main.file_name().and_then(std::ffi::OsStr::to_str))
         .ok_or_else(|| io::Error::other("The main checkout needs a project name."))?;
     if let Some(model) = model.and_then(|id| id.strip_prefix("agy:")) {

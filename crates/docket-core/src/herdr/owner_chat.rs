@@ -339,30 +339,31 @@ fn terminal_args(role: Role, main: &Path, space: &str) -> Vec<OsString> {
 }
 
 fn live_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<Terminal>> {
-    live_project_role(hc, main, Role::OwnerChat, end)
+    let mut chats = live_project_roles(hc, main, Role::OwnerChat, end)?;
+    if chats.len() > 1 {
+        return Err(io::Error::other("More than one live project chat in Herdr"));
+    }
+    Ok(chats.pop())
 }
 
-fn live_project_role(
+fn live_project_roles(
     hc: &Client,
     main: &Path,
     role: Role,
     end: Instant,
-) -> io::Result<Option<Terminal>> {
+) -> io::Result<Vec<Terminal>> {
     let label = format!("role={}", role.label());
     let scan = || {
         let list: super::Listing = snapshot_query(hc, &["ls", "--label", &label, "--json"], end)
             .map_err(|error| project::unreachable(&error))?;
-        let mut found = None;
+        let mut found = Vec::new();
         for row in list
             .local_terminals()
             .filter(|row| matches!(row.state, super::State::Live))
         {
             let t = terminal(hc, &row.address, end)?;
-            if belongs(&t, main, role.label()) && found.replace(t).is_some() {
-                return Err(io::Error::other(match role {
-                    Role::OwnerChat => "More than one live project chat in Herdr",
-                    Role::Coordinator => "More than one live repo coordinator in Herdr",
-                }));
+            if belongs(&t, main, role.label()) {
+                found.push(t);
             }
         }
         Ok(found)
@@ -474,7 +475,11 @@ fn interrupted_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option
         .local_terminals()
         .filter(|row| matches!(row.state, super::State::Finished))
     {
-        let row: Terminal = snapshot_query(hc, &["get", &entry.address, "--json"], end)?;
+        let row: Terminal = match snapshot_query(hc, &["get", &entry.address, "--json"], end) {
+            Ok(row) => row,
+            Err(error) if super::terminal_refusal(&error) == Some("terminal not found") => continue,
+            Err(error) => return Err(error),
+        };
         if !row.live()
             && row.address.as_deref() == Some(&entry.address)
             && belongs(&row, main, Role::OwnerChat.label())
