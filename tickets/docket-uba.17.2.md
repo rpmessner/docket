@@ -2,7 +2,7 @@
 id: docket-uba.17.2
 title: "A sidebar for Needs you, projects and the Projects menu"
 type: feature
-status: deferred
+status: closed
 priority: 2
 parent: docket-uba.17
 blocked_by: ["docket-uba.17.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-30
-closed: null
-close_reason: null
+closed: 2026-12-31
+close_reason: "Merged to main in PR #724; its leftover foreman run was ended"
 ---
 
 ## For you
@@ -49,3 +49,6 @@ Specified
 ## Details
 Design: docs/specs/window-frame.md. The owner picked this layout from three clickable mockups and approved the final mockup in chat on 2026-12-30, so do not file a design question.
 Pictures: projects-menu.png and narrow-sidebar.png in docs/specs/window-frame. The Chat button in the first picture belongs to the bottom bar ticket.
+
+## Notes
+- 2026-12-31 user: [instruction c68a87b15e55 stop round 1 terminal t10mz] Stop: merged in #724. The owner asked for this leftover run to be stopped.

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/726",
+      "head": "b11597b50e0ca5396ea0fbbecd2fe9f202ec4912",
+      "result": "pass",
+      "commands": [
+        "scripts/gate.sh"
+      ],
+      "at": "2026-12-31T17:43:03.403183692Z"
+    }
+  ]
+}

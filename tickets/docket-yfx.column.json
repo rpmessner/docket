@@ -1,0 +1,1 @@
+{"from":"backlog","column":"done","cause":"close_without_delivery","actor":"coordinator","at":"2026-12-31T15:43:52.363078467Z","public_reason":"Merged in local main: docket no longer polls GitHub for data it does not use, and the tests are signed out of GitHub. After the restart, foreman's connection made no GitHub calls in 50 seconds."}
