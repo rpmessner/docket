@@ -44,10 +44,10 @@ pub(super) fn check(source: &str, cwd: &Path) -> Result<(), String> {
     let mut batch = Batch::default();
     syntax::inspect(source, &mut cwd.to_owned(), 0, &mut batch)?;
     if batch.git_writes != GitWrites::None && batch.ambiguous_checkout {
-        return Err("the checkout is ambiguous after a shell directory change; run git -C <checkout> add/commit in a separate call".into());
+        return Err("the checkout is ambiguous after a shell directory change; run git -C <checkout> add/mv/commit in a separate call".into());
     }
     if batch.git_writes == GitWrites::WithIndexCheck && batch.unchecked_effects {
-        return Err("run git add/commit separately from commands that might change files or Git state; docket checks the current checkout and index".into());
+        return Err("run git add/mv/commit separately from commands that might change files or Git state; docket checks the current checkout and index".into());
     }
     Ok(())
 }
@@ -368,11 +368,11 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "checkout" | "restore" if broad || computed => RESTORE,
         "push" => return push(args),
-        "add" | "commit" => {
+        "add" | "mv" | "commit" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout
                 || dir.as_os_str().as_encoded_bytes().contains(&0)
-                || (verb == "add" && computed)
+                || (verb != "commit" && computed)
             {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
@@ -397,10 +397,11 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
 
 fn push(args: &[&str]) -> Result<(), String> {
     let protected = |name: &str| {
-        matches!(
-            name,
-            "main" | "master" | "refs/heads/main" | "refs/heads/master"
-        )
+        let branch = name
+            .strip_prefix("refs/heads/")
+            .or_else(|| name.strip_prefix("heads/"))
+            .unwrap_or(name);
+        matches!(branch, "main" | "master")
     };
     if args.iter().any(|arg| {
         protected(

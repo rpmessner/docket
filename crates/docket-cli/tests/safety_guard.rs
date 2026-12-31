@@ -234,7 +234,7 @@ mod tests {
             let out = shell(root, command);
             assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
             assert!(
-                stderr(&out).contains("run git add/commit separately"),
+                stderr(&out).contains("run git add/mv/commit separately"),
                 "{out:?}"
             );
         }
@@ -374,6 +374,119 @@ mod tests {
         }
         let allowed = shell(root, "timeout --foreground 5 git status");
         assert!(allowed.status.success(), "{allowed:?}");
+    }
+
+    #[test]
+    fn staging_a_rename_cannot_introduce_a_python_path_without_opt_in() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("old.txt"), "old\n");
+        fs::create_dir(root.join("scripts")).unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+        std::os::unix::fs::symlink("other", root.join("alias.py")).unwrap();
+        put(root.join("scripts/existing.py"), "# already tracked\n");
+        git(root, &["add", "old.txt", "scripts"]);
+        git(root, &["commit", "-qm", "seed paths"]);
+        for (command, path) in [
+            ("git mv old.txt added.py", "added.py"),
+            ("git mv -n --no-dry-run old.txt added.py", "added.py"),
+            ("git mv -f old.txt alias.py", "alias.py"),
+            ("git mv -- scripts renamed", "renamed/existing.py"),
+            ("git mv existing.py old.txt other/", "other/existing.py"),
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains(path), "{out:?}");
+        }
+        for command in [
+            "git mv old.txt renamed.txt",
+            "git mv -n old.txt added.py",
+            "git mv existing.py existing.txt",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        let out = shell(root, "git mv old.txt added.py");
+        assert!(out.status.success(), "{out:?}");
+        git(root, &["mv", "old.txt", "added.py"]);
+        let out = docket(root).arg("check").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    #[test]
+    fn protected_push_refuses_git_head_shorthand() {
+        let dir = repo();
+        let root = dir.path();
+        let remote = tempfile::tempdir().unwrap();
+        git(remote.path(), &["init", "--bare", "-q"]);
+        git(
+            root,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        git(root, &["branch", "-M", "main"]);
+        git(root, &["branch", "master"]);
+        git(
+            root,
+            &[
+                "push",
+                "origin",
+                "refs/heads/main:refs/heads/main",
+                "refs/heads/master:refs/heads/master",
+            ],
+        );
+        let dry_run = Command::new("git")
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .args([
+                "push",
+                "--dry-run",
+                "--porcelain",
+                "origin",
+                "heads/main:heads/main",
+                "heads/master:heads/master",
+            ])
+            .output()
+            .unwrap();
+        assert!(dry_run.status.success(), "{dry_run:?}");
+        let refs = std::str::from_utf8(&dry_run.stdout).unwrap();
+        for (refspec, resolved) in [
+            ("heads/main:heads/main", "refs/heads/main:refs/heads/main"),
+            (
+                "heads/master:heads/master",
+                "refs/heads/master:refs/heads/master",
+            ),
+        ] {
+            assert!(refs.contains(resolved), "{dry_run:?}");
+            let out = shell(root, &format!("git push origin {refspec}"));
+            assert_eq!(out.status.code(), Some(2), "{refspec}: {out:?}");
+            assert!(
+                stderr(&out).contains("main and master are protected"),
+                "{out:?}"
+            );
+        }
+        assert!(
+            shell(root, "git push origin feat/main:feat/main")
+                .status
+                .success()
+        );
+    }
+
+    #[test]
+    fn negating_dry_run_does_not_exempt_real_git_writes() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("new.py"), "# new\n");
+        let out = shell(root, "git add -n --no-dry-run new.py");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("new.py"), "{out:?}");
+        git(root, &["add", "new.py"]);
+        let out = shell(root, "git commit -m sample --dry-run --no-dry-run");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("new.py"), "{out:?}");
     }
 
     fn git(root: &Path, args: &[&str]) {

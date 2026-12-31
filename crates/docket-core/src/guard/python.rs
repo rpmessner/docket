@@ -1,3 +1,5 @@
+mod move_paths;
+
 use crate::{Repository, config};
 use std::{
     collections::BTreeSet,
@@ -114,13 +116,15 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
     let mut args = args.iter().copied();
     let mut paths = Vec::new();
     let mut include_staged = false;
+    let mut dry_run = false;
     while let Some(arg) = args.next() {
         match arg {
             "--" => {
                 paths.extend(args);
                 break;
             }
-            "--dry-run" => return CommitPaths::DryRun,
+            "--dry-run" => dry_run = true,
+            "--no-dry-run" => dry_run = false,
             "--include" | "--all" | "--patch" | "--interactive" => include_staged = true,
             "--message" | "--file" | "--reuse-message" | "--reedit-message" | "--template"
             | "--author" | "--date" | "--fixup" | "--squash" | "--cleanup" | "--trailer" => {
@@ -181,7 +185,9 @@ fn commit_paths<'a>(args: &[&'a str]) -> CommitPaths<'a> {
             path => paths.push(path),
         }
     }
-    if paths.is_empty() || include_staged {
+    if dry_run {
+        CommitPaths::DryRun
+    } else if paths.is_empty() || include_staged {
         CommitPaths::Staged
     } else {
         CommitPaths::Only(paths)
@@ -205,18 +211,26 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         }
         return Ok(true);
     }
+    if subcommand == "mv" {
+        return move_paths::check(cwd, &root, args);
+    }
     check_add(cwd, &root, args)
 }
 
 fn check_add(cwd: &Path, root: &Path, args: &[&str]) -> Result<bool, String> {
     let mut specs = Vec::new();
-    let (mut force, mut all, mut update, mut positional) = (false, false, false, false);
+    let (mut force, mut all, mut update, mut positional, mut dry_run) =
+        (false, false, false, false, false);
     for arg in args {
         match *arg {
             path if positional => specs.push(path),
             "--" => positional = true,
-            "--dry-run" => return Ok(false),
+            "--dry-run" => dry_run = true,
+            flag if flag.starts_with("--no-d") && "--no-dry-run".starts_with(flag) => {
+                dry_run = false;
+            }
             "--update" | "--edit" | "--patch" => update = true,
+            flag if flag.starts_with("--no-u") && "--no-update".starts_with(flag) => update = false,
             "--force" => force = true,
             "--all" | "--no-ignore-removal" | "--interactive" => all = true,
             flag if flag.starts_with("--pathspec-from-file") => {
@@ -226,15 +240,16 @@ fn check_add(cwd: &Path, root: &Path, args: &[&str]) -> Result<bool, String> {
             }
             flag if flag.starts_with("--") => {}
             flag if flag.starts_with('-') && flag != "-" => {
-                if flag.contains('n') {
-                    return Ok(false);
-                }
+                dry_run |= flag.contains('n');
                 update |= flag.contains(['u', 'e', 'p']);
                 force |= flag.contains('f');
                 all |= flag.contains(['A', 'i']);
             }
             path => specs.push(path),
         }
+    }
+    if dry_run {
+        return Ok(false);
     }
     if specs.is_empty() && !all && !update {
         return Ok(true);
@@ -331,12 +346,19 @@ pub(super) fn write_path(cwd: &Path, raw: &str) -> Result<(), String> {
     let relative = resolved
         .strip_prefix(&root)
         .map_err(|err| err.to_string())?;
-    let tracked = git(
-        &root,
-        &["cat-file", "-e", &format!("HEAD:{}", relative.display())],
-    )?;
+    deny_new_python_at(&root, relative)
+}
+
+fn deny_new_python_at(root: &Path, relative: &Path) -> Result<(), String> {
+    let path = relative.to_str().ok_or_else(|| {
+        format!(
+            ".py path is not valid UTF-8: {:?}",
+            relative.as_os_str().as_encoded_bytes()
+        )
+    })?;
+    let tracked = git(root, &["cat-file", "-e", &format!("HEAD:{path}")])?;
     if tracked.status.success() {
         return Ok(());
     }
-    Err(format!("{}: {NEW_PYTHON}", relative.display()))
+    Err(format!("{path}: {NEW_PYTHON}"))
 }
