@@ -139,6 +139,7 @@ fn project_chat_launches_in_the_target_main_checkout_then_reuses_it() {
     drop(lock);
 
     s.hit("Chat beta");
+    fs::File::create_new(bin.join("stale-other-chat")).unwrap();
     s.hit("Chat beta");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     let args = fs::read_to_string(bin.join("launch-args")).unwrap();
@@ -251,8 +252,11 @@ case "$*" in
     else
       echo '{"terminals":[]}'
     fi ;;
+  'ls --label role=coordinator --json') echo '{"terminals":[]}' ;;
   'ls --label role=owner-chat --json')
-    if test -f "$TMPDIR/launched"; then
+    if test -f "$TMPDIR/stale-other-chat" && test ! -f "$TMPDIR/stale-observed"; then
+      echo '{"terminals":[{"address":"t70","state":"live"},{"address":"t77","state":"live"}]}'
+    elif test -f "$TMPDIR/launched"; then
       echo '{"terminals":[{"address":"t77","state":"live"}]}'
     elif test -f "$TMPDIR/restored" && test ! -f "$TMPDIR/closed"; then
       echo '{"terminals":[{"address":"t66","state":"live"}]}'
@@ -270,6 +274,9 @@ case "$*" in
     : > "$TMPDIR/closed"
     printf 'hangup' > "$TMPDIR/background-job"
     echo '{}' ;;
+  'get t70 --json')
+    : > "$TMPDIR/stale-observed"
+    printf '{"address":"t70","state":"finished","cwd":"%s/other","labels":{"role":"owner-chat"}}\n' "$TMPDIR" ;;
   'get t77 --json')
     printf '{"address":"t77","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"beta"}}\n' "$repo" ;;
   run\ *)
@@ -290,7 +297,6 @@ printf '%s\n' "$*" >> "$TMPDIR/focus""#,
 
 #[test]
 fn project_chat_starts_separate_chats_for_checkouts_with_the_same_name() {
-    use crate::pulls::tests::stub;
     use std::{env, process::Command};
     if !isolated_herdr_case(
         "same-project-name-chat",
@@ -312,32 +318,60 @@ fn project_chat_starts_separate_chats_for_checkouts_with_the_same_name() {
                 .success()
         );
     }
-    stub(&bin, "exit 0");
+    record_same_name_chat_commands(&bin);
+    for root in [&left, &right, &left, &right] {
+        docket_core::herdr::owner_chat::open_project_chat(root).unwrap();
+    }
+    assert_eq!(fs::read_to_string(bin.join("t77-space")).unwrap(), "docket");
+    assert_eq!(fs::read_to_string(bin.join("t78-space")).unwrap(), "sp3");
+    fs::copy(bin.join("t78"), bin.join("t79")).unwrap();
+    fs::copy(bin.join("t78-space"), bin.join("t79-space")).unwrap();
+    let duplicate = docket_core::herdr::owner_chat::open_project_chat(&right).unwrap_err();
+    assert_eq!(
+        duplicate.to_string(),
+        "More than one live project chat in Herdr"
+    );
+    assert_eq!(
+        fs::read_to_string(bin.join("focus")).unwrap(),
+        "t77\nt78\nt77\nt78\n"
+    );
+}
+
+fn record_same_name_chat_commands(bin: &std::path::Path) {
+    use crate::pulls::tests::stub;
+    stub(bin, "exit 0");
     fs::rename(bin.join("gh"), bin.join("claude")).unwrap();
     stub(
-        &bin,
+        bin,
         r#"
 case "$*" in
+  'ls --label role=coordinator --json') echo '{"terminals":[{"address":"t90","state":"live"}]}' ;;
+  'get t90 --json')
+    printf '{"address":"t90","state":"live","cwd":"%s/right/docket","labels":{"role":"coordinator","herdr.space":"sp3"}}\n' "$TMPDIR" ;;
   'ls --all --label role=owner-chat --json') echo '{"terminals":[]}' ;;
   'ls --label role=owner-chat --json')
     printf '{"terminals":['
     sep=''
-    for address in t77 t78; do
+    for address in t77 t78 t79; do
       test -f "$TMPDIR/$address" || continue
       printf '%s{"address":"%s","state":"live"}' "$sep" "$address"
       sep=,
     done
     echo ']}' ;;
-  'get t77 --json'|'get t78 --json')
+  'get t77 --json'|'get t78 --json'|'get t79 --json')
     cwd=$(/bin/cat "$TMPDIR/$2")
-    printf '{"address":"%s","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"docket"}}\n' "$2" "$cwd" ;;
+    space=$(/bin/cat "$TMPDIR/$2-space")
+    printf '{"address":"%s","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"%s"}}\n' "$2" "$cwd" "$space" ;;
   run\ *)
     shift
-    cwd='' name=''
+    cwd='' name='' space='' role=''
     while test "$#" -gt 0; do
       case "$1" in
         --cwd) cwd=$2; shift ;;
         --name) name=$2; shift ;;
+        --label)
+          case "$2" in herdr.space=*) space=${2#herdr.space=} ;; role=*) role=${2#role=} ;; esac
+          shift ;;
         --) break ;;
       esac
       shift
@@ -351,25 +385,19 @@ case "$*" in
       */right/docket) address=t78 ;;
       *) exit 1 ;;
     esac
+    test "$role" = owner-chat || exit 1
     printf '%s' "$cwd" > "$TMPDIR/$address"
+    printf '%s' "$space" > "$TMPDIR/$address-space"
     printf '{"address":"%s"}\n' "$address" ;;
   *) exit 1 ;;
 esac"#,
     );
     fs::rename(bin.join("gh"), bin.join("hc")).unwrap();
     stub(
-        &bin,
+        bin,
         r#"case "$*" in 'do agent.focus --terminal t77'|'do agent.focus --terminal t78') printf '%s\n' "$4" >> "$TMPDIR/focus" ;; *) exit 1 ;; esac"#,
     );
     fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
-
-    for root in [&left, &right, &left, &right] {
-        docket_core::herdr::owner_chat::open_project_chat(root).unwrap();
-    }
-    assert_eq!(
-        fs::read_to_string(bin.join("focus")).unwrap(),
-        "t77\nt78\nt77\nt78\n"
-    );
 }
 
 #[test]

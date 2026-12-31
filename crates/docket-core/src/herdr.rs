@@ -1036,18 +1036,21 @@ pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
     live_snapshot(&hc).or_else(|error| {
         // A terminal can disappear between ls and get. Start over once so
         // a notice still requires a complete observation, not a partial roster.
-        if error
-            .get_ref()
-            .and_then(|cause| cause.downcast_ref::<Refused>())
-            .is_some_and(|Refused(reason)| {
-                matches!(*reason, "terminal not found" | "terminal finished")
-            })
-        {
+        if stale_terminal(&error) {
             live_snapshot(&hc)
         } else {
             Err(error)
         }
     })
+}
+
+fn stale_terminal(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<Refused>())
+        .is_some_and(|Refused(reason)| {
+            matches!(*reason, "terminal not found" | "terminal finished")
+        })
 }
 
 fn now_ms() -> u64 {

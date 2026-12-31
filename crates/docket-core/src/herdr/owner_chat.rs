@@ -69,8 +69,11 @@ pub(super) fn terminal(hc: &Client, addr: &str, end: Instant) -> io::Result<Term
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let t: Terminal = snapshot_query(hc, &["get", addr, "--json"], end)?;
-    if t.address.as_deref() != Some(addr) || !t.live() {
-        return Err(io::Error::other("Terminal is no longer live"));
+    if t.address.as_deref() != Some(addr) {
+        return Err(io::Error::other("Herdr returned a different terminal"));
+    }
+    if !t.live() {
+        return Err(io::Error::other(super::Refused("terminal finished")));
     }
     Ok(t)
 }
@@ -336,20 +339,42 @@ fn terminal_args(role: Role, main: &Path, space: &str) -> Vec<OsString> {
 }
 
 fn live_chat(hc: &Client, main: &Path, end: Instant) -> io::Result<Option<Terminal>> {
-    let list: super::Listing =
-        snapshot_query(hc, &["ls", "--label", "role=owner-chat", "--json"], end)
+    live_project_role(hc, main, Role::OwnerChat, end)
+}
+
+fn live_project_role(
+    hc: &Client,
+    main: &Path,
+    role: Role,
+    end: Instant,
+) -> io::Result<Option<Terminal>> {
+    let label = format!("role={}", role.label());
+    let scan = || {
+        let list: super::Listing = snapshot_query(hc, &["ls", "--label", &label, "--json"], end)
             .map_err(|error| project::unreachable(&error))?;
-    let mut chat = None;
-    for row in list
-        .local_terminals()
-        .filter(|row| matches!(row.state, super::State::Live))
-    {
-        let t = terminal(hc, &row.address, end)?;
-        if belongs(&t, main, "owner-chat") && chat.replace(t).is_some() {
-            return Err(io::Error::other("More than one live project chat in Herdr"));
+        let mut found = None;
+        for row in list
+            .local_terminals()
+            .filter(|row| matches!(row.state, super::State::Live))
+        {
+            let t = terminal(hc, &row.address, end)?;
+            if belongs(&t, main, role.label()) && found.replace(t).is_some() {
+                return Err(io::Error::other(match role {
+                    Role::OwnerChat => "More than one live project chat in Herdr",
+                    Role::Coordinator => "More than one live repo coordinator in Herdr",
+                }));
+            }
         }
-    }
-    Ok(chat)
+        Ok(found)
+    };
+    // Restart once rather than use a partial roster to decide whether to launch.
+    scan().or_else(|error| {
+        if super::stale_terminal(&error) {
+            scan()
+        } else {
+            Err(error)
+        }
+    })
 }
 
 #[derive(Deserialize)]
