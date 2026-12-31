@@ -37,8 +37,10 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Res
     } = &node.kind
     {
         for assignment in assignments {
-            if let Kind::Word { value, .. } = &assignment.kind {
-                batch.unchecked_effects |= super::changes_git_env(value);
+            if let Kind::Word { value, .. } = &assignment.kind
+                && super::changes_git_env(value)
+            {
+                batch.unchecked_mutation();
             }
         }
         isolated(assignments.iter().chain(redirects), cwd, depth, batch)?;
@@ -65,7 +67,9 @@ fn visit(node: &Node, cwd: &mut PathBuf, depth: usize, batch: &mut Batch) -> Res
         let descriptor_only = op == ">&"
             && matches!(&target.kind, Kind::Word { value, .. }
             if value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())));
-        batch.unchecked_effects |= op.contains('>') && !descriptor_only;
+        if op.contains('>') && !descriptor_only {
+            batch.unchecked_mutation();
+        }
         isolated([target.as_ref()], cwd, depth, batch)?;
     } else if let Kind::Subshell { body, redirects } = &node.kind {
         isolated(redirects.iter().chain([body.as_ref()]), cwd, depth, batch)?;

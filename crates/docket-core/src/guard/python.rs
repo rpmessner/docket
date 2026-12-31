@@ -274,10 +274,10 @@ fn selects_config(
         .any(|path| path == b"docket.toml"))
 }
 
-fn check_commit(root: &Path, cwd: &Path, args: &[&str]) -> Result<bool, String> {
+fn check_commit(root: &Path, cwd: &Path, args: &[&str]) -> Result<GitPreflight, String> {
     use PolicyInput::{Head, Index, Worktree};
     let (allowed, selection) = match commit_paths(args) {
-        CommitPaths::DryRun => return Ok(false),
+        CommitPaths::DryRun => return Ok(GitPreflight::Skipped),
         CommitPaths::Staged => (policy(root, Index)?, None),
         CommitPaths::All => {
             let input = if selects_config(root, root, &["docket.toml"], false)? {
@@ -309,21 +309,43 @@ fn check_commit(root: &Path, cwd: &Path, args: &[&str]) -> Result<bool, String> 
         ),
     };
     if allowed {
-        return Ok(false);
+        return Ok(GitPreflight::OptedInCommit);
     }
     let paths = match selection {
         Some(specs) => staged(cwd, &specs)?,
         None => staged(root, &[])?,
     };
     first_denial(paths)?;
-    Ok(true)
+    Ok(GitPreflight::Checked)
 }
 
-// True means the shell call must keep the index check valid until Git writes.
-pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<bool, String> {
+#[derive(Clone, Copy)]
+pub(super) enum GitPreflight {
+    Checked,
+    Skipped,
+    UncheckedWrite,
+    PolicyPreservingAdd,
+    OptedInCommit,
+}
+
+fn ordinary_add(args: &[&str]) -> bool {
+    args.iter().take_while(|arg| **arg != "--").all(|arg| {
+        !arg.starts_with('-')
+            || matches!(
+                *arg,
+                "-A" | "--all" | "-u" | "--update" | "-f" | "--force" | "-v" | "--verbose"
+            )
+    })
+}
+
+pub(super) fn git_write(
+    cwd: &Path,
+    subcommand: &str,
+    args: &[&str],
+) -> Result<GitPreflight, String> {
     let Ok(root) = Repository::discover(cwd) else {
         // Git will fail here unless an earlier command changes the checkout.
-        return Ok(true);
+        return Ok(GitPreflight::Checked);
     };
     if subcommand == "commit" {
         return check_commit(&root, cwd, args);
@@ -334,9 +356,21 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         opted_in(&root)?
     };
     if allowed {
-        return Ok(false);
+        // An ordinary add between two opted-in snapshots cannot toggle the policy.
+        // It can still introduce paths a later commit must not take under another policy.
+        return Ok(
+            if subcommand == "add"
+                && ordinary_add(args)
+                && policy(&root, PolicyInput::Index).is_ok_and(|allowed| allowed)
+                && policy(&root, PolicyInput::Worktree).is_ok_and(|allowed| allowed)
+            {
+                GitPreflight::PolicyPreservingAdd
+            } else {
+                GitPreflight::UncheckedWrite
+            },
+        );
     }
-    match subcommand {
+    let checked = match subcommand {
         "am" => mailbox_import(args),
         "update-index" => direct_index_write(args),
         "mv" => move_paths::check(cwd, &root, args),
@@ -344,7 +378,14 @@ pub(super) fn git_write(cwd: &Path, subcommand: &str, args: &[&str]) -> Result<b
         "cherry-pick" => cherry_pick::check(&root, args),
         "checkout" | "reset" | "restore" => tree_paths::check(cwd, subcommand, args),
         _ => check_add(cwd, &root, args),
-    }
+    }?;
+    Ok(if checked {
+        GitPreflight::Checked
+    } else if matches!(subcommand, "add" | "mv") {
+        GitPreflight::Skipped
+    } else {
+        GitPreflight::UncheckedWrite
+    })
 }
 
 fn mailbox_import(args: &[&str]) -> Result<bool, String> {

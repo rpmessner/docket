@@ -1105,6 +1105,52 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_cannot_stage_python_under_a_policy_the_commit_will_not_include() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("fresh.py"), "# new\n");
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        let add_and_commit = "git add fresh.py && git commit -m sample";
+        let out = shell(root, add_and_commit);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(
+            stderr(&out).contains("run Git writes separately"),
+            "{out:?}"
+        );
+        assert!(shell(root, "git add fresh.py").status.success());
+        git(root, &["add", "fresh.py"]);
+        let out = shell(root, "git commit -m sample");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("fresh.py"), "{out:?}");
+        git(root, &["restore", "--staged", "--", "fresh.py"]);
+        git(root, &["add", "docket.toml"]);
+        let out = shell(root, "git add fresh.py && git commit -m sample -- fresh.py");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(
+            stderr(&out).contains("run Git writes separately"),
+            "{out:?}"
+        );
+        assert!(shell(root, add_and_commit).status.success());
+        let out = shell(
+            root,
+            "printf \"prefix = 'app'\\n\" > docket.toml && git add . && git commit -m sample",
+        );
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("docket.toml"), "{out:?}");
+        git(root, &["add", "fresh.py"]);
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\n# opt-in removed\n",
+        );
+        let out = shell(root, "git add docket.toml && git commit -m sample");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("docket.toml"), "{out:?}");
+    }
+
+    #[test]
     fn repo_opt_in_allows_python_in_hooks_and_check() {
         let dir = repo();
         let root = dir.path();

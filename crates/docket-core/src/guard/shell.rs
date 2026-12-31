@@ -20,9 +20,17 @@ enum GitWrites {
     WithIndexCheck,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum IndexPolicy {
+    #[default]
+    Unchanged,
+    MayChange,
+}
+
 #[derive(Default)]
 struct Batch {
     git_writes: GitWrites,
+    index_policy: IndexPolicy,
     unchecked_effects: bool,
     head_may_change: bool,
     directory_changes: usize,
@@ -30,6 +38,36 @@ struct Batch {
 }
 
 impl Batch {
+    fn record_git_write(&mut self, action: python::GitPreflight) -> Result<(), String> {
+        use python::GitPreflight::{
+            Checked, OptedInCommit, PolicyPreservingAdd, Skipped, UncheckedWrite,
+        };
+        if matches!(action, OptedInCommit) && self.index_policy == IndexPolicy::MayChange {
+            return Err("run git commit separately from earlier writes that might change the selected docket.toml".into());
+        }
+        if matches!(action, Checked) {
+            if self.head_may_change {
+                return Err(
+                    "run further Git writes in a separate call after commands that may change HEAD"
+                        .into(),
+                );
+            }
+            self.git_writes = GitWrites::WithIndexCheck;
+        } else if self.git_writes == GitWrites::None {
+            self.git_writes = GitWrites::WithoutIndexCheck;
+        }
+        self.unchecked_effects |= matches!(action, UncheckedWrite | PolicyPreservingAdd);
+        if !matches!(action, Skipped | PolicyPreservingAdd) {
+            self.index_policy = IndexPolicy::MayChange;
+        }
+        Ok(())
+    }
+
+    fn unchecked_mutation(&mut self) {
+        self.unchecked_effects = true;
+        self.index_policy = IndexPolicy::MayChange;
+    }
+
     fn checkout_boundary(
         &mut self,
         inspect: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -115,11 +153,11 @@ fn invocation(
         "flock" => flock_args(args, cwd, depth, batch),
         "pushd" | "popd" | "source" | "." => {
             batch.ambiguous_checkout = true;
-            batch.unchecked_effects = true;
+            batch.unchecked_mutation();
             Ok(())
         }
         "find" => {
-            batch.unchecked_effects = true;
+            batch.unchecked_mutation();
             for (i, _) in args
                 .iter()
                 .enumerate()
@@ -140,8 +178,13 @@ fn invocation(
         | "xargs" | "timeout" => wrapper(program, args, cwd, depth, batch),
         ":" | "true" | "false" | "pwd" | "printf" | "echo" | "cat" | "head" | "tail" | "wc"
         | "cut" | "tr" | "grep" | "ls" | "readlink" => Ok(()),
-        _ => {
+        "touch" => {
+            // It may create a path but cannot change the contents of an existing policy file.
             batch.unchecked_effects = true;
+            Ok(())
+        }
+        _ => {
+            batch.unchecked_mutation();
             Ok(())
         }
     }
@@ -241,7 +284,7 @@ fn shell_args(
             tail
         };
     }
-    batch.unchecked_effects = true; // A shell can read code from stdin or an on-disk script.
+    batch.unchecked_mutation(); // A shell can read code from stdin or an on-disk script.
     Ok(())
 }
 
@@ -267,7 +310,7 @@ fn wrapper(
         return Ok(());
     }
     if program == "xargs" {
-        batch.unchecked_effects = true;
+        batch.unchecked_mutation();
     }
     let mut cwd = cwd.to_owned();
     let mut remaining = args;
@@ -303,7 +346,9 @@ fn wrapper(
                 continue;
             }
             if arg.contains('=') && !arg.starts_with('-') {
-                batch.unchecked_effects |= changes_git_env(arg);
+                if changes_git_env(arg) {
+                    batch.unchecked_mutation();
+                }
                 continue;
             }
         }
@@ -449,26 +494,7 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
             {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
-            if python::git_write(&dir, verb, args)? {
-                if batch.head_may_change {
-                    return Err("run further Git writes in a separate call after commands that may change HEAD".into());
-                }
-                batch.git_writes = GitWrites::WithIndexCheck;
-            } else {
-                if batch.git_writes == GitWrites::None {
-                    batch.git_writes = GitWrites::WithoutIndexCheck;
-                }
-                // These forms can change what a later Git write selects, without a path preflight.
-                batch.unchecked_effects |= matches!(
-                    verb,
-                    "am" | "apply"
-                        | "checkout"
-                        | "cherry-pick"
-                        | "reset"
-                        | "restore"
-                        | "update-index"
-                );
-            }
+            batch.record_git_write(python::git_write(&dir, verb, args)?)?;
             batch.head_may_change |= matches!(verb, "am" | "cherry-pick" | "commit");
             return Ok(());
         }
@@ -477,7 +503,7 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" => return Ok(()),
         _ => {
-            batch.unchecked_effects = true;
+            batch.unchecked_mutation();
             return Ok(());
         }
     };
