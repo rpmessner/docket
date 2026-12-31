@@ -94,7 +94,8 @@ def remove_install(root, confirm):
         print(f'Keep for review: {path}')
     if not confirm('remove'):
         return 1
-    revoke(root)
+    # Leave the status file for the confirmed removal plan and its recheck.
+    revoke(root, clear_status=False)
     if not remove:
         return int(bool(keep))
     try:

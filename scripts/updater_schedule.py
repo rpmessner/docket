@@ -215,8 +215,10 @@ def read_schedule_status(root):
 
 
 def write_schedule_status(root, payload):
-    """While holding the consent lock, preserve the enrollment's notice across status changes."""
+    """Under the consent lock, write status only for an active enrollment."""
     validate(root)
+    if grant(root) is None:
+        return False
     path = root / 'schedule-status.json'
     if path.is_symlink():
         return False
@@ -744,18 +746,18 @@ class InteractiveWindow:
 
 
 def configuration_issue(record, hc, source):
-    reenroll = 'Run scripts/bootstrap --revoke and enroll again.'
+    retire = 'Run a normal Docket install to retire automatic updates.'
     if record['desktop'] is None:
-        return 'missing desktop', f'Enrollment has no pinned desktop. {reenroll}'
+        return 'missing desktop', f'Enrollment has no pinned desktop. {retire}'
     if record['alias'] is None:
-        return 'missing machine alias', f'Enrollment has no alias for this machine. {reenroll}'
+        return 'missing machine alias', f'Enrollment has no alias for this machine. {retire}'
     if shutil.which(hc) is None:
-        return 'missing hc', f'Herdr executable not found. Install Herdr or fix PATH. {reenroll}'
+        return 'missing hc', f'Herdr executable not found. {retire}'
     if sys.platform == 'darwin' and 'cargo' not in record:
         return 'missing cargo path', MISSING_CARGO_RECORD
     path = Path(source)
     if not path.is_dir() or path.is_symlink():
-        return 'missing updater source', f'Updater source is absent or redirected. {reenroll}'
+        return 'missing updater source', f'Updater source is absent or redirected. {retire}'
     if source == record.get('build_source', {}).get('path') and not canonical_build_source(path):
         return 'invalid updater source', 'Updater mirror no longer matches the canonical Docket source.'
     return None

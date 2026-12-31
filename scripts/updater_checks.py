@@ -233,9 +233,9 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
                 status = json.loads((root / 'schedule-status.json').read_text())
                 self.assertEqual(status['status'], 'hand install')
                 self.assertNotIn('failure_stage', status)
-                for text in ('scripts/bootstrap --revoke', 'enroll again', newer.revision, older.revision):
+                for text in ('normal Docket install', newer.revision, older.revision):
                     self.assertIn(text, status['last_error'])
-        self.assertEqual(log.getvalue().count('scripts/bootstrap --revoke'), 1)
+        self.assertEqual(log.getvalue().count('normal Docket install'), 1)
         self.assertEqual(received, [])
         self.assertFalse(self.builds)
         self.assertFalse((self.home / 'unreviewed-ran').exists())
@@ -326,6 +326,8 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         active = self.active.resolve()
         other = self.up.root / ('build-' + '1' * 32)
         other.mkdir()
+        status = self.up.root / 'schedule-status.json'
+        status.write_text('{"version":1,"status":"retry"}')
         self.assertNotEqual(self.remove('no').returncode, 0)
         self.assertIsNotNone(grant(self.up.root))
         self.assertTrue(self.cli.is_file())
@@ -335,7 +337,7 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
             self.assertTrue(self.cli.is_file())
         result = self.remove()
         self.assertEqual(result.returncode, 0, result.stderr)
-        for path in (self.cli, self.menu, active, self.active, self.up.pending, self.up.root / 'install.json'):
+        for path in (self.cli, self.menu, active, self.active, self.up.pending, status, self.up.root / 'install.json'):
             self.assertIn(str(path), result.stdout)
             self.assertFalse(path.exists() or path.is_symlink(), path)
         self.assertTrue(other.exists())
@@ -915,6 +917,7 @@ sys.exit(2)
         self.assertEqual(self.poller.trigger('Timer'), 'Unscheduled')
         self.assertIsNone(self.poller.worker)
         self.assertTrue(all(not p.exists() for p in schedule_os.job_paths(platform='linux')))
+        self.assertFalse((update_root() / 'schedule-status.json').exists())
 
         enroll(update_root(), desktop=self.desktop)
         self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
@@ -939,18 +942,8 @@ sys.exit(2)
         (self.home / '.gitconfig').write_text(
             f'[url "{self.source}"]\n\tinsteadOf = https://github.com/rpmessner/docket.git\n')
 
-        bootstrap = Path(__file__).with_name('bootstrap')
-        master, slave = pty.openpty()
-        try:
-            os.write(master, b'enroll\n')
-            result = subprocess.run([sys.executable, bootstrap, '--enroll', '--desktop', 'desktop',
-                                     '--alias', 'fixture-mac'], stdin=slave, text=True,
-                                    capture_output=True, timeout=10)
-        finally:
-            os.close(master)
-            os.close(slave)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Pin desktop desktop (desk-42)', result.stdout)
+        enroll(root, review_cli(), desktop=self.desktop, alias='fixture-mac', hc=self.hc,
+               provision_source=True)
         plist_path, = schedule_os.install(root, platform='darwin')
         python, script, *args = plistlib.loads(plist_path.read_bytes())['ProgramArguments']
         # Prove the job fetches from its configured source: start without a trusted head in the mirror.
@@ -975,18 +968,9 @@ sys.exit(2)
         state = json.loads(self.hc_state.read_text())
         state['checkin'] = [os.environ['DOCKET_TEST_CLI'], str(desktop_data)]
         self.hc_state.write_text(json.dumps(state))
-        bootstrap = Path(__file__).with_name('bootstrap')
-        master, slave = pty.openpty()
-        try:
-            os.write(master, b'enroll\n')
-            result = subprocess.run([sys.executable, '-c', AS_MAC, bootstrap, '--enroll',
-                                     '--desktop', 'desktop', '--alias', 'fixture-mac'],
-                                    stdin=slave, text=True, capture_output=True, timeout=10)
-        finally:
-            os.close(master)
-            os.close(slave)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        plist_path, = schedule_os.job_paths(platform='darwin')
+        enroll(root, review_cli(), desktop=self.desktop, alias='fixture-mac', hc=self.hc,
+               cargo=self.tools / 'cargo', provision_source=True)
+        plist_path, = schedule_os.install(root, platform='darwin')
         return plistlib.loads(plist_path.read_bytes()), desktop_data
 
     def run_mac_job(self, plist, **extra_env):
@@ -1068,7 +1052,7 @@ exit 23
         del record['cargo']
         path.write_text(json.dumps(record))
         guidance = ('This enrollment predates the recorded Cargo path. '
-                    'Run scripts/bootstrap --revoke and enroll again.')
+                    'Run a normal Docket install to retire automatic updates.')
 
         bootstrap = Path(__file__).with_name('bootstrap')
         result = subprocess.run([sys.executable, '-c', AS_MAC, bootstrap, '--check'],
