@@ -95,7 +95,6 @@ pub(super) fn saved_summary(
     summary.closed = 0;
     summary.total = 0;
     summary.ready = 0;
-    summary.go = 0;
     let mut working = false;
     for column in columns {
         summary.total = summary.total.saturating_add(1);
@@ -429,8 +428,7 @@ fn graph_tile(
             summary.closed, summary.total, summary.ready
         );
         if !saved_columns {
-            use std::fmt::Write as _;
-            let _format = write!(counts, " · {} approved", summary.go);
+            counts.push_str(" · 0 approved");
         }
         div().flex().flex_col().gap_1().child(heading).child(
             div()

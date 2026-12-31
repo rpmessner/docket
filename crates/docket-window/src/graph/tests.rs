@@ -226,7 +226,6 @@ fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
             closed: 0,
             total: 0,
             ready: 0,
-            go: 0,
         },
         title: String::new(),
         light: 0,

@@ -17,7 +17,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{Approval, Decision, ParseError, Status, Ticket, TicketType, natural_cmp, ticket};
+use crate::{ParseError, Status, Ticket, TicketType, natural_cmp};
 
 #[derive(Debug)]
 pub enum RepositoryError {
@@ -57,12 +57,6 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
     }
 }
 
-#[derive(Debug, Default)]
-struct HoldSnapshot {
-    records: BTreeMap<String, crate::legacy_hold::Hold>,
-    approvals: BTreeSet<String>,
-}
-
 /// One validated checkout snapshot, including live steering at read time.
 #[derive(Debug, Default)]
 struct EpicWork {
@@ -80,29 +74,9 @@ pub struct Repository {
     pub root: PathBuf,
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
-    legacy: BTreeMap<String, ticket::GoMark>,
-    holds: Box<HoldSnapshot>,
     hashes: BTreeMap<String, String>,
     pub repo_limit: Option<u32>,
     pub(crate) dependency_errors: Vec<(String, String)>,
-    /// Set only for a project that follows its settings (docket-n0r.4).
-    follows: Option<Follows>,
-}
-
-/// What a project that follows its settings says about starting work.
-#[derive(Debug)]
-struct Follows {
-    settings: crate::rules::Settings,
-    store: crate::settings::Store,
-    /// Where a build records that settings started it, beside its rule copy.
-    started: PathBuf,
-}
-
-/// How a ticket without its own Go is covered after a load.
-enum Plan {
-    Inherit(Option<String>),
-    Alone,
-    Clear,
 }
 
 #[derive(Debug, Serialize)]
@@ -178,33 +152,6 @@ impl Repository {
         };
         repo.resolve_with(roots);
         Ok(repo)
-    }
-
-    /// Whether the project follows its settings; if so, remember how it starts work.
-    /// Without the marker nothing changes. Settings that cannot be read, with no last good
-    /// copy, ask for the owner's Go on every ticket, the strictest choice.
-    fn read_follows(&mut self, root: &Path) -> bool {
-        let Some(store) = crate::settings::Store::following(root) else {
-            return false;
-        };
-        let settings = match store.effective(jiff::Timestamp::now()) {
-            Some(
-                crate::settings::Effective::Current(values)
-                | crate::settings::Effective::LastGood { values, .. },
-            ) => values.settings(),
-            None => {
-                let mut strict =
-                    crate::rules::Settings::template(crate::rules::Template::Production);
-                strict.go = crate::rules::GoScope::EveryTicket;
-                strict
-            }
-        };
-        self.follows = Some(Follows {
-            settings,
-            started: store.started_alone_dir(),
-            store,
-        });
-        true
     }
 
     fn source_hash(path: &Path, text: &str) -> Result<String, RepositoryError> {
@@ -283,7 +230,6 @@ impl Repository {
         paths.sort();
         let mut hashes = BTreeMap::new();
         let mut tickets = BTreeMap::new();
-        let mut legacy = BTreeMap::new();
         let (column_paths, ticket_paths): (Vec<_>, Vec<_>) = paths
             .into_iter()
             .partition(|path| columns::ticket_id(path).is_some());
@@ -301,20 +247,16 @@ impl Repository {
                 ));
             }
             let text = fs::read_to_string(&path).map_err(|error| io(&path, error))?;
-            let (ticket, mark) =
-                crate::codec::parse_stored(&text).map_err(|source| RepositoryError::Parse {
-                    path: path.clone(),
-                    source,
-                })?;
+            let ticket = crate::codec::parse(&text).map_err(|source| RepositoryError::Parse {
+                path: path.clone(),
+                source,
+            })?;
             if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
                 return Err(invalid(&path, "id must match filename"));
             }
             hashes.insert(ticket.id.clone(), Self::source_hash(&path, &text)?);
             if let Some(files) = &mut sources {
                 files.insert(path, text);
-            }
-            if let Some(mark) = mark {
-                legacy.insert(ticket.id.clone(), mark);
             }
             tickets.insert(ticket.id.clone(), ticket);
         }
@@ -328,12 +270,9 @@ impl Repository {
             board_at: None,
             root: root.into(),
             work: BTreeMap::new(),
-            legacy,
-            holds: Box::default(),
             hashes,
             repo_limit: None,
             dependency_errors: Vec::new(),
-            follows: None,
             config: crate::config::Config::load(root)?,
             tickets,
         };
@@ -343,19 +282,6 @@ impl Repository {
             repository.read_build_limit(store)?;
         }
         Ok(repository)
-    }
-
-    fn load_legacy_admission(&mut self, root: &Path, store: &Path) -> Result<(), RepositoryError> {
-        let mut marks = self.legacy.clone();
-        self.read_legacy_admission(store, &mut marks)?;
-        for (id, go) in marks {
-            if let Some(ticket) = self.tickets.get_mut(&id) {
-                ticket.load_mark(go);
-            }
-        }
-        self.read_follows(root);
-        self.resolve_inheritance();
-        Ok(())
     }
 
     /// Prefer docket.toml, then the Docket registry, then unambiguous ticket IDs.
@@ -476,101 +402,6 @@ impl Repository {
             next = self.get(parent)?.parent.as_deref();
         }
         None
-    }
-
-    // Resolve historical approval only while importing old owner steps.
-    fn resolve_inheritance(&mut self) {
-        let plans: Vec<_> = self
-            .tickets
-            .values()
-            .filter(|t| t.status() != Status::Closed && !t.is_backlogged() && t.own_go().is_none())
-            .filter_map(|t| self.plan(t).map(|plan| (t.id.clone(), plan)))
-            .collect();
-        for (id, plan) in plans {
-            if let Some(ticket) = self.tickets.get_mut(&id) {
-                match plan {
-                    Plan::Inherit(epic) => ticket.inherit(epic),
-                    Plan::Alone => ticket.start_alone(),
-                    Plan::Clear => ticket.clear_unowned(),
-                }
-            }
-        }
-    }
-
-    fn legacy_approved_ancestor(&self, ticket: &Ticket) -> Option<&Ticket> {
-        let mut ancestor = ticket.parent.as_deref();
-        while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
-            if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
-                return Some(parent);
-            }
-            ancestor = parent.parent.as_deref();
-        }
-        None
-    }
-
-    /// Recover historical inheritance and settings starts for migration only.
-    fn plan(&self, t: &Ticket) -> Option<Plan> {
-        let epic = self.legacy_approved_ancestor(t).map(|p| p.id.clone());
-        let inherited = || {
-            if epic.is_some() {
-                Some(Plan::Inherit(epic.clone()))
-            } else {
-                matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
-                    .then_some(Plan::Inherit(None))
-            }
-        };
-        let Some(follows) = &self.follows else {
-            return inherited();
-        };
-        if t.ticket_type == TicketType::Epic {
-            return inherited();
-        }
-        // Once the build starts its type is fixed: the record says settings started it.
-        if t.status() == Status::InProgress {
-            let recorded =
-                fs::read_to_string(follows.started.join(&t.id)).unwrap_or_else(|_| String::new());
-            return if matches!(recorded.lines().next(), Some("bug" | "chore")) {
-                Some(Plan::Alone)
-            } else {
-                inherited()
-            };
-        }
-        let Ok(exceptions) = follows.store.ticket_rules(&t.id) else {
-            return Some(Plan::Clear);
-        };
-        match crate::rules::answer_with_exceptions(
-            &follows.settings,
-            crate::rules::Ticket::read(self, t),
-            None,
-            exceptions.entries(),
-        )
-        .start
-        {
-            crate::rules::Start::OwnMark => Some(Plan::Clear),
-            crate::rules::Start::EpicMark => {
-                if epic.is_some() {
-                    inherited()
-                } else {
-                    Some(Plan::Clear)
-                }
-            }
-            crate::rules::Start::Alone => {
-                if epic.is_some() {
-                    inherited()
-                } else {
-                    Some(Plan::Alone)
-                }
-            }
-        }
-    }
-
-    fn legacy_approval_source(&self, id: &str) -> Option<&Ticket> {
-        let ticket = self.get(id)?;
-        match ticket.decision() {
-            Decision::Go(Approval::Own { .. } | Approval::Settings { .. }) => Some(ticket),
-            Decision::Go(Approval::Inherited { go_from }) => self.get(go_from),
-            Decision::Backlog { .. } | Decision::Undecided => None,
-        }
     }
 
     /// Work cards in the saved Ready column, in their scheduling order.

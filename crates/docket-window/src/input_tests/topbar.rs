@@ -4,18 +4,6 @@ mod chips_evidence;
 mod request_evidence;
 mod running_hidden;
 
-pub(super) fn show_legacy_settings_bar(s: &mut Session) {
-    s.shell.update(&mut s.app, |shell, cx| {
-        let model = shell.model.as_mut().unwrap();
-        let project = &mut model.repos[shell.repo];
-        project.health = crate::model::Health::Watched;
-        let root = project.root.clone();
-        shell.settings = Some(crate::view::SettingsScreen::open(model, &root));
-        cx.notify();
-    });
-    s.draw();
-}
-
 fn tickets(dir: &std::path::Path) {
     let write = |id: &str, text: String| {
         fs::File::create_new(dir.join(format!("{id}.md")))

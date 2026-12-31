@@ -175,39 +175,24 @@ impl Move {
         column: Column,
         at: Timestamp,
         reason: &str,
-        target: Option<&str>,
         pull: Option<&str>,
-        dependency: bool,
     ) -> Result<Self, &'static str> {
         use Event as E;
         let (from, cause, actor) = match column {
             Column::Backlog => (Column::Ready, E::PutAside, Actor::Owner),
-            Column::Ready => (Column::Backlog, E::Schedule, Actor::Owner),
             Column::InProgress => (Column::Ready, E::PickUp, Actor::Coordinator),
             Column::Review => (Column::InProgress, E::HandOff, Actor::Worker),
-            Column::Blocked if pull.is_some() => (Column::Review, E::PullWait, Actor::Docket),
-            Column::Blocked if dependency => (Column::Backlog, E::ScheduleBlocked, Actor::Owner),
-            Column::Blocked => (Column::InProgress, E::Wait, Actor::Coordinator),
             Column::Done => (Column::Backlog, E::CloseWithoutDelivery, Actor::Owner),
+            Column::Ready | Column::Blocked => return Err("unsupported initial column"),
         };
-        let mut saved = Change {
+        Change {
             cause,
             actor,
             run: Run::Idle,
             public_reason: Some(reason),
             at,
         }
-        .apply(
-            from,
-            pull.filter(|_| matches!(column, Column::Blocked | Column::Review)),
-        )?;
-        if column == Column::Blocked
-            && saved.pull.is_none()
-            && let Some(target) = target
-        {
-            saved.set_wait_target(target)?;
-        }
-        Ok(saved)
+        .apply(from, pull)
     }
 
     #[must_use]

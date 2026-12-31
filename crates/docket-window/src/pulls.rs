@@ -89,10 +89,7 @@ impl Contact {
             let Some(name) = target.address().map(str::to_owned) else {
                 return ContactChoice::Missing;
             };
-            let subject = PullSubject {
-                ticket,
-                legacy_merge: target.legacy_merge(),
-            };
+            let subject = PullSubject::new(ticket);
             return ContactChoice::Ready(Self {
                 route: NoticeRoute::Approval(target),
                 name,

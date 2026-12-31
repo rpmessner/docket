@@ -8,18 +8,6 @@ fn note<'a>((date, rest): (&'a str, &'a str)) -> Option<(&'a str, Option<&'a str
     }
 }
 
-impl crate::Decision {
-    pub(crate) fn parked(body: &str) -> Self {
-        let (since, reason) = crate::ages::notes(body)
-            .filter_map(note)
-            .last()
-            .map_or((None, None), |(date, why)| {
-                (Some(date.to_owned()), why.map(str::to_owned))
-            });
-        Self::Backlog { since, reason }
-    }
-}
-
 /// A dated owner park or withdrawal of approval is a decision. Filing and
 /// ordinary edits also write docket notes, but never speak for the owner.
 pub(crate) fn decided(ticket: &crate::Ticket) -> bool {

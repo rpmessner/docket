@@ -56,36 +56,6 @@ fn board_checkout(root: &Path) -> Result<Option<Cow<'_, Path>>, RepositoryError>
     Ok(None)
 }
 
-fn placement_for<'a>(
-    ticket: &crate::Ticket,
-    main: &Path,
-    observations: &'a evidence::Evidence,
-    owner_step: Option<&'a str>,
-    previous: Option<&'a PreviousWait>,
-) -> (evidence::Placement<'a>, Option<&'a str>) {
-    let stop = previous.filter(|wait| {
-        ticket.status() != crate::Status::Closed
-            && crate::instruction::binding_stop_target(ticket, &wait.waits_on) == Ok(true)
-    });
-    let wait = owner_step
-        .map(|step| (step, "Waiting for the owner step"))
-        .or_else(|| stop.map(|wait| (wait.waits_on.as_str(), wait.reason.as_str())));
-    wait.map_or_else(
-        || (observations.placement(ticket, main), None),
-        |(target, reason)| {
-            (
-                evidence::Placement {
-                    column: Column::Blocked,
-                    reason,
-                    pull: None,
-                    uncertain: None,
-                },
-                Some(target),
-            )
-        },
-    )
-}
-
 impl Repository {
     /// Check that the slot reader's saved column inputs still match the main checkout.
     /// # Errors
@@ -126,7 +96,7 @@ impl Repository {
             if seed(&main)?.is_some() {
                 return Ok(());
             }
-            let mut current = Self::local_snapshot(&main, None, Some(store))?;
+            let current = Self::local_snapshot(&main, None, Some(store))?;
             if before.hashes != current.hashes
                 || current.tickets.values().any(|ticket| {
                     before.get(&ticket.id).and_then(crate::Ticket::column_move)
@@ -138,40 +108,16 @@ impl Repository {
                     "tickets changed during the board migration; retry",
                 ));
             }
-            current.load_legacy_admission(&main, store)?;
             let at = Timestamp::now();
-            let owner_asks = crate::steps::Steps::import_owner_asks(&current, store)?;
-            let previous_waits: BTreeMap<_, _> = current
-                .holds
-                .records
-                .iter()
-                .map(|(id, hold)| {
-                    (
-                        id.clone(),
-                        PreviousWait {
-                            reason: hold.reason.clone(),
-                            waits_on: hold.waits_on.clone(),
-                        },
-                    )
-                })
-                .collect();
             let mut moves = BTreeMap::new();
             let mut uncertain = BTreeMap::new();
             for ticket in current.tickets.values().filter(|ticket| ticket.on_board()) {
-                let (placement, target) = placement_for(
-                    ticket,
-                    &main,
-                    &observations,
-                    owner_asks.get(&ticket.id).map(String::as_str),
-                    previous_waits.get(&ticket.id),
-                );
+                let placement = observations.placement(ticket, &main);
                 if let Some(reason) = placement.uncertain {
                     uncertain.insert(ticket.id.clone(), reason.to_owned());
                 }
                 let last = ticket.column_move();
-                if last.map_or(Column::Backlog, Move::column) == placement.column
-                    && (target.is_none() || last.and_then(Move::wait_target) == target)
-                {
+                if last.map_or(Column::Backlog, Move::column) == placement.column {
                     continue;
                 }
                 if ticket.column_move().is_some_and(|saved| saved.at() >= at) {
@@ -180,15 +126,8 @@ impl Repository {
                         "cannot migrate a column move dated in the future",
                     ));
                 }
-                let saved = Move::cutover(
-                    placement.column,
-                    at,
-                    placement.reason,
-                    target,
-                    placement.pull,
-                    false,
-                )
-                .map_err(|error| invalid(&file, error))?;
+                let saved = Move::cutover(placement.column, at, placement.reason, placement.pull)
+                    .map_err(|error| invalid(&file, error))?;
                 moves.insert(ticket.id.clone(), saved);
             }
             publish(
@@ -197,7 +136,7 @@ impl Repository {
                     at,
                     moves,
                     uncertain,
-                    previous_waits,
+                    previous_waits: BTreeMap::new(),
                 },
             )
         })

@@ -162,12 +162,6 @@ fn seed_board(
                     .replace("closed: null", "closed: 2026-12-10")
                     .replace("close_reason: null", "close_reason: Verified");
             }
-            if matches!(state, 'b' | 'w') || (state == 'r' && j % 2 == 0) {
-                text = text.replace(
-                    "close_reason: null",
-                    "close_reason: null\ngo: {by: owner, at: '2026-12-11T01:02:03Z'}",
-                );
-            }
             fs::File::create_new(tickets.join(format!("{id}.md")))
                 .unwrap()
                 .write_all(text.as_bytes())

@@ -1,5 +1,5 @@
 use super::{Backlog, DiagramState, Pos, Status, Work, graph, point, sum};
-use docket_core::{Approval, Decision, Ticket, column::Column};
+use docket_core::column::Column;
 use std::collections::BTreeMap;
 
 pub(super) const WIDTH: i64 = 210;
@@ -9,16 +9,6 @@ pub(super) const HEAD: i64 = 7;
 // Up to this many half-steps either side of a row's center, each is three pixels.
 const REACH: i64 = 6;
 const REACH_PX: i64 = 18;
-
-pub(crate) fn approval_label(ticket: &Ticket) -> Option<String> {
-    match ticket.decision() {
-        Decision::Go(Approval::Own { .. }) => Some("Approved".into()),
-        Decision::Go(Approval::Inherited { go_from }) => Some(format!("Approved via {go_from}")),
-        Decision::Go(Approval::Settings { .. })
-        | Decision::Undecided
-        | Decision::Backlog { .. } => None,
-    }
-}
 
 pub(super) struct Card {
     pub id: String,
@@ -48,9 +38,7 @@ impl Card {
             title: ticket.title.clone(),
             state,
             finished: repo.finished_epic(&ticket.id).is_some(),
-            go: repo
-                .finished_epic(&ticket.id)
-                .map_or_else(|| approval_label(ticket), |_| Some("Finished".into())),
+            go: repo.finished_epic(&ticket.id).map(|_| "Finished".into()),
             sample: super::motion::Sample::default(),
             in_review: review.contains(ticket.id.as_str()),
             stage: stages

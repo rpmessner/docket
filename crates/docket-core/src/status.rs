@@ -4,15 +4,13 @@ use jiff::{Timestamp, tz::TimeZone};
 docket_fsm::machine! {
     states { Open, InProgress, Closed, Deferred }
     events { Reopen, Start, Close, Defer }
-    effects { ClearClosure, StampIfMissing, ClearGo, Park }
+    effects { ClearClosure, StampIfMissing }
     refusals {}
     transitions {
-        Open | InProgress | Closed + Reopen => Open / [ClearClosure];
-        Deferred + Reopen => Open / [ClearClosure, ClearGo];
-        Open | InProgress | Closed + Start => InProgress / [ClearClosure];
-        Deferred + Start => InProgress / [ClearClosure, ClearGo];
-        Open | InProgress | Closed | Deferred + Close => Closed / [StampIfMissing, ClearGo];
-        Open | InProgress | Closed | Deferred + Defer => Deferred / [ClearClosure, Park];
+        Open | InProgress | Closed | Deferred + Reopen => Open / [ClearClosure];
+        Open | InProgress | Closed | Deferred + Start => InProgress / [ClearClosure];
+        Open | InProgress | Closed | Deferred + Close => Closed / [StampIfMissing];
+        Open | InProgress | Closed | Deferred + Defer => Deferred / [ClearClosure];
     }
     refuse {}
 }
@@ -47,13 +45,7 @@ mod tests {
                 let result = step(from, event);
                 let next = result.expect("all status changes allowed");
                 assert_eq!(next.to, to);
-                if event == Event::Close || (from == State::Deferred && event != Event::Defer) {
-                    assert_eq!(next.effects, [effect, Effect::ClearGo]);
-                } else if event == Event::Defer {
-                    assert_eq!(next.effects, [effect, Effect::Park]);
-                } else {
-                    assert_eq!(next.effects, [effect]);
-                }
+                assert_eq!(next.effects, [effect]);
                 assert!(TABLE.iter().any(|row| row.from.contains(&from)
                     && row.event == event
                     && row.result == result));

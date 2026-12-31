@@ -128,7 +128,7 @@ Copy old records
 Load the board
   The first load of a legacy project saves its initial columns in the main checkout.
   Inspect tickets/.board-cutover.json and commit it with the ticket records.
-  No owner action is needed. Legacy scheduling records are left untouched."
+  Closed tickets and confirmed worker or pull activity guide placement. Old Go and hold files are not read."
     )
 }
 

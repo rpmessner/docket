@@ -23,18 +23,12 @@ pub struct ApprovalNotice {
 pub struct ApprovalTarget {
     route: Route,
     copy: Option<Route>,
-    legacy_merge: bool,
 }
 
 impl ApprovalTarget {
     #[must_use]
     pub fn address(&self) -> Option<&str> {
         self.route.address()
-    }
-
-    #[must_use]
-    pub const fn legacy_merge(&self) -> bool {
-        self.legacy_merge
     }
 }
 
@@ -89,11 +83,7 @@ impl ApprovalNotice {
         let copy =
             (!self.watched && owner.own_address().is_some() && owner.address() != Some(address))
                 .then(|| owner.clone());
-        Some(ApprovalTarget {
-            route,
-            copy,
-            legacy_merge: self.watched || !routes.scoped(),
-        })
+        Some(ApprovalTarget { route, copy })
     }
 
     #[must_use]
@@ -129,7 +119,7 @@ impl ApprovalNotice {
             }
             Ok(false) => {}
         }
-        if let Some(ApprovalTarget { route, copy, .. }) = target {
+        if let Some(ApprovalTarget { route, copy }) = target {
             let result = delivery::watched_pull(&route, &self.url);
             let saved = record(&result);
             match result {

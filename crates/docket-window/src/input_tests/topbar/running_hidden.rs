@@ -4,11 +4,14 @@ use super::*;
 
 const OVERFLOW_WIDTH: f32 = 960.;
 
-/// Project settings still use the old project strip.
+/// Exercise the project strip on the settings screen.
 fn session(width: f32, builds: &[&str]) -> Session {
     let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
     let mut s = Session::with_shell(shell, dir, width, 720.);
-    show_legacy_settings_bar(&mut s);
+    s.open_project_picker();
+    s.draw();
+    s.hit("Settings dockyard");
+    s.draw();
     set_builds(&mut s, builds);
     s
 }

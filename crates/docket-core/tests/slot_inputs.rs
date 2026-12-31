@@ -8,15 +8,12 @@ mod tests {
     use std::io::Write as _;
 
     #[test]
-    fn card_rank_uses_priority_and_filing_day_not_a_legacy_mark() {
+    fn card_rank_uses_priority_and_filing_day() {
         const BASE: &str = include_str!("fixtures/complete.ticket");
         let dir = tempfile::tempdir().expect("scratch");
         let folder = dir.path().join("tickets");
         std::fs::create_dir(&folder).expect("tickets");
-        let text = BASE.replace("priority: 2", "priority: 1").replace(
-            "close_reason: null",
-            "close_reason: null\ngo: {by: owner, at: 2026-12-13T01:02:03Z}",
-        );
+        let text = BASE.replace("priority: 2", "priority: 1");
         std::fs::File::create(folder.join("test-1.md"))
             .expect("ticket")
             .write_all(text.as_bytes())

@@ -528,13 +528,10 @@ impl Model {
         let store = main.join(".git/docket");
         self.observe(&store);
         self.observe(&store.join("messages"));
-        self.observe(&store.join("go"));
         self.observe(&store.join("kept"));
-        self.observe(&store.join("hold"));
         for dir in docket_core::steps::Steps::watch_paths(&main) {
             self.observe(&dir);
         }
-        self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
             self.observe(&main);
