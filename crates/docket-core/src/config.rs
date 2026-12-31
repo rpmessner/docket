@@ -33,6 +33,26 @@ pub(crate) struct Config {
     pub branch_policy: BranchPolicy,
 }
 #[derive(Default, Deserialize)]
+struct PythonPolicy {
+    #[serde(default)]
+    allow_python: bool,
+}
+
+pub(crate) fn allows_python(root: &Path) -> Result<bool, RepositoryError> {
+    let local = root.join("docket.toml");
+    if let Some(config) = read::<PythonPolicy>(&local)? {
+        return Ok(config.allow_python);
+    }
+    if root.join(".git").is_file() {
+        let main = Repository::main_checkout(root)?;
+        return Ok(read::<PythonPolicy>(&main.join("docket.toml"))?
+            .unwrap_or_default()
+            .allow_python);
+    }
+    Ok(false)
+}
+
+#[derive(Default, Deserialize)]
 struct BranchConfig {
     work_branch: Option<String>,
     #[serde(flatten)]

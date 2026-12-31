@@ -412,6 +412,18 @@ fn validate(root: &Path, all: bool) -> Report {
         warnings.push("foreman check rejects the stage key; switch hooks to docket check".into());
     }
     let legacy_skipped = check_documents(root, all, repo.as_ref(), &mut errors, &mut warnings);
+    match crate::guard::python::additions(root, all) {
+        Ok(paths) => errors.extend(paths.into_iter().map(|file| Finding {
+            file,
+            reason: crate::guard::python::NEW_PYTHON.into(),
+            command: None,
+        })),
+        Err(reason) => errors.push(Finding {
+            file: ".".into(),
+            reason,
+            command: None,
+        }),
+    }
     Report {
         legacy_skipped,
         foreign_blockers,

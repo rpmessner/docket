@@ -1,0 +1,305 @@
+mod syntax;
+
+use super::python;
+use std::path::{Path, PathBuf};
+
+const COMPUTED: char = '\0';
+const PROCESS_KILL: &str =
+    "pkill -f, pkill --full and killall match by name or command line; use kill <pid>.";
+const RESTORE: &str =
+    "broad git checkout/restore can discard local changes; name the files explicitly.";
+const PUSH_FORM: &str = "push a named feature branch with its destination spelled out: git push [-u] <remote> <branch>:<branch>.";
+const PROTECTED_PUSH: &str =
+    "main and master are protected; push a feature branch and open a pull request.";
+
+pub(super) fn check(source: &str, cwd: &Path) -> Result<(), String> {
+    syntax::inspect(source, &mut cwd.to_owned(), 0)
+}
+
+fn limit(depth: usize) -> Result<(), String> {
+    if depth >= 64 {
+        return Err("shell command is too deeply nested to check".into());
+    }
+    Ok(())
+}
+
+fn invocation(name: &str, args: &[&str], cwd: &mut PathBuf, depth: usize) -> Result<(), String> {
+    limit(depth)?;
+    if name.contains(COMPUTED) {
+        return Err("use a literal executable name so docket can check the command".into());
+    }
+    let program = Path::new(name)
+        .file_name()
+        .and_then(|p| p.to_str())
+        .unwrap_or(name);
+    let depth = depth.saturating_add(1);
+    match program {
+        "rm" if name == "rm" => Err(
+            "bare rm is blocked; use /usr/bin/rm only for explicit, intentional throwaway deletes."
+                .into(),
+        ),
+        "killall" => Err(PROCESS_KILL.into()),
+        "pkill"
+            if flags(args)
+                .any(|flag| flag == "--full" || short(flag, 'f') || flag.contains(COMPUTED)) =>
+        {
+            Err(PROCESS_KILL.into())
+        }
+        "git" => git(args, cwd),
+        "cd" if name == "cd" => {
+            let path = match args {
+                [] => std::env::home_dir(),
+                ["-"] => std::env::var_os("OLDPWD").map(PathBuf::from),
+                _ => args
+                    .iter()
+                    .rfind(|arg| !arg.starts_with('-'))
+                    .map(|path| directory(cwd, path)),
+            };
+            if let Some(path) = path
+                && (path.is_dir() || path.as_os_str().as_encoded_bytes().contains(&0))
+            {
+                *cwd = path;
+            }
+            Ok(())
+        }
+        "bash" | "sh" | "dash" | "zsh" | "ksh" => shell_args(args, cwd, depth),
+        "eval" => inline(&args.join(" "), cwd, depth),
+        "find" => {
+            for (i, _) in args
+                .iter()
+                .enumerate()
+                .filter(|(_, flag)| matches!(**flag, "-exec" | "-execdir" | "-ok" | "-okdir"))
+            {
+                let words = args.get(i.saturating_add(1)..).unwrap_or_default();
+                let len = words
+                    .iter()
+                    .take_while(|arg| !matches!(**arg, ";" | "+"))
+                    .count();
+                if let Some((cmd, args)) = words.get(..len).and_then(<[_]>::split_first) {
+                    invocation(cmd, args, &mut cwd.clone(), depth)?;
+                }
+            }
+            Ok(())
+        }
+        "command" | "exec" | "env" | "sudo" | "doas" | "nice" | "nohup" | "setsid" | "stdbuf"
+        | "xargs" => wrapper(program, args, cwd, depth),
+        _ => Ok(()),
+    }
+}
+
+fn directory(cwd: &Path, path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = std::env::home_dir()
+    {
+        return home.join(rest);
+    }
+    cwd.join(path)
+}
+
+fn shell_args(mut args: &[&str], cwd: &Path, depth: usize) -> Result<(), String> {
+    while let Some((&flag, tail)) = args.split_first() {
+        if flag == "--" || !flag.starts_with('-') {
+            break;
+        }
+        if short(flag, 'c') {
+            return inline(tail.first().ok_or("missing shell -c command")?, cwd, depth);
+        }
+        args = if matches!(flag, "-o" | "-O" | "--rcfile" | "--init-file") {
+            tail.get(1..).unwrap_or_default()
+        } else {
+            tail
+        };
+    }
+    Ok(())
+}
+
+fn inline(source: &str, cwd: &Path, depth: usize) -> Result<(), String> {
+    if source.contains(COMPUTED) {
+        return Err("use literal shell text so docket can check the command".into());
+    }
+    syntax::inspect(source, &mut cwd.to_owned(), depth)
+}
+
+fn wrapper(program: &str, args: &[&str], cwd: &Path, depth: usize) -> Result<(), String> {
+    if program == "command"
+        && flags(args)
+            .take_while(|a| a.starts_with('-'))
+            .any(|arg| matches!(arg, "-v" | "-V"))
+    {
+        return Ok(());
+    }
+    let mut cwd = cwd.to_owned();
+    let mut remaining = args;
+    while let Some((&arg, rest)) = remaining.split_first() {
+        remaining = rest;
+        if arg == "--" {
+            break;
+        }
+        if program == "env" {
+            if let Some(script) = arg
+                .strip_prefix("--split-string=")
+                .or_else(|| arg.strip_prefix("-S").filter(|rest| !rest.is_empty()))
+            {
+                return inline(script, &cwd, depth);
+            }
+            if matches!(arg, "-S" | "--split-string") {
+                return inline(
+                    rest.first().ok_or("missing env --split-string value")?,
+                    &cwd,
+                    depth,
+                );
+            }
+            if let Some(dir) = arg.strip_prefix("--chdir=") {
+                cwd = directory(&cwd, dir);
+                continue;
+            }
+            if matches!(arg, "-C" | "--chdir") {
+                let (dir, tail) = rest.split_first().ok_or("missing env --chdir directory")?;
+                cwd = directory(&cwd, dir);
+                remaining = tail;
+                continue;
+            }
+            if arg.contains('=') && !arg.starts_with('-') {
+                continue;
+            }
+        }
+        if !arg.starts_with('-') {
+            return invocation(arg, rest, &mut cwd, depth);
+        }
+        let takes_value = match program {
+            "env" => matches!(arg, "-u" | "--unset"),
+            "sudo" | "doas" => matches!(arg, "-u" | "--user" | "-g" | "--group" | "-C" | "-D"),
+            "exec" => arg == "-a",
+            "nice" => matches!(arg, "-n" | "--adjustment"),
+            "stdbuf" => matches!(arg, "-i" | "-o" | "-e"),
+            "xargs" => matches!(arg, "-a" | "-d" | "-E" | "-I" | "-L" | "-n" | "-P" | "-s"),
+            _ => false,
+        };
+        if takes_value && let Some((_, tail)) = remaining.split_first() {
+            remaining = tail;
+        }
+    }
+    if let Some((&cmd, args)) = remaining.split_first() {
+        return invocation(cmd, args, &mut cwd, depth);
+    }
+    Ok(())
+}
+
+fn flags<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    args.iter().copied().take_while(|arg| *arg != "--")
+}
+
+fn short(flag: &str, letter: char) -> bool {
+    flag.strip_prefix('-').is_some_and(|value| {
+        value.contains(letter) && value.bytes().all(|byte| byte.is_ascii_alphabetic())
+    })
+}
+
+fn git(mut args: &[&str], cwd: &Path) -> Result<(), String> {
+    let mut dir = cwd.to_owned();
+    let mut other_checkout = false;
+    while let Some((&flag, tail)) = args.split_first() {
+        if !flag.starts_with('-') {
+            break;
+        }
+        args = tail;
+        match flag {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                let (value, rest) = args.split_first().ok_or("missing Git option value")?;
+                args = rest;
+                if flag == "-C" {
+                    if !value.is_empty() {
+                        dir = directory(&dir, value);
+                    }
+                } else if flag != "-c" || !value.starts_with("user.") {
+                    other_checkout = true;
+                }
+            }
+            "--" => break,
+            "--no-pager" | "--paginate" | "-p" | "-P" | "--no-optional-locks" => {}
+            _ => other_checkout = true,
+        }
+    }
+    let Some((&verb, args)) = args.split_first() else {
+        return Ok(());
+    };
+    let has = |long, letter| flags(args).any(|arg| arg == long || short(arg, letter));
+    let broad = args
+        .iter()
+        .any(|arg| matches!(*arg, "." | "./" | ":/" | ":(top)" | ":(top)."));
+    let computed = args.iter().any(|arg| arg.contains(COMPUTED));
+    let refusal = match verb {
+        "reset" if flags(args).any(|arg| arg == "--hard" || arg.contains(COMPUTED)) => {
+            "git reset --hard destroys worktree state."
+        }
+        "clean" if has("--force", 'f') || computed => {
+            "git clean with force can delete untracked work."
+        }
+        "branch"
+            if (has("--delete", 'd') && has("--force", 'f'))
+                || flags(args).any(|arg| short(arg, 'D'))
+                || computed =>
+        {
+            "git branch -D force-deletes branches."
+        }
+        "checkout" | "restore" if broad || computed => RESTORE,
+        "push" => return push(args),
+        "add" | "commit" => {
+            // Commit messages and their expansions do not change the staged paths.
+            if other_checkout
+                || dir.as_os_str().as_encoded_bytes().contains(&0)
+                || (verb == "add" && computed)
+            {
+                return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
+            }
+            return python::git_write(&dir, verb, args);
+        }
+        _ if verb.contains(COMPUTED) => {
+            "use a literal Git subcommand so docket can check the command."
+        }
+        _ => return Ok(()),
+    };
+    Err(refusal.into())
+}
+
+fn push(args: &[&str]) -> Result<(), String> {
+    let protected = |name: &str| {
+        matches!(
+            name,
+            "main" | "master" | "refs/heads/main" | "refs/heads/master"
+        )
+    };
+    if args.iter().any(|arg| {
+        protected(
+            arg.trim_start_matches('+')
+                .rsplit(':')
+                .next()
+                .unwrap_or_default(),
+        )
+    }) {
+        return Err(PROTECTED_PUSH.into());
+    }
+    let args = if let ["-u" | "--set-upstream", args @ ..] = args {
+        args
+    } else {
+        args
+    };
+    if let [remote, refspec] = args
+        && !remote.is_empty()
+        && !remote.starts_with('-')
+        && remote
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && let Some((from, to)) = refspec.split_once(':')
+        && from == to
+        && to != "HEAD"
+        && !to.is_empty()
+        && !to.starts_with('-')
+        && to
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+    {
+        return Ok(());
+    }
+    Err(PUSH_FORM.into())
+}

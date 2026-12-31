@@ -1,0 +1,365 @@
+mod support;
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use std::{
+        fs,
+        io::Write as _,
+        path::Path,
+        process::{Command, Output, Stdio},
+    };
+
+    #[derive(Deserialize)]
+    struct Reply {
+        decision: String,
+        reason: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Report {
+        errors: Vec<Finding>,
+    }
+
+    #[derive(Deserialize)]
+    struct Finding {
+        file: String,
+    }
+
+    fn docket(root: &Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
+        cmd.current_dir(root).envs(super::support::sandbox(root));
+        cmd
+    }
+
+    fn hook(root: &Path, payload: &str) -> Output {
+        let mut child = docket(root)
+            .arg("guard")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(payload.as_bytes()).unwrap();
+        drop(stdin);
+        child.wait_with_output().unwrap()
+    }
+
+    fn put(path: impl AsRef<Path>, text: &str) {
+        fs::File::create(path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+
+    fn stderr(out: &Output) -> &str {
+        std::str::from_utf8(&out.stderr).unwrap()
+    }
+
+    fn shell(root: &Path, command: &str) -> Output {
+        let command = serde_json::to_string(command).unwrap();
+        hook(
+            root,
+            &format!(r#"{{"tool_name":"Bash","tool_input":{{"command":{command}}}}}"#),
+        )
+    }
+
+    fn write_hook(root: &Path, path: &str) -> Output {
+        let path = serde_json::to_string(path).unwrap();
+        hook(
+            root,
+            &format!(r#"{{"tool_name":"Write","tool_input":{{"file_path":{path}}}}}"#),
+        )
+    }
+
+    #[test]
+    fn shell_rules_cover_destructive_commands_and_safe_neighbors() {
+        let dir = tempfile::tempdir().unwrap();
+        for (command, reason) in [
+            ("git reset --hard", "git reset --hard"),
+            ("git clean -dfx", "git clean with force"),
+            ("git clean --force", "git clean with force"),
+            ("git branch -D old", "git branch -D"),
+            ("git branch -d -f old", "git branch -D"),
+            ("git branch -fd old", "git branch -D"),
+            ("git checkout -- .", "broad git checkout/restore"),
+            ("git restore .", "broad git checkout/restore"),
+            ("git push origin main", "main and master are protected"),
+            (
+                "git -C /tmp push origin HEAD:refs/heads/master",
+                "main and master are protected",
+            ),
+            ("git push --all origin", "push a named feature branch"),
+            ("pkill -9 -f process", "use kill <pid>"),
+            ("/usr/bin/pkill --full process", "use kill <pid>"),
+            ("killall process", "use kill <pid>"),
+            ("rm junk", "use /usr/bin/rm"),
+            (
+                "env MODE=test nice -n 19 git reset --hard",
+                "git reset --hard",
+            ),
+            ("true && (git re'set' --hard)", "git reset --hard"),
+            ("printf '%s' \"$(git reset --hard)\"", "git reset --hard"),
+            ("bash -lc 'rm junk'", "use /usr/bin/rm"),
+            ("bash <<'EOF'\ngit reset --hard\nEOF", "git reset --hard"),
+            ("find . -name junk -exec rm {} +", "use /usr/bin/rm"),
+            ("r\\\nm junk", "use /usr/bin/rm"),
+            ("$'\\x72m' junk", "use /usr/bin/rm"),
+        ] {
+            let out = shell(dir.path(), command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains(reason), "{command}: {out:?}");
+        }
+        for command in [
+            "git status",
+            "git reset --soft HEAD~1",
+            "git clean -nd",
+            "git branch -d old",
+            "git branch -f feature",
+            "git checkout feature",
+            "git checkout -- one.txt",
+            "git restore --source HEAD one.txt",
+            "git push -u origin feat/topic:feat/topic",
+            "pkill -x process",
+            "kill 123",
+            "/usr/bin/rm disposable",
+            "echo 'git reset --hard; rm junk; killall process'",
+            "git commit -m 'Describe git reset --hard'",
+            "command -v rm",
+            "printf '%s' '--full' # pkill -f process",
+            "ls -l | head -n 2",
+            "tee sample <<'EOF'\ngit reset --hard\nEOF",
+        ] {
+            let out = shell(dir.path(), command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn the_other_harnesses_check_shell_and_file_tools() {
+        let dir = repo();
+        let root = dir.path();
+        for (payload, code) in [
+            (
+                r#"{"toolName":"bash","input":{"command":"pkill -f job"}}"#,
+                2,
+            ),
+            (r#"{"toolName":"write","input":{"path":"new.py"}}"#, 2),
+            (r#"{"toolName":"edit","input":{"path":"existing.py"}}"#, 0),
+            (
+                r#"{"tool_name":"exec_command","tool_input":{"cmd":"rm junk"}}"#,
+                2,
+            ),
+            (
+                r#"{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Add File: new.py\n+content\n*** End Patch"}}"#,
+                2,
+            ),
+            (
+                r#"{"tool_name":"apply_patch","tool_input":"*** Begin Patch\n*** Update File: existing.py\n@@\n-old\n+new\n*** End Patch"}"#,
+                0,
+            ),
+            (
+                r#"{"tool_name":"apply_patch","tool_input":{"input":"*** Begin Patch\n*** Update File: existing.py\n*** Move to: moved.py\n*** End Patch"}}"#,
+                2,
+            ),
+            (
+                r#"{"tool_name":"Read","tool_input":{"file_path":"new.py"}}"#,
+                0,
+            ),
+            (r#"{"tool_name":"Bash","tool_input":{}}"#, 2),
+            ("not JSON", 2),
+        ] {
+            let out = hook(root, payload);
+            assert_eq!(out.status.code(), Some(code), "{payload}: {out:?}");
+        }
+        let uri = serde_json::to_string(&format!("file://{}/new%2Epy", root.display())).unwrap();
+        let file = format!(r#"{{"toolCall":{{"name":"write_file","args":{{"Path":{uri}}}}}}}"#);
+        for (payload, decision) in [
+            (
+                r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"git push origin main"}}}"#,
+                "deny",
+            ),
+            (
+                r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"git status"}}}"#,
+                "allow",
+            ),
+            (&file, "deny"),
+            (
+                r#"{"toolCall":{"name":"run_command","args":{"CommandLine":42}}}"#,
+                "deny",
+            ),
+            (
+                r#"{"toolCall":{"name":"edit_file","args":{"Path":"existing.py"}}}"#,
+                "allow",
+            ),
+        ] {
+            let out = hook(root, payload);
+            assert!(out.status.success(), "{out:?}");
+            let response: Reply = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(response.decision, decision, "{out:?}");
+            assert_eq!(response.reason.is_some(), decision == "deny", "{out:?}");
+        }
+    }
+
+    #[test]
+    fn guard_checks_the_checkout_named_in_the_payload() {
+        let dir = repo();
+        let outside = tempfile::tempdir().unwrap();
+        let checkout = serde_json::to_string(dir.path()).unwrap();
+        let event =
+            format!(r#"{{"toolName":"edit","input":{{"path":"new.py"}},"cwd":{checkout}}}"#);
+        let out = hook(outside.path(), &event);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("new.py"), "{out:?}");
+        put(dir.path().join("new.py"), "# new\n");
+        let event = format!(
+            r#"{{"tool_name":"exec_command","tool_input":{{"cmd":"git add .","workdir":{checkout}}}}}"#
+        );
+        let out = hook(outside.path(), &event);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("new.py"), "{out:?}");
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        fs::create_dir(dir.path().join("tickets")).unwrap();
+        put(dir.path().join("docket.toml"), "prefix = 'app'\n");
+        put(dir.path().join("existing.py"), "# preexisting\n");
+        git(dir.path(), &["add", "docket.toml", "existing.py"]);
+        git(dir.path(), &["commit", "-qm", "seed"]);
+        dir
+    }
+
+    #[test]
+    fn check_rejects_staged_python_but_allows_changes_to_existing_python() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("existing.py"), "# edited\n");
+        put(root.join("new.py"), "# new\n");
+        git(root, &["add", "existing.py", "new.py"]);
+        let check = || docket(root).args(["check", "--json"]).output().unwrap();
+        let out = check();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let reply: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            reply
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["new.py"],
+            "{out:?}"
+        );
+        git(root, &["restore", "--staged", "new.py"]);
+        assert!(check().status.success());
+        let all = docket(root)
+            .args(["check", "--all", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(all.status.code(), Some(2), "{all:?}");
+        fs::remove_file(root.join("new.py")).unwrap();
+        assert!(
+            docket(root)
+                .args(["check", "--all"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+
+    #[test]
+    fn python_hook_checks_the_destination_and_git_selection() {
+        let dir = repo();
+        let root = dir.path();
+        fs::create_dir(root.join("scripts")).unwrap();
+        put(root.join("scripts/new file.py"), "# new\n");
+        put(root.join("ignored.py"), "# ignored\n");
+        put(root.join(".gitignore"), "ignored.py\n");
+        put(root.join("ok.rs"), "// fine\n");
+        for command in [
+            "git add .",
+            "git add -A",
+            "git add -N scripts",
+            "touch not-yet.py && git add not-yet.py",
+            "git add -f ignored.py",
+            "git add -- 'scripts/*.py'",
+            "git -C scripts add .",
+            "cd scripts && git add .",
+            "cd missing; git add .",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(
+                stderr(&out).contains("allow_python = true"),
+                "{command}: {out:?}"
+            );
+        }
+        for command in [
+            "git add existing.py ok.rs",
+            "git add -u",
+            "git add --dry-run .",
+            "git commit -m message",
+        ] {
+            let out = shell(root, command);
+            assert!(out.status.success(), "{command}: {out:?}");
+        }
+        for (path, code) in [
+            ("missing/dir/new.py", 2),
+            ("scripts/new file.py", 2),
+            ("existing.py", 0),
+            ("new.rs", 0),
+        ] {
+            let out = write_hook(root, path);
+            assert_eq!(out.status.code(), Some(code), "{path}: {out:?}");
+        }
+        git(root, &["add", "-N", "scripts"]);
+        for command in [
+            "git commit -m message",
+            "git commit -am message",
+            "git add scripts",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+        }
+        git(root, &["add", "scripts"]);
+        let out = shell(root, "git commit -m message");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    }
+
+    #[test]
+    fn repo_opt_in_allows_python_in_hooks_and_check() {
+        let dir = repo();
+        let root = dir.path();
+        put(
+            root.join("docket.toml"),
+            "prefix = 'app'\nallow_python = true\n",
+        );
+        assert!(write_hook(root, "new.py").status.success());
+        put(root.join("new.py"), "# new\n");
+        assert!(shell(root, "git add .").status.success());
+        git(root, &["add", "new.py"]);
+        assert!(shell(root, "git commit -m message").status.success());
+        let out = docket(root).args(["check", "--all"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(shell(root, "git clean -f").status.code(), Some(2));
+    }
+}

@@ -1,8 +1,34 @@
-//! Machine contract only. No repository discovery, record reads or policy decisions.
-use crate::{args, catalog, output, ui};
+//! `PreToolUse` hook output and the existing machine path contract.
+use crate::{CliError, args, catalog, output, ui};
 use docket_core::store_paths as stores;
 use serde::Serialize;
-use std::{io, path::PathBuf};
+use std::{env, io, path::PathBuf, process::ExitCode};
+
+pub(super) fn pre_tool_use() -> Result<ExitCode, CliError> {
+    #[derive(Serialize)]
+    struct Reply {
+        decision: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    }
+    let payload: docket_core::guard::HookEvent = serde_json::from_reader(io::stdin().lock())
+        .map_err(|err| crate::usage(&format!("invalid PreToolUse JSON: {err}")))?;
+    let decision = payload.evaluate(&env::current_dir()?);
+    if decision.antigravity {
+        output::json(&Reply {
+            decision: if decision.refusal.is_some() {
+                "deny"
+            } else {
+                "allow"
+            },
+            reason: decision.refusal,
+        })
+        .map_err(CliError::Stdout)?;
+    } else if let Some(reason) = decision.refusal {
+        return Err(crate::usage(&reason).into());
+    }
+    Ok(ExitCode::SUCCESS)
+}
 
 #[derive(Serialize)]
 struct Facts {
