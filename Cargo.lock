@@ -1323,6 +1323,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "image",
+ "jiff",
  "nix",
  "notify",
  "notify-rust",
