@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io,
+    io::{self, Write},
     path::Path,
 };
 
@@ -76,17 +76,18 @@ pub(super) fn record_install(sha: &str) -> io::Result<()> {
     if !full_sha(sha) {
         return Ok(());
     }
-    docket_platform::data_dir()
-        .and_then(|dir| {
-            let lock = publication_lock(&dir)?;
-            lock.lock()?;
-            record_verified(&dir, &dir.join("install-receipt.json"), sha).map(drop)
-        })
-        .map_err(|error| {
-            io::Error::other(format!(
-                "Docket installed, but could not record its revision: {error}"
-            ))
-        })
+    let result = docket_platform::data_dir().and_then(|dir| {
+        let lock = publication_lock(&dir)?;
+        lock.lock()?;
+        record_verified(&dir, &dir.join("install-receipt.json"), sha).map(drop)
+    });
+    if let Err(error) = result {
+        writeln!(
+            io::stderr().lock(),
+            "Warning: Docket installed, but could not record its revision: {error}"
+        )?;
+    }
+    Ok(())
 }
 
 fn record_verified(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {

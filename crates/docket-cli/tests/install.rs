@@ -238,6 +238,21 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn unreadable_revision_does_not_fail_a_successful_install() {
+        let f = Fixture::new();
+        let data = f.root.join(".local/share/docket");
+        fs::create_dir_all(&data).unwrap();
+        let receipt = data.join("install-receipt.json");
+        write(&receipt, "corrupt");
+        f.stub_cargo("exit 0");
+        let out = f.install(&[]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("could not record its revision"));
+        assert_eq!(fs::read_to_string(receipt).unwrap(), "corrupt");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn legacy_install_retires_only_managed_schedules_and_requires_the_recorded_link() {
         let f = Fixture::new();
         let updater = f.updater();
