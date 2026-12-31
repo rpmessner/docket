@@ -217,8 +217,18 @@ impl Shell {
     fn results(&self) -> Results {
         let mut results = Results::default();
         let filters = self.filters();
+        let epic = self.home_epic();
         for repo in self.ticket_repos() {
-            let rows = self.ticket_rows(repo);
+            if epic.is_some_and(|(project, _)| project.root != repo.root) {
+                continue;
+            }
+            let mut rows = self.ticket_rows(repo);
+            if epic.is_some() {
+                rows.retain(|row| {
+                    repo.get(&row.id)
+                        .is_some_and(|ticket| Self::epic_includes(epic, repo, ticket))
+                });
+            }
             let indices = filters.select(&rows);
             results.total = results.total.saturating_add(rows.len());
             results.matches = results.matches.saturating_add(indices.len());
@@ -357,6 +367,7 @@ impl Shell {
                 .into(),
         )
         .px_2()
+        .when(self.compact_bar(), Styled::px_1)
         .map(crate::hit!("List status menu"))
         .aria_expanded(search.status_open)
         .track_focus(&search.status_focus)

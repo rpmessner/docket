@@ -267,7 +267,10 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let mut view = Viewport::default();
     let mut requested = None;
     let empty = Repository::load(root.path()).expect("empty repo");
-    assert!(view.prepare(&empty, None, &mut requested, None).is_none());
+    assert!(
+        view.prepare(&empty, None, &mut requested, None, None)
+            .is_none()
+    );
     assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
     for id in ["test-1", "test-2"] {
         let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
@@ -292,12 +295,18 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     }
     let repo = Repository::load(root.path()).expect("repo");
     view.invalidate();
-    assert!(view.prepare(&repo, None, &mut requested, None).is_none());
+    assert!(
+        view.prepare(&repo, None, &mut requested, None, None)
+            .is_none()
+    );
     assert_eq!(requested.as_deref(), Some("test-2"));
     view.framing = Framing::Manual(Camera::default());
     assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
-    assert!(view.prepare(&empty, None, &mut requested, None).is_some());
+    assert!(
+        view.prepare(&empty, None, &mut requested, None, None)
+            .is_some()
+    );
     assert!(matches!(view.framing, Framing::Opening));
     assert_eq!(view.gesture, State::Idle);
 }
@@ -335,7 +344,7 @@ fn waiting_light_follows_the_saved_ready_column() {
             saved_columns: true,
             ..Viewport::default()
         };
-        viewport.prepare(&repo, None, &mut None, None);
+        viewport.prepare(&repo, None, &mut None, None, None);
         let diagram = viewport.diagram().expect("epic");
         let card = diagram.cards.first().expect("child");
         (

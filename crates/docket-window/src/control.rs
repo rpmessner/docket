@@ -414,6 +414,10 @@ impl Shell {
         else {
             return;
         };
+        let epic = self
+            .home_epic()
+            .filter(|(project, _)| project.root == repo.root)
+            .map(|(_, epic)| epic.id.clone());
         let card_live = self.open_build.card_live(self.live.as_ref());
         self.graph.saved_columns = self.saved_columns_view();
         if self.screen.graph()
@@ -422,6 +426,7 @@ impl Shell {
                 card_live.as_deref(),
                 &mut self.selected,
                 model.stages.get(&repo.root),
+                epic.as_deref(),
             )
         {
             self.cancelled(cancelled);
@@ -438,10 +443,18 @@ impl Shell {
         ) {
             return self.decision_transition(event, target);
         }
-        let target = if event == Event::ShowGraph && target.is_none() && self.home_finder() {
-            self.home_epic()
-                .map(|(repo, epic)| (repo.root.clone(), epic.id.clone()))
-                .and_then(|(root, id)| self.target_project(&root).then_some(id))
+        let target = if event == Event::ShowGraph
+            && let Some((repo, epic)) = self.home_epic()
+        {
+            if target.as_ref().is_some_and(|id| id != &epic.id) {
+                return Err("Clear the epic filter first.".into());
+            }
+            if self.screen == State::Graph && self.selected.as_deref() == Some(&epic.id) {
+                None // Re-clicking the current tab keeps the camera and selection.
+            } else {
+                let (root, id) = (repo.root.clone(), epic.id.clone());
+                self.target_project(&root).then_some(id)
+            }
         } else {
             target
         };
@@ -481,9 +494,6 @@ impl Shell {
             self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
-        if result.is_ok() && matches!(event, Event::Home | Event::Switch | Event::ShowList) {
-            self.home.epic = None;
-        }
         self.log_transition(
             from,
             event,
@@ -494,6 +504,7 @@ impl Shell {
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
         if event == Event::Switch {
+            self.clear_epics();
             self.graph = graph::Viewport::default();
         } else if event == Event::ShowGraph && target.is_some() {
             self.graph.invalidate();
