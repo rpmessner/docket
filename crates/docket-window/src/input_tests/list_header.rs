@@ -338,12 +338,9 @@ fn shared_header_fits_with_notices() {
         s.shell.update(&mut s.app, |shell, cx| {
             crate::pulls::tests::seed_pull_outage(&mut shell.pulls, &root);
             shell.model.as_mut().unwrap().requests = vec![request];
-            shell.update.state = crate::update::State::Aged;
-            shell.update.days = 3;
             cx.notify();
         });
         s.draw();
-        let pill = "Ready for 3 days · Relaunch to update";
         for view in ["Board", "List", "Graph"] {
             s.click_target(view);
             if view == "Graph" {
@@ -356,7 +353,6 @@ fn shared_header_fits_with_notices() {
                 "Graph",
                 "Epic filter",
                 "1 repo request",
-                pill,
                 "Pull details unavailable",
             ];
             let mut edge = header.left();

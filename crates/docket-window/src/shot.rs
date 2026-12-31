@@ -68,7 +68,6 @@ impl Shell {
             wakes: self.wakes.clone(),
             connections: std::mem::take(&mut self.connections),
             scroll: self.scroll.copy(),
-            update: self.update.snapshot(),
             revision: self.revision.clone(),
             ..Self::empty(None)
         };

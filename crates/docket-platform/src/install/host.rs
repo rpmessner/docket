@@ -17,6 +17,7 @@ use std::{
 pub(super) fn run(
     cli_only: bool,
     preflight: impl FnOnce(&Path) -> io::Result<()>,
+    record_install: impl FnOnce(&str) -> io::Result<()>,
 ) -> io::Result<ExitCode> {
     let macos = cfg!(target_os = "macos");
     if macos && cli_only {
@@ -38,11 +39,13 @@ pub(super) fn run(
     }
     let cargo_root = home.join(".cargo");
     if macos {
-        mac::install(&home, &cargo_root, &updater)?;
+        let commit = mac::install(&home, &cargo_root, &updater)?;
+        record_install(&commit)?;
         return Ok(ExitCode::SUCCESS);
     }
     let cli = cargo_root.join("bin/docket");
-    let mut build = cargo();
+    let commit = revision()?;
+    let mut build = cargo(&commit);
     if cli.is_symlink() {
         if !managed_update_link(&cli, &updater, "bin/docket") {
             return Err(io::Error::other(format!(
@@ -56,15 +59,39 @@ pub(super) fn run(
         build.arg("--no-default-features");
     }
     let status = build.status()?;
+    if status.success() && !cli_only {
+        if revision()? != commit {
+            return Err(io::Error::other("Checkout changed during install"));
+        }
+        record_install(&commit)?;
+    }
     Ok(ExitCode::from(
         u8::try_from(status.code().unwrap_or(1)).unwrap_or(1),
     ))
 }
 
-fn cargo() -> Command {
+fn cargo(commit: &str) -> Command {
     let mut command = Command::new("cargo");
-    command.args(["install", "--path", "crates/docket-cli", "--locked"]);
     command
+        .args(["install", "--path", "crates/docket-cli", "--locked"])
+        .env("DOCKET_SOURCE_SHA", commit);
+    command
+}
+
+fn revision() -> io::Result<String> {
+    let commit = text(Command::new("git").args(["rev-parse", "HEAD"]))?;
+    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(io::Error::other("invalid Git revision"));
+    }
+    Ok(commit)
+}
+
+fn text(command: &mut Command) -> io::Result<String> {
+    let output = command.output()?;
+    check(command, output.status)?;
+    String::from_utf8(output.stdout)
+        .map(|text| text.trim().into())
+        .map_err(io::Error::other)
 }
 
 fn check(command: &Command, status: ExitStatus) -> io::Result<()> {

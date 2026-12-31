@@ -193,7 +193,6 @@ impl Shell {
                 )
             })
             .children(self.request_control_in_header(t, compact, cx))
-            .children(self.update_pill_in_header(t, compact, cx))
             .children(
                 (!watched)
                     .then(|| self.board_pull_notice(t, compact, cx))

@@ -1,9 +1,9 @@
-//! The desktop coordinator supplies the verified integration commit after install.
-//! Neither the reader nor the window consults the runtime checkout.
+//! Local install revision used by the CLI and window. The checked installer
+//! records it after installation; the coordinator can also confirm a relaunch.
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io,
     path::Path,
 };
 
@@ -59,18 +59,6 @@ fn publication_lock(dir: &Path) -> io::Result<File> {
         .open(dir.join("install-receipt.lock"))
 }
 
-fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
-    check_source_sha(sha)?;
-    let lock = publication_lock(dir)?;
-    lock.lock()?;
-    if super::ui::running_sha()?.sha() != Some(sha) {
-        return Err(io::Error::other(
-            "running window did not confirm the installed revision",
-        ));
-    }
-    record_verified(dir, path, sha)
-}
-
 pub(super) fn publish_relaunch(
     dir: &Path,
     sha: &str,
@@ -81,6 +69,24 @@ pub(super) fn publish_relaunch(
     lock.try_lock().map_err(io::Error::from)?;
     confirm()?;
     record_verified(dir, &dir.join("install-receipt.json"), sha).map(drop)
+}
+
+pub(super) fn record_install(sha: &str) -> io::Result<()> {
+    // SHA-256 Git checkouts can install, but the revision protocol uses SHA-1 IDs.
+    if !full_sha(sha) {
+        return Ok(());
+    }
+    docket_platform::data_dir()
+        .and_then(|dir| {
+            let lock = publication_lock(&dir)?;
+            lock.lock()?;
+            record_verified(&dir, &dir.join("install-receipt.json"), sha).map(drop)
+        })
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Docket installed, but could not record its revision: {error}"
+            ))
+        })
 }
 
 fn record_verified(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
@@ -105,27 +111,6 @@ fn record_verified(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
     Ok(receipt)
 }
 
-pub(super) fn run(args: &[String]) -> io::Result<()> {
-    let dir = docket_platform::data_dir()?;
-    let path = dir.join("install-receipt.json");
-    let receipt = match args {
-        [format] if format == "--json" => {
-            read(&path)?.ok_or_else(|| io::Error::other("no verified desktop install"))?
-        }
-        [verb, sha] if verb == "publish" => publish(&dir, &path, sha)?,
-        _ => {
-            return Err(super::usage(
-                "expected install-receipt --json or install-receipt publish SHA",
-            ));
-        }
-    };
-    writeln!(
-        io::stdout().lock(),
-        "{}",
-        serde_json::to_string(&receipt).map_err(io::Error::other)?
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +126,22 @@ mod tests {
             let saved = read(&path).expect("read").expect("receipt");
             assert_eq!(saved.generation, expected);
             assert_eq!(&saved.source_sha, sha);
+        }
+    }
+
+    #[test]
+    fn invalid_receipt_never_restarts_the_counter() {
+        let dir = tempfile::tempdir().expect("data dir");
+        let path = dir.path().join("receipt");
+        for invalid in [
+            "{",
+            r#"{"version":2,"generation":1,"source_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            r#"{"version":1,"generation":0,"source_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            r#"{"version":1,"generation":1,"source_sha":"abc"}"#,
+        ] {
+            fs::write(&path, invalid).expect("fixture");
+            assert!(record_verified(dir.path(), &path, &"b".repeat(40)).is_err());
+            assert_eq!(fs::read_to_string(&path).expect("unchanged"), invalid);
         }
     }
 

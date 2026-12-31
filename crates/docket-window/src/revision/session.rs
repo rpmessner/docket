@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs,
     io::{self, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 const FILE: &str = "relaunch-session.json";
@@ -108,7 +108,7 @@ impl Shell {
                 local_drafts.insert(root.clone(), drafts);
             }
         }
-        if let Some(root) = self.inbox_root().map(std::path::Path::to_owned) {
+        if let Some(root) = self.inbox_root().map(Path::to_owned) {
             let drafts = collect_drafts(&self.inbox, cx);
             if !drafts.is_empty() {
                 local_drafts.insert(root, drafts);
@@ -139,6 +139,9 @@ impl Shell {
     }
 
     pub(crate) fn save_relaunch_session(&mut self, cx: &Context<Self>) -> io::Result<()> {
+        if self.inbox.has_pending_write() || self.steps.has_pending_write() {
+            return Err(io::Error::other("a draft write is still in progress"));
+        }
         let session = self.capture_relaunch_session(cx);
         session.save(self.journal.as_ref())
     }
@@ -174,7 +177,7 @@ impl Shell {
         if let Some(question) = session.question {
             self.desk.question = Some(question);
         }
-        let active_root = self.inbox_root().map(std::path::Path::to_owned);
+        let active_root = self.inbox_root().map(Path::to_owned);
         for (root, drafts) in session.local_drafts {
             let inbox = if active_root.as_ref() == Some(&root) {
                 &mut self.inbox
@@ -196,7 +199,7 @@ impl Shell {
 /// Replace one private file without exposing partial JSON.
 /// # Errors
 /// Propagates serialization, publication and durability errors.
-pub(crate) fn save_private(path: &super::Path, value: &impl Serialize) -> io::Result<()> {
+fn save_private(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(&mut file, value)?;
