@@ -417,6 +417,11 @@ fn local_count_tracks_not_now_and_reopen() {
         store.show(&id).unwrap().header.status,
         question::State::Open
     );
+    // A failed Herdr delivery is counted separately from the reopened question.
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.settle_notice(&id, Ok(()));
+    });
+    s.draw();
     s.bounds("1 needs you");
     s.open_project_picker();
     s.bounds("alpha badge 1");
