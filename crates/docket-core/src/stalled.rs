@@ -33,22 +33,14 @@ pub const GATE_STALL_LIMIT_SECS: i64 = 45 * 60;
 
 impl GateActivity {
     #[must_use]
-    pub fn from_platform(activity: docket_platform::gate_locks::GateActivity) -> Self {
-        let kind = match activity.kind {
-            docket_platform::gate_locks::GateKind::BlockedOnLock => GateStallKind::BlockedOnLock,
-            docket_platform::gate_locks::GateKind::RunningGate => GateStallKind::RunningGate,
-        };
-        let worktree = activity
-            .holder
-            .worktree
-            .map(|path| path.display().to_string());
+    pub fn from_platform(activity: docket_platform::gate_processes::RunningGate) -> Self {
         Self {
-            kind,
+            kind: GateStallKind::RunningGate,
             started_at_secs: activity.started_at_secs,
             holder: GateHolder {
-                pid: activity.holder.pid,
-                command: activity.holder.command,
-                worktree,
+                pid: activity.pid,
+                command: activity.command,
+                worktree: activity.worktree.map(|path| path.display().to_string()),
             },
         }
     }

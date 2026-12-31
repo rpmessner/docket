@@ -1025,7 +1025,7 @@ esac
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn fresh_flock_waiter_stays_building_until_gate_limit_and_works_without_lock() {
+    fn fresh_running_gate_stays_building_before_the_limit() {
         use std::{
             io::{BufRead, BufReader},
             process::Stdio,
@@ -1034,36 +1034,28 @@ esac
         let root = dir.path();
         fixture(root);
         start(root, ROOT);
-        let lock = root.join("gate.lock");
-        let mut holder = Command::new("flock")
-            .arg(&lock)
-            .args(["sh", "-c", "echo acquired; read -r stop"])
+        fs::create_dir(root.join("scripts")).unwrap();
+        write(root.join("scripts/gate.sh"), "echo ready\nread -r stop\n");
+        let mut gate = Command::new("bash")
+            .arg("scripts/gate.sh")
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut acquired = String::new();
-        BufReader::new(holder.stdout.take().unwrap())
-            .read_line(&mut acquired)
+        let mut ready = String::new();
+        BufReader::new(gate.stdout.take().unwrap())
+            .read_line(&mut ready)
             .unwrap();
-        assert_eq!(acquired.trim(), "acquired");
-        let mut waiter = Command::new("flock")
-            .arg(&lock)
-            .arg("true")
-            .current_dir(root)
-            .spawn()
-            .unwrap();
+        assert_eq!(ready.trim(), "ready");
         let hc = format!(
             "#!/bin/sh\ncase \"$1\" in\nls) echo '{{\"terminals\":[{{\"address\":\"t8\",\"state\":\"live\"}}]}}' ;;\nget) echo '{{\"address\":\"t8\",\"state\":\"live\",\"pid\":{},\"labels\":{{\"ticket\":\"{ROOT}\"}},\"status\":{{\"state\":\"working\"}}}}' ;;\n*) exit 1 ;;\nesac\n",
-            waiter.id()
+            gate.id()
         );
         install(&root.join("hc"), &hc, 0o700);
         let during = stalled(root);
-        writeln!(holder.stdin.take().unwrap(), "release").unwrap();
-        assert!(holder.wait().unwrap().success());
-        assert!(waiter.wait().unwrap().success());
-        fs::remove_file(lock).unwrap();
+        writeln!(gate.stdin.take().unwrap(), "release").unwrap();
+        assert!(gate.wait().unwrap().success());
         assert_eq!(during.account(ROOT).kind, "building");
         assert_eq!(stalled(root).account(ROOT).kind, "building");
     }

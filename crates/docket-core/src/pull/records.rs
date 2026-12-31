@@ -68,8 +68,8 @@ pub fn is_record(path: &str) -> bool {
     under_any(path, &RECORDS)
 }
 
-/// A path inside `builds/`: the change documents `closeout.py publish` adds to every pull
-/// request. They are not part of the change, so the size risk leaves them out.
+/// A change document under `builds/` that travels with a pull request but is
+/// excluded from its size-based risk assessment.
 #[must_use]
 pub fn is_change_document(path: &str) -> bool {
     under_any(path, &[CHANGE_DOCUMENTS])
