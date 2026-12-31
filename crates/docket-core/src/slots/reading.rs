@@ -912,7 +912,7 @@ fn observe(
             if let Some(kind) = first_join {
                 record.job = kind;
             }
-            let turn = turn_evidence(&record, seen, id, working);
+            let turn = turn_evidence(&record, seen.live_builds.get(id), working, owner_stopped);
             // The foreman offer was durably recorded under this machine lock
             // after the normal rank revalidated this exact grant. It consumes
             // the grant even if the run finished before the next observation.
@@ -1212,11 +1212,11 @@ fn observation<'a>(seen: &Seen<'a>, ticket: &str) -> Option<&'a BuildObservation
 
 fn turn_evidence<'a>(
     record: &Record,
-    seen: &Seen<'a>,
-    ticket: &str,
+    terminal: Option<&'a Option<BuildObservation>>,
     working: bool,
+    owner_stopped: bool,
 ) -> TurnEvidence<'a> {
-    let build = observation(seen, ticket);
+    let build = terminal.and_then(Option::as_ref);
     let tracked = build.zip(record.terminal_turn.as_ref());
     let startup = build.and_then(|build| {
         build
@@ -1231,7 +1231,7 @@ fn turn_evidence<'a>(
         }) {
             return TurnEvidence::Stopped;
         }
-        return if let Some(turn) = startup.filter(|_| !seen.owner_stopped.contains(ticket)) {
+        return if let Some(turn) = startup.filter(|_| !owner_stopped) {
             TurnEvidence::Startup(turn)
         } else if working {
             TurnEvidence::Working
@@ -1240,7 +1240,7 @@ fn turn_evidence<'a>(
         };
     }
     if record.state == State::Starting
-        && !seen.owner_stopped.contains(ticket)
+        && !owner_stopped
         && startup.is_some_and(|turn| record.terminal_turn.as_ref() == Some(turn))
     {
         return TurnEvidence::StillStarting;
@@ -1255,12 +1255,12 @@ fn turn_evidence<'a>(
     }
     if (record.job == JobKind::New || record.state == State::Starting)
         && let Some(turn) = build.and_then(BuildObservation::initial_idle_turn)
-        && !seen.owner_stopped.contains(ticket)
+        && !owner_stopped
     {
         return TurnEvidence::Startup(turn);
     }
     let started = match record.job {
-        JobKind::New | JobKind::DesignRound => seen.live_builds.contains_key(ticket),
+        JobKind::New | JobKind::DesignRound => terminal.is_some(),
         JobKind::FixRound => {
             tracked.is_some_and(|(build, before)| build.identity.advanced_from(before))
         }
@@ -1579,8 +1579,11 @@ pub enum LegacyStart {
 
 #[must_use]
 pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
-    replay(history)
-        .records
+    project_legacy_starts(replay(history).records)
+}
+
+fn project_legacy_starts(records: Records) -> BTreeMap<String, LegacyStart> {
+    records
         .into_iter()
         .filter_map(|(id, record)| {
             let launch = match record.state {
@@ -1599,6 +1602,79 @@ pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
             Some((id, launch))
         })
         .collect()
+}
+
+#[derive(Debug)]
+pub struct LegacyPickups {
+    pub starts: BTreeMap<String, LegacyStart>,
+    pub pickups: BTreeSet<String>,
+    pub lines: Vec<WaitLine>,
+}
+
+/// Record the pickups seen by the first Herdr scan, under the launch lock.
+/// Use the same launch proof and lifecycle as a slot read, without ranking or
+/// making any decisions about missing terminals or new admissions.
+#[must_use]
+pub fn legacy_positive_pickups(
+    history: &[WaitLine],
+    ready: &BTreeSet<String>,
+    live: &BTreeMap<String, Option<BuildObservation>>,
+    working: &BTreeSet<String>,
+    at: Timestamp,
+) -> LegacyPickups {
+    let Replayed {
+        mut records,
+        mut starts,
+        mut pauses,
+        ..
+    } = replay(history);
+    let mut pickups = BTreeSet::new();
+    let mut lines = Vec::new();
+    for id in ready {
+        let record = records.entry(id.clone()).or_insert_with(|| Record::new(id));
+        let working = working.contains(id);
+        let turn = turn_evidence(record, live.get(id), working, false);
+        if record.state == State::Running && working {
+            pickups.insert(id.clone());
+            continue;
+        }
+        let observed = Now {
+            turn,
+            access: Access::Stays,
+            held: false,
+            must_redeem: record.reservation.is_some(),
+            expires: None,
+            at,
+        };
+        if let Some(fired) = event(record.state, observed)
+            && let Ok(step) = lifecycle::step(record.state, fired)
+            && step
+                .effects
+                .iter()
+                .any(|effect| logged(*effect) == Some(Line::Started))
+        {
+            let startup = if let TurnEvidence::Startup(turn) = turn {
+                Some(turn)
+            } else {
+                None
+            };
+            pickups.insert(id.clone());
+            lines.extend(apply(
+                record,
+                id,
+                &step,
+                at,
+                startup,
+                &mut starts,
+                &mut pauses,
+            ));
+        }
+    }
+    LegacyPickups {
+        starts: project_legacy_starts(records),
+        pickups,
+        lines,
+    }
 }
 
 /// Rank with durable foreman consumption receipts keyed by ticket and grant ID.

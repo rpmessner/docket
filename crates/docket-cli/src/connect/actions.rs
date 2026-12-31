@@ -5,6 +5,7 @@ use docket_core::{
     ask::{Outcome, Scope},
     column::{Actor, Column, Event as ColumnEvent, Run as ColumnRun},
     coordinator::Config,
+    herdr::{self, Snapshot},
     pull::sent_back,
     question::{
         self, Action, DesignOptions, Draft, Kind, Questions,
@@ -12,8 +13,10 @@ use docket_core::{
     },
     slots::{
         JobKind,
-        history::History,
-        reading::{LegacyStart, foreman_start, legacy_starts},
+        history::{History, WaitLine},
+        reading::{
+            LegacyPickups, LegacyStart, foreman_start, legacy_positive_pickups, legacy_starts,
+        },
     },
     status::{Event, today},
 };
@@ -121,24 +124,33 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     // A legacy redeem and a Foreman offer for the same card cannot pass each other.
     let history = History::new(&docket_platform::data_dir()?);
     let lock = history.lock(crate::slots::LOCK_WAIT)?;
-    let legacy = legacy_starts(&history.read_replay()?);
+    let journal = history.read_replay()?;
     if !has_ready {
+        let starts = legacy_starts(&journal);
         drop(lock);
-        let legacy = pending_legacy(projects, config, &legacy, &BTreeSet::new(), ledger);
+        let legacy = pending_legacy(projects, config, &starts, &BTreeSet::new(), ledger);
         return Ok(Scheduled {
             diagnostics,
             legacy,
         });
     }
-    let snapshot = docket_core::herdr::snapshot()?;
+    let snapshot = herdr::snapshot()?;
     let observed_at = Timestamp::now();
-    let live: BTreeSet<_> = snapshot.live_build_turns().into_keys().collect();
-    let working = docket_core::herdr::building_ids(&snapshot.builds);
+    let (observed, live) = observe_legacy_pickups(
+        &projects,
+        ledger,
+        &history,
+        &journal,
+        &snapshot,
+        observed_at,
+    )?;
+    let legacy = observed.starts;
     for repo in &projects {
-        if !repo.columns_current().map_err(io::Error::other)? {
+        let columns_current = repo.columns_current().map_err(io::Error::other)?;
+        record_legacy_pickups(repo, &observed.pickups, observed_at);
+        if !columns_current {
             continue;
         }
-        record_legacy_pickups(repo, &working, &legacy, ledger, observed_at);
         let Some(project) = repo.prefix() else {
             continue;
         };
@@ -157,6 +169,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
             .into_iter()
             .filter(|ticket| {
                 !live.contains(&ticket.id)
+                    && !observed.pickups.contains(&ticket.id)
                     && !matches!(legacy.get(&ticket.id), Some(LegacyStart::InFlight(_)))
                     && legacy_finishing(ledger, ticket, legacy.get(&ticket.id)).is_none()
                     && ready_attempt(ledger, ticket)
@@ -176,24 +189,36 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
     })
 }
 
-fn record_legacy_pickups(
-    repo: &Repository,
-    working: &BTreeSet<String>,
-    legacy: &BTreeMap<String, LegacyStart>,
+fn observe_legacy_pickups(
+    projects: &[Repository],
     ledger: &Ledger,
+    history: &History,
+    journal: &[WaitLine],
+    snapshot: &Snapshot,
     at: Timestamp,
-) {
-    // Do not make a second Herdr scan the only witness to a working pickup.
-    // In-flight legacy launches still use the legacy reader's turn/launch checks.
-    for id in working {
-        let Some(ticket) = repo.get(id) else { continue };
-        if ticket.column() != Column::Ready
-            || !ready_attempt(ledger, ticket)
-            || matches!(legacy.get(id), Some(LegacyStart::InFlight(_)))
+) -> io::Result<(LegacyPickups, BTreeSet<String>)> {
+    let live = snapshot.live_build_turns();
+    let working = herdr::building_ids(&snapshot.builds);
+    let ready = projects
+        .iter()
+        .flat_map(|repo| repo.list(None, None))
+        .filter(|ticket| {
+            ticket.column() == Column::Ready
+                && (live.contains_key(&ticket.id) || working.contains(&ticket.id))
+                && ready_attempt(ledger, ticket)
+        })
+        .map(|ticket| ticket.id.clone())
+        .collect();
+    let observed = legacy_positive_pickups(journal, &ready, &live, &working, at);
+    history.append(&observed.lines)?;
+    Ok((observed, live.into_keys().collect()))
+}
+
+fn record_legacy_pickups(repo: &Repository, pickups: &BTreeSet<String>, at: Timestamp) {
+    for id in pickups {
+        if let Some(mut card) = crate::board_events::Card::from_repo(&repo.root, repo, id)
+            && card.last().column() == Column::Ready
         {
-            continue;
-        }
-        if let Some(mut card) = crate::board_events::Card::from_repo(&repo.root, repo, id) {
             crate::board_events::warn(id, card.pickup(Actor::Coordinator, at));
         }
     }
@@ -336,7 +361,7 @@ pub(super) fn claim(run: &Run) -> Result<(), Refused> {
 
 pub(super) fn notify_offer(run: &Run, problem: ForemanOfferProblem) {
     let Ok(config) = Config::read() else { return };
-    let snapshot = docket_core::herdr::coordinator_snapshot();
+    let snapshot = herdr::coordinator_snapshot();
     let route = config.resolve(&run.root, &snapshot);
     drop(delivery::foreman_offer_problem(
         &route,

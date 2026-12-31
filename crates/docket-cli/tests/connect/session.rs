@@ -140,7 +140,7 @@ esac
         );
     }
 
-    fn working_legacy_terminal(&self, ticket: &str, grant: Option<usize>) {
+    fn legacy_terminal(&self, ticket: &str, grant: Option<usize>, state: &str, turn: u32) {
         let launch = grant.map_or_else(String::new, |id| format!(r#", "docket.launch":"{id}""#));
         super::executable::install(
             &self.home.join("bin/hc"),
@@ -152,7 +152,7 @@ ls) if [ -f "$HOME/legacy-one-scan" ]; then
         : > "$HOME/legacy-first-scan"
     fi
     echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
-get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}"{launch}}},"status":{{"app":"pi","state":"working"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":1}}' ;;
+get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}"{launch}}},"status":{{"app":"pi","state":"{state}"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":{turn}}}' ;;
 *) exit 1 ;;
 esac
 "#
@@ -1828,7 +1828,7 @@ fn connection_observes_an_ordinary_redeemed_launch_without_granting_new_work() {
         &machine.home.join("docket/config.toml"),
         &format!("repos = [{:?}]\n", machine.root),
     );
-    machine.working_legacy_terminal(&ticket, Some(grant.id));
+    machine.legacy_terminal(&ticket, Some(grant.id), "working", 1);
     let ready = machine.ticket("An unrelated new card");
     schedule_card(&machine, &ready);
     let mut peer = machine.session();
@@ -1863,26 +1863,75 @@ fn connection_observes_an_ordinary_redeemed_launch_without_granting_new_work() {
 
 #[test]
 fn a_labelled_legacy_build_is_not_offered_after_its_terminal_exits_between_scans() {
-    check_legacy_pickup_between_scans(false);
+    check_legacy_pickup_between_scans(LegacyGrant::None);
 }
 
 #[test]
 fn an_unused_grant_does_not_hide_a_legacy_pickup_observed_between_scans() {
-    check_legacy_pickup_between_scans(true);
+    check_legacy_pickup_between_scans(LegacyGrant::Unused);
 }
 
-fn check_legacy_pickup_between_scans(with_grant: bool) {
+#[test]
+fn a_redeemed_legacy_launch_starts_even_if_its_terminal_exits_between_scans() {
+    check_legacy_pickup_between_scans(LegacyGrant::Redeemed);
+}
+
+#[test]
+fn a_matching_redeemed_startup_is_recorded_even_if_its_terminal_exits_between_scans() {
+    check_legacy_pickup_between_scans(LegacyGrant::Startup);
+}
+
+#[test]
+fn a_working_terminal_without_the_launch_id_does_not_claim_a_redeemed_card() {
+    check_legacy_pickup_between_scans(LegacyGrant::MissingLaunchId);
+}
+
+#[derive(Clone, Copy)]
+enum LegacyGrant {
+    None,
+    Unused,
+    Redeemed,
+    Startup,
+    MissingLaunchId,
+}
+
+fn check_legacy_pickup_between_scans(route: LegacyGrant) {
+    use docket_core::slots::history::{Event, History};
     let machine = Machine::new();
-    let legacy = machine.ticket("Already working in a labelled terminal without redeeming a grant");
+    let legacy = machine.ticket("Already working in a labelled terminal");
     schedule_card(&machine, &legacy);
-    if with_grant {
+    let launch = if matches!(route, LegacyGrant::None) {
+        None
+    } else {
         let capacity: Capacity = machine.read(&["capacity", "--json"]);
         let [grant] = capacity.granted.as_slice() else {
             panic!("one unused grant")
         };
         assert_eq!(grant.ticket, legacy);
-    }
-    machine.working_legacy_terminal(&legacy, None);
+        if matches!(
+            route,
+            LegacyGrant::Redeemed | LegacyGrant::Startup | LegacyGrant::MissingLaunchId
+        ) {
+            machine.exec(&[
+                "slot",
+                "redeem",
+                &legacy,
+                "new",
+                &grant.id.to_string(),
+                "--json",
+            ]);
+            Some(grant.id)
+        } else {
+            None
+        }
+    };
+    let witness = launch.filter(|_| !matches!(route, LegacyGrant::MissingLaunchId));
+    let (state, turn) = if matches!(route, LegacyGrant::Startup) {
+        ("idle", 0)
+    } else {
+        ("working", 1)
+    };
+    machine.legacy_terminal(&legacy, witness, state, turn);
     put(&machine.home.join("legacy-one-scan"), "");
     let ready = machine.ticket("Ready while the legacy terminal is live");
     schedule_card(&machine, &ready);
@@ -1894,8 +1943,28 @@ fn check_legacy_pickup_between_scans(with_grant: bool) {
     peer.ack(id);
     peer.disconnect();
 
-    // The terminal appeared in the first scan and was gone before reconciliation.
+    // The terminal appeared in the first scan and was gone before the next read.
     assert!(machine.home.join("legacy-first-scan").is_file());
+    let history = History::new(&machine.home.join(".local/share/docket"));
+    let started = history
+        .read()
+        .expect("legacy history")
+        .into_iter()
+        .find(|line| line.ticket == legacy && line.event == Event::Started);
+    let expected = if matches!(route, LegacyGrant::MissingLaunchId) {
+        assert!(
+            started.is_none(),
+            "a redemption still requires matching launch proof"
+        );
+        Column::Ready
+    } else {
+        let started = started.expect("recorded the first scan as a legacy start");
+        if let Some(launch) = launch {
+            assert_eq!(started.grant_id, Some(launch));
+            assert!(!started.ungranted);
+        }
+        Column::InProgress
+    };
     let next = machine.ticket("Ready after the legacy terminal exits");
     schedule_card(&machine, &next);
     let mut peer = machine.session();
@@ -1911,7 +1980,7 @@ fn check_legacy_pickup_between_scans(with_grant: bool) {
         ),
         "the legacy card must not be offered again"
     );
-    assert_eq!(card(&machine, &legacy).column(), Column::InProgress);
+    assert_eq!(card(&machine, &legacy).column(), expected);
     peer.disconnect();
 }
 
