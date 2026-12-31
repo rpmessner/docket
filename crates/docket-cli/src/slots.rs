@@ -703,6 +703,7 @@ fn apply_board_lines(
                 return Ok(());
             };
             match effect {
+                BoardSlot::Pickup if card.last().column() == Column::InProgress => Ok(()),
                 BoardSlot::Pickup => card.pickup(Actor::Coordinator, observed_at),
                 BoardSlot::Failed(reason) => {
                     let reason = reason.replace(char::is_control, " ");

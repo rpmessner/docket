@@ -147,7 +147,11 @@ esac
             &format!(
                 r#"#!/bin/sh
 case "$1" in
-ls) echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
+ls) if [ -f "$HOME/legacy-one-scan" ]; then
+        if [ -f "$HOME/legacy-first-scan" ]; then echo '{{"terminals":[]}}'; exit 0; fi
+        : > "$HOME/legacy-first-scan"
+    fi
+    echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
 get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}"{launch}}},"status":{{"app":"pi","state":"working"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":1}}' ;;
 *) exit 1 ;;
 esac
@@ -1858,11 +1862,28 @@ fn connection_observes_an_ordinary_redeemed_launch_without_granting_new_work() {
 }
 
 #[test]
-fn a_labelled_legacy_build_is_not_offered_after_its_terminal_exits() {
+fn a_labelled_legacy_build_is_not_offered_after_its_terminal_exits_between_scans() {
+    check_legacy_pickup_between_scans(false);
+}
+
+#[test]
+fn an_unused_grant_does_not_hide_a_legacy_pickup_observed_between_scans() {
+    check_legacy_pickup_between_scans(true);
+}
+
+fn check_legacy_pickup_between_scans(with_grant: bool) {
     let machine = Machine::new();
-    let legacy = machine.ticket("Already working in a labelled terminal, with no grant");
+    let legacy = machine.ticket("Already working in a labelled terminal without redeeming a grant");
     schedule_card(&machine, &legacy);
+    if with_grant {
+        let capacity: Capacity = machine.read(&["capacity", "--json"]);
+        let [grant] = capacity.granted.as_slice() else {
+            panic!("one unused grant")
+        };
+        assert_eq!(grant.ticket, legacy);
+    }
     machine.working_legacy_terminal(&legacy, None);
+    put(&machine.home.join("legacy-one-scan"), "");
     let ready = machine.ticket("Ready while the legacy terminal is live");
     schedule_card(&machine, &ready);
     let mut peer = machine.session();
@@ -1873,8 +1894,8 @@ fn a_labelled_legacy_build_is_not_offered_after_its_terminal_exits() {
     peer.ack(id);
     peer.disconnect();
 
-    // End the legacy terminal after the connection has seen it, without a capacity command.
-    machine.coordinator();
+    // The terminal appeared in the first scan and was gone before reconciliation.
+    assert!(machine.home.join("legacy-first-scan").is_file());
     let next = machine.ticket("Ready after the legacy terminal exits");
     schedule_card(&machine, &next);
     let mut peer = machine.session();

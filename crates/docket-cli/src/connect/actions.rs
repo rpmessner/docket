@@ -130,11 +130,15 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
             legacy,
         });
     }
-    let live: BTreeSet<_> = docket_core::herdr::snapshot()?
-        .live_build_turns()
-        .into_keys()
-        .collect();
+    let snapshot = docket_core::herdr::snapshot()?;
+    let observed_at = Timestamp::now();
+    let live: BTreeSet<_> = snapshot.live_build_turns().into_keys().collect();
+    let working = docket_core::herdr::building_ids(&snapshot.builds);
     for repo in &projects {
+        if !repo.columns_current().map_err(io::Error::other)? {
+            continue;
+        }
+        record_legacy_pickups(repo, &working, &legacy, ledger, observed_at);
         let Some(project) = repo.prefix() else {
             continue;
         };
@@ -158,7 +162,7 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
                     && ready_attempt(ledger, ticket)
             })
             .collect::<Vec<_>>();
-        if tickets.is_empty() || !repo.columns_current().map_err(io::Error::other)? {
+        if tickets.is_empty() {
             continue;
         }
         offer_project(ledger, repo, project, &tickets, &legacy, &mut diagnostics)?;
@@ -170,6 +174,29 @@ pub(super) fn schedule(ledger: &mut Ledger) -> io::Result<Scheduled> {
         diagnostics,
         legacy,
     })
+}
+
+fn record_legacy_pickups(
+    repo: &Repository,
+    working: &BTreeSet<String>,
+    legacy: &BTreeMap<String, LegacyStart>,
+    ledger: &Ledger,
+    at: Timestamp,
+) {
+    // Do not make a second Herdr scan the only witness to a working pickup.
+    // In-flight legacy launches still use the legacy reader's turn/launch checks.
+    for id in working {
+        let Some(ticket) = repo.get(id) else { continue };
+        if ticket.column() != Column::Ready
+            || !ready_attempt(ledger, ticket)
+            || matches!(legacy.get(id), Some(LegacyStart::InFlight(_)))
+        {
+            continue;
+        }
+        if let Some(mut card) = crate::board_events::Card::from_repo(&repo.root, repo, id) {
+            crate::board_events::warn(id, card.pickup(Actor::Coordinator, at));
+        }
+    }
 }
 
 fn pending_legacy(
