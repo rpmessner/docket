@@ -105,7 +105,7 @@ fn specified_posted_body_at_the_screenshot_limit() {
     stage(&body, &source);
     verify(&repo, &args, &[]);
     stage(&body, &source.replacen("Visual change:", "Example:", 1));
-    verify(&repo, &args, &["Evidence"]);
+    verify(&repo, &args, &[]);
     stage(&body, &source.replacen("demo/alpha", "demo/beta", 1));
     verify(&repo, &args, &["Before"]);
     stage(&body, &source);

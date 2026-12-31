@@ -107,6 +107,15 @@ impl Designs {
         self.marked.contains_key(id) || self.specified.contains_key(id)
     }
 
+    /// Whether any reviewed ticket had its look chosen from pictures.
+    fn picked(&self, review: &Review) -> bool {
+        review.tickets.is_empty()
+            || review
+                .tickets
+                .iter()
+                .any(|id| !self.specified.contains_key(id))
+    }
+
     /// Load main-checkout labels. A question read failure affects only marked pulls.
     /// # Errors
     /// Fails closed on unreadable tickets or an invalid checkout.
@@ -211,7 +220,7 @@ impl Designs {
             .any(|id| self.specified.contains_key(id))
             && !result.unreadable
         {
-            result.check_rows(&body);
+            result.check_rows(&body, self.picked(&result));
         }
         result
     }
@@ -235,11 +244,10 @@ impl Designs {
             .iter()
             .filter(|id| self.specified.contains_key(*id))
             .count();
-        // The marker has no ticket ID. Closeout emits one per specified ticket.
+        // The ticket already says the owner described the look, so the pull
+        // need not repeat it. A claim no ticket backs is still a gap.
         if body.specified > specified {
             result.gap("", "Design", "unexpected Specified");
-        } else if body.specified < specified {
-            result.gap("", "Design", "missing Specified");
         }
         if marked.is_empty() {
             if body.specified > 0 {
@@ -376,8 +384,13 @@ impl Review {
         }
     }
 
-    fn check_rows(&mut self, body: &Body) {
+    fn check_rows(&mut self, body: &Body, picked: bool) {
         for key in body.rows.keys() {
+            // When the owner described the look rather than picking pictures, a
+            // row naming no ticket ("List") is an extra picture, not a claim.
+            if !picked && !key.contains('/') {
+                continue;
+            }
             if !self.changes.iter().any(|change| &change.key == key) {
                 self.gap(key, "Evidence", "unapproved name in");
             }
@@ -392,13 +405,15 @@ impl Review {
         seen: &mut BTreeSet<String>,
     ) {
         let prefix = format!("{id}/");
-        let mut names = body
+        // The picture table names the changes; a description line is optional.
+        let names: BTreeSet<_> = body
             .changes
             .keys()
+            .chain(body.rows.keys())
             .filter_map(|key| key.strip_prefix(&prefix))
             .filter(|name| crate::question::design::segment(name))
-            .peekable();
-        if names.peek().is_none() {
+            .collect();
+        if names.is_empty() {
             self.gap(id, "Visual change", "missing");
         }
         for name in names {
@@ -420,12 +435,9 @@ impl Review {
             [text] if !text.is_empty() => Some(text.clone()),
             _ => None,
         });
-        if description.is_none() {
-            let why = if body.changes.get(&key).is_some_and(|v| v.len() > 1) {
-                "duplicate"
-            } else {
-                "missing"
-            };
+        let repeated = body.changes.get(&key).is_some_and(|v| v.len() > 1);
+        if description.is_none() && (pick.is_some() || repeated) {
+            let why = if repeated { "duplicate" } else { "missing" };
             self.gap(&key, "Visual change", why);
         }
         self.changes.push(Change {
