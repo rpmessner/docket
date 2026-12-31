@@ -879,7 +879,7 @@ fn history_restores_map_scroll_and_graph_camera() {
     let focused = s.state();
     assert_ne!(focused.zoom, fit);
     assert_eq!(focused.history_length, visits.saturating_add(1));
-    s.hit("Next epic");
+    s.list_key("right");
     let next = s.state().epic;
     assert_ne!(next, focused.epic);
     s.side_over(Back, "Board");
@@ -998,22 +998,16 @@ fn finish_graph_child(s: &mut Session, epic: &str) {
 }
 
 #[test]
-fn graph_arrows_count_only_reachable_epics() {
-    if !isolated("graph_arrows_count_only_reachable_epics") {
+fn graph_keys_traverse_only_reachable_epics() {
+    if !isolated("graph_keys_traverse_only_reachable_epics") {
         return;
     }
     let mut s = board_fixture(1198., 6);
     finish_graph_child(&mut s, "test-6");
     s.graph();
-    let first = s.visible("1 of 2");
-    s.hit("1 of 2");
-    for i in 1..=6 {
-        assert_eq!(s.visible(&format!("Jump to test-{i}")), matches!(i, 1 | 5));
-    }
-    s.list_key("escape");
     let mut reached = vec![s.state().epic];
     for _ in 0..6 {
-        s.hit("Next epic");
+        s.list_key("right");
         let epic = s.state().epic;
         if reached.last() == Some(&epic) {
             break;
@@ -1021,8 +1015,6 @@ fn graph_arrows_count_only_reachable_epics() {
         reached.push(epic);
     }
     assert_eq!(reached, [Some("test-1".into()), Some("test-5".into())]);
-    assert!(s.visible(&format!("2 of {}", reached.len())));
-    assert!(first);
     s.hit("Epic map");
     s.filter_fixture_graph("Active");
     for i in 1..=6 {
@@ -1039,13 +1031,9 @@ fn graph_arrows_stop_at_category_ends() {
         let mut s = map_fixture(width, 5);
         s.filter_fixture_graph("Active");
         s.hit("tile-test-1");
-        for (id, arrow, key) in [
-            ("test-1", "Previous epic", "left"),
-            ("test-5", "Next epic", "right"),
-        ] {
+        for (id, key) in [("test-1", "left"), ("test-5", "right")] {
             let before = s.state();
             assert_eq!(before.epic.as_deref(), Some(id));
-            s.hit(arrow);
             s.list_key(key);
             assert_eq!(s.state().epic, before.epic);
             assert_eq!(s.state().history_length, before.history_length);
@@ -1056,16 +1044,13 @@ fn graph_arrows_stop_at_category_ends() {
                 s.list_key("right");
             }
         }
-        s.hit("Previous epic");
+        s.list_key("left");
         assert_eq!(s.state().epic.as_deref(), Some("test-1"));
         s.hit("Epic map");
         s.filter_fixture_graph("All");
         s.hit("tile-test-2");
-        s.hit("1 of 1");
-        assert!(s.visible("Only epic in this category"));
-        s.list_key("escape");
-        for arrow in ["Previous epic", "Next epic"] {
-            s.hit(arrow);
+        for key in ["left", "right"] {
+            s.list_key(key);
             assert_eq!(s.state().epic.as_deref(), Some("test-2"));
         }
     }
@@ -1083,13 +1068,13 @@ fn graph_arrows_follow_the_open_epic_after_it_finishes() {
     assert!(s.state().all_projects);
     s.hit("tile-test-5");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
-    s.hit("Next epic");
+    s.list_key("right");
     assert_eq!(s.state().epic.as_deref(), Some("test-5"));
-    s.hit("Previous epic");
+    s.list_key("left");
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
     finish_graph_child(&mut s, "test-1");
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    s.hit("Next epic");
+    s.list_key("right");
     assert_eq!(s.state().epic.as_deref(), Some("test-4"));
     s.list_key("left");
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));

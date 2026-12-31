@@ -225,7 +225,7 @@ fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
         list
     });
     s.hit("Graph");
-    assert!(s.visible("Graph legend Ready") || s.visible("Epic status: All"));
+    assert!(s.visible("Graph legend Ready") || s.visible("Epic filter: All epics"));
     let graph_state = s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().expect("project");
         shell

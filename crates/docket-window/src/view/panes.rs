@@ -124,15 +124,13 @@ impl Shell {
                             ))
                         })
                         .on_click(cx.listener(move |s, click: &gpui::ClickEvent, w, cx| {
-                            s.dismiss_board_epics(cx);
+                            s.dismiss_epics(cx);
                             if !click.is_keyboard()
                                 && let Some(focus) = &s.desk_focus
                             {
                                 focus.focus(w, cx);
                             }
-                            if event == Event::Home && !s.home_finder() && s.home_epic().is_some() {
-                                s.home_epic_tab(cx);
-                            } else if event != Event::Home || !s.board_page() {
+                            if event != Event::Home || !s.board_page() {
                                 s.navigate(event, cx);
                             }
                         }))
@@ -151,6 +149,7 @@ impl Shell {
         let watched = self.watched();
         let tools = row()
             .min_w_0()
+            .when(compact && self.screen.graph(), Styled::flex_none)
             .ml_auto()
             .gap_1()
             .children(
@@ -181,6 +180,7 @@ impl Shell {
             } else {
                 row().child(self.header_tabs(t, cx))
             })
+            .children((!watched).then(|| self.epic_control(t, compact, cx)))
             .when_some(self.revision_marker(t, cx), |header, marker| {
                 header.child(
                     div()
@@ -199,7 +199,6 @@ impl Shell {
                     .then(|| self.board_pull_notice(t, compact, cx))
                     .flatten(),
             )
-            .children(board.then(|| self.board_epic_control(t, compact, cx)))
             .child(tools)
             .on_key_down(crate::kit::tab_key)
     }

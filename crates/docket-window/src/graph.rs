@@ -204,7 +204,6 @@ docket_fsm::machine! {
 pub(super) struct Viewport {
     root_focus: Option<gpui::FocusHandle>,
     pub(super) saved_columns: bool,
-    jump: breadcrumb::Jump,
     pub(crate) map: crate::overview::Overview,
     #[cfg(test)]
     pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
@@ -229,7 +228,6 @@ impl Default for Viewport {
         Self {
             root_focus: None,
             saved_columns: false,
-            jump: breadcrumb::Jump::default(),
             map: crate::overview::Overview::default(),
             #[cfg(test)]
             graph_targets: std::collections::BTreeMap::new(),
@@ -272,6 +270,16 @@ impl Viewport {
     pub(super) fn invalidate(&mut self) {
         self.diagrams = None;
     }
+    pub(super) fn reset_epic_filter(&mut self, selected: bool) {
+        self.invalidate();
+        self.map = crate::overview::Overview::at_map();
+        if selected {
+            self.map.graph_tab();
+        }
+        self.parked_epic = None;
+        self.selected = None;
+        self.open_epic_camera();
+    }
     // Never re-read documents or run layout on mouse movement. The shell
     // invalidates the projection on repo, file and live-status changes.
     pub(super) fn prepare(
@@ -280,12 +288,13 @@ impl Viewport {
         card_live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
         stages: Option<&stages::Stages>,
+        filter: Option<&str>,
     ) -> Option<Gesture> {
         if self.diagrams.is_some() {
             return None;
         }
         let mut cancelled = None;
-        self.diagrams = Some(graph::build(repo, None, card_live).map(|mut graph| {
+        self.diagrams = Some(graph::build(repo, filter, card_live).map(|mut graph| {
             graph
                 .epics
                 .sort_by_key(|e| e.nodes.iter().all(|n| matches!(n.state, Status::Closed)));
@@ -318,7 +327,6 @@ impl Viewport {
             *requested = diagrams.get(self.current).map(|d| d.id.clone());
             diagrams
         }));
-        self.refresh_jump();
         cancelled
     }
     fn diagrams(&self) -> &[Diagram] {
@@ -334,7 +342,8 @@ impl Viewport {
         if self.on_map() {
             return None;
         }
-        let mut peers = self.peers(self.diagram()?);
+        let d = self.diagram()?;
+        let mut peers = self.map.group_items(self.diagrams(), d.summary.group);
         let (index, _) = if event == Nav::Previous {
             peers.rfind(|(i, _)| *i < self.current)
         } else {
@@ -502,29 +511,15 @@ impl Viewport {
             ));
         }
         let Some(diagram) = self.diagram() else {
-            return div()
-                .p_4()
-                .child("This repo has no epics. Find tickets without a parent on Home.");
+            return div().p_4().child(if shell.home_epic().is_some() {
+                "This epic has no tickets."
+            } else {
+                "This repo has no epics. Find tickets without a parent on Home."
+            });
         };
-        let bar = if self.on_map() {
-            self.map.map_bar(t, cx)
-        } else {
-            // Keep the existing batch action first in Graph's tab order.
-            self.focus_bar(t, diagram, shell, cx)
-                .tab_group()
-                .tab_index(1)
-                .tab_stop(false)
-        };
-        self.content(bar.flex_none(), t, diagram, shell, cx)
+        self.content(t, diagram, shell, cx)
     }
-    fn content(
-        &self,
-        bar: Div,
-        t: Theme,
-        diagram: &Diagram,
-        shell: &Shell,
-        cx: &Context<Shell>,
-    ) -> Div {
+    fn content(&self, t: Theme, diagram: &Diagram, shell: &Shell, cx: &Context<Shell>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -532,7 +527,14 @@ impl Viewport {
             .when(!self.on_map(), |pane| {
                 pane.tab_group().tab_index(0).tab_stop(false)
             })
-            .child(bar)
+            .children((!self.on_map()).then(|| {
+                // Keep the existing batch action first in Graph's tab order.
+                self.focus_bar(t, diagram, shell, cx)
+                    .flex_none()
+                    .tab_group()
+                    .tab_index(1)
+                    .tab_stop(false)
+            }))
             .map(|el| self.map_keys(el, cx))
             .children(self.back_link(t, cx))
             .map(|el| {
@@ -718,14 +720,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
-        if self.graph.capture_motion.is_none() {
-            self.graph
-                .jump
-                .prepare(visible && !self.graph.on_map(), window, cx);
-        }
-        self.graph
-            .map
-            .prepare_picker(visible && self.graph.on_map(), window, cx);
         // Combined tiles use summaries, not the hidden project’s animated diagrams.
         let animate = visible && !(self.all_projects() && self.graph.on_map());
         self.graph.animate(animate, self.started, start, cx);

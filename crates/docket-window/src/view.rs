@@ -976,6 +976,7 @@ impl Shell {
         self.begin_home_frame();
         let board = self.board_page();
         let shared = self.ticket_header_visible();
+        self.prepare_epics(shared, t, window, cx);
         let mut header = if shared {
             self.ticket_header(t, window, cx)
         } else {
@@ -1305,7 +1306,7 @@ impl Shell {
                     s.list_key(e, w, cx);
                 }
                 if s.board_page() && e.keystroke.key == "escape" && !e.is_held {
-                    if s.cancel_board_move(cx) || s.dismiss_board_epics(cx) {
+                    if s.cancel_board_move(cx) {
                         cx.stop_propagation();
                         w.prevent_default();
                         return;

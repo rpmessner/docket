@@ -242,6 +242,7 @@ impl Shell {
         if self.all_projects() {
             self.begin_visit();
             self.scope_event(Event::Choose);
+            self.clear_epics();
         }
     }
     pub(super) fn show_all(&mut self) -> Result<(), String> {
@@ -258,7 +259,7 @@ impl Shell {
         self.uncover()?;
         self.viewer = None;
         self.scope_event(Event::Combine);
-        self.home.epic = None;
+        self.clear_epics();
         if board_without_desk {
             return Ok(());
         }

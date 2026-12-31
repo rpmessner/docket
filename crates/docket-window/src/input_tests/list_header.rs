@@ -368,6 +368,7 @@ fn shared_header_fits_with_notices() {
                 "Board",
                 "List",
                 "Graph",
+                "Epic filter",
                 "1 repo request",
                 pill,
                 "Pull details unavailable",
@@ -379,7 +380,7 @@ fn shared_header_fits_with_notices() {
                 .chain(shared)
                 .chain(
                     match view {
-                        "Board" => [Some("Epic filter"), None],
+                        "Board" => [None, None],
                         "List" => [Some("Search shortcut /"), Some("List status menu")],
                         _ => [Some("Graph zoom"), None],
                     }

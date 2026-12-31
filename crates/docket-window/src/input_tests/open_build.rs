@@ -226,14 +226,9 @@ fn graph_tabs_through_the_toolbar() {
         s.list_key("tab");
         assert_eq!(focused(&mut s), fit);
         kit::key(&mut s, "space");
-        let toolbar = ["Epic map", "1 of 1"].map(|label| (label, focus_target(&mut s, label)));
         focus_target(&mut s, "Epic map");
-        for (label, stop) in toolbar.into_iter().skip(1) {
-            s.list_key("tab");
-            assert_eq!(focused(&mut s), stop, "{width}: {label}");
-            assert!(s.visible(ACTION), "{width}: open-build shortcut");
-            assert!(!s.visible(TIP), "{width}: still in toolbar");
-        }
+        assert!(s.visible(ACTION), "{width}: open-build shortcut");
+        assert!(!s.visible(TIP), "{width}: still in toolbar");
         s.list_key("tab");
         s.list_key("enter");
         assert_eq!(
