@@ -485,8 +485,8 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
         }
         "checkout" | "restore" if broad || computed => RESTORE,
         "push" => return push(args),
-        "add" | "am" | "apply" | "checkout" | "cherry-pick" | "commit" | "mv" | "reset"
-        | "restore" | "update-index" => {
+        "add" | "am" | "apply" | "checkout" | "cherry-pick" | "commit" | "merge" | "mv"
+        | "reset" | "restore" | "update-index" => {
             // Commit messages and their expansions do not change the staged paths.
             if other_checkout
                 || dir.as_os_str().as_encoded_bytes().contains(&0)
@@ -495,7 +495,7 @@ fn git(mut args: &[&str], cwd: &Path, batch: &mut Batch) -> Result<(), String> {
                 return Err("use a checkout directory (or git -C) and literal paths so docket can check for new .py files".into());
             }
             batch.record_git_write(python::git_write(&dir, verb, args)?)?;
-            batch.head_may_change |= matches!(verb, "am" | "cherry-pick" | "commit");
+            batch.head_may_change |= matches!(verb, "am" | "cherry-pick" | "commit" | "merge");
             return Ok(());
         }
         _ if verb.contains(COMPUTED) => {

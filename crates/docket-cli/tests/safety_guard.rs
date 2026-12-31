@@ -980,8 +980,110 @@ mod tests {
         assert!(stderr(&out).contains("fresh.py"), "{out:?}");
     }
 
-    fn git(root: &Path, args: &[&str]) {
-        let out = Command::new("git")
+    #[test]
+    fn merge_cannot_import_new_python_into_the_index_without_opt_in() {
+        let dir = repo();
+        let root = dir.path();
+        git(root, &["switch", "-c", "incoming-text"]);
+        put(root.join("incoming.txt"), "# text only\n");
+        git(root, &["add", "incoming.txt"]);
+        git(root, &["commit", "-qm", "incoming text"]);
+        git(root, &["switch", "-c", "incoming"]);
+        put(root.join("fixture.py"), "# Python to merge\n");
+        git(root, &["add", "fixture.py"]);
+        git(root, &["commit", "-qm", "incoming Python"]);
+        git(root, &["switch", "--detach", "incoming-text^"]);
+        git(root, &["rm", "existing.py"]);
+        put(root.join("ours.txt"), "# divergent commit\n");
+        git(root, &["add", "ours.txt"]);
+        git(root, &["commit", "-qm", "ours"]);
+        for command in [
+            "git merge --no-commit --no-ff incoming",
+            "git merge --no-edit incoming",
+        ] {
+            let out = shell(root, command);
+            assert_eq!(out.status.code(), Some(2), "{command}: {out:?}");
+            assert!(stderr(&out).contains("fixture.py"), "{out:?}");
+        }
+        let allowed = shell(root, "git merge --no-commit --no-ff incoming-text");
+        assert!(allowed.status.success(), "{allowed:?}");
+        git(root, &["merge", "--no-commit", "--no-ff", "incoming-text"]);
+        assert!(shell(root, "git merge --continue").status.success());
+        git(root, &["merge", "--abort"]);
+        git(root, &["merge", "--no-commit", "--no-ff", "incoming"]);
+        let out = docket(root).args(["check", "--json"]).output().unwrap();
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report
+                .errors
+                .into_iter()
+                .map(|finding| finding.file)
+                .collect::<Vec<_>>(),
+            ["fixture.py"],
+            "{out:?}"
+        );
+        let out = shell(root, "git merge --continue");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(stderr(&out).contains("fixture.py"), "{out:?}");
+        git(root, &["merge", "--abort"]);
+    }
+
+    #[test]
+    fn cherry_pick_continue_checks_resolutions_and_remaining_picks() {
+        let dir = repo();
+        let root = dir.path();
+        put(root.join("example.txt"), "base\n");
+        git(root, &["add", "example.txt"]);
+        git(root, &["commit", "-qm", "base text"]);
+        git(root, &["switch", "-c", "incoming-text"]);
+        put(root.join("example.txt"), "theirs\n");
+        git(root, &["add", "example.txt"]);
+        git(root, &["commit", "-qm", "theirs"]);
+        git(root, &["switch", "-c", "incoming-python"]);
+        put(root.join("later.py"), "# later pick\n");
+        git(root, &["add", "later.py"]);
+        git(root, &["commit", "-qm", "Python after the conflict"]);
+        git(root, &["switch", "--detach", "incoming-text^"]);
+        put(root.join("example.txt"), "ours\n");
+        git(root, &["add", "example.txt"]);
+        git(root, &["commit", "-qm", "ours"]);
+
+        let conflict = git_output(root, &["cherry-pick", "incoming-text"]);
+        assert!(
+            !conflict.status.success() && root.join(".git/CHERRY_PICK_HEAD").is_file(),
+            "{conflict:?}"
+        );
+        put(root.join("example.txt"), "resolved\n");
+        git(root, &["add", "example.txt"]);
+        put(root.join("extra.py"), "# not part of the pick\n");
+        git(root, &["add", "extra.py"]);
+        let denied = shell(root, "git cherry-pick --continue");
+        assert_eq!(denied.status.code(), Some(2), "{denied:?}");
+        assert!(stderr(&denied).contains("extra.py"), "{denied:?}");
+        git(root, &["restore", "--staged", "--", "extra.py"]);
+        let allowed = shell(root, "git cherry-pick --continue");
+        assert!(allowed.status.success(), "{allowed:?}");
+        git(
+            root,
+            &["-c", "core.editor=true", "cherry-pick", "--continue"],
+        );
+
+        git(root, &["switch", "--detach", "HEAD^"]);
+        let conflict = git_output(root, &["cherry-pick", "incoming-text", "incoming-python"]);
+        assert!(
+            !conflict.status.success() && root.join(".git/sequencer/todo").is_file(),
+            "{conflict:?}"
+        );
+        put(root.join("example.txt"), "resolved\n");
+        git(root, &["add", "example.txt"]);
+        let denied = shell(root, "git cherry-pick --continue");
+        assert_eq!(denied.status.code(), Some(2), "{denied:?}");
+        assert!(stderr(&denied).contains("later.py"), "{denied:?}");
+        git(root, &["cherry-pick", "--abort"]);
+    }
+
+    fn git_output(root: &Path, args: &[&str]) -> Output {
+        Command::new("git")
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .args([
@@ -992,7 +1094,11 @@ mod tests {
             ])
             .args(args)
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let out = git_output(root, args);
         assert!(out.status.success(), "{out:?}");
     }
 

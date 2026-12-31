@@ -1,5 +1,5 @@
 use super::{first_denial, git, paths};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 const COMMON: &[&str] = &[
     "quiet",
@@ -87,7 +87,7 @@ pub(super) fn check(cwd: &Path, verb: &str, args: &[&str]) -> Result<bool, Strin
     } else {
         selected.as_slice()
     };
-    let tree = match resolve_tree(cwd, source)? {
+    let tree = match resolve_object(cwd, source, "tree")? {
         Some(tree) => tree,
         None if implicit_patch_path && !source.contains("...") && cwd.join(source).exists() => {
             // With no tree-ish, checkout/reset -p can take a path in the current checkout.
@@ -95,31 +95,51 @@ pub(super) fn check(cwd: &Path, verb: &str, args: &[&str]) -> Result<bool, Strin
         }
         None => return Err(format!("cannot check index paths from Git tree {source}")),
     };
+    check_added_paths(cwd, &tree, selected)?;
+    Ok(true)
+}
+
+pub(super) fn check_added_paths(cwd: &Path, tree: &str, selected: &[&str]) -> Result<(), String> {
+    first_denial(python_diff(cwd, "HEAD", tree, "A", selected)?)
+}
+
+pub(super) fn python_diff(
+    cwd: &Path,
+    before: &str,
+    after: &str,
+    filter: &str,
+    selected: &[&str],
+) -> Result<BTreeSet<String>, String> {
+    let filter = format!("--diff-filter={filter}");
     let mut diff = vec![
         "diff",
         "--name-only",
         "--no-renames",
         "--no-ext-diff",
         "--no-relative",
-        "--diff-filter=A",
+        "--ignore-submodules=none",
+        &filter,
         "-z",
-        "HEAD",
-        &tree,
+        before,
+        after,
         "--",
     ];
     diff.extend_from_slice(selected);
-    first_denial(paths(cwd, &diff)?)?;
-    Ok(true)
+    paths(cwd, &diff)
 }
 
-fn resolve_tree(cwd: &Path, source: &str) -> Result<Option<String>, String> {
+pub(super) fn resolve_object(
+    cwd: &Path,
+    source: &str,
+    kind: &str,
+) -> Result<Option<String>, String> {
     let out = git(
         cwd,
         &[
             "rev-parse",
             "--verify",
             "--end-of-options",
-            &format!("{source}^{{tree}}"),
+            &format!("{source}^{{{kind}}}"),
         ],
     )?;
     let oid = std::str::from_utf8(&out.stdout)

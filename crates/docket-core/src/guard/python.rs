@@ -1,4 +1,5 @@
 mod cherry_pick;
+mod merge;
 mod move_paths;
 mod patch;
 mod tree_paths;
@@ -350,7 +351,13 @@ pub(super) fn git_write(
     if subcommand == "commit" {
         return check_commit(&root, cwd, args);
     }
-    let allowed = if matches!(subcommand, "am" | "cherry-pick") {
+    if subcommand == "merge" && args == ["--continue"] {
+        return check_commit(&root, cwd, &[]);
+    }
+    if subcommand == "cherry-pick" && args == ["--continue"] {
+        return cherry_pick::continue_sequence(&root);
+    }
+    let allowed = if matches!(subcommand, "am" | "cherry-pick" | "merge") {
         policy(&root, PolicyInput::Head)?
     } else {
         opted_in(&root)?
@@ -376,6 +383,7 @@ pub(super) fn git_write(
         "mv" => move_paths::check(cwd, &root, args),
         "apply" => patch::check(cwd, &root, args),
         "cherry-pick" => cherry_pick::check(&root, args),
+        "merge" => merge::check(&root, args),
         "checkout" | "reset" | "restore" => tree_paths::check(cwd, subcommand, args),
         _ => check_add(cwd, &root, args),
     }?;
@@ -588,13 +596,17 @@ pub(super) fn write_path(cwd: &Path, raw: &str) -> Result<(), String> {
 }
 
 fn deny_new_python_at(root: &Path, relative: &Path) -> Result<(), String> {
+    deny_new_python_in_snapshot(root, relative, "HEAD")
+}
+
+fn deny_new_python_in_snapshot(root: &Path, relative: &Path, revision: &str) -> Result<(), String> {
     let path = relative.to_str().ok_or_else(|| {
         format!(
             ".py path is not valid UTF-8: {:?}",
             relative.as_os_str().as_encoded_bytes()
         )
     })?;
-    let tracked = git(root, &["cat-file", "-e", &format!("HEAD:{path}")])?;
+    let tracked = git(root, &["cat-file", "-e", &format!("{revision}:{path}")])?;
     if tracked.status.success() {
         return Ok(());
     }
