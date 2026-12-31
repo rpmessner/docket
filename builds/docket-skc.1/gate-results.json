@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/727",
+      "head": "3ee77d685536a61d3680d576e5cea50a3a1a3100",
+      "result": "pass",
+      "commands": [
+        "scripts/gate.sh",
+        "if rg \"model_fallback|FACTORY_ORDER|python3\" crates/docket-core/src/settings/model_defaults/; then exit 1; else test \"$?\" -eq 1; fi"
+      ],
+      "at": "2026-12-31T18:02:35.643091579Z"
+    }
+  ]
+}

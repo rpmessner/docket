@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/730",
+      "head": "e5392c2da3bc199e38553dd4ad47b777799d8b5b",
+      "result": "pass",
+      "commands": [
+        "/usr/sbin/mise exec -- cargo fmt --all --check",
+        "python3 scripts/gate_slot.py -- env CARGO_BUILD_WARNINGS=deny /usr/sbin/mise exec -- cargo clippy --workspace --all-targets --all-features --locked",
+        "python3 scripts/gate_slot.py -- env CARGO_BUILD_WARNINGS=deny /usr/sbin/mise exec -- cargo build --locked -p docket-cli --no-default-features",
+        "python3 scripts/gate_slot.py -- env INSTA_UPDATE=no /usr/sbin/mise exec -- cargo test --workspace --locked",
+        "/usr/sbin/mise exec -- cargo deny --locked check",
+        "python3 scripts/lint_floor.py guard/lints.floor.toml Cargo.toml",
+        "scripts/guard-text.sh",
+        "python3 -m unittest discover -s scripts -p 'test_*.py'",
+        "python3 -B -m unittest discover -s scripts/mac",
+        "if rg \"closeout\\.py|is_python_name\" crates/; then exit 1; else test \"$?\" -eq 1; fi"
+      ],
+      "at": "2026-12-31T18:05:52.192407828Z"
+    }
+  ]
+}
