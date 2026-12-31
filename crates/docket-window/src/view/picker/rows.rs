@@ -392,7 +392,8 @@ impl Shell {
             .as_ref()
             .filter(|(path, _)| path == root)
             .map(|(_, text)| text);
-        let line = super::order::with_error(div().child(line), error.or(chat_error), t);
+        let line = super::order::with_error(div().child(line), chat_error, t);
+        let line = super::order::with_error(line, error, t);
         div()
             .flex()
             .flex_col()

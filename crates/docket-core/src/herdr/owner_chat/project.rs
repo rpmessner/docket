@@ -1,8 +1,7 @@
 use super::{
-    BUDGET, Catalog, Client, Kind, LaunchReply, PROMPT, Repository, Role, Store, Terminal, belongs,
-    chat_in_space, focus, fs, interrupted_chat, io, live_chat, new_claude_session, prepare_agy,
-    scan_deadline, snapshot_client, snapshot_query, start_agy, terminal, terminal_args,
-    valid_session, workspace,
+    BUDGET, Catalog, Client, Kind, LaunchReply, PROMPT, Repository, Role, Store, Terminal,
+    chat_in_space, focus, fs, interrupted_chat, io, live_chat, new_claude_session, scan_deadline,
+    snapshot_client, start_agy, terminal, terminal_args, valid_session, workspace,
 };
 use std::path::Path;
 
@@ -10,7 +9,8 @@ use std::path::Path;
 ///
 /// # Errors
 /// Refuses to launch if the main checkout or live Herdr roster cannot be verified,
-/// another launch is in progress, or the configured agent cannot be started safely.
+/// another launch is in progress, an existing shell needs to be closed in Herdr,
+/// or the configured agent cannot be started safely.
 pub fn open_project_chat(root: &Path) -> io::Result<()> {
     let main = Repository::main_checkout(root).map_err(io::Error::other)?;
     let lock = fs::File::open(&main)?;
@@ -29,32 +29,31 @@ pub(super) fn unreachable(error: &io::Error) -> io::Error {
 }
 
 fn find_or_start(hc: &Client, main: &Path) -> io::Result<String> {
-    let live = live_chat(hc, main, scan_deadline(BUDGET)?)?;
-    if let Some(chat) = &live
-        && !restored_shell(chat)
-    {
-        return chat
-            .address
-            .clone()
-            .ok_or_else(|| io::ErrorKind::InvalidData.into());
+    if let Some(chat) = live_chat(hc, main, scan_deadline(BUDGET)?)? {
+        let restored = restored_shell(&chat);
+        let address = chat.address.ok_or(io::ErrorKind::InvalidData)?;
+        if restored {
+            // Herdr's foreground report doesn't tell us whether the shell has background jobs.
+            drop(focus(&address));
+            return Err(io::Error::other(format!(
+                "Chat is not running in {address}. When it’s safe, close that terminal in Herdr and try Chat again."
+            )));
+        }
+        return Ok(address);
     }
-    let stopped = live.as_ref();
     let saved = Store::open()?.read()?.chats;
     let choice = Catalog::discover().resolve(Kind::Chats, &saved, false);
     let model = choice.model.as_ref().map(|model| model.id.as_str());
-    let space = stopped
-        .and_then(|chat| chat.labels.as_ref()?.space.as_deref())
-        .filter(|space| !space.is_empty())
-        .or_else(|| main.file_name().and_then(std::ffi::OsStr::to_str))
+    let space = main
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
         .ok_or_else(|| io::Error::other("The main checkout needs a project name."))?;
     if let Some(model) = model.and_then(|id| id.strip_prefix("agy:")) {
         let work = workspace(main)?;
         fs::create_dir_all(&work)?;
         let lock = docket_platform::open_private_lock(&work.join("launch.lock"))?;
         lock.try_lock().map_err(io::Error::other)?;
-        let command = prepare_agy(main, &work, space, model)?;
-        close_restored_shell(hc, main, stopped)?;
-        return start_agy(hc, main, space, command);
+        return start_agy(hc, main, &work, space, model);
     }
     start_legacy(
         hc,
@@ -62,7 +61,6 @@ fn find_or_start(hc: &Client, main: &Path) -> io::Result<String> {
         space,
         saved == crate::model_defaults::AUTOMATIC,
         model,
-        stopped,
     )
 }
 
@@ -80,56 +78,15 @@ fn restored_shell(chat: &Terminal) -> bool {
         })
 }
 
-fn close_restored_shell(hc: &Client, main: &Path, stopped: Option<&Terminal>) -> io::Result<()> {
-    let Some(stopped) = stopped else {
-        return Ok(());
-    };
-    let address = stopped
-        .address
-        .as_deref()
-        .ok_or(io::ErrorKind::InvalidData)?;
-    let end = scan_deadline(BUDGET)?;
-    let current = terminal(hc, address, end)?;
-    if !belongs(&current, main, Role::OwnerChat.label())
-        || !restored_shell(&current)
-        || current.created_ms != stopped.created_ms
-        || current.pid != stopped.pid
-    {
-        return Err(io::Error::other(
-            "The chat terminal changed or is in use. Try Chat again.",
-        ));
-    }
-    let _reply: serde::de::IgnoredAny =
-        super::super::run(hc.command()?.args(["kill", address, "--json"]), end)?;
-    let closed: Terminal = snapshot_query(hc, &["get", address, "--json"], end)?;
-    if closed.live()
-        || closed.address.as_deref() != Some(address)
-        || !belongs(&closed, main, Role::OwnerChat.label())
-    {
-        return Err(io::Error::other(
-            "Herdr didn’t confirm the stopped chat closed.",
-        ));
-    }
-    Ok(())
-}
-
 fn start_legacy(
     hc: &Client,
     main: &Path,
     space: &str,
     automatic: bool,
     model: Option<&str>,
-    stopped: Option<&Terminal>,
 ) -> io::Result<String> {
-    let restored = stopped
-        .and_then(|chat| chat.labels.as_ref())
-        .filter(|labels| labels.session.as_deref().is_some_and(valid_session));
-    let history = if restored.is_none() {
-        interrupted_chat(hc, main, scan_deadline(BUDGET)?)?
-    } else {
-        None
-    };
-    let previous = restored.or(history.as_ref());
+    let history = interrupted_chat(hc, main, scan_deadline(BUDGET)?)?;
+    let previous = history.as_ref();
     let mut args = terminal_args(Role::OwnerChat, main, space);
     // Pi is not a project chat default, but Automatic can resume a legacy Pi chat.
     let pi = automatic
@@ -168,7 +125,6 @@ fn start_legacy(
         "--resume"
     };
     args.extend([session_arg.into(), session.into(), PROMPT.into()]);
-    close_restored_shell(hc, main, stopped)?;
     let end = scan_deadline(BUDGET)?;
     let reply: LaunchReply = super::super::run(hc.command()?.args(args), end)?;
     chat_in_space(&terminal(hc, &reply.address, end)?, main, space)

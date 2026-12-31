@@ -176,12 +176,12 @@ fn project_chat_launches_in_the_target_main_checkout_then_reuses_it() {
 }
 
 #[test]
-fn project_chat_recovers_a_restored_shell_but_does_not_close_one_that_is_in_use() {
+fn project_chat_leaves_a_restored_shell_with_background_work_alive() {
     use crate::pulls::tests::stub;
     use std::{env, process::Command};
     if !isolated_herdr_case(
         "recover-project-chat",
-        "input_tests::sidebar::project_chat_recovers_a_restored_shell_but_does_not_close_one_that_is_in_use",
+        "input_tests::sidebar::project_chat_leaves_a_restored_shell_with_background_work_alive",
     ) {
         return;
     }
@@ -200,28 +200,32 @@ fn project_chat_recovers_a_restored_shell_but_does_not_close_one_that_is_in_use(
     stub(&bin, "exit 0");
     fs::rename(bin.join("gh"), bin.join("pi")).unwrap();
     fs::File::create_new(bin.join("restored")).unwrap();
-    fs::File::create_new(bin.join("busy-on-recheck")).unwrap();
+    // The background job is not visible in the foreground Herdr reports.
+    fs::File::create_new(bin.join("background-job")).unwrap();
 
     s.open_project_picker();
     s.hit("Chat beta");
-    s.bounds("The chat terminal changed or is in use. Try Chat again.");
-    assert!(!bin.join("closed").exists());
-    assert!(!bin.join("launch-args").exists());
-    assert!(!bin.join("focus").exists());
-
-    fs::remove_file(bin.join("busy-on-recheck")).unwrap();
-    s.hit("Chat beta");
     assert!(
-        bin.join("closed").exists(),
-        "the verified bare shell should be replaced"
+        !bin.join("closed").exists(),
+        "closing the shell would hang up its background job"
     );
+    assert_eq!(fs::read_to_string(bin.join("background-job")).unwrap(), "");
+    assert!(!bin.join("launch-args").exists());
+    s.bounds("Chat is not running in t66. When it’s safe, close that terminal in Herdr and try Chat again.");
+    if let Some(dir) = env::var_os("DOCKET_PROJECT_CHAT_SHOTS") {
+        s.save_offscreen_fixture(dir, "project-chat-restored-shell");
+    }
+
+    // The owner closes the terminal in Herdr; the next Chat can recover its history.
+    fs::rename(bin.join("restored"), bin.join("old-pi")).unwrap();
+    s.hit("Chat beta");
     let args = fs::read_to_string(bin.join("launch-args")).unwrap();
     assert!(args.contains(
         "\npi\n--model\nprovider/model\n--session-id\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n"
     ));
     assert_eq!(
         fs::read_to_string(bin.join("focus")).unwrap(),
-        "do agent.focus --terminal t77\n"
+        "do agent.focus --terminal t66\ndo agent.focus --terminal t77\n"
     );
 }
 
@@ -257,13 +261,13 @@ case "$*" in
     labels='{"role":"owner-chat","herdr.space":"beta","session-agent":"pi","session-model":"provider/model","session":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}'
     if test ! -f "$TMPDIR/restored" || test -f "$TMPDIR/closed"; then
       printf '{"address":"t66","state":"finished","cwd":"%s","signal":1,"exit_code":null,"finished_ms":123,"labels":%s}\n' "$repo" "$labels"
-    elif test -f "$TMPDIR/busy-on-recheck" && test -f "$TMPDIR/stale-read"; then
-      printf '{"address":"t66","state":"live","cwd":"%s","labels":%s,"argv":["zsh"],"foreground":{"name":"vim","argv":["vim"]}}\n' "$repo" "$labels"
     else
-      : > "$TMPDIR/stale-read"
-      printf '{"address":"t66","state":"live","cwd":"%s","labels":%s,"argv":["zsh"],"foreground":{"name":"zsh","argv":["zsh"]}}\n' "$repo" "$labels"
+      printf '{"address":"t66","state":"live","cwd":"%s","labels":%s,"pid":1200,"argv":["zsh"],"foreground":{"pid":1200,"name":"zsh","argv":["zsh"]}}\n' "$repo" "$labels"
     fi ;;
-  'kill t66 --json') : > "$TMPDIR/closed"; echo '{}' ;;
+  'kill t66 --json')
+    : > "$TMPDIR/closed"
+    printf 'hangup' > "$TMPDIR/background-job"
+    echo '{}' ;;
   'get t77 --json')
     printf '{"address":"t77","state":"live","cwd":"%s","labels":{"role":"owner-chat","herdr.space":"beta"}}\n' "$repo" ;;
   run\ *)
@@ -276,7 +280,7 @@ esac"#,
     fs::rename(bin.join("gh"), bin.join("hc")).unwrap();
     stub(
         bin,
-        r#"test "$*" = 'do agent.focus --terminal t77' || exit 1
+        r#"case "$*" in 'do agent.focus --terminal t66'|'do agent.focus --terminal t77') ;; *) exit 1 ;; esac
 printf '%s\n' "$*" >> "$TMPDIR/focus""#,
     );
     fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
