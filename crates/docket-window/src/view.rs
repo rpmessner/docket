@@ -919,7 +919,11 @@ impl Render for Shell {
         self.popup.frame(window, cx);
         if self.size != window.viewport_size() {
             self.popup.dismiss();
+            let was_compact = self.compact_bar();
             self.size = window.viewport_size();
+            if self.compact_bar() != was_compact {
+                self.picker.sidebar_resized();
+            }
             self.resize_desk();
             self.record(docket_wire::Detail::Resize {
                 size: self.state().size,
@@ -1022,6 +1026,18 @@ impl Shell {
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));
         }
+        let content = stack()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .gap_0()
+            .child(t.frame(header.mx(Theme::inset()), false))
+            .children(code)
+            .children(self.issue_chat_notice(t))
+            .children(self.request_detail(t, cx))
+            .child(notices)
+            .child(body)
+            .children((!board).then(|| self.footer(t, window, cx)).flatten());
         t.well(self.root_keys(window, cx))
             // Bubble last: Graph and the tab strip stop their own pans first.
             .on_scroll(cx.listener(|_, event, _, cx| Self::history_swipe(event, cx)))
@@ -1029,15 +1045,20 @@ impl Shell {
             .gap_0()
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
-            .child(t.frame(header.mx(Theme::inset()), false))
-            .children(code)
-            .children(self.issue_chat_notice(t))
-            .children(self.request_detail(t, cx))
-            .child(notices)
-            .child(body)
-            .children((!board).then(|| self.footer(t, window, cx)).flatten())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(
+                        (self.sidebar_inset() > 0)
+                            .then(|| self.project_sidebar(t, cx).ml(Theme::inset())),
+                    )
+                    .child(content),
+            )
             .children(self.bottom_panels(t, cx))
             .child(Self::monitor(cx.entity(), start))
+            .children(self.project_sidebar_overlay(t, cx))
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
     }
@@ -1220,7 +1241,9 @@ impl Shell {
         if self.settings.is_some() {
             return root.capture_key_down(cx.listener(Self::settings_key));
         }
-        let root = root.capture_key_down(cx.listener(Self::menu_key));
+        let root = root
+            .capture_key_down(cx.listener(Self::sidebar_key))
+            .capture_key_down(cx.listener(Self::menu_key));
         if self.popup.open() {
             return root;
         }

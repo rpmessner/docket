@@ -542,10 +542,14 @@ impl Shell {
         self.divider.width(u32::from(self.size.width))
     }
     pub(super) fn single_width(&self) -> u32 {
-        u32::from(self.size.width).saturating_sub(Theme::SINGLE_TRIM)
+        u32::from(self.size.width)
+            .saturating_sub(self.sidebar_inset())
+            .saturating_sub(Theme::SINGLE_TRIM)
     }
     pub(super) fn ticket_frame_width(&self) -> u32 {
-        self.split_x().saturating_sub(Theme::SPLIT_TRIM)
+        self.split_x()
+            .saturating_sub(self.sidebar_inset())
+            .saturating_sub(Theme::SPLIT_TRIM)
     }
     pub(super) fn ticket_width(&self) -> u32 {
         if self.split_visible() {

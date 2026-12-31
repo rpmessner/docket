@@ -147,7 +147,9 @@ impl Shell {
                         .cursor_pointer()
                         .hover(|d| d.text_color(rgb(t.accent)))
                         .child(self.project_label(choice, t, Some(cx)))
-                        .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
+                        .on_click(
+                            cx.listener(move |s, _, w, cx| s.choose_menu_scope(&select, w, cx)),
+                        ),
                 ),
         )
     }
@@ -322,8 +324,8 @@ impl Shell {
                     .map(crate::hit!(format!("Summary {name}: {line}")))
                     .child(line),
             )
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.choose_scope(&Choice::Project(choose_root.clone()), cx);
+            .on_click(cx.listener(move |s, _, w, cx| {
+                s.choose_menu_scope(&Choice::Project(choose_root.clone()), w, cx);
             }));
 
         let tools = Self::tools(i, root, &name, (shown, parked, pinned), t, cx);

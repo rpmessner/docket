@@ -103,9 +103,8 @@ fn pill_renders_all_states_from_updater_status_and_clicks_relaunch() {
     );
     assert_eq!(pill_state(&s), PillState::Fresh);
     assert!(s.visible("Relaunch to update"));
-    let local = s.bounds("Open Review desk");
     let pill = s.bounds("Relaunch to update");
-    assert!(pill.left() >= local.right());
+    assert!(pill.left() >= s.bounds("Graph").right());
     assert!(pill.right() <= s.bounds("Ticket header").right());
 
     // Aged (5 days) and Urgent (8 days).
@@ -456,12 +455,9 @@ fn capture_update_pill_evidence() {
             s.visible(expected_label),
             "{name} after should show {expected_label}"
         );
-        let local = s.bounds("Open Review desk");
         let pill = s.bounds(expected_label);
-        let picker = s.bounds("Project picker");
-        assert!(pill.left() >= local.right());
+        assert!(pill.left() >= s.bounds("Graph").right());
         assert!(pill.right() <= px(width));
-        assert!(picker.right() <= px(width));
         if let Some(dir) = &out {
             capture(&mut s, &dir.join(format!("after-{name}.png")));
         }

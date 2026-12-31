@@ -246,7 +246,9 @@ impl Shell {
             .top_0()
             .bottom_0()
             .left(Pixels::from(f64::from(
-                self.split_x().saturating_sub(Theme::HALF_GAP),
+                self.split_x()
+                    .saturating_sub(self.sidebar_inset())
+                    .saturating_sub(Theme::HALF_GAP),
             )))
             .w(Theme::gap())
             .occlude()

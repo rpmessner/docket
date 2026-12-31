@@ -140,68 +140,8 @@ impl Shell {
             )
     }
 
-    fn header_project(&self, t: Theme, compact: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let project: String = if self.all_projects() {
-            "All projects".into()
-        } else {
-            self.checkout_root().map_or_else(
-                || "Projects".into(),
-                |root| {
-                    let name = crate::model::name(root);
-                    let mut chars = name.chars();
-                    chars
-                        .next()
-                        .into_iter()
-                        .flat_map(char::to_uppercase)
-                        .chain(chars)
-                        .collect()
-                },
-            )
-        };
-        crate::home::board_control(t, "header-projects", project.clone(), t.foreground, true)
-            .when(compact, |button| button.max_w(gpui::px(96.)))
-            .aria_label(format!("Projects: {project}"))
-            .map(crate::hit!("Project picker"))
-            .tooltip(move |_, cx| {
-                cx.new(|_| crate::connection::Tip(project.clone(), t))
-                    .into()
-            })
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.dismiss_board_epics(cx);
-                s.open_picker(Vec::new(), w, cx);
-            }))
-    }
-
-    fn header_needs_you(&self, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let count = self.local_decision_count(self.all_delivery_count());
-        let pending = count.as_deref().is_some_and(|n| !matches!(n, "0" | "?"));
-        let label = count
-            .filter(|n| n != "0")
-            .map_or_else(|| "Needs you".into(), |n| format!("{n} needs you"));
-        crate::home::board_control(
-            t,
-            "header-needs-you",
-            label,
-            if pending {
-                t.color(docket_core::graph::State::Ready)
-            } else {
-                t.foreground
-            },
-            false,
-        )
-        .map(crate::hit!("Open Review desk"))
-        .on_click(cx.listener(|s, _, w, cx| {
-            s.dismiss_board_epics(cx);
-            s.cancel_board_move(cx);
-            if let Some(focus) = s.desk_focus.clone() {
-                focus.focus(w, cx);
-            }
-            s.open_all_local_decisions(w, cx);
-        }))
-    }
-
     pub(super) fn ticket_header(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let compact = self.compact_bar();
+        let compact = self.single_width() < 900;
         let board = self.board_page();
         let tools = row()
             .min_w_0()
@@ -228,13 +168,12 @@ impl Shell {
             .flex_none()
             .bg(rgb(t.chrome))
             .map(crate::hit!("Ticket header"))
+            .children(self.compact_bar().then(|| self.sidebar_trigger(t, cx)))
             .child(self.header_tabs(t, cx))
-            .child(self.header_project(t, compact, cx))
             .child(
                 div()
                     .relative()
                     .flex_none()
-                    .child(self.header_needs_you(t, cx))
                     .children(self.revision_marker(t, cx))
                     .children(self.revision_card(t, cx)),
             )
@@ -703,7 +642,7 @@ impl Shell {
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let right_active = layout.decisions() || layout.reading();
-        // Keep the absolute divider's origin at the viewport edge.
+        // The absolute divider starts at the ticket area's left edge.
         let mut panes = Self::pane_row();
         let image_visible = if self.decision_image() {
             self.decisions_visible()

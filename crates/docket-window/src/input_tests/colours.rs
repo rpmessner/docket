@@ -92,7 +92,7 @@ fn review_desk_title_is_a_heading_not_a_tab() {
             s.app.update(|cx| cx.global::<super::Targets>().1[label])
         };
         let size = font(&mut s, "Board");
-        s.click_target("Open Review desk");
+        s.open_global_review_desk();
         let heading = s.bounds("Review desk");
         assert!(font(&mut s, "Review desk") > size);
         assert!(s.bounds("Decision strip").contains(&heading.center()));

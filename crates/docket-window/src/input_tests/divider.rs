@@ -187,9 +187,15 @@ fn panel_edges_follow_the_active_side_and_reader() {
         } else {
             (t.accent, t.border)
         };
-        for (x, color) in [(6, left), (774, left), (783, right), (1191, right)]
-            .into_iter()
-            .chain((775..783).map(|x| (x, t.well)))
+        let ticket_edge = u32::from(s.bounds("Ticket header").left()).saturating_sub(1);
+        for (x, color) in [
+            (ticket_edge, left),
+            (774, left),
+            (783, right),
+            (1191, right),
+        ]
+        .into_iter()
+        .chain((775..783).map(|x| (x, t.well)))
         {
             let [_, red, green, blue] = color.to_be_bytes();
             assert_eq!(
@@ -270,7 +276,8 @@ impl Session {
             let pixel = frame.get_pixel(x.scale(scale).into(), px(350.).scale(scale).into());
             assert_eq!(pixel.0, [red, green, blue, 255], "{x:?}");
         };
-        check(px(6.), t.accent);
+        let ticket_edge = u32::from(self.bounds("Ticket header").left()).saturating_sub(1);
+        check(gpui::Pixels::from(ticket_edge), t.accent);
         for offset in 0..8 {
             if !ring || matches!(offset, 0 | 7) {
                 check(
@@ -382,8 +389,9 @@ fn divider_refits_an_untouched_graph() {
 fn divider_and_graph_never_share_a_drag() {
     let mut s = Session::open();
     s.graph();
-    s.press(200., 300.);
-    s.drag_to(300.);
+    let surface = s.bounds("Graph surface");
+    s.press(surface.center().x.into(), 300.);
+    s.drag_to(480.);
     s.drag_to(650.);
     s.release(650., 350.);
     assert_eq!(s.divider_x(), px(650.));

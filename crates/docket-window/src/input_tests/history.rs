@@ -180,7 +180,7 @@ fn combined_question_history_keeps_the_ticket_project() {
     s.hit("beta");
     s.hit("Project picker");
     s.click_target("Choose All projects");
-    s.click_target("Open Review desk");
+    s.open_global_review_desk();
     s.hit(&row);
     assert!(s.visible("Accept"));
     s.side(Back);
@@ -207,9 +207,9 @@ fn search_is_frozen_per_visit_and_picker_does_not_block_back() {
     assert!(s.visible("test-1.1"));
     assert_eq!(s.state().history_length, 4);
     s.hit("Project picker");
-    s.side_over(Back, "All projects");
+    s.side_over(Back, "Choose All projects");
     assert_eq!(s.state().tickets, "Home");
-    assert!(!s.visible("All projects"));
+    assert!(!s.visible("Projects filter"));
     s.side(Back);
     assert_eq!(s.state().tickets, "List");
     assert!(!s.visible("test-1.1"));
