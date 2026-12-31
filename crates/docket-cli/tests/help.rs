@@ -19,10 +19,11 @@ mod tests {
         String::from_utf8(out.stdout).expect("help text")
     }
     #[test]
-    fn hold_help_explains_waiting_for_a_named_machine() {
-        let page = help(&["hold", "--help"]);
-        assert!(page.contains("machine:<name>"));
-        assert!(page.contains("exact name from hc machine ls"));
+    fn column_wait_help_explains_its_public_reason_and_target() {
+        let page = help(&["column", "wait", "--help"]);
+        assert!(page.contains("Block"));
+        assert!(page.contains("Public reason"));
+        assert!(page.contains("Optional question, step, or dependency ID"));
     }
 
     #[test]
@@ -41,19 +42,36 @@ mod tests {
         for args in [&["migration"][..], &["help", "migration", "extra"]] {
             assert_eq!(run(args).status.code(), Some(2));
         }
-        for verb in ["go", "check", "ready"] {
+        for verb in ["check", "ready", "column"] {
             let page = help(&[verb, "--help"]);
-            for hidden in ["--migrate", "--clean-go", "--unmarked", "park-unmarked"] {
+            for hidden in [
+                "--migrate",
+                "--clean-go",
+                "--clean-closed",
+                "--unmarked",
+                "park-unmarked",
+            ] {
                 assert!(!page.contains(hidden), "{page}");
             }
         }
-        for page in [help(&["check", "--help"]), help(&["--skill"])] {
-            assert!(page.contains("--clean-closed ID"), "{page}");
-            assert!(page.contains("Coordinators only"), "{page}");
-            assert!(page.contains("closed in the main checkout"), "{page}");
+        for flag in ["--clean-closed", "--clean-go"] {
+            assert_eq!(run(&["check", flag]).status.code(), Some(2));
         }
-        assert!(help(&["go", "--help"]).contains("--clear"));
-        assert!(help(&["triage", "--help"]).contains("triage app-1 park"));
+        for verb in [
+            "go",
+            "triage",
+            "hold",
+            "park-unmarked",
+            "first",
+            "pause",
+            "resume",
+            "park",
+            "unpark",
+            "release",
+        ] {
+            assert_eq!(run(&[verb, "--help"]).status.code(), Some(2), "{verb}");
+        }
+        assert_eq!(run(&["column", "switch", "--help"]).status.code(), Some(2));
     }
 
     #[test]
@@ -77,10 +95,9 @@ mod tests {
             "repo request",
             "repo status",
             "repo withdraw",
-            "park-unmarked",
-            "triage",
-            "hold",
-            "release",
+            "column",
+            "column wait",
+            "column clear",
             "step",
             "step create",
             "step list",
@@ -89,6 +106,7 @@ mod tests {
             "step done",
             "step cannot-do",
             "ui install-launcher",
+            "ui relaunch",
             "init",
             "repo add",
             "show",
@@ -99,8 +117,6 @@ mod tests {
             "capacity",
             "stalled",
             "build-limit",
-            "park",
-            "unpark",
             "tree",
             "graph",
             "check",
@@ -110,7 +126,6 @@ mod tests {
             "close",
             "reopen",
             "stage",
-            "go",
             "dep",
             "dep add",
             "dep rm",

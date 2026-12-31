@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -6,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from consumer_contract import declaration_version
+from consumer_contract import CONTRACT, ROOT, declaration_version
 from mac.install import install
 
 
@@ -23,7 +24,8 @@ class ConsumerInstallTests(unittest.TestCase):
         declarations = self.home / '.config/docket/consumer-contract'
         declarations.mkdir(parents=True)
         self.guard = declarations / 'guard-hook.json'
-        self.guard.write_text('{"version":4}')
+        self.contract_version = json.loads((ROOT / CONTRACT).read_text())['version']
+        self.guard.write_text(json.dumps({'version': self.contract_version}))
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
@@ -43,7 +45,7 @@ class ConsumerInstallTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('guard hook declares no version', result.stderr)
         self.assertIn('JSON refusal codes', result.stderr)
-        self.assertIn('contract version 4', result.stderr)
+        self.assertIn(f'contract version {self.contract_version}.', result.stderr)
         self.assertIn('guard-hook.json', result.stderr)
         self.assertEqual(self.cli.read_text(), 'old docket')
 
@@ -59,10 +61,11 @@ class ConsumerInstallTests(unittest.TestCase):
         self.assertEqual(self.cli.read_text(), 'new docket')
 
     def test_invalid_guard_declarations_do_not_authorize_an_install(self):
+        version = self.contract_version
         for invalid in (
-            '[1]', '{"version":true}', '{"version":4,"version":4}', '{"version":0}',
-            '{"version":4,"issue_chat":true,"executable":"/bin/coordinator-start"}',
-            '{"version":4}' + ' ' * 256,
+            '[1]', '{"version":true}', f'{{"version":{version},"version":{version}}}', '{"version":0}',
+            f'{{"version":{version},"issue_chat":true,"executable":"/bin/coordinator-start"}}',
+            f'{{"version":{version}}}' + ' ' * 256,
         ):
             with self.subTest(invalid=invalid):
                 self.guard.write_text(invalid)

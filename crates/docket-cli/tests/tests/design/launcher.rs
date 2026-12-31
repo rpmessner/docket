@@ -19,9 +19,15 @@ fn docket(repo: &Repo, args: &[&str]) -> Output {
 }
 
 #[test]
-fn hold_accepts_an_open_design_question_in_a_configured_repo() {
+fn board_wait_for_a_design_pick_clears_only_after_the_answer() {
+    use docket_core::{
+        Repository,
+        column::{Actor, Change, Event, Move, Run},
+    };
+
     let repo = setup();
-    for args in [
+    let updated = docket(
+        &repo,
         &[
             "update",
             "test-1",
@@ -29,44 +35,52 @@ fn hold_accepts_an_open_design_question_in_a_configured_repo() {
             "design",
             "--body",
             DESIGN_BODY,
-        ][..],
-        &["go", "test-1", "--owner"],
-    ] {
-        let out = docket(&repo, args);
-        assert!(out.status.success(), "{out:?}");
-    }
-    let id = create(&repo, &proposal());
-    let hold = [
-        "hold",
+        ],
+    );
+    assert!(updated.status.success(), "{updated:?}");
+    Repository::move_column(
+        &repo.cwd,
         "test-1",
-        "--reason",
-        "Pick a badge",
-        "--waits-on",
-        &id,
-    ];
-    let unconfigured = docket(&repo, &hold);
-    assert_eq!(unconfigured.status.code(), Some(2));
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .unwrap();
+    let id = create(&repo, &proposal());
+    let out = docket(
+        &repo,
+        &[
+            "column",
+            "wait",
+            "test-1",
+            "--reason",
+            "Pick a badge",
+            "--waits-on",
+            &id,
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let wait: Move = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(wait.wait_target(), Some(id.as_str()));
+    assert_eq!(wait.column(), docket_core::column::Column::Blocked);
+    let clear = || docket(&repo, &["column", "clear", "test-1"]);
+    let refused = clear();
+    assert!(!refused.status.success(), "{refused:?}");
     assert!(
-        std::str::from_utf8(&unconfigured.stderr)
-            .expect("hold error")
-            .contains("expected an open question or step in a configured repo")
+        String::from_utf8(refused.stderr)
+            .unwrap()
+            .contains("linked question or step is still open")
     );
-    std::fs::create_dir(repo.cwd.join("docket")).expect("config directory");
-    super::super::seed(
-        &repo.cwd.join("docket/config.toml"),
-        &format!("repos = [{:?}]\n", repo.cwd),
-    );
-    let configured = docket(&repo, &hold);
-    assert!(configured.status.success(), "{configured:?}");
-    let holds = || {
-        let out = docket(&repo, &["hold", "--list"]);
-        assert!(out.status.success(), "{out:?}");
-        serde_json::from_slice::<BTreeMap<String, docket_core::pickup::Hold>>(&out.stdout)
-            .expect("holds")
-    };
-    assert_eq!(holds()["test-1"].waits_on, id);
     repo.ok(&["answer", &id, "--owner", "--pick", "Blue"]);
-    assert!(holds().is_empty());
+    let out = clear();
+    assert!(out.status.success(), "{out:?}");
+    let cleared: Move = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(cleared.column(), docket_core::column::Column::Ready);
 }
 
 // Independent wire types: changing the core's spelling must fail this test.

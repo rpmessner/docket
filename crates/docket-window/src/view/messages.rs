@@ -1,5 +1,7 @@
 //! Inbox is a reader, not another source of pending decisions.
 use super::{Shell, Theme, row, stack};
+pub(crate) mod undo;
+
 use crate::{kit, theme::Icon};
 use docket_core::message::{Action, Mailbox, Message, Messages, State};
 use gpui::{Div, ScrollHandle, SharedString, div, prelude::*, px, rgb};
@@ -356,7 +358,7 @@ impl Shell {
     pub(super) fn mail_feedback(&self, mut body: Div, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.mail;
         if let Some(receipt) = panel.receipt.clone() {
-            body = body.child(crate::go::receipts::row(
+            body = body.child(undo::row(
                 "message-undo".into(),
                 receipt.label.into(),
                 t,

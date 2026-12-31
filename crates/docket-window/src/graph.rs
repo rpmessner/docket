@@ -1,5 +1,4 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
-pub(super) mod batch;
 mod breadcrumb;
 mod diagram;
 mod factory;
@@ -14,11 +13,10 @@ mod tests;
 
 use crate::{
     Event as Nav, Shell,
-    display_state::{Display, ORDER, StatusLabel},
+    display_state::{Display, ORDER, State as TicketState, StatusLabel},
     theme::Theme,
 };
 use diagram::{Diagram, HEIGHT, WIDTH};
-use docket_core::ticket_state::State as TicketState;
 use docket_core::{
     Repository,
     graph::{
@@ -204,7 +202,7 @@ docket_fsm::machine! {
 }
 
 pub(super) struct Viewport {
-    batch: batch::Batch,
+    root_focus: Option<gpui::FocusHandle>,
     pub(super) saved_columns: bool,
     jump: breadcrumb::Jump,
     pub(crate) map: crate::overview::Overview,
@@ -229,7 +227,7 @@ pub(super) struct Viewport {
 impl Default for Viewport {
     fn default() -> Self {
         Self {
-            batch: batch::Batch::default(),
+            root_focus: None,
             saved_columns: false,
             jump: breadcrumb::Jump::default(),
             map: crate::overview::Overview::default(),
@@ -279,7 +277,6 @@ impl Viewport {
     pub(super) fn prepare(
         &mut self,
         repo: &Repository,
-        live: Option<&BTreeSet<String>>,
         card_live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
         stages: Option<&stages::Stages>,
@@ -303,14 +300,6 @@ impl Viewport {
                 self.framing = Framing::Opening;
             }
             self.map.load_graph(graph.epics.len());
-            let ready = repo.unmarked_ready(live);
-            self.batch.ready = graph
-                .epics
-                .iter()
-                .flat_map(|epic| &epic.nodes)
-                .filter(|node| ready.contains(&node.ticket.id))
-                .map(|node| node.ticket.id.clone())
-                .collect();
             let review = repo.review_edges().map(|(_, id)| id).collect();
             let diagrams: Vec<_> = graph
                 .epics
@@ -386,12 +375,9 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
-            | Nav::ShowGo
-            | Nav::ShowBacklog
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
@@ -404,8 +390,6 @@ impl Viewport {
             | Nav::Reopen
             | Nav::Resend
             | Nav::Mark
-            | Nav::Go
-            | Nav::Ungo
             | Nav::Close => true,
         }
     }
@@ -440,14 +424,9 @@ impl Viewport {
             | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
-            | Nav::ShowTriage
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
-            | Nav::ShowGo
-            | Nav::ShowBacklog
-            | Nav::Go
-            | Nav::Ungo
             | Nav::OpenDocument
             | Nav::Inspect
             | Nav::Accept
@@ -550,43 +529,22 @@ impl Viewport {
             .flex()
             .flex_col()
             .size_full()
-            // The toolbar is a stop between the batch preview and the shortcuts it hides.
             .when(!self.on_map(), |pane| {
                 pane.tab_group().tab_index(0).tab_stop(false)
             })
             .child(bar)
             .map(|el| self.map_keys(el, cx))
             .children(self.back_link(t, cx))
-            .children(
-                shell
-                    .repo()
-                    .and_then(|repo| shell.epic_message(repo, t, cx)),
-            )
-            .when(!shell.saved_columns_view(), |el| {
-                el.child(self.batch_bar(t, diagram, cx))
-            })
             .map(|el| {
                 if self.on_map() {
                     el.child(
                         self.map
                             .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
-                                let links = shell
-                                    .repo()
-                                    .filter(|_| !shell.saved_columns_view())
-                                    .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
-                                    .or_else(|| self.needs(d, t, cx));
-                                (None, links, None)
+                                (None, self.needs(d, t, cx), None)
                             }),
                     )
                 } else {
-                    el.children(
-                        shell
-                            .repo()
-                            .filter(|_| !shell.saved_columns_view())
-                            .and_then(|repo| shell.finished_action(repo, &diagram.id, t, cx))
-                            .map(Styled::px_4),
-                    )
-                    .when_some(self.needs(diagram, t, cx), |el, needs| {
+                    el.when_some(self.needs(diagram, t, cx), |el, needs| {
                         el.child(
                             div()
                                 .id(("focus-needs", self.current))
@@ -702,21 +660,15 @@ impl Viewport {
                         .iter()
                         .any(|l| l.touches(id) && l.touches(&card.id))
             });
-            let preview = self.batch.previewing();
-            let highlighted = self.batch.ready.contains(&card.id);
             let badge = view
                 .repo()
                 .filter(|_| !camera.below_readable())
                 .and_then(|repo| view.badge(repo, &card.id, t, cx));
             let action = (card.state != Work(Status::Closed)
-                && camera.shortcut_fits(preview, badge.is_some()))
+                && camera.shortcut_fits(badge.is_some()))
             .then(|| view.build_action(&card.id, crate::open_build::Placement::Graph, t, cx))
             .flatten();
-            let (chosen, faded) = if preview {
-                (highlighted, !highlighted)
-            } else {
-                (selected == Some(&card.id), faded)
-            };
+            let chosen = selected == Some(&card.id);
             let reading = view.graph_status(card);
             let mut node = camera.card(t, card, &reading, (chosen, faded), badge.is_some(), action);
             if let Some(badge) = badge {
@@ -787,12 +739,16 @@ impl Shell {
                 .is_some_and(|h| h.is_focused(window))
                 && self.current() == crate::State::Graph;
             let g = &mut self.graph;
-            g.prepare_batch(window, desk_focused, cx);
-            if g.capture_motion.is_none()
-                && let Some(Ok(diagrams)) = &g.diagrams
-            {
-                g.map
-                    .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
+            #[cfg(test)]
+            g.graph_targets.clear();
+            if g.capture_motion.is_none() {
+                let root = g.root_focus.get_or_insert_with(|| cx.focus_handle());
+                if desk_focused || window.focused(cx).is_none() {
+                    root.focus(window, cx);
+                }
+                if let Some(Ok(diagrams)) = &g.diagrams {
+                    g.map.prepare_tiles(diagrams, Some(root), window, cx);
+                }
             }
         }
     }
@@ -869,6 +825,9 @@ fn status_order(saved: bool) -> impl Iterator<Item = (StatusLabel, &'static str)
 }
 
 impl Shell {
+    pub(super) fn saved_columns_view(&self) -> bool {
+        !self.watched() && (self.home_finder() || self.screen.list() || self.screen.graph())
+    }
     fn graph_status(&self, card: &diagram::Card) -> Display {
         self.graph_status_in(self.repo(), card)
     }
@@ -877,11 +836,11 @@ impl Shell {
         if let Some(repo) = repo
             && let Some(ticket) = repo.get(&card.id)
         {
-            return if self.saved_columns_view() {
-                self.saved_ticket_display(repo, ticket)
-            } else {
-                self.ticket_display(repo, ticket)
-            };
+            let mut display = self.saved_ticket_display(repo, ticket);
+            if !self.saved_columns_view() {
+                display.column = None;
+            }
+            return display;
         }
         let state = match card.state {
             Work(Status::Building) => Some(TicketState::Building),
@@ -1095,12 +1054,8 @@ impl Camera {
             })
     }
 
-    fn shortcut_fits(self, preview: bool, badge: bool) -> bool {
-        !preview
-            && !badge
-            && !self.below_readable()
-            && self.length(WIDTH) >= 142
-            && self.length(HEIGHT) >= 42
+    fn shortcut_fits(self, badge: bool) -> bool {
+        !badge && !self.below_readable() && self.length(WIDTH) >= 142 && self.length(HEIGHT) >= 42
     }
 
     fn card(

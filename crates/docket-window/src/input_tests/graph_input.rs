@@ -8,9 +8,9 @@ fn graph_pan_never_reaches_the_page_tracker() {
     s.swipe(Back);
     assert_ne!(s.state().pan, before.pan);
     assert_eq!(s.state().history_position, before.history_position);
-    s.hit("Triage");
-    let triage = s.state().history_position;
-    assert_ne!(triage, before.history_position);
+    s.click_target("List");
+    let list = s.state().history_position;
+    assert_ne!(list, before.history_position);
     s.swipe(Back);
     assert_eq!(s.state().history_position, before.history_position);
     assert_eq!(s.state().screen, "Graph");
@@ -203,10 +203,9 @@ fn seed_zoomed_epic_repo(repo_root: &std::path::Path) -> docket_core::Repository
         put(tickets.join(format!("{id}.md")), &text);
     }
 
-    let mut repo = docket_core::Repository::load(repo_root).unwrap();
-    let owner = Some(docket_core::Role::Owner);
-    repo.edit_go("harbour-ep1", true, owner).unwrap();
-    repo.edit_go("harbour-ep1.5", true, owner).unwrap();
+    for id in ["harbour-ep1.4", "harbour-ep1.5"] {
+        schedule_card(repo_root, id);
+    }
     docket_core::Repository::load(repo_root).unwrap()
 }
 
@@ -267,7 +266,7 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
                 id_box.size.width,
                 card.size.width
             );
-            for label in ["Done", "On deck", "Needs your approval"] {
+            for label in ["Done", "Ready", "Backlog"] {
                 assert!(
                     !s.visible(&format!("Graph node {id} {label}")),
                     "at {width}px ({zoom}%), {id} shows {label:?} on a card too narrow for it"
@@ -281,7 +280,7 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
         s.draw();
         let reference = s.bounds("node harbour-ep1.1 id").size.width;
         for id in ["harbour-ep1.4", "harbour-ep1.5"] {
-            let label = "On deck";
+            let label = "Ready";
             let id_box = s.bounds(&format!("node {id} id"));
             let go = s.bounds(&format!("Graph node {id} {label}"));
             assert!(

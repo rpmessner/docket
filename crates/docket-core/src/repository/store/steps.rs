@@ -1,14 +1,14 @@
-//! Durable owner requests and a read-through view of active owner holds.
+//! Durable owner requests.
 mod delivery;
 mod details;
 use super::records::Records;
 use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
-use crate::pickup::retention::Event as HoldEvent;
 use crate::question::delivery::DeliveryError;
 pub use delivery::{Delivery, State as DeliveryState};
 pub use details::{Context, Details, Instruction};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -90,6 +90,17 @@ pub struct Receipt {
 fn line(text: &str) -> bool {
     !text.trim().is_empty() && !text.contains(char::is_control)
 }
+
+fn owner_hold_id(prefix: &str, ticket: &str, created: &str) -> Option<String> {
+    let Ok(stamp) = created.parse::<jiff::Timestamp>() else {
+        return None;
+    };
+    Some(format!(
+        "{prefix}-s-hold-{ticket}-{}",
+        stamp.as_nanosecond()
+    ))
+}
+
 impl OwnerStep {
     fn validate(&self, root: &Path, prefix: &str) -> Result<(), RepositoryError> {
         if let Some(details) = &self.details {
@@ -133,8 +144,16 @@ impl OwnerStep {
             && std::iter::once(&self.created)
                 .chain(&self.resolved)
                 .all(|s| s.parse::<jiff::Timestamp>().is_ok());
+        let legacy_open =
+            self.state == State::Open && self.id.starts_with(&format!("{prefix}-s-hold-"));
         if !valid
-            || (self.state == State::Open && self.id.starts_with(&format!("{prefix}-s-hold-")))
+            || (legacy_open
+                && self
+                    .ticket
+                    .as_deref()
+                    .and_then(|id| owner_hold_id(prefix, id, &self.created))
+                    .as_deref()
+                    != Some(self.id.as_str()))
         {
             return Err(invalid(
                 root,
@@ -236,8 +255,6 @@ pub struct StepDisplay {
 
 #[derive(Debug)]
 pub struct Steps {
-    // document_root redirects linked readers to main; retain the caller for writes.
-    checkout: PathBuf,
     root: PathBuf,
     prefix: String,
 }
@@ -262,11 +279,7 @@ impl Steps {
             .prefix()
             .ok_or_else(|| invalid(&root, "missing prefix"))?
             .to_owned();
-        Ok(Self {
-            checkout: cwd.into(),
-            root,
-            prefix,
-        })
+        Ok(Self { root, prefix })
     }
     /// # Errors
     /// Rejects closed or unknown tickets, invalid fields and publication failures.
@@ -379,8 +392,7 @@ impl Steps {
         })
     }
     /// File the step unless the ticket already has an open one with the same
-    /// instruction, all under the checkout write lock. A new ask also releases
-    /// the ticket's owner hold.
+    /// instruction, all under the checkout write lock.
     /// # Errors
     /// The refusals of `create_with_details` or store failures.
     pub fn file_or_reuse(
@@ -396,7 +408,7 @@ impl Steps {
         let crate::ask::Reuse { ticket, scope } = reuse;
         Repository::with_write_lock_waiting(&self.root, || {
             let waits_on = Repository::load(&self.root)?
-                .hold_waits_on(ticket)
+                .recorded_ask_target(ticket)
                 .map(str::to_owned);
             let rows = self.list()?;
             let questions = crate::question::Questions::open(&self.root)?.list()?;
@@ -412,26 +424,18 @@ impl Steps {
                 Decision::Pull(url) => Ok(Outcome::Pull(url)),
                 Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
                 Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
-                Decision::Reuse { existing, release } => {
+                Decision::Reuse { existing, .. } => {
                     let Existing::Step(id) = existing else {
                         return Err(invalid(&self.root, "matched a question for a step"));
                     };
                     let found = rows.into_iter().find(|s| s.id == id);
-                    if release {
-                        Repository::release_locked(&self.root, ticket)?;
-                    }
                     found
                         .map(Outcome::Reused)
                         .ok_or_else(|| invalid(&self.root, "matched step vanished"))
                 }
-                Decision::File { release } => {
-                    let step =
-                        self.create_locked(Some(ticket), instruction, then, copy, asker, extras)?;
-                    if release {
-                        Repository::release_locked(&self.root, ticket)?;
-                    }
-                    Ok(Outcome::Filed(step))
-                }
+                Decision::File { .. } => self
+                    .create_locked(Some(ticket), instruction, then, copy, asker, extras)
+                    .map(Outcome::Filed),
             }
         })
     }
@@ -439,28 +443,17 @@ impl Steps {
         decode(&Records::Steps.source(&self.root, id)?, &self.prefix)
     }
 
-    fn hold_steps(
-        &self,
-        repo: &Repository,
-        include: impl Fn(&str) -> bool,
-    ) -> Result<Vec<OwnerStep>, RepositoryError> {
+    fn legacy_owner_asks(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
         let mut rows = Vec::new();
         for (ticket, hold) in &repo.holds.records {
             if hold.waits_on != "owner"
-                || repo.go_source(ticket).is_none()
+                || repo.legacy_approval_source(ticket).is_none()
                 || !repo.holds.approvals.contains(&hold.approved_at)
             {
                 continue;
             }
-            let stamp = hold
-                .at
-                .parse::<jiff::Timestamp>()
-                .map_err(|e| invalid(&self.root, e.to_string()))?
-                .as_nanosecond();
-            let id = format!("{}-s-hold-{ticket}-{stamp}", self.prefix);
-            if !include(&id) {
-                continue;
-            }
+            let id = owner_hold_id(&self.prefix, ticket, &hold.at)
+                .ok_or_else(|| invalid(&self.root, "invalid owner hold time"))?;
             rows.push(OwnerStep {
                 id,
                 repo: self.prefix.clone(),
@@ -482,13 +475,54 @@ impl Steps {
         Ok(rows)
     }
 
-    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+    /// Called only during migration, under the common store lock. An interrupted
+    /// migration reuses the same real step, and an already answered step stays answered.
+    pub(in crate::repository) fn import_owner_asks(
+        repo: &Repository,
+        common_store: &Path,
+    ) -> Result<BTreeMap<String, String>, RepositoryError> {
+        if repo.holds.records.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let prefix = repo
+            .prefix()
+            .ok_or_else(|| invalid(&repo.root, "missing prefix"))?;
+        let steps = Self {
+            root: repo.root.clone(),
+            prefix: prefix.to_owned(),
+        };
+        let dir = common_store.join(crate::store_paths::STEPS);
+        let mut waiting = BTreeMap::new();
+        for mut ask in steps.legacy_owner_asks(repo)? {
+            let source = Records::Steps.source(&steps.root, &ask.id)?;
+            match fs::symlink_metadata(&source) {
+                Ok(_) => {
+                    let existing = decode(&source, prefix)?;
+                    if existing.state != State::Open {
+                        continue;
+                    }
+                    if existing != ask {
+                        return Err(invalid(&source, "imported owner ask changed"));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    ask.publish(&dir, None)?;
+                }
+                Err(error) => return Err(io(&source, error)),
+            }
+            if let Some(ticket) = ask.ticket.take() {
+                waiting.insert(ticket, ask.id);
+            }
+        }
+        Ok(waiting)
+    }
+
+    pub(super) fn records(&self, _repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
         let ids = Records::Steps.joined(&self.root)?;
         let mut rows = ids
             .iter()
             .map(|id| self.read_stored(id))
             .collect::<Result<Vec<_>, _>>()?;
-        rows.extend(self.hold_steps(repo, |id| !ids.contains(id))?);
         sort_steps(&mut rows);
         Ok(rows)
     }
@@ -502,32 +536,9 @@ impl Steps {
     /// # Errors
     /// Returns errors that prevent enumerating records or reading the repository.
     pub fn read_for_display(&self) -> Result<StepDisplay, RepositoryError> {
-        let repo = Repository::load(&self.root)?;
-        self.read_display(Some(&repo))
-    }
-
-    /// Read stored steps for preview. The preview reads legacy holds separately.
-    /// # Errors
-    /// Returns repository discovery and record enumeration errors.
-    pub fn read_for_column_preview(repo: &Repository) -> Result<StepDisplay, RepositoryError> {
-        let store = Self {
-            checkout: repo.root.clone(),
-            root: Repository::main_checkout(&repo.root)?,
-            prefix: repo
-                .prefix()
-                .ok_or_else(|| invalid(&repo.root, "missing prefix"))?
-                .to_owned(),
-        };
-        store.read_display(None)
-    }
-
-    fn read_display(&self, repo: Option<&Repository>) -> Result<StepDisplay, RepositoryError> {
         let ids = Records::Steps.joined(&self.root)?;
         let mut display = StepDisplay {
-            steps: repo
-                .map(|repo| self.hold_steps(repo, |id| !ids.contains(id)))
-                .transpose()?
-                .unwrap_or_default(),
+            steps: Vec::new(),
             unreadable: Vec::new(),
         };
         for id in ids {
@@ -540,22 +551,15 @@ impl Steps {
         Ok(display)
     }
 
-    fn record(&self, repo: &Repository, id: &str) -> Result<OwnerStep, RepositoryError> {
-        let stored_ids = Records::Steps.joined(&self.root)?;
-        if let Some(stored_id) = stored_ids.get(id) {
-            return self.read_stored(stored_id);
-        }
-        self.hold_steps(repo, |candidate| candidate == id)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| invalid(&self.root, "unknown step"))
-    }
-
-    /// Read one step, including an active hold step without a saved outcome.
+    /// Read one stored step.
     /// # Errors
     /// Refuses missing or unreadable steps and store enumeration failures.
     pub fn show(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
-        self.record(&Repository::load(&self.root)?, id)
+        let stored = Records::Steps.joined(&self.root)?;
+        let id = stored
+            .get(id)
+            .ok_or_else(|| invalid(&self.root, "unknown step"))?;
+        self.read_stored(id)
     }
     /// # Errors
     /// Rejects unauthorized, stale or repeated transitions. Delivery follows publication.
@@ -593,8 +597,7 @@ impl Steps {
         before_publish: impl FnOnce(&mut OwnerStep) -> Result<(), RepositoryError>,
     ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
         let (record, notify) = Repository::with_store(&self.root, |store| {
-            let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
-            let old = self.record(&repo, id)?;
+            let old = self.show(id)?;
             if reviewed.is_some_and(|seen| seen != &old) {
                 return Err(invalid(&self.root, "step changed; review it again"));
             }
@@ -626,24 +629,9 @@ impl Steps {
             }
             let dir = store.join(crate::store_paths::STEPS);
             if next.effects.contains(&Effect::Publish) {
-                let legacy = id.starts_with(&format!("{}-s-hold-", self.prefix));
-                if legacy && !Repository::is_main_checkout(&self.checkout)? {
-                    return Err(invalid(
-                        &self.checkout,
-                        "resolve a hold step in the main checkout",
-                    ));
-                }
                 let source = Records::Steps.source(&self.root, id)?;
                 before_publish(&mut record)?;
-                record.publish(&dir, (!legacy).then_some((&old, &source)))?;
-                if legacy && let Some(ticket) = &old.ticket {
-                    let end = match record.state {
-                        State::Done | State::CannotDo => HoldEvent::OwnerResolved,
-                        State::Withdrawn => HoldEvent::Release,
-                        State::Open => HoldEvent::Keep,
-                    };
-                    Repository::retire_hold(store, ticket, end)?;
-                }
+                record.publish(&dir, Some((&old, &source)))?;
             }
             Ok((record, next.effects.contains(&Effect::Notify)))
         })?;

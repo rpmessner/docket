@@ -272,22 +272,6 @@ impl Questions {
         Ok(questions)
     }
 
-    /// Read questions for the preview without reloading the project or settling pauses.
-    /// # Errors
-    /// Returns unreadable records, as in `read_for_display`.
-    pub fn read_for_column_preview(repo: &Repository) -> Result<QuestionDisplay, RepositoryError> {
-        let prefix = repo
-            .prefix()
-            .ok_or_else(|| invalid(&repo.root, "missing prefix"))?;
-        match Self::with_prefix(&repo.root, prefix) {
-            Some(store) => store.read_for_display(),
-            None => Ok(QuestionDisplay {
-                questions: Vec::new(),
-                unreadable: Vec::new(),
-            }),
-        }
-    }
-
     /// Read ordinary question cards for the window, retaining a diagnostic for each bad file.
     /// Never use a partial list as approval, review or design-chain evidence.
     /// # Errors
@@ -399,7 +383,7 @@ impl Questions {
         };
         Repository::with_write_lock_waiting(&self.root, || {
             let repo = Repository::load(&self.root)?;
-            let waits_on = repo.hold_waits_on(&ticket).map(str::to_owned);
+            let waits_on = repo.recorded_ask_target(&ticket).map(str::to_owned);
             if let Some(id) = key.as_deref()
                 && let Some(found) = self.list()?.into_iter().find(|q| q.header.id == id)
             {
@@ -412,9 +396,6 @@ impl Questions {
                         &self.root,
                         "question key belongs to a different ask",
                     ));
-                }
-                if waits_on.as_deref() == Some("owner") {
-                    Repository::release_locked(&self.root, &ticket)?;
                 }
                 return Ok(Outcome::Reused(found));
             }
@@ -444,7 +425,7 @@ impl Questions {
                 Decision::Pull(url) => Ok(Outcome::Pull(url)),
                 Decision::Conflict { kind, id } => Ok(Outcome::Conflict { kind, id }),
                 Decision::Refused(reason) => Ok(Outcome::Refused(reason)),
-                Decision::Reuse { existing, release } => {
+                Decision::Reuse { existing, .. } => {
                     let Existing::Question(id) = existing else {
                         return Err(invalid(&self.root, "matched a step for a question"));
                     };
@@ -455,20 +436,13 @@ impl Questions {
                         });
                     }
                     let found = rows.into_iter().find(|q| q.header.id == id);
-                    if release {
-                        Repository::release_locked(&self.root, &ticket)?;
-                    }
                     found
                         .map(Outcome::Reused)
                         .ok_or_else(|| invalid(&self.root, "matched question vanished"))
                 }
-                Decision::File { release } => {
-                    let q = self.insert_keyed(draft, None, design, key)?;
-                    if release {
-                        Repository::release_locked(&self.root, &ticket)?;
-                    }
-                    Ok(Outcome::Filed(q))
-                }
+                Decision::File { .. } => self
+                    .insert_keyed(draft, None, design, key)
+                    .map(Outcome::Filed),
             }
         })
     }

@@ -51,7 +51,7 @@ impl Viewport {
     }
     pub(crate) fn map_keys(&self, content: Div, cx: &Context<Shell>) -> Div {
         content
-            .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
+            .when_some(self.root_focus.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
                 if s.screen.graph()
                     && e.keystroke.modifiers == gpui::Modifiers::default()
@@ -111,7 +111,7 @@ pub(super) fn saved_summary(
             .is_none_or(|ticket| ticket.column() != Column::Done)
     });
     let epic = repo.get(id).map(docket_core::Ticket::column);
-    summary.group = if epic == Some(Column::Done) {
+    summary.group = if repo.epic_cards_done(id) {
         EpicGroup::Finished
     } else if summary.ready > 0
         || working
@@ -200,30 +200,25 @@ impl Shell {
                         repo.root.to_string_lossy().into_owned(),
                     ))
                     .child(Self::section(&repo.root, tiles.len(), t))
-                    .children(self.epic_message(repo, t, cx))
                     .child(map.group_tiles(
                         &tiles,
                         |p, selected| {
-                            div()
-                                .child(
-                                    (if self.saved_columns_view() {
-                                        graph_tile(
-                                            &p.summary,
-                                            p.id(),
-                                            p.title.clone(),
-                                            100,
-                                            selected,
-                                            t,
-                                            repo.get(p.id()).map(docket_core::Ticket::column),
-                                        )
-                                    } else {
-                                        p.content(t, None, selected)
-                                    })
-                                    .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
-                                )
-                                .when(!self.saved_columns_view(), |tile| {
-                                    tile.children(self.finished_action(repo, p.id(), t, cx))
+                            div().child(
+                                (if self.saved_columns_view() {
+                                    graph_tile(
+                                        &p.summary,
+                                        p.id(),
+                                        p.title.clone(),
+                                        100,
+                                        selected,
+                                        t,
+                                        true,
+                                    )
+                                } else {
+                                    p.content(t, None, selected)
                                 })
+                                .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
+                            )
                         },
                         &repo.root,
                         self.ticket_width(),
@@ -290,7 +285,6 @@ impl Shell {
         }
         self.cancel_gesture();
         let g = &mut self.graph;
-        g.dismiss_batch();
         g.playback = super::motion::Playback::default();
         for effect in next.effects {
             match effect {
@@ -332,7 +326,7 @@ impl Item for graph::dashboard::Project {
             100,
             selected,
             t,
-            None,
+            false,
         )
     }
 }
@@ -360,7 +354,7 @@ impl Item for Diagram {
             self.light,
             selected,
             t,
-            self.saved_column,
+            self.saved_columns,
         )
         .children(counts.row(&self.id, t))
     }
@@ -372,10 +366,11 @@ fn graph_tile(
     light: u64,
     selected: bool,
     t: Theme,
-    column: Option<Column>,
+    saved_columns: bool,
 ) -> Div {
     let finished = summary.group == EpicGroup::Finished;
     let mut heading = div()
+        .map(crate::hit!(format!("tile heading {id}")))
         .flex()
         .gap_2()
         .when(finished, Styled::items_start)
@@ -392,17 +387,13 @@ fn graph_tile(
                 .opacity(opacity),
         );
     }
-    heading = heading
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .map(crate::hit!(format!("tile title {id}")))
-                .child(title),
-        )
-        .when_some(column, |heading, col| {
-            heading.child(t.pill(crate::home::column_ink(col, t)).child(col.label()))
-        });
+    heading = heading.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .map(crate::hit!(format!("tile title {id}")))
+            .child(title),
+    );
     let id_row = div()
         .flex()
         .items_center()
@@ -420,6 +411,7 @@ fn graph_tile(
                     div()
                         .flex_none()
                         .text_color(rgb(t.muted))
+                        .map(crate::hit!(format!("tile total {id}")))
                         .child(Theme::count_bracket(summary.total)),
                 ),
             )
@@ -429,7 +421,7 @@ fn graph_tile(
             "{}/{} done · {} ready",
             summary.closed, summary.total, summary.ready
         );
-        if column.is_none() {
+        if !saved_columns {
             use std::fmt::Write as _;
             let _format = write!(counts, " · {} approved", summary.go);
         }
@@ -442,7 +434,7 @@ fn graph_tile(
                 .gap_x_2()
                 .text_xs()
                 .text_color(rgb(t.muted))
-                .child(div().child(counts))
+                .child(div().map(crate::hit!(counts.clone())).child(counts))
                 .child(id_row),
         )
     }

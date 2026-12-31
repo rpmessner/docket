@@ -372,7 +372,7 @@ impl Shell {
             .flex_col()
             .flex_none()
             .px_4()
-            .on_key_down(cx.listener(Self::approval_tab));
+            .on_key_down(cx.listener(Self::decision_tab_key));
         let Some(repo) = self.repo() else {
             return list;
         };
@@ -490,6 +490,32 @@ impl Shell {
             .child(pane.plain(cx, format!("Agent's next step: {follow_up}")))
     }
 
+    pub(super) fn waiting_step(
+        &self,
+        repo: &docket_core::Repository,
+        ticket: &docket_core::Ticket,
+    ) -> Option<&OwnerStep> {
+        use docket_core::column::{Column, Move};
+        if ticket.column() != Column::Blocked
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.contains(&ticket.id))
+        {
+            return None;
+        }
+        let target = ticket.column_move().and_then(Move::wait_target)?;
+        self.model
+            .as_ref()?
+            .complete_steps(&repo.root)
+            .iter()
+            .find(|s| {
+                s.id == target
+                    && s.ticket.as_deref() == Some(ticket.id.as_str())
+                    && s.state == State::Open
+            })
+    }
+
     pub(super) fn trial_card(
         &self,
         id: &str,
@@ -500,10 +526,7 @@ impl Shell {
         let index = self.step_action_index()?;
         let model = self.model.as_ref()?;
         let repo = model.repos.get(index)?.readable()?;
-        let hold = repo.owner_hold(id, self.live.as_ref())?;
-        let step = model.complete_steps(&repo.root).iter().find(|s| {
-            s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
-        })?;
+        let step = self.waiting_step(repo, repo.get(id)?)?;
         let row = div()
             .flex()
             .flex_col()
@@ -982,34 +1005,13 @@ impl Shell {
                         }
                         s.steps.errors.remove(&id);
                         let label = results::label(&record);
-                        if let Some(model) = s.model.as_mut() {
-                            // One step can account for tickets in several checkouts.
-                            // Only update the view; the next scan confirms retirement on disk.
-                            for holds in model.holds.values_mut() {
-                                holds.retain(|_, hold| hold.waits_on != record.id);
-                            }
-                            if let Some(ticket) = &record.ticket
-                                && let Some(holds) = model.holds.get_mut(&root)
-                                && holds.get(ticket).is_some_and(|h| {
-                                    h.waits_on == "owner" && h.at == record.created
-                                })
-                            {
-                                holds.remove(ticket);
-                                if let Some(checkout) =
-                                    model.repos.iter_mut().find(|r| r.root == root)
-                                    && let crate::model::Health::Readable(repo) =
-                                        &mut checkout.health
-                                {
-                                    repo.observe_step_outcome(&record);
-                                }
-                            }
-                            if let Some(row) = model
+                        if let Some(model) = s.model.as_mut()
+                            && let Some(row) = model
                                 .steps
                                 .get_mut(&root)
                                 .and_then(|rows| rows.iter_mut().find(|r| r.id == id))
-                            {
-                                *row = record;
-                            }
+                        {
+                            *row = record;
                         }
                         if let Some(notice) = notice {
                             s.send_step(root, id, label, Attempt::First(notice), cx);

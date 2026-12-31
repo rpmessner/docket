@@ -51,7 +51,6 @@ pub(super) struct Combined {
     selected: Option<String>,
     graph: crate::graph::Viewport,
     list: gpui::UniformListScrollHandle,
-    backlog: ScrollHandle,
     target: Option<PathBuf>,
     pub(super) filters: crate::list::Filters,
     scroll: [ScrollHandle; 4],
@@ -186,7 +185,6 @@ impl Shell {
                         selected: self.selected.take(),
                         graph: std::mem::replace(&mut self.graph, crate::graph::Viewport::at_map()),
                         list: take(&mut self.list_scroll),
-                        backlog: take(&mut self.scroll.backlog),
                         target: self
                             .repo()
                             .filter(|r| !self.parked(&r.root))
@@ -220,7 +218,6 @@ impl Shell {
                         self.graph.invalidate();
                         self.list_scroll = saved.list;
                         self.search = None;
-                        self.scroll.backlog = saved.backlog;
                         [
                             self.scroll.questions,
                             self.scroll.pulls,
@@ -273,8 +270,6 @@ impl Shell {
             nav::Event::ShowPulls
         } else if decision == nav::State::Steps {
             nav::Event::ShowSteps
-        } else if matches!(decision, nav::State::Go | nav::State::GoReading) {
-            nav::Event::ShowGo
         } else {
             nav::Event::ShowQuestions
         };

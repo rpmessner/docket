@@ -127,7 +127,6 @@ fn fixture(
         s.hit("Decisions");
         s.draw();
     }
-    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     let text = body(&id, &hash);
@@ -192,12 +191,16 @@ fn ready_pull_card_controls_share_a_sixteen_pixel_right_inset() {
     if !isolated("marked_pull::ready_pull_card_controls_share_a_sixteen_pixel_right_inset") {
         return;
     }
-    for (width, split) in [(658, None), (1198, Some(51)), (1198, Some(90))] {
+    for (width, narrow_pane) in [(658, false), (1198, false), (1198, true)] {
         let (mut s, store, _, text) = setup(width, false);
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.set_split(split).unwrap();
-        });
-        s.draw();
+        if narrow_pane {
+            s.hit("Close");
+            s.hit("List");
+            s.shell
+                .update(&mut s.app, |shell, _| shell.set_split(Some(90)).unwrap());
+            s.draw();
+            s.hit("Pull requests");
+        }
         refresh(&mut s, &text);
         s.hit("Approve");
         s.draw();
@@ -212,13 +215,13 @@ fn ready_pull_card_controls_share_a_sixteen_pixel_right_inset() {
             let pictures = s.bounds("View 2 changes").right() + px(1.);
             let approval = s.bounds("approval slot").right() + px(1.);
             let changes = s.bounds(label);
-            if split == Some(90) {
+            if narrow_pane {
                 assert!(changes.top() >= s.bounds(READY).bottom(), "wrapped {label}");
             }
             assert_eq!(
                 [card - pictures, card - changes.right(), card - approval],
                 [px(16.); 3],
-                "{width}px at {split:?}: Pictures / {label} / Approved"
+                "{width}px: Pictures / {label} / Approved"
             );
             s.hit(label);
             s.draw();

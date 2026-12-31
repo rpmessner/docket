@@ -2,62 +2,19 @@
 mod board;
 mod landed;
 mod status;
-#[cfg(test)]
-mod tests;
-mod view;
 mod work;
 
 pub(crate) use board::{COLUMNS as BOARD_COLUMNS, board_control, column_ink};
 
 use crate::{Event, Shell, State};
-use docket_core::{
-    Repository, TicketType,
-    ticket_state::{Deck, State as TicketState, blocked::Category},
-};
+use docket_core::{Repository, TicketType};
 use gpui::{AppContext as _, Context, KeyDownEvent, ScrollHandle, Window};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-    time::Duration,
-};
-
-#[derive(Default)]
-struct Lanes {
-    cards: Vec<Card>,
-    blocked: Vec<Group>,
-    order_pending: bool,
-    free_slots: Option<usize>,
-    has_tickets: bool,
-    scope_stuck: usize,
-}
-
-#[derive(Debug)]
-struct Card {
-    pub ticket: Ticket,
-    pub title: String,
-    pub state: TicketState,
-    pub reason: Option<String>,
-    pub age: Option<i64>,
-    pub round: Option<u64>,
-    pub conflict: bool,
-    pub deck: Option<Deck>,
-    pub finishing_order: u8,
-    pub terminal: Option<docket_core::herdr::LocalBuild>,
-}
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Ticket {
     pub root: Option<PathBuf>,
     pub id: String,
-}
-
-#[derive(Debug)]
-struct Group {
-    pub category: Category,
-    pub label: String,
-    pub link: Option<Link>,
-    pub state: Option<TicketState>,
-    pub tickets: Vec<Ticket>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -68,48 +25,12 @@ pub enum Link {
     Pull(Ticket),
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Lane {
-    Building,
-    Finishing,
-    Deck,
-}
-
-impl Lane {
-    fn state(self) -> TicketState {
-        match self {
-            Self::Building => TicketState::Building,
-            Self::Finishing => TicketState::FinishingUp,
-            Self::Deck => TicketState::OnDeck,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Day {
-    Today,
-    Yesterday,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Fold {
-    Lane(Lane),
-    Group(Vec<Ticket>),
-    Landed(Day),
-}
-
 #[derive(Default)]
 pub(super) struct Home {
     board: board::Board,
     landed: BTreeMap<PathBuf, landed::Reading>,
     scope: Vec<PathBuf>,
     pub(super) clock: Option<jiff::Timestamp>,
-    frame_lanes: Option<Lanes>,
-    retry: bool,
-    read_details: bool,
-    read_details_scroll: ScrollHandle,
-    folds: BTreeSet<Fold>,
-    scroll: ScrollHandle,
     pub(super) epic: Option<EpicFilter>,
 }
 
@@ -120,9 +41,7 @@ impl Home {
             epic: self.epic.as_ref().map(|epic| EpicFilter {
                 root: epic.root.clone(),
                 id: epic.id.clone(),
-                scroll: ScrollHandle::new(),
                 board_scroll: epic.board_scroll.each_ref().map(snapshot_scroll),
-                folds: BTreeSet::new(),
             }),
             ..Self::default()
         }
@@ -139,44 +58,6 @@ pub(super) struct EpicFilter {
     root: PathBuf,
     id: String,
     board_scroll: [ScrollHandle; 6],
-    // The shorter filtered page must not clamp Home's scroll offset.
-    scroll: ScrollHandle,
-    folds: BTreeSet<Fold>,
-}
-
-impl Lanes {
-    fn cards(&self, state: TicketState) -> Vec<&Card> {
-        let mut cards: Vec<_> = self
-            .cards
-            .iter()
-            .filter(|card| card.state == state)
-            .collect();
-        cards.sort_by_key(|c| {
-            let priority = if state == TicketState::FinishingUp {
-                c.finishing_order
-            } else {
-                0
-            };
-            (c.deck, priority, std::cmp::Reverse(c.age), &c.ticket)
-        });
-        cards
-    }
-
-    fn deck_by_project(&self, scope: &[PathBuf]) -> Vec<&Card> {
-        let mut cards: Vec<_> = self
-            .cards
-            .iter()
-            .filter(|card| card.state == TicketState::OnDeck)
-            .collect();
-        cards.sort_by_key(|c| {
-            let project = scope
-                .iter()
-                .position(|root| c.ticket.root.as_ref() == Some(root))
-                .unwrap_or(scope.len());
-            (project, &c.ticket.id)
-        });
-        cards
-    }
 }
 
 impl Shell {
@@ -196,7 +77,7 @@ impl Shell {
     pub(super) fn home_from_footer(&mut self, cx: &mut Context<Self>) {
         self.begin_visit();
         self.home.epic = None;
-        self.home.scroll.set_offset(gpui::Point::default());
+        self.home.board.reset_scroll();
         if self.select_home().is_ok() {
             cx.notify();
         }
@@ -217,8 +98,6 @@ impl Shell {
             root: root.clone(),
             id: id.clone(),
             board_scroll: Default::default(),
-            scroll: ScrollHandle::new(),
-            folds: BTreeSet::new(),
         });
     }
 
@@ -290,28 +169,9 @@ impl Shell {
 
     pub(super) fn begin_home_frame(&mut self) {
         self.home.clock = Some(jiff::Timestamp::now());
-        self.home.frame_lanes = None;
         if self.home_finder() && self.finder_visible() {
-            let scope = self.home_scope();
-            if self.home.scope != scope {
-                self.home.scope = scope;
-                self.home.folds.clear();
-                self.home.read_details = false;
-                self.home.scroll = ScrollHandle::new();
-            }
-            if !self.board_page() && self.model.is_some() && !self.desk.step_preview.is_open() {
-                if self.home.read_details && self.home_problems(&self.home.scope).is_empty() {
-                    self.home.read_details = false;
-                }
-                self.home.frame_lanes = Some(self.home_lanes(&self.home.scope, self.home_epic()));
-            }
+            self.home.scope = self.home_scope();
         }
-    }
-
-    fn retry_home_reads(&mut self, cx: &mut Context<Self>) {
-        self.home.retry = true;
-        self.retry_home_pulls(&self.home.scope.clone(), cx);
-        cx.notify();
     }
 
     pub(super) fn poll_home(cx: &Context<Self>) {
@@ -324,8 +184,7 @@ impl Shell {
                     if !shell.home_finder() || !shell.finder_visible() {
                         return None;
                     }
-                    let retry = std::mem::take(&mut shell.home.retry);
-                    Some(shell.landed_requests(&shell.home.scope, retry))
+                    Some(shell.landed_requests(&shell.home.scope))
                 }) else {
                     break;
                 };

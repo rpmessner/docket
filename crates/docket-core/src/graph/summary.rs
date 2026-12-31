@@ -158,7 +158,17 @@ mod tests {
         let foreign = dir.path().join("port");
         for root in [&local, &foreign] {
             fs::create_dir_all(root.join("tickets")).expect("tickets");
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(root)
+                    .status()
+                    .expect("git init")
+                    .success()
+            );
         }
+        // The foreign checkout is first opened on its own; its saved Done cards
+        // are available when the local graph reads across the dependency edge.
         for (id, parent, deps, closed) in [
             ("a-1", "epic", "", false),
             ("a-2", "epic", "", false),
@@ -206,6 +216,7 @@ mod tests {
                 .write_all(text.as_bytes())
                 .expect("write");
         }
+        crate::Repository::load(&foreign).expect("migrate foreign");
         let repo = crate::Repository::load_with(&local, Some(&[foreign])).expect("load");
         let graph = crate::graph::build(&repo, Some("a-1"), None).expect("graph");
         let summary = graph.epics.first().expect("page").summary(&repo);

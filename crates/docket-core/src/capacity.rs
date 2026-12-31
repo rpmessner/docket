@@ -20,7 +20,7 @@ struct Settings {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// The machine's total builds: the build limit plus one guaranteed slot per unparked project.
+    /// Maximum concurrent builds on the machine, including project guarantees.
     pub global: Option<u32>,
     /// Project roots, top first. Unlisted projects rank last, in `repos` order.
     pub order: Vec<PathBuf>,
@@ -71,41 +71,6 @@ pub enum SlotWait {
     InLine,
 }
 
-impl Capacity {
-    /// Rank the whole ready queue before any view filters. Unknown liveness
-    /// grants no slots but is not evidence of a wait either.
-    pub fn slot_waits(
-        &self,
-        repo: &crate::Repository,
-        unclaimed: impl Fn(&crate::Ticket) -> bool,
-    ) -> BTreeMap<String, SlotWait> {
-        if self.running.is_none() {
-            return BTreeMap::new();
-        }
-        let why = if self.limit.is_none() {
-            SlotWait::LimitUnset
-        } else {
-            SlotWait::LimitReached
-        };
-        repo.ready_go_with_live(None, None, Some(&BTreeSet::new()))
-            .into_iter()
-            .filter(|ticket| unclaimed(ticket))
-            .skip(self.remaining.unwrap_or_default())
-            .map(|ticket| (ticket.id.clone(), why))
-            .collect()
-    }
-
-    /// With a live count and room under the repo cap, only the owner's choice is missing.
-    #[must_use]
-    pub fn waiting_for_limit(&self) -> bool {
-        self.limit.is_none()
-            && self.running.is_some()
-            && self
-                .repo_limit
-                .is_none_or(|limit| self.repo_running.is_some_and(|n| free((limit, n)) > 0))
-    }
-}
-
 /// The machine's build settings as the config file says them. Ranking reads the
 /// converted `slots::SlotSettings`, never this file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,11 +101,6 @@ impl BuildSettings {
                 repos.push(root);
             }
         }
-        let parked = repos
-            .iter()
-            .filter(|root| config.is_parked(root))
-            .cloned()
-            .collect();
         Self {
             total: limits.global,
             repos,
@@ -150,7 +110,7 @@ impl BuildSettings {
                 .cloned()
                 .map(docket_platform::expand_home)
                 .collect(),
-            parked,
+            parked: BTreeSet::new(),
             caps,
         }
     }
@@ -534,15 +494,15 @@ mod slot_settings_tests {
     }
 
     #[test]
-    fn total_minus_unparked_is_shared() {
+    fn total_minus_project_guarantees_is_shared() {
         let s = slots(Some(8), &["a", "b", "c"], &[]);
         assert_eq!((s.total, s.guaranteed(), s.shared()), (Some(8), 3, Some(5)));
     }
 
     #[test]
-    fn parking_moves_a_guaranteed_slot_into_shared() {
+    fn historical_parking_does_not_remove_a_guaranteed_slot() {
         let s = slots(Some(8), &["a", "b", "c"], &["c"]);
-        assert_eq!((s.guaranteed(), s.shared()), (2, Some(6)));
+        assert_eq!((s.guaranteed(), s.shared()), (3, Some(5)));
     }
 
     #[test]
@@ -663,12 +623,12 @@ mod slot_settings_tests {
                 },
                 ProjectSlots {
                     name: "skills".into(),
-                    parked: true,
+                    parked: false,
                     cap: None,
                 },
             ]
         );
-        assert_eq!(converted.shared(), 6);
+        assert_eq!(converted.shared(), 5);
         assert_eq!(converted.lending, Lending::On);
     }
 

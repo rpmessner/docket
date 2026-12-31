@@ -214,19 +214,19 @@ fn foreman_hook(root: &Path) -> bool {
 /// Validate the current checkout without changing the working tree or index.
 #[must_use]
 pub fn check(root: &Path) -> Report {
-    validate(root, false, false)
+    validate(root, false)
 }
 
 /// Include tracked and non-ignored untracked documents on disk.
 #[must_use]
 pub fn check_all(root: &Path) -> Report {
-    validate(root, true, false)
+    validate(root, true)
 }
 
-/// Include advisory Herdr diagnostics only for an explicit CLI check.
+/// Validate the current checkout and optionally include untracked documents.
 #[must_use]
 pub fn check_claims(root: &Path, all: bool) -> Report {
-    validate(root, all, true)
+    validate(root, all)
 }
 
 #[must_use]
@@ -249,15 +249,9 @@ fn check_proposals(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut 
                     command: None,
                 });
             }
-            if !problem.gaps.is_empty() && repo.waiting_for_approval(ticket) {
+            if !problem.gaps.is_empty() && crate::work_approval::needs_proposal(ticket) {
                 warnings.push(problem.to_string());
             }
-        }
-        if !repo.board_active() && ticket.unmarked() {
-            warnings.push(format!(
-                "ticket {} has no Go; run docket park-unmarked",
-                ticket.id
-            ));
         }
     }
 }
@@ -291,32 +285,6 @@ fn warn_finished(repo: &Repository, warnings: &mut Vec<String>) {
     if finished.peek().is_some() && Repository::is_main_checkout(&repo.root).unwrap_or(false) {
         warnings.extend(finished);
     }
-}
-
-fn warn_missing_steering(
-    repo: &Repository,
-    warnings: &mut Vec<String>,
-) -> Result<(), RepositoryError> {
-    for id in repo.unreadable_hold_ids() {
-        warnings.push(format!(
-            "hold for {id} is unreadable; update docket to read it"
-        ));
-    }
-    if (repo.has_missing_steering() || repo.unknown_holds().next().is_some())
-        && Repository::is_main_checkout(&repo.root)?
-    {
-        for id in repo.unknown_holds() {
-            warnings.push(format!(
-                "hold for missing ticket {id}; run docket release {id}"
-            ));
-        }
-        for id in repo.unknown_go() {
-            warnings.push(format!(
-                "go mark for missing ticket {id}; owner can run docket check --clean-go --owner"
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn warn_unpublished(root: &Path, warnings: &mut Vec<String>) {
@@ -403,7 +371,7 @@ fn check_branches(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut V
     }
 }
 
-fn validate(root: &Path, all: bool, claims: bool) -> Report {
+fn validate(root: &Path, all: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut foreign_blockers = BTreeMap::new();
@@ -423,21 +391,12 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             if let Err(e) = repo.check_records() {
                 errors.push(ticket_error(root, e));
             }
-            if let Err(e) = warn_missing_steering(&repo, &mut warnings) {
-                errors.push(ticket_error(root, e));
-            }
             warn_unpublished(root, &mut warnings);
             warn_finished(&repo, &mut warnings);
             check_proposals(&repo, &mut errors, &mut warnings);
             warn_closed_parents(&repo, &mut warnings);
             for (closed, blocker) in repo.review_edges() {
                 warnings.push(format!("closed ticket {closed} has open blocker {blocker}"));
-            }
-            for id in &repo.conflicts {
-                warnings.push(format!("Backlog ticket {id} has a Go mark; owner can run docket go {id} --clear --owner"));
-            }
-            for id in repo.stale_go() {
-                warnings.push(format!("stale go mark on closed ticket {id}. Coordinators only: once closed in the main checkout, run docket check --clean-closed {id} there to remove only this mark."));
             }
             Some(repo)
         }
@@ -446,41 +405,6 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             None
         }
     };
-    if claims && let Some(repo) = repo.as_ref().filter(|repo| !repo.board_active()) {
-        let claimed = repo.list(Some("in_progress"), None);
-        let snapshot = crate::herdr::snapshot();
-        let ids = snapshot.as_ref().map(|s| s.building_ids_for(repo));
-        let marks = match &ids {
-            Ok(live) => repo.ready_go_with_live(None, None, Some(live)).len(),
-            Err(_) => repo.ready_go(None, None).len(),
-        };
-        let name = root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("this repo");
-        match crate::coordinator::Config::read() {
-            Ok(config) => {
-                let route = config.resolve(root, &snapshot);
-                if let Some(warning) = route.warning(name, marks, 0) {
-                    warnings.push(warning);
-                }
-            }
-            Err(e) => warnings.push(format!("Cannot read coordinator config: {e}")),
-        }
-        if !claimed.is_empty() {
-            match ids {
-                Ok(ids) => warnings.extend(
-                    claimed
-                        .into_iter()
-                        .filter(|ticket| crate::graph::stale_claim(ticket, Some(&ids)))
-                        .map(|ticket| format!("{}: claimed, nothing running", ticket.id)),
-                ),
-                Err(_) => {
-                    warnings.push("Herdr unavailable; build liveness unknown".into());
-                }
-            }
-        }
-    }
     let stage = repo
         .as_ref()
         .is_some_and(|repo| repo.list(None, None).iter().any(|t| t.stage.is_some()));

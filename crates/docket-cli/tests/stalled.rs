@@ -1,268 +1,335 @@
+mod board_fixture;
 mod executable;
 mod support;
+
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
+    use super::{board_fixture::move_card, executable::install};
+    use docket_core::column::{Actor, Event, Run};
+    use serde::{Deserialize, de::DeserializeOwned};
     use std::{
-        collections::BTreeMap,
         fs,
-        io::Write,
+        io::Write as _,
         path::{Path, PathBuf},
         process::Command,
     };
 
     const ROOT: &str = "docket-dnc.37.3";
     const LONE: &str = "docket-dnc.38";
-    #[derive(Deserialize)]
-    struct Report {
+    const NEXT: &str = "docket-dnc.39";
+    const PULL: &str = "https://github.com/demo/alpha/pull/7";
+
+    #[derive(Debug, Deserialize)]
+    struct Board {
+        #[serde(rename = "board")]
+        availability: String,
         tickets: Vec<Row>,
         skipped: Vec<String>,
+        unreported: Option<Vec<ReportFile>>,
+        unreported_reason: Option<String>,
+        needs_attention: Vec<Attention>,
+        skipped_builds: Vec<Attention>,
+        finished_epics: Vec<Epic>,
+        needs_design: Vec<Design>,
+        #[serde(default)]
+        slot_waits: Vec<Slot>,
     }
-    #[derive(Deserialize)]
+
+    impl Board {
+        fn row(&self, id: &str) -> Option<&Row> {
+            self.tickets.iter().find(|row| row.id == id)
+        }
+        fn account(&self, id: &str) -> &Accounted {
+            &self
+                .row(id)
+                .unwrap_or_else(|| panic!("missing {id}: {self:?}"))
+                .accounted
+        }
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    struct ReportFile {
+        id: String,
+        report: PathBuf,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Attention {
+        id: String,
+        kind: String,
+        terminal: Option<String>,
+        reason: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Epic {
+        id: String,
+        children: usize,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    struct Design {
+        id: String,
+        why: String,
+    }
+
+    #[derive(Debug, Deserialize)]
     struct Row {
         id: String,
-        accounted: Value,
+        accounted: Accounted,
+        send_back: Option<SendBack>,
     }
-    #[derive(Deserialize)]
-    struct Value {
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    struct SendBack {
+        question: String,
+        reviewed: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Accounted {
         kind: String,
-        why: Option<String>,
-        root: Option<String>,
+        terminal: Option<String>,
         ticket: Option<String>,
         reason: Option<String>,
         id: Option<String>,
-        terminal: Option<String>,
         pull: Option<u64>,
+        harness: Option<String>,
+        detail: Option<String>,
+        reset_at: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Capacity {
+        running: Option<usize>,
+        repo_running: Option<usize>,
+        remaining: Option<usize>,
+        status: String,
+        ids: Option<Vec<String>>,
+        next: Vec<String>,
+        granted: Vec<Slot>,
+        waiting: Vec<Slot>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Slot {
+        ticket: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Filed {
+        id: String,
+    }
+
+    fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) {
+        fs::File::create(path)
+            .unwrap()
+            .write_all(bytes.as_ref())
+            .unwrap();
     }
 
     fn cmd(root: &Path) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_docket"));
-        c.current_dir(root)
-            .envs(super::support::sandbox(root))
-            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-            .env("XDG_DATA_HOME", root)
-            .env("XDG_RUNTIME_DIR", root)
-            .env("HC_TERMINAL_ID", "t42");
-        c
-    }
-    fn run(root: &Path, args: &[&str]) -> String {
-        let out = cmd(root).args(args).output().unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    }
-    fn run_human(root: &Path, args: &[&str]) -> String {
-        let mut script = Command::new("script");
-        // BSD script takes an argv; util-linux takes a shell command.
-        #[cfg(target_os = "macos")]
-        script
-            .args(["-q", "/dev/null", env!("CARGO_BIN_EXE_docket")])
-            .args(args);
-        #[cfg(not(target_os = "macos"))]
-        script.args([
-            "-qec",
-            &format!("\"$DOCKET\" {}", args.join(" ")),
-            "/dev/null",
-        ]);
-        let out = script
+        let mut command = Command::new(env!("CARGO_BIN_EXE_docket"));
+        command
             .current_dir(root)
-            .env("SHELL", "/bin/sh")
             .envs(super::support::sandbox(root))
-            .env("XDG_DATA_HOME", root)
-            .env("XDG_RUNTIME_DIR", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-            .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+            .env("XDG_DATA_HOME", root)
+            .env("HC_TERMINAL_ID", "t42");
+        command
     }
 
-    fn report(root: &Path, kind: &str) -> Report {
-        let json = run(root, &["stalled", "--json"]);
-        let report: Report = serde_json::from_str(&json).unwrap();
-        assert_eq!(report.tickets.len(), 7);
-        for row in &report.tickets {
-            let expected = if row.id == ROOT {
-                kind
-            } else if row.id == LONE {
-                "stalled"
-            } else {
-                "blocked_by"
-            };
-            assert_eq!(row.accounted.kind, expected);
-            if row.id == "docket-dnc.39" {
-                assert_eq!(row.accounted.ticket.as_deref(), Some(ROOT));
-                let reason = row.accounted.reason.as_deref().unwrap();
-                assert_ne!(reason, "");
-                if kind == "stalled" {
-                    assert!(reason.contains(ROOT));
-                }
-            }
-            if expected == "stalled" {
-                assert_eq!(
-                    row.accounted.root.as_deref(),
-                    Some(if row.id == LONE { LONE } else { ROOT })
-                );
-            }
-        }
-        report
+    fn run(root: &Path, args: &[&str]) -> Vec<u8> {
+        let output = cmd(root).args(args).arg("--json").output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        output.stdout
     }
+
+    fn read<T: DeserializeOwned>(root: &Path, args: &[&str]) -> T {
+        serde_json::from_slice(&run(root, args)).unwrap()
+    }
+
+    fn human(root: &Path) -> String {
+        let mut script = Command::new("script");
+        #[cfg(target_os = "macos")]
+        script.args(["-q", "/dev/null", env!("CARGO_BIN_EXE_docket"), "stalled"]);
+        #[cfg(not(target_os = "macos"))]
+        script.args(["-qec", "\"$DOCKET\" stalled", "/dev/null"]);
+        let output = script
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
+            .env("SHELL", "/bin/sh")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("\r\n", "\n")
+    }
+
+    fn stalled(root: &Path) -> Board {
+        read(root, &["stalled"])
+    }
+
+    fn capacity(root: &Path) -> Capacity {
+        read(root, &["capacity"])
+    }
+
+    fn ready(root: &Path) -> Vec<String> {
+        read::<Vec<Filed>>(root, &["ready"])
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    }
+
+    fn write_ticket(root: &Path, id: &str, kind: &str, parent: &str, blocker: &str, labels: &str) {
+        write(
+            root.join(format!("tickets/{id}.md")),
+            include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                .replace("test-1", id)
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("parent: null", &format!("parent: {parent}"))
+                .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"))
+                .replace("labels: []", &format!("labels: [{labels}]")),
+        );
+    }
+
+    fn schedule(root: &Path, id: &str) {
+        move_card(root, id, Actor::Owner, Event::Schedule, Run::Idle);
+    }
+
+    fn start(root: &Path, id: &str) {
+        move_card(root, id, Actor::Coordinator, Event::PickUp, Run::Running);
+    }
+
+    fn review(root: &Path, id: &str) {
+        start(root, id);
+        move_card(root, id, Actor::Worker, Event::HandOff, Run::HandedOff);
+    }
+
+    fn wait(root: &Path, id: &str, reason: &str, target: Option<&str>) {
+        let mut args = vec!["column", "wait", id, "--reason", reason];
+        if let Some(target) = target {
+            args.extend(["--waits-on", target]);
+        }
+        run(root, &args);
+    }
+
+    fn step(root: &Path, id: &str) -> String {
+        read::<Filed>(
+            root,
+            &[
+                "step",
+                "create",
+                "Connect display",
+                "--then",
+                "Verify",
+                "--ticket",
+                id,
+            ],
+        )
+        .id
+    }
+
+    fn forge_listing(root: &Path, value: &str) {
+        write(root.join("listing.json"), value);
+    }
+
+    fn pull(branch: &str, title: &str, body: &str, files: &str) -> String {
+        format!(
+            r#"[{{"number":7,"url":"{PULL}","headRefName":"{branch}","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","title":"{title}","body":"{body}","files":[{files}],"createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}}]"#
+        )
+    }
+
     fn fixture(root: &Path) {
         assert!(
             Command::new("git")
-                .current_dir(root)
                 .args(["init", "-q"])
+                .current_dir(root)
                 .status()
                 .unwrap()
                 .success()
         );
         run(root, &["init", "--prefix", "docket"]);
         run(root, &["build-limit", "2", "--owner"]);
-        for (name, script) in [
-            (
-                "hc",
-                r#"#!/bin/sh
+        install(
+            &root.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\n[ -f listing.json ] || exit 1\ncat listing.json\n",
+            0o700,
+        );
+        install(
+            &root.join("hc"),
+            r#"#!/bin/sh
 [ -f live ] || exit 1
-echo "$*" >> calls
+printf '%s\n' "$*" >> calls
 case "$1" in
 ls) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
-get) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"}}' ;;
-*) exit 1;;
-esac"#,
-            ),
-            (
-                "gh",
-                r#"#!/bin/sh
-[ "$1 $2" = 'pr list' ] || exit 1
-[ -f pull ] || exit 1
-read -r response < pull
-case "$response" in
-closed|merged) echo '[]'; exit 0;;
-invalid) echo 'not json'; exit 0;;
+get) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"working"}}' ;;
+*) exit 1 ;;
 esac
-body=docket-dnc.37.3
-branch=docket-dnc.380
-if [ -s pull ]; then body=docket-dnc.380; branch=docket-dnc.37.3; fi
-echo '[{"number":7,"body":"See '"$body"'.","files":[],"title":"Rebuild index","headRefName":"feat/'"$branch"'-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
-            ),
-        ] {
-            let path = root.join(name);
-            crate::executable::install(&path, script, 0o700);
-        }
+"#,
+            0o700,
+        );
         assert!(
             Command::new("git")
-                .current_dir(root)
                 .args([
                     "remote",
                     "add",
                     "origin",
                     "https://github.com/demo/alpha.git"
                 ])
+                .current_dir(root)
                 .status()
                 .unwrap()
                 .success()
         );
-        let mut blocker = String::new();
-        for (id, title) in [
-            (LONE, "Choose an owner"),
-            (ROOT, "Land integration"),
-            ("docket-dnc.39", "Refresh index"),
-            ("docket-dnc.40", "Update view"),
-            ("docket-dnc.41", "Review queue"),
-            ("docket-dnc.42", "Publish"),
-            ("docket-dnc.43", "Verify release"),
+        for (id, blocker) in [
+            (ROOT, ""),
+            (LONE, ""),
+            (NEXT, ROOT),
+            ("docket-dnc.40", NEXT),
+            ("docket-dnc.41", "docket-dnc.40"),
+            ("docket-dnc.42", "docket-dnc.41"),
+            ("docket-dnc.43", "docket-dnc.42"),
         ] {
-            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
-                .replace("test-1", id)
-                .replace("Read me", title)
-                .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"));
-            fs::File::create_new(root.join(format!("tickets/{id}.md")))
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
-            run(root, &["go", id, "--owner"]);
-            if id != LONE {
-                blocker = id.into();
+            write_ticket(root, id, "task", "null", blocker, "");
+            schedule(root, id);
+            if !blocker.is_empty() {
+                wait(root, id, "Await dependency", Some(blocker));
             }
         }
     }
+
     #[test]
-    fn unreadable_hold_blocks_only_its_ticket_without_hiding_a_live_build() {
-        #[derive(Deserialize)]
-        struct ReadyHold {
-            id: String,
-            pickup: String,
-            #[serde(default)]
-            unreadable_hold: bool,
-        }
-        #[derive(Deserialize)]
-        struct Slots {
-            running: usize,
-            ids: Vec<String>,
-            next: Vec<String>,
-        }
+    fn unreadable_historical_hold_does_not_hide_a_live_build_or_override_a_saved_wait() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        crate::executable::install(
-            &root.join("hc"),
-            r#"#!/bin/sh
-case "$1" in
-ls) if [ -f live ]; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
-get) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"working"}}' ;;
-*) exit 1 ;;
-esac"#,
-            0o700,
-        );
-        let capacity =
-            || serde_json::from_str::<Slots>(&run(root, &["capacity", "--json"])).unwrap();
-        assert!(capacity().next.iter().any(|id| id == ROOT));
-        run(
-            root,
-            &[
-                "hold",
-                ROOT,
-                "--reason",
-                "Await another check",
-                "--waits-on",
-                "rescope",
-            ],
-        );
+        forge_listing(root, "[]");
+        install_turns(root, "");
+        assert!(capacity(root).next.iter().any(|id| id == ROOT));
         let path = root.join(".git/docket/hold").join(ROOT);
-        let record = fs::read_to_string(&path).unwrap();
-        let text = format!(
-            "{},\"future_field\":true}}",
-            record.strip_suffix('}').unwrap()
-        );
-        fs::File::create(&path)
-            .unwrap()
-            .write_all(text.as_bytes())
-            .unwrap();
-
-        let ready: Vec<ReadyHold> =
-            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
-        let held = ready.iter().find(|row| row.id == ROOT).unwrap();
-        assert_eq!(held.pickup, "held");
-        assert!(held.unreadable_hold);
-        let free: Vec<ReadyHold> =
-            serde_json::from_str(&run(root, &["ready", "--go", "--unclaimed", "--json"])).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let unreadable = b"{\"future_field\":true}";
+        write(&path, unreadable);
+        wait(root, ROOT, "Await another check", None);
+        assert_eq!(ready(root), [LONE]);
+        let held = stalled(root);
         assert_eq!(
-            free.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
-            [LONE]
+            held.account(ROOT).reason.as_deref(),
+            Some("Await another check")
         );
-        let stalled = report(root, "held");
-        let held = stalled.tickets.iter().find(|row| row.id == ROOT).unwrap();
-        assert_eq!(held.accounted.reason.as_deref(), Some("Hold unreadable"));
-        assert!(
-            !run_human(root, &["stalled"]).contains(ROOT),
-            "an unreadable hold is Blocked, not Stuck"
-        );
-        assert_eq!(capacity().next, [LONE]);
-        fs::File::create(root.join("live")).unwrap();
-        let working = capacity();
-        assert_eq!(working.running, 1);
-        assert_eq!(working.ids, [ROOT]);
-        assert_eq!(fs::read_to_string(path).unwrap(), text);
+        assert_eq!(held.account(ROOT).kind, "held");
+        assert!(!human(root).contains(ROOT));
+        assert_eq!(capacity(root).next, [LONE]);
+        install_turns(root, "working");
+        let working = capacity(root);
+        assert_eq!(working.running, Some(1));
+        assert_eq!(working.ids.unwrap(), [ROOT]);
+        assert_eq!(fs::read(path).unwrap(), unreadable);
     }
 
     fn scoped_fixture(root: &Path) {
@@ -277,19 +344,12 @@ esac"#,
             ("docket-z", "task", "docket-c"),
             ("docket-y", "task", "null"),
         ] {
-            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
-                .replace("test-1", id)
-                .replace("type: task", &format!("type: {kind}"))
-                .replace("parent: null", &format!("parent: {parent}"));
-            fs::File::create(root.join(format!("tickets/{id}.md")))
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
+            write_ticket(root, id, kind, parent, "", "");
         }
         for id in ["docket-y", "docket-z"] {
-            run(root, &["go", id, "--owner"]);
+            schedule(root, id);
         }
-        crate::executable::install(
+        install(
             &root.join("hc"),
             r#"#!/bin/sh
 if [ "$2" = --all ]; then echo '{"terminals":[{"address":"t8","state":"finished"}]}'; exit 0; fi
@@ -301,325 +361,50 @@ t2) scope=',"scope":"docket-a"' ;;
 t3) scope=',"scope":"docket-b"' ;;
 esac
 echo '{"address":"'"$2"'","state":"live","cwd":"'"$PWD"'","labels":{"role":"coordinator"'"$scope"'},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}' ;;
-*) exit 1;;
-esac"#,
+*) exit 1 ;;
+esac
+"#,
             0o700,
         );
-    }
-
-    fn inherited_go_fixture(root: &Path) {
-        assert!(
-            Command::new("git")
-                .current_dir(root)
-                .args(["init", "-q"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        run(root, &["init", "--prefix", "test"]);
-        run(root, &["build-limit", "4", "--owner"]);
-        fs::create_dir_all(root.join("docket")).unwrap();
-        writeln!(
-            fs::File::create(root.join("docket/config.toml")).unwrap(),
-            "repos = ['{}']\n[builds]\nglobal = 4",
-            root.display()
-        )
-        .unwrap();
-        crate::executable::install(
-            &root.join("hc"),
-            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
-            0o700,
-        );
-        for (id, kind, parent) in [
-            ("test-1", "epic", "null"),
-            ("test-1.1", "task", "test-1"),
-            ("test-1.1.1", "task", "test-1.1"),
-            ("test-1.1.1.1", "task", "test-1.1.1"),
-            ("test-1.1.1.2", "task", "test-1.1.1"),
-        ] {
-            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
-                .replace("id: test-1", &format!("id: {id}"))
-                .replace("type: task", &format!("type: {kind}"))
-                .replace("parent: null", &format!("parent: {parent}"));
-            fs::File::create_new(root.join(format!("tickets/{id}.md")))
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
-        }
-        run(root, &["go", "test-1", "--owner"]);
+        forge_listing(root, "[]");
     }
 
     #[test]
-    fn children_keep_inherited_go_and_slots_after_their_task_parent_closes() {
-        #[derive(Debug, Deserialize, PartialEq, Eq)]
-        struct Ready {
-            id: String,
-            go_from: Option<String>,
-            pickup: String,
-        }
-        #[derive(Deserialize)]
-        struct Capacity {
-            next: Vec<String>,
-        }
+    fn children_keep_saved_ready_and_slots_after_their_task_parent_closes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        inherited_go_fixture(root);
-        let parent = "test-1.1.1";
-        let children = ["test-1.1.1.1", "test-1.1.1.2"];
-        let read_children = || {
-            serde_json::from_str::<Vec<Ready>>(&run(root, &["ready", "--go", "--json"]))
-                .unwrap()
-                .into_iter()
-                .filter(|row| children.contains(&row.id.as_str()))
-                .collect::<Vec<_>>()
-        };
-        let before = read_children();
-        assert_eq!(before.len(), 2);
-        assert!(
-            before
-                .iter()
-                .all(|row| row.go_from.as_deref() == Some("test-1") && row.pickup == "unclaimed"),
-            "{before:?}"
-        );
-        run(root, &["close", parent, "--reason", "Parent work finished"]);
-        assert_eq!(read_children(), before);
-
-        let slots: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
-        assert_eq!(slots.next, ["test-1.1", children[0], children[1]]);
-        assert!(read_children().iter().all(|row| row.pickup == "granted"));
-
-        run(root, &["go", children[0], "--owner"]);
-        run(
-            root,
-            &[
-                "hold",
-                children[0],
-                "--reason",
-                "Pause",
-                "--waits-on",
-                "rescope",
-            ],
-        );
-        run(
-            root,
-            &[
-                "triage",
-                children[1],
-                "park",
-                "--reason",
-                "Later",
-                "--owner",
-            ],
-        );
-        assert_eq!(
-            read_children(),
-            [Ready {
-                id: children[0].into(),
-                go_from: None,
-                pickup: "held".into(),
-            }]
-        );
-        let slots: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
-        assert_eq!(slots.next, ["test-1.1"]);
-    }
-
-    #[test]
-    fn scoped_report_reminder_has_one_owner() {
-        #[derive(Deserialize)]
-        struct Reports {
-            unreported: Vec<Item>,
-        }
-        #[derive(Deserialize)]
-        struct Item {
-            id: String,
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scoped_fixture(root);
-        run(root, &["update", ROOT, "--status", "in_progress"]);
-        let folder = root.canonicalize().unwrap().join("builds").join(ROOT);
-        fs::create_dir_all(&folder).unwrap();
-        let report = folder.join("report.md");
-        fs::File::create(&report).unwrap();
-        writeln!(
-            fs::File::create(folder.join("loop.md")).unwrap(),
-            "- Branch: feat/unpublished\n- Terminal: t8\n- Report: {}",
-            report.display()
-        )
-        .unwrap();
-        writeln!(fs::File::create(root.join("pull")).unwrap(), "closed").unwrap();
-        for scope in ["docket-a", "docket-b", "repo"] {
-            let rows: Reports =
-                serde_json::from_str(&run(root, &["stalled", "--scope", scope, "--json"])).unwrap();
-            let expected = (scope == "docket-a").then_some(ROOT);
-            assert!(
-                rows.unreported
-                    .iter()
-                    .map(|row| row.id.as_str())
-                    .eq(expected),
-                "{scope}"
-            );
-        }
-    }
-
-    fn research_build(root: &Path) {
         fixture(root);
-        let ticket = root.join(format!("tickets/{ROOT}.md"));
-        let text = fs::read_to_string(&ticket).unwrap();
-        write!(
-            fs::File::create(ticket).unwrap(),
-            "{}",
-            text.replace("labels: []", "labels: [wayfinder:research]")
-        )
-        .unwrap();
-        run(root, &["update", ROOT, "--status", "in_progress"]);
-        writeln!(fs::File::create(root.join("pull")).unwrap(), "closed").unwrap();
-        crate::executable::install(
-            &root.join("hc"),
-            r#"#!/bin/sh
-case "$2" in
---json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
---all) echo '{"terminals":[{"address":"t8","state":"finished"}]}' ;;
-t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
-esac"#,
-            0o700,
+        install_turns(root, "");
+        forge_listing(root, "[]");
+        run(root, &["build-limit", "5", "--owner"]);
+        let parent = "docket-parent";
+        let children = ["docket-parent.1", "docket-parent.2"];
+        write_ticket(root, parent, "task", "null", "", "");
+        schedule(root, parent);
+        for child in children {
+            write_ticket(root, child, "task", parent, "", "");
+            schedule(root, child);
+        }
+        run(root, &["close", parent, "--reason", "Parent work finished"]);
+        let saved_ready = ready(root);
+        assert!(
+            children
+                .iter()
+                .all(|child| saved_ready.iter().any(|id| id == child))
         );
-    }
-
-    fn write_research_report(path: &Path) {
-        let folder = path.parent().unwrap();
-        fs::create_dir_all(folder).unwrap();
-        writeln!(fs::File::create(path).unwrap(), "# Findings").unwrap();
-        writeln!(
-            fs::File::create(folder.join("loop.md")).unwrap(),
-            "- Branch: feat/unpublished\n- Terminal: t8\n- Report: {}",
-            path.display()
-        )
-        .unwrap();
-    }
-
-    fn send_back_research(root: &Path, report: &str) -> String {
-        use docket_core::question::{
-            Action, Questions,
-            review::{Comment, Decision, Verdict},
-        };
-        #[derive(Deserialize)]
-        struct Card {
-            id: String,
-        }
-        let note = "notes/research/details.md";
-        fs::create_dir_all(root.join("notes/research")).unwrap();
-        writeln!(fs::File::create(root.join(note)).unwrap(), "# Details").unwrap();
-        let card: Card = serde_json::from_str(&run(
-            root,
-            &[
-                "review", "report", ROOT, "--note", note, "--note", report, "--json",
-            ],
-        ))
-        .unwrap();
-        let store = Questions::open(root).unwrap();
-        store
-            .respond(
-                &store.show(&card.id).unwrap(),
-                Action::Review(Verdict {
-                    decision: Decision::SendBack,
-                    next: None,
-                    comments: vec![Comment {
-                        note: report.into(),
-                        section: String::new(),
-                        text: "Check the sample.".into(),
-                    }],
-                }),
-            )
-            .unwrap();
-        card.id
-    }
-
-    #[test]
-    fn research_send_back_accounts_for_the_reviewed_report() {
-        #[derive(Deserialize)]
-        struct Board {
-            tickets: Vec<QueueRow>,
-            needs_attention: Vec<Stop>,
-            unreported: Vec<ReportFile>,
-        }
-        #[derive(Deserialize)]
-        struct QueueRow {
-            id: String,
-            send_back: Option<SendBack>,
-            pickup: Option<String>,
-            stale_claim: Option<bool>,
-        }
-        #[derive(Deserialize)]
-        struct Stop {
-            id: String,
-            kind: String,
-        }
-        #[derive(Debug, Deserialize, PartialEq, Eq)]
-        struct SendBack {
-            question: String,
-            reviewed: String,
-        }
-        #[derive(Debug, Deserialize, PartialEq, Eq)]
-        struct ReportFile {
-            id: String,
-            report: PathBuf,
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let canonical = dir.path().canonicalize().unwrap();
-        let root = canonical.as_path();
-        research_build(root);
-        let relative = format!("builds/{ROOT}/report.md");
-        let report = root.join(&relative);
-        let stalled = || serde_json::from_str::<Board>(&run(root, &["stalled", "--json"])).unwrap();
-        write_research_report(&report);
-        assert_eq!(
-            stalled().unreported,
-            [ReportFile {
-                id: ROOT.into(),
-                report: report.clone()
-            }]
+        let granted = capacity(root);
+        assert!(
+            children
+                .iter()
+                .all(|child| granted.next.iter().any(|id| id == child))
         );
-        for args in [&["stalled", "--json"][..], &["ready", "--go", "--json"]] {
-            assert!(!run(root, args).contains("\"send_back\""));
-        }
-        let id = send_back_research(root, &relative);
-        let after = stalled();
-        let ready: Vec<QueueRow> =
-            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
-        assert_eq!(after.needs_attention[0].id, ROOT);
-        assert_eq!(after.needs_attention[0].kind, "turn_ended");
-        let ready_row = ready.iter().find(|row| row.id == ROOT).unwrap();
-        assert_eq!(ready_row.pickup.as_deref(), Some("turn_ended"));
-        assert_eq!(ready_row.stale_claim, Some(true));
-        let expected = SendBack {
-            question: id.clone(),
-            reviewed: relative,
-        };
-        for rows in [&after.tickets, &ready] {
-            let row = rows.iter().find(|row| row.id == ROOT).unwrap();
-            assert_eq!(row.send_back.as_ref(), Some(&expected));
-        }
-        assert_eq!(after.unreported, Vec::<ReportFile>::new());
-        let ready_text = run_human(root, &["ready", "--go"]);
-        assert_eq!(
-            ready_text
-                .matches(&format!("Research sent back ({id})"))
-                .count(),
-            1,
-            "{ready_text}"
-        );
-        assert!(!run_human(root, &["stalled"]).contains("Research sent back"));
-
-        let revision = report.with_file_name("report-r2.md");
-        write_research_report(&revision);
-        assert_eq!(
-            stalled().unreported,
-            [ReportFile {
-                id: ROOT.into(),
-                report: revision
-            }]
+        wait(root, children[0], "Pause for check", None);
+        move_card(root, children[1], Actor::Owner, Event::PutAside, Run::Idle);
+        let after = capacity(root);
+        assert!(
+            children
+                .iter()
+                .all(|child| after.next.iter().all(|id| id != child))
         );
     }
 
@@ -628,263 +413,272 @@ esac"#,
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         scoped_fixture(root);
-        fs::File::create_new(root.join("conflict")).unwrap();
-        let ready = run(root, &["ready", "--go", "--json", "--scope", "repo"]);
-        assert!(ready.contains(ROOT));
-        assert!(!ready.contains(LONE));
-        let board: Report =
-            serde_json::from_str(&run(root, &["stalled", "--json", "--scope", "repo"])).unwrap();
-        assert!(board.tickets.iter().any(|row| row.id == ROOT));
-        assert!(!board.tickets.iter().any(|row| row.id == LONE));
+        write(root.join("conflict"), "");
+        let scoped: Vec<Filed> = read(root, &["ready", "--scope", "repo"]);
+        assert!(scoped.iter().any(|entry| entry.id == ROOT));
+        assert!(scoped.iter().all(|entry| entry.id != LONE));
+        start(root, ROOT);
+        start(root, LONE);
+        let board: Board = read(root, &["stalled", "--scope", "repo"]);
+        assert_eq!(board.account(ROOT).kind, "stalled");
+        assert!(board.row(LONE).is_none());
     }
 
     #[test]
     fn scoped_queues_share_one_observation_and_keep_repo_slot_order() {
-        #[derive(Deserialize)]
-        struct Mark {
-            at: String,
-        }
-        #[derive(Deserialize)]
-        struct ReadyRow {
-            id: String,
-            go: Mark,
-            pickup: String,
-        }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         scoped_fixture(root);
-        let all = run(root, &["ready", "--go", "--json"]);
-        let board = run(root, &["stalled", "--json"]);
-        let mut pinned = all.clone();
-        for row in serde_json::from_str::<Vec<ReadyRow>>(&all).unwrap() {
-            pinned = pinned.replace(&row.go.at, "TIME");
-        }
-        assert_eq!(pinned, include_str!("fixtures/unscoped-ready.json"));
-        assert_eq!(board, include_str!("fixtures/unscoped-stalled.json"));
-        for (scope, expected) in [
+        let scopes = [
             ("docket-a", vec![ROOT]),
             ("docket-b", vec![LONE]),
             ("repo", vec!["docket-y", "docket-z"]),
-        ] {
-            let ready = run(root, &["ready", "--go", "--json", "--scope", scope]);
-            let rows: Vec<ReadyRow> = serde_json::from_str(&ready).unwrap();
-            assert_eq!(
-                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-                expected
+        ];
+        let mut calls = String::new();
+        for (scope, expected) in &scopes {
+            let rows: Vec<Filed> = read(root, &["ready", "--scope", scope]);
+            assert!(
+                rows.iter()
+                    .map(|entry| entry.id.as_str())
+                    .eq(expected.iter().copied()),
+                "{scope}"
             );
-            for row in rows {
-                assert_eq!(
-                    row.pickup,
-                    if scope == "repo" {
-                        "waiting_for_slot"
-                    } else {
-                        "unclaimed"
-                    }
-                );
-            }
-            let json = run(root, &["stalled", "--json", "--scope", scope]);
-            let scoped: Report = serde_json::from_str(&json).unwrap();
-            assert_eq!(
-                scoped
-                    .tickets
-                    .iter()
-                    .filter(|r| r.accounted.kind != "blocked_by")
-                    .map(|r| r.id.as_str())
-                    .collect::<Vec<_>>(),
-                expected
-            );
+            calls.push_str("ls\n");
+            assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), calls);
         }
-        assert_eq!(
-            fs::read_to_string(root.join("calls")).unwrap(),
-            "ls\n".repeat(8)
-        );
+        run(root, &["build-limit", "1", "--owner"]);
+        let machine = capacity(root);
+        assert_eq!(machine.granted.len(), 1);
+        assert_eq!(machine.waiting.len(), 3);
+        // The scoped diagnostics filter the existing line; they do not allocate slots.
+        for (scope, belongs) in scopes {
+            let board: Board = read(root, &["stalled", "--scope", scope]);
+            let mut expected: Vec<_> = machine
+                .waiting
+                .iter()
+                .filter(|entry| belongs.contains(&entry.ticket.as_str()))
+                .map(|entry| entry.ticket.as_str())
+                .collect();
+            let mut observed: Vec<_> = board
+                .slot_waits
+                .iter()
+                .map(|entry| entry.ticket.as_str())
+                .collect();
+            expected.sort_unstable();
+            observed.sort_unstable();
+            assert_eq!(observed, expected, "{scope}");
+        }
         for invalid in ["docket-a.1", ROOT, "docket-missing", "bad scope"] {
             let result = cmd(root)
-                .args(["ready", "--go", "--scope", invalid])
+                .args(["ready", "--scope", invalid])
                 .output()
                 .unwrap();
-            assert!(!result.status.success());
+            assert!(!result.status.success(), "{invalid}: {result:?}");
         }
-    }
-    #[test]
-    fn board_distinguishes_hidden_marks_from_accounted_dependencies() {
-        #[derive(Deserialize)]
-        struct Summary {
-            board: String,
-            finished_epics: Vec<Epic>,
-            go_outside_queue: Vec<Outside>,
-            needs_design: Vec<Design>,
-            tickets: Vec<Row>,
-        }
-        #[derive(Deserialize)]
-        struct Epic {
-            id: String,
-            children: usize,
-        }
-        #[derive(Deserialize)]
-        struct Outside {
-            id: String,
-            root: String,
-            why: String,
-            go: bool,
-            status: String,
-            blocked_by: Vec<String>,
-        }
-        #[derive(Deserialize)]
-        struct Design {
-            id: String,
-            why: String,
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        let board = || serde_json::from_str::<Summary>(&run(root, &["stalled", "--json"])).unwrap();
-        let save = |id: &str, text: String| {
-            fs::File::create(root.join(format!("tickets/{id}.md")))
-                .unwrap()
-                .write_all(text.as_bytes())
-        };
-        let ticket = |id: &str| {
-            include_str!("../../docket-core/tests/fixtures/complete.ticket").replace("test-1", id)
-        };
-        save(
-            "docket-abc",
-            ticket("docket-abc").replace("type: task", "type: epic"),
-        )
-        .unwrap();
-        save(
-            "docket-abc.1",
-            ticket("docket-abc.1")
-                .replace("parent: null", "parent: docket-abc")
-                .replace("status: open", "status: closed")
-                .replace("closed: null", "closed: 2026-12-14")
-                .replace("close_reason: null", "close_reason: Done"),
-        )
-        .unwrap();
-        save(
-            "docket-abc.1.1",
-            ticket("docket-abc.1.1").replace("parent: null", "parent: docket-abc.1"),
-        )
-        .unwrap();
-        save(
-            ROOT,
-            ticket(ROOT).replace("blocked_by: []", "blocked_by: [docket-abc.1.1]"),
-        )
-        .unwrap();
-        save(LONE, ticket(LONE).replace("labels: []", "labels: [design]")).unwrap();
-        let result = board();
-        assert!(result.finished_epics.is_empty());
-        assert_eq!(result.board, "work");
-        assert_eq!(result.needs_design[0].id, LONE);
-        assert_eq!(result.needs_design[0].why, "missing");
-        let idle = result.tickets.iter().find(|row| row.id == LONE).unwrap();
-        assert_eq!(idle.accounted.kind, "stalled");
-        assert_eq!(result.go_outside_queue.len(), 1);
-        let hidden = &result.go_outside_queue[0];
-        assert_eq!(hidden.id, ROOT);
-        assert!(hidden.go);
-        assert_eq!(hidden.status, "open");
-        assert_eq!(hidden.blocked_by, ["docket-abc.1.1"]);
-        assert_eq!(hidden.root, "docket-abc.1.1");
-        assert!(hidden.why.contains("no Go"));
-        run(root, &["close", "docket-abc.1.1", "--reason", "Done"]);
-        let finished = board();
-        assert!(finished.go_outside_queue.is_empty());
-        assert_eq!(finished.finished_epics[0].id, "docket-abc");
-        assert_eq!(finished.finished_epics[0].children, 1);
-        let scoped: Summary =
-            serde_json::from_str(&run(root, &["stalled", "--scope", "docket-abc", "--json"]))
-                .unwrap();
-        assert_eq!(scoped.finished_epics[0].id, "docket-abc");
-        assert!(scoped.needs_design.is_empty());
-        assert!(scoped.tickets.is_empty());
     }
 
     #[test]
-    fn reports_require_a_stopped_terminal_and_an_unpublished_current_round() {
-        #[derive(Deserialize)]
-        struct Board {
-            unreported: Option<Vec<ReportFile>>,
-            unreported_reason: Option<String>,
-            needs_attention: Vec<Stop>,
-            skipped_builds: Vec<Stop>,
-        }
-        #[derive(Deserialize)]
-        struct ReportFile {
-            id: String,
-            report: String,
-        }
-        #[derive(Deserialize)]
-        struct Stop {
-            id: String,
-            kind: String,
-            terminal: String,
-            reason: Option<String>,
-        }
+    fn board_distinguishes_finished_epics_design_and_accounted_dependencies() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        run(root, &["update", ROOT, "--status", "in_progress"]);
-        let board = || serde_json::from_str::<Board>(&run(root, &["stalled", "--json"])).unwrap();
-        let absent = board();
+        let epic = "docket-abc";
+        let parent = "docket-abc.1";
+        let child = "docket-abc.1.1";
+        write_ticket(root, epic, "epic", "null", "", "");
+        write_ticket(root, parent, "task", epic, "", "");
+        write_ticket(root, child, "task", parent, "", "");
+        run(root, &["close", parent, "--reason", "Done"]);
+        write_ticket(root, ROOT, "task", "null", child, "");
+        wait(root, ROOT, "Await the child card", Some(child));
+        write_ticket(root, LONE, "task", "null", "", "design");
+        let result = stalled(root);
+        assert!(result.finished_epics.is_empty());
+        assert_eq!(result.availability, "work");
+        assert_eq!(
+            result.needs_design,
+            [Design {
+                id: LONE.into(),
+                why: "missing".into()
+            }]
+        );
+        assert_eq!(result.account(ROOT).ticket.as_deref(), Some(child));
+        assert_eq!(result.account(ROOT).kind, "blocked_by");
+        run(root, &["close", child, "--reason", "Done"]);
+        run(root, &["column", "clear", ROOT]);
+        let finished = stalled(root);
+        assert_eq!(finished.finished_epics[0].id, epic);
+        assert_eq!(finished.finished_epics[0].children, 1);
+        let scoped: Board = read(root, &["stalled", "--scope", epic]);
+        assert_eq!(scoped.finished_epics[0].id, epic);
+        assert_eq!(scoped.needs_design, []);
+        assert!(scoped.tickets.is_empty());
+    }
+
+    fn report_file(root: &Path, name: &str, branch: &str, terminal: &str) -> PathBuf {
+        let folder = root.canonicalize().unwrap().join("builds").join(ROOT);
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
+        write(
+            folder.join("loop.md"),
+            format!(
+                "- Branch: {branch}\n- Terminal: {terminal}\n- Report: {}\n",
+                path.display()
+            ),
+        );
+        path
+    }
+
+    #[test]
+    fn scoped_report_reminder_has_one_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        scoped_fixture(root);
+        start(root, ROOT);
+        let report = report_file(root, "report.md", "feat/unpublished", "t8");
+        write(report, "# Report");
+        for scope in ["docket-a", "docket-b", "repo"] {
+            let board: Board = read(root, &["stalled", "--scope", scope]);
+            let expected = (scope == "docket-a").then_some(ROOT);
+            assert!(
+                board
+                    .unreported
+                    .unwrap()
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .eq(expected),
+                "{scope}"
+            );
+        }
+    }
+
+    const STOPPED: &str = r#"#!/bin/sh
+case "$2" in
+--json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
+--all) echo '{"terminals":[{"address":"t8","state":"finished"},{"address":"peer/t8","state":"live","status":"idle"}]}' ;;
+t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
+esac
+"#;
+
+    #[test]
+    fn reports_require_a_stopped_terminal_and_an_unpublished_current_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        start(root, ROOT);
+        let absent = stalled(root);
         assert!(absent.unreported.is_none());
         assert_eq!(
             absent.unreported_reason.as_deref(),
             Some("Terminals were not read.")
         );
-        let folder = root.canonicalize().unwrap().join("builds").join(ROOT);
-        fs::create_dir_all(&folder).unwrap();
-        let report = folder.join("report-r2.md");
-        let write_loop = |branch: &str, terminal: &str| {
-            writeln!(
-                fs::File::create(folder.join("loop.md")).unwrap(),
-                "- Branch: {branch}\n- Terminal: {terminal}\n- Report: {}",
-                report.display()
-            )
-            .unwrap();
-        };
-        write_loop("feat/unpublished", "t8");
-        fs::File::create(folder.join("report.md")).unwrap();
-        crate::executable::install(
-            &root.join("hc"),
-            r#"#!/bin/sh
-case "$2" in
---json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
---all) echo '{"terminals":[{"address":"t8","state":"finished"},{"address":"peer/t8","state":"live","status":"idle"}]}' ;;
-t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
-esac"#,
-            0o700,
-        );
-        let failed = board();
+        let report = report_file(root, "report-r2.md", "feat/unpublished", "t8");
+        write(report.with_file_name("report.md"), "Old round");
+        install(&root.join("hc"), STOPPED, 0o700);
+        let failed = stalled(root);
         assert!(failed.needs_attention.is_empty());
         assert_eq!(
             failed.skipped_builds[0].reason.as_deref(),
             Some("Pull request read skipped.")
         );
-        let mut pull = fs::File::create(root.join("pull")).unwrap();
-        writeln!(pull, "closed").unwrap();
-        let ready = board();
-        assert!(ready.unreported.unwrap().is_empty());
-        let stop = &ready.needs_attention[0];
-        assert_eq!(
-            (&*stop.id, &*stop.kind, &*stop.terminal),
-            (ROOT, "turn_ended", "t8")
-        );
+        forge_listing(root, "[]");
+        let ready = stalled(root);
+        assert_eq!(ready.unreported.unwrap(), []);
         assert!(ready.skipped_builds.is_empty());
-        fs::File::create(&report).unwrap();
-        let rows = board().unreported.unwrap();
-        assert_eq!(rows[0].id, ROOT);
-        assert_eq!(Path::new(&rows[0].report), report);
+        let stop = &ready.needs_attention[0];
+        assert_eq!(stop.id, ROOT);
+        assert_eq!(stop.kind, "turn_ended");
+        assert_eq!(stop.terminal.as_deref(), Some("t8"));
+        write(&report, "Current round");
+        assert_eq!(
+            stalled(root).unreported.unwrap(),
+            [ReportFile {
+                id: ROOT.into(),
+                report: report.clone()
+            }]
+        );
         fs::remove_file(&report).unwrap();
-        std::os::unix::fs::symlink(folder.join("report.md"), &report).unwrap();
-        assert!(board().unreported.unwrap().is_empty());
+        std::os::unix::fs::symlink(report.with_file_name("report.md"), &report).unwrap();
+        assert_eq!(stalled(root).unreported.unwrap(), []);
         fs::remove_file(&report).unwrap();
-        fs::File::create(&report).unwrap();
-        write_loop("feat/unpublished", "peer/t8");
-        assert!(board().unreported.unwrap().is_empty());
-        write_loop("feat/docket-dnc.380-index", "t8");
-        fs::File::create(root.join("pull")).unwrap();
-        assert!(board().unreported.unwrap().is_empty());
+        write(&report, "Current round");
+        report_file(root, "report-r2.md", "feat/unpublished", "peer/t8");
+        assert_eq!(stalled(root).unreported.unwrap(), []);
+        report_file(root, "report-r2.md", "feat/published", "t8");
+        forge_listing(root, &pull("feat/published", "Report", "", ""));
+        assert_eq!(stalled(root).unreported.unwrap(), []);
+    }
+
+    #[test]
+    fn research_send_back_accounts_for_the_reviewed_report() {
+        use docket_core::question::{
+            Action, Questions,
+            review::{Comment, Decision, Verdict},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        write_ticket(root, ROOT, "task", "null", "", "wayfinder:research");
+        start(root, ROOT);
+        install(&root.join("hc"), STOPPED, 0o700);
+        forge_listing(root, "[]");
+        let report = report_file(root, "report.md", "feat/unpublished", "t8");
+        let relative = format!("builds/{ROOT}/report.md");
+        write(&report, "# Findings");
+        let note = "notes/research/details.md";
+        fs::create_dir_all(root.join("notes/research")).unwrap();
+        write(root.join(note), "# Details");
+        let before = stalled(root);
+        assert!(before.row(ROOT).unwrap().send_back.is_none());
+        assert_eq!(
+            before.unreported.unwrap(),
+            [ReportFile {
+                id: ROOT.into(),
+                report
+            }]
+        );
+        let filed: Filed = read(
+            root,
+            &[
+                "review", "report", ROOT, "--note", note, "--note", &relative,
+            ],
+        );
+        let store = Questions::open(root).unwrap();
+        store
+            .respond(
+                &store.show(&filed.id).unwrap(),
+                Action::Review(Verdict {
+                    decision: Decision::SendBack,
+                    next: None,
+                    comments: vec![Comment {
+                        note: relative.clone(),
+                        section: String::new(),
+                        text: "Check the sample.".into(),
+                    }],
+                }),
+            )
+            .unwrap();
+        let after = stalled(root);
+        assert_eq!(after.needs_attention[0].id, ROOT);
+        assert_eq!(after.needs_attention[0].kind, "turn_ended");
+        assert_eq!(
+            after.row(ROOT).unwrap().send_back.as_ref(),
+            Some(&SendBack {
+                question: filed.id,
+                reviewed: relative
+            })
+        );
+        assert_eq!(after.unreported.unwrap(), []);
+        assert!(ready(root).iter().all(|id| id != ROOT));
+        let revised = report_file(root, "report-r2.md", "feat/unpublished", "t8");
+        write(&revised, "# Updated findings");
+        assert_eq!(
+            stalled(root).unreported.unwrap(),
+            [ReportFile {
+                id: ROOT.into(),
+                report: revised
+            }]
+        );
     }
 
     #[test]
@@ -893,19 +687,17 @@ esac"#,
         let root = dir.path();
         fixture(root);
         for id in [ROOT, LONE] {
-            run(root, &["update", id, "--status", "in_progress"]);
+            start(root, id);
         }
-        assert_eq!(run(root, &["ready", "--go", "--json"]).trim(), "[]");
-        assert!(run(root, &["stalled", "--json"]).contains(r#""board":"empty""#));
+        assert_eq!(ready(root), Vec::<String>::new());
+        assert_eq!(stalled(root).availability, "empty");
         fs::remove_file(root.join("hc")).unwrap();
-        let capacity = run(root, &["capacity", "--json"]);
-        for field in ["running", "repo_running", "remaining"] {
-            assert!(
-                capacity.contains(&format!(r#""{field}":null"#)),
-                "{capacity}"
-            );
-        }
-        assert!(capacity.contains("running count unknown"), "{capacity}");
+        let capacity = capacity(root);
+        assert_eq!(
+            (capacity.running, capacity.repo_running, capacity.remaining),
+            (None, None, None)
+        );
+        assert_eq!(capacity.status, "running count unknown");
     }
 
     #[test]
@@ -916,297 +708,17 @@ esac"#,
         let bin = root.join(".local/bin");
         fs::create_dir_all(&bin).unwrap();
         fs::rename(root.join("hc"), bin.join("hc")).unwrap();
-        fs::File::create(root.join("live")).unwrap();
-        let capacity = run(root, &["capacity", "--json"]);
+        write(root.join("live"), "");
+        let capacity = capacity(root);
         if cfg!(any(target_os = "linux", target_os = "macos")) {
-            assert!(capacity.contains(r#""running":1"#), "{capacity}");
-            assert!(capacity.contains("docket-dnc.37.3"), "{capacity}");
+            assert_eq!(capacity.running, Some(1));
+            assert_eq!(capacity.ids.unwrap(), [ROOT]);
         } else {
-            assert!(capacity.contains("running count unknown"), "{capacity}");
+            assert_eq!(capacity.status, "running count unknown");
         }
     }
 
-    #[test]
-    fn parking_preserves_live_build_and_restores_queue() {
-        #[derive(Deserialize)]
-        struct Slots {
-            next: Vec<String>,
-            status: String,
-            running: usize,
-            limit: usize,
-            excluded: Option<serde::de::IgnoredAny>,
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        fs::create_dir_all(root.join("docket")).unwrap();
-        // The shared fixture already set a limit; this test also needs the checkout listed.
-        writeln!(
-            fs::File::create(root.join("docket/config.toml")).unwrap(),
-            "repos = ['{}']\n[builds]\nglobal = 3",
-            root.display()
-        )
-        .unwrap();
-        fs::File::create_new(root.join("live")).unwrap();
-        let slots = || serde_json::from_str::<Slots>(&run(root, &["capacity", "--json"])).unwrap();
-        let stalled =
-            || serde_json::from_str::<Report>(&run(root, &["stalled", "--json"])).unwrap();
-        for action in ["park", "unpark"] {
-            assert!(!cmd(root).arg(action).output().unwrap().status.success());
-            run(root, &[action, "--owner"]);
-            if action == "park" {
-                use std::collections::BTreeMap;
-                let routes: BTreeMap<String, BTreeMap<String, String>> =
-                    serde_json::from_str(&run(root, &["coordinator", "--json"])).unwrap();
-                assert_eq!(
-                    routes.get(root.to_str().unwrap()),
-                    Some(&BTreeMap::from([("source".into(), "parked".into())]))
-                );
-                assert_eq!(stalled().tickets.len(), 0);
-                let cap = slots();
-                assert_eq!(cap.status, "parked");
-                assert_eq!(cap.next.len(), 0);
-                assert!(cap.excluded.is_none());
-                assert_eq!(cap.running, 1);
-                assert_eq!(cap.limit, 3);
-            }
-        }
-        assert_eq!(stalled().tickets.len(), 7);
-        assert_eq!(slots().next, [LONE]);
-    }
-
-    fn add_wait(root: &Path, wait: &str) {
-        match wait {
-            "question" => {
-                run(
-                    root,
-                    &[
-                        "question", "new", "--ticket", ROOT, "--title", "Ship?", "--kind",
-                        "confirm", "--ask", "Ready?",
-                    ],
-                );
-            }
-            "step" => {
-                run(
-                    root,
-                    &[
-                        "step", "create", "Try it", "--then", "Ship", "--ticket", ROOT,
-                    ],
-                );
-            }
-            "pull" => {
-                fs::File::create_new(root.join("pull"))
-                    .unwrap()
-                    .write_all(b"branch match")
-                    .unwrap();
-            }
-            target => {
-                run(
-                    root,
-                    &["hold", ROOT, "--reason", "Wait", "--waits-on", target],
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn review_without_terminal_agrees_across_commands() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        assert_turn(root, "", "stalled", Some("unclaimed"), 0);
-        // Each capacity read grants ROOT the free slot when it can start, and
-        // ready --go then reads it as granted; review ends the grant (left).
-        for (response, reviewed, checked, granted) in [
-            ("branch", true, true, false),
-            ("closed", false, true, false),
-            ("", false, true, true), // body only: a prose mention never reviews
-            ("merged", false, true, true),
-            ("branch", true, true, false),
-            ("invalid", false, false, false),
-        ] {
-            fs::File::create(root.join("pull"))
-                .unwrap()
-                .write_all(response.as_bytes())
-                .unwrap();
-            let (kind, pickup) = match (reviewed, granted) {
-                (true, _) => ("in_review", "in_review"),
-                (false, true) => ("stalled", "granted"),
-                (false, false) => ("stalled", "unclaimed"),
-            };
-            assert_turn(root, "", kind, Some(pickup), 0);
-            let ready = run(root, &["ready", "--go", "--json"]);
-            assert!(ready.contains(&format!("\"pulls_checked\":{checked}")));
-            let free = run(root, &["ready", "--go", "--unclaimed", "--json"]);
-            assert_eq!(free.contains(ROOT), !reviewed);
-            assert!(run(root, &["ready", "--json"]).contains(ROOT));
-        }
-    }
-
-    #[test]
-    fn request_wait_ready_building_and_undo() {
-        use docket_core::{Repository, Role::Owner};
-        #[derive(Deserialize)]
-        struct Filed {
-            id: String,
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        let body = include_str!("../../docket-core/tests/fixtures/complete.ticket")
-            .split_once("\n---\n")
-            .unwrap()
-            .1;
-        let Filed { id } = serde_json::from_str(&run(
-            root,
-            &[
-                "new",
-                "Restore menu",
-                "--priority",
-                "0",
-                "--body",
-                body,
-                "--owner-request",
-                "Please restore the menu.",
-                "--json",
-            ],
-        ))
-        .unwrap();
-        let observe =
-            || -> Report { serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap() };
-        let kind = |report: Report| {
-            report
-                .tickets
-                .into_iter()
-                .find(|r| r.id == id)
-                .map(|r| r.accounted.kind)
-        };
-        let mut repo = Repository::load(root).unwrap();
-        let idle = std::collections::BTreeSet::new();
-        assert_eq!(
-            kind(observe()).as_deref(),
-            Some("waiting_for_undo"),
-            "offline"
-        );
-        crate::executable::install(
-            &root.join("hc"),
-            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
-            0o700,
-        );
-        let report = observe();
-        for row in &report.tickets {
-            if row.id == LONE || row.id == ROOT {
-                assert_eq!(
-                    row.accounted.kind, "stalled",
-                    "both free slots still available"
-                );
-            }
-        }
-        let waiting = kind(report);
-        repo.withdraw_approval(&id, true, Some(&idle), Owner)
-            .unwrap();
-        assert_eq!(kind(observe()), None, "Undo removes the row");
-        assert_eq!(waiting.as_deref(), Some("waiting_for_undo"));
-
-        // Separate, already elapsed fixture. Never rewrite the original history or sleep.
-        let go = root.join(".git/docket/go");
-        let record = docket_core::owner_request::Request {
-            id: ROOT.into(),
-            terminal: "t42".into(),
-            quote: "Restore search".into(),
-            at: "2020-01-01T00:00:00Z".into(),
-        };
-        fs::File::create_new(go.join("history").join(ROOT))
-            .unwrap()
-            .write_all(&serde_json::to_vec(&record).unwrap())
-            .unwrap();
-        fs::File::create(go.join(ROOT))
-            .unwrap()
-            .write_all(br#"{"by":"owner_request","at":"2020-01-01T00:00:00Z"}"#)
-            .unwrap();
-        assert_turn(root, "", "stalled", Some("unclaimed"), 0);
-        run(root, &["build-limit", "0", "--owner"]);
-        let full = observe();
-        let elapsed = full.tickets.iter().find(|r| r.id == ROOT).unwrap();
-        assert_eq!(elapsed.accounted.kind, "waiting_for_slot");
-        run(root, &["build-limit", "2", "--owner"]);
-        assert_turn(root, "working", "building", None, 1);
-    }
-
-    #[test]
-    fn review_frees_the_first_slot_for_the_next_ticket() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        run(root, &["build-limit", "1", "--owner"]);
-        run(root, &["update", ROOT, "--priority", "0"]);
-        add_wait(root, "pull");
-        assert_turn(root, "", "in_review", Some("in_review"), 0);
-        assert!(run(root, &["capacity", "--json"]).contains(LONE));
-    }
-
-    #[test]
-    fn build_turns_agree_across_commands() {
-        for (wait, kind, pickup) in [
-            ("question", "asked", Some("waiting_on_you")),
-            ("step", "asked", Some("waiting_on_you")),
-            // An active owner hold projects an open step.
-            ("owner", "asked", Some("waiting_on_you")),
-            (LONE, "held", Some("held")),
-            ("pull", "in_review", None),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            fixture(root);
-            add_wait(root, wait);
-            if wait == "owner" || wait == LONE {
-                run(root, &["update", ROOT, "--status", "in_progress"]);
-            }
-            for (state, stopped) in [
-                ("done", "turn_ended"),
-                ("blocked", "build_blocked"),
-                ("error", "build_error"),
-            ] {
-                // A stopped terminal still needs coordinator attention in the queue.
-                assert_turn(root, state, kind, pickup.or(Some(stopped)), 0);
-            }
-            assert_turn(root, "working", "building", None, 1);
-        }
-        for (states, kind, pickup, running) in [
-            ("done", "turn_ended", Some("turn_ended"), 0),
-            ("idle", "turn_ended", Some("turn_ended"), 0),
-            ("blocked", "build_blocked", Some("build_blocked"), 0),
-            ("error", "build_error", Some("build_error"), 0),
-            ("working", "building", None, 1),
-            ("none", "building", None, 1),
-            ("finished", "stalled", Some("unclaimed"), 0),
-            ("scratch", "stalled", Some("unclaimed"), 0),
-            ("chat", "stalled", Some("unclaimed"), 0),
-            ("chat working", "building", None, 1),
-            ("done scratch", "turn_ended", Some("turn_ended"), 0),
-            ("done working", "building", None, 1),
-            ("working working", "building", None, 1),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            fixture(root);
-            assert_turn(root, states, kind, pickup, running);
-        }
-    }
-
-    fn assert_turn(root: &Path, states: &str, kind: &str, pickup: Option<&str>, running: usize) {
-        #[derive(Deserialize)]
-        struct Ready {
-            id: String,
-            pickup: String,
-        }
-        #[derive(Deserialize)]
-        struct Capacity {
-            running: usize,
-            repo_running: usize,
-            next: Vec<String>,
-            excluded: BTreeMap<String, usize>,
-        }
+    fn install_turns(root: &Path, states: &str) {
         let mut entries = Vec::new();
         let mut replies = Vec::new();
         for (i, state) in states.split_whitespace().enumerate() {
@@ -1227,477 +739,160 @@ esac"#,
                 "scratch" | "finished" | "chat" => r#"{"state":"working"}"#.into(),
                 _ => format!(r#"{{"state":"{state}"}}"#),
             };
-            replies.push(format!(r#"t{i}) echo '{{"state":"{life}","labels":{{"ticket":"{ROOT}","scratch":"{scratch}","role":"{role}"}},"status":{native}}}' ;;"#));
+            replies.push(format!(r#"t{i}) echo '{{"address":"t{i}","state":"{life}","labels":{{"ticket":"{ROOT}","scratch":"{scratch}","role":"{role}"}},"status":{native}}}' ;;"#));
         }
         let script = format!(
             "#!/bin/sh\ncase \"$2\" in\n--json) echo '{{\"terminals\":[{}]}}' ;;\n{}\nesac\n",
             entries.join(","),
             replies.join("\n")
         );
-        crate::executable::install(&root.join("hc"), &script, 0o700);
-        let report: Report = serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
-        for row in report.tickets {
-            let expected = if row.id == ROOT {
-                kind
-            } else if row.id == LONE {
-                "stalled"
-            } else {
-                "blocked_by"
-            };
-            assert_eq!(row.accounted.kind, expected, "{states} {}", row.id);
-            if row.id == LONE {
-                assert_eq!(
-                    row.accounted.why.as_deref(),
-                    Some("Nothing is working on this")
-                );
+        install(&root.join("hc"), &script, 0o700);
+    }
+
+    #[test]
+    fn review_without_a_terminal_is_not_reoffered_when_forge_evidence_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        install_turns(root, "");
+        review(root, ROOT);
+        let path = root.join(format!("tickets/{ROOT}.column.json"));
+        let saved = fs::read(&path).unwrap();
+        for (listing, reviewing, readable) in [
+            (
+                pull("feat/docket-dnc.37.3-index", "Review", "", ""),
+                true,
+                true,
+            ),
+            ("[]".into(), false, true),
+            (
+                pull("feat/unrelated", "Other work", "See docket-dnc.37.3.", ""),
+                false,
+                true,
+            ),
+            ("invalid".into(), false, false),
+        ] {
+            forge_listing(root, &listing);
+            let board = stalled(root);
+            assert_eq!(board.row(ROOT).is_some(), reviewing);
+            if reviewing {
+                assert_eq!(board.account(ROOT).kind, "in_review");
             }
+            assert_eq!(board.skipped.is_empty(), readable);
+            assert_eq!(ready(root), [LONE]);
+            assert_eq!(fs::read(&path).unwrap(), saved);
         }
-        let ready: Vec<Ready> =
-            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
-        assert_eq!(
-            ready
-                .iter()
-                .find(|r| r.id == ROOT)
-                .map(|r| r.pickup.as_str()),
-            pickup,
-            "{states}"
-        );
-        let capacity: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
-        assert_eq!(
-            (capacity.running, capacity.repo_running),
-            (running, running),
-            "{states}"
-        );
-        if kind != "stalled" {
+    }
+
+    #[test]
+    fn review_frees_the_first_slot_for_the_next_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        install_turns(root, "");
+        forge_listing(root, "[]");
+        run(root, &["build-limit", "1", "--owner"]);
+        run(root, &["update", ROOT, "--priority", "0"]);
+        assert_eq!(capacity(root).next, [ROOT]);
+        review(root, ROOT);
+        forge_listing(root, &pull("feat/docket-dnc.37.3-index", "Review", "", ""));
+        assert_eq!(stalled(root).account(ROOT).kind, "in_review");
+        assert_eq!(ready(root), [LONE]);
+        assert_eq!(capacity(root).next, [LONE]);
+    }
+
+    #[test]
+    fn build_turns_agree_across_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        start(root, ROOT);
+        forge_listing(root, "[]");
+        for (states, kind, running) in [
+            ("done", "turn_ended", 0),
+            ("idle", "turn_ended", 0),
+            ("blocked", "build_blocked", 0),
+            ("error", "build_error", 0),
+            ("working", "building", 1),
+            ("none", "building", 1),
+            ("finished", "stalled", 0),
+            ("scratch", "stalled", 0),
+            ("chat", "stalled", 0),
+            ("chat working", "building", 1),
+            ("done scratch", "turn_ended", 0),
+            ("done working", "building", 1),
+            ("working working", "building", 1),
+        ] {
+            install_turns(root, states);
+            let board = stalled(root);
+            assert_eq!(board.account(ROOT).kind, kind, "{states}: {board:?}");
+            assert_eq!(ready(root), [LONE], "{states}");
+            let capacity = capacity(root);
             assert_eq!(
-                capacity.excluded.get(pickup.unwrap_or("building")),
-                Some(&1),
-                "{states}"
+                (capacity.running, capacity.repo_running),
+                (Some(running), Some(running)),
+                "{states}: {capacity:?}"
             );
+            assert!(capacity.next.iter().all(|id| id != ROOT));
         }
-        assert_eq!(
-            capacity.next.iter().any(|id| id == ROOT),
-            matches!(pickup, Some("unclaimed" | "granted")),
-            "{states}"
-        );
-    }
-
-    fn write_projects(root: &Path, repos: &[&Path]) {
-        writeln!(
-            fs::File::create(root.join("docket/config.toml")).unwrap(),
-            "repos = {repos:?}"
-        )
-        .unwrap();
-    }
-
-    fn parked_hold_fixture(root: &Path) -> PathBuf {
-        fixture(root);
-        let project = root.join("other project");
-        assert!(
-            Command::new("git")
-                .args(["init", "-q"])
-                .arg(&project)
-                .status()
-                .unwrap()
-                .success()
-        );
-        fs::create_dir_all(root.join("docket")).unwrap();
-        write_projects(root, &[root, &project]);
-        crate::executable::install(
-            &root.join("hc"),
-            "#!/bin/sh\n[ ! -f offline ] || exit 1\nprintf '%s\\n' '{\"terminals\":[]}'\n",
-            0o700,
-        );
-        project
-    }
-
-    fn parked_hold(root: &Path, project: &Path) -> std::process::Output {
-        cmd(root)
-            .args([
-                "hold",
-                ROOT,
-                "--reason",
-                "Wait for the other project",
-                "--waits-on",
-                &format!("parked-repo:{}", project.display()),
-            ])
-            .output()
-            .unwrap()
     }
 
     #[test]
-    fn parked_repo_hold_refuses_an_unregistered_checkout() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = parked_hold_fixture(&root);
-        write_projects(&root, &[&root]);
-        let output = parked_hold(&root, &project);
-        assert!(!output.status.success(), "{output:?}");
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            error.contains("use a main checkout path from docket coordinator --json"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn parked_repo_hold_refuses_a_project_that_is_not_parked() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = parked_hold_fixture(&root);
-        let output = parked_hold(&root, &project);
-        assert!(!output.status.success(), "{output:?}");
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            error.contains("project is not parked; use a different wait target"),
-            "{error}"
-        );
-    }
-
-    fn park_project(root: &Path, project: &Path) {
-        let output = cmd(root)
-            .current_dir(project)
-            .args(["park", "--owner"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
-
-    fn json<T: serde::de::DeserializeOwned>(root: &Path, args: &[&str]) -> T {
-        serde_json::from_str(&run(root, args)).unwrap()
-    }
-
-    #[derive(Deserialize, Debug, PartialEq, Eq)]
-    struct ParkedWait {
-        waits_on: String,
-        parked_repo: PathBuf,
-        ready_to_resume: Option<bool>,
-    }
-
-    #[derive(Deserialize)]
-    struct ListedHold {
-        #[serde(flatten)]
-        wait: ParkedWait,
-        owner: String,
-        reason: String,
-        other_open_ask: Option<String>,
-    }
-
-    #[derive(Deserialize)]
-    struct Ask {
-        id: String,
-    }
-
-    #[derive(Deserialize)]
-    struct HoldDiagnostic {
-        id: String,
-        other_open_ask: Option<String>,
-    }
-
-    #[derive(Deserialize)]
-    struct ParkedBoard {
-        board: String,
-        tickets: Vec<Row>,
-        stale_holds: Vec<HoldDiagnostic>,
-        #[serde(default)]
-        parked_holds: BTreeMap<String, ParkedWait>,
-    }
-
-    fn listed_holds(root: &Path) -> BTreeMap<String, ListedHold> {
-        json(root, &["hold", "--list", "--json"])
-    }
-
-    fn parked_board(root: &Path) -> ParkedBoard {
-        json(root, &["stalled", "--json"])
-    }
-
-    fn coordinator_source(root: &Path, project: &Path) -> String {
-        #[derive(Deserialize)]
-        struct Route {
-            source: String,
-        }
-        let mut routes: BTreeMap<PathBuf, Route> = json(root, &["coordinator", "--json"]);
-        routes.remove(project).unwrap().source
-    }
-
-    #[test]
-    fn parked_repo_hold_is_persisted_as_a_coordinator_wait() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = parked_hold_fixture(&root);
-        park_project(&root, &project);
-        let path = project.to_str().unwrap();
-        assert_eq!(coordinator_source(&root, &project), "parked");
-        let output = parked_hold(&root, &project);
-        assert!(output.status.success(), "{output:?}");
-        let listed = listed_holds(&root);
-        let hold = listed.get(ROOT).unwrap();
-        assert_eq!(hold.wait.waits_on, format!("parked-repo:{path}"));
-        assert_eq!(hold.owner, "coordinator");
-        assert_eq!(hold.reason, "Wait for the other project");
-        assert!(json::<Vec<Ask>>(&root, &["step", "list", "--json"]).is_empty());
-    }
-
-    fn parked_hold_kind(board: &ParkedBoard) -> &str {
-        &board
-            .tickets
-            .iter()
-            .find(|row| row.id == ROOT)
-            .unwrap()
-            .accounted
-            .kind
-    }
-
-    fn hold_on_parked_project(root: &Path) -> PathBuf {
-        let project = parked_hold_fixture(root);
-        park_project(root, &project);
-        let output = parked_hold(root, &project);
-        assert!(output.status.success(), "{output:?}");
-        project
-    }
-
-    fn unpark_project(root: &Path, project: &Path) {
-        let output = cmd(root)
-            .current_dir(project)
-            .args(["unpark", "--owner"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
-
-    #[test]
-    fn parked_repo_hold_does_not_age_into_a_stale_hold() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        hold_on_parked_project(&root);
-        let path = root.join(".git/docket/hold").join(ROOT);
-        let mut record: docket_core::pickup::Hold =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        record.at = "2000-01-01T00:00:00Z".into();
-        serde_json::to_writer(fs::File::create(&path).unwrap(), &record).unwrap();
-        let board = parked_board(&root);
-        assert_eq!(parked_hold_kind(&board), "held");
-        assert!(board.stale_holds.is_empty());
-    }
-
-    #[test]
-    fn parked_repo_hold_signals_resume_after_unpark_without_releasing() {
-        type Fields = BTreeMap<String, Option<serde::de::IgnoredAny>>;
-        #[derive(Deserialize)]
-        struct ParkedFields {
-            parked_holds: BTreeMap<String, Fields>,
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = hold_on_parked_project(&root);
-        let path = project.to_str().unwrap();
-        run(&root, &["close", LONE, "--reason", "Done"]);
-        let record = root.join(".git/docket/hold").join(ROOT);
-        let before = fs::read(&record).unwrap();
-        let mut expected = ParkedWait {
-            waits_on: format!("parked-repo:{path}"),
-            parked_repo: project.clone(),
-            ready_to_resume: None,
-        };
-        let assert_wait = |board: &ParkedBoard, expected: &ParkedWait| {
-            let listed = listed_holds(&root);
-            assert_eq!(&listed.get(ROOT).unwrap().wait, expected);
-            assert_eq!(board.parked_holds.get(ROOT), Some(expected));
-            assert_eq!(parked_hold_kind(board), "held");
-        };
-        let waiting = parked_board(&root);
-        assert_eq!(waiting.board, "empty");
-        assert_wait(&waiting, &expected);
-
-        unpark_project(&root, &project);
-        assert_eq!(coordinator_source(&root, &project), "unreachable");
-        expected.ready_to_resume = Some(true);
-        let output = run(&root, &["stalled", "--json"]);
-        let fields: Fields = serde_json::from_str(&output).unwrap();
-        let holds: ParkedFields = serde_json::from_str(&output).unwrap();
-        let parked = holds.parked_holds.get(ROOT).unwrap();
-        let contract: docket_core::consumer_contract::Contract =
-            json(&root, &["contract", "--json"]);
-        for (path, row) in [("stalled", &fields), ("stalled.parked_holds.*", parked)] {
-            for key in contract.launcher_fields.get(path).unwrap() {
-                assert!(row.contains_key(key), "{path} no longer reports {key}");
+    fn explicit_waits_account_for_stopped_turns_but_do_not_hide_live_builds() {
+        for kind in ["question", "step", "wait", "pull"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fixture(root);
+            forge_listing(root, "[]");
+            let expected = match kind {
+                "question" => {
+                    let asked: Filed = read(
+                        root,
+                        &[
+                            "question", "new", "--ticket", ROOT, "--title", "Ship?", "--kind",
+                            "confirm", "--ask", "Ready?",
+                        ],
+                    );
+                    wait(root, ROOT, "Await answer", Some(&asked.id));
+                    "asked"
+                }
+                "step" => {
+                    wait(root, ROOT, "Try the layout", Some(&step(root, ROOT)));
+                    "asked"
+                }
+                "wait" => {
+                    wait(root, ROOT, "Wait for integration", None);
+                    "held"
+                }
+                _ => {
+                    review(root, ROOT);
+                    forge_listing(root, &pull("feat/docket-dnc.37.3-index", "Review", "", ""));
+                    "in_review"
+                }
+            };
+            for state in ["done", "blocked", "error"] {
+                install_turns(root, state);
+                assert_eq!(stalled(root).account(ROOT).kind, expected, "{kind} {state}");
             }
+            install_turns(root, "working");
+            assert_eq!(stalled(root).account(ROOT).kind, "building", "{kind}");
+            assert_eq!(capacity(root).running, Some(1));
         }
-        let returned: ParkedBoard = serde_json::from_str(&output).unwrap();
-        assert_eq!(returned.board, "work");
-        assert_wait(&returned, &expected);
-        assert_eq!(fs::read(&record).unwrap(), before);
-        run(&root, &["release", ROOT]);
-        assert!(!listed_holds(&root).contains_key(ROOT));
-    }
-
-    #[test]
-    fn parked_repo_hold_does_not_signal_resume_on_an_inconclusive_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = hold_on_parked_project(&root);
-        unpark_project(&root, &project);
-        let offline = root.join("offline");
-        fs::File::create_new(&offline).unwrap();
-        let assert_no_resume = || {
-            let listed = listed_holds(&root);
-            let board = parked_board(&root);
-            for row in [
-                &listed.get(ROOT).unwrap().wait,
-                board.parked_holds.get(ROOT).unwrap(),
-            ] {
-                assert_eq!(row.parked_repo, project);
-                assert_eq!(row.ready_to_resume, None);
-            }
-            assert_eq!(parked_hold_kind(&board), "held");
-        };
-        assert_no_resume();
-        fs::remove_file(offline).unwrap();
-        fs::rename(&project, root.join("moved project")).unwrap();
-        assert_no_resume();
-        write_projects(&root, &[&root]);
-        assert_no_resume();
-    }
-
-    #[test]
-    fn parked_repo_hold_keeps_duplicate_ask_diagnostics() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        hold_on_parked_project(&root);
-        let step: Ask = json(
-            &root,
-            &[
-                "step",
-                "create",
-                "Choose target",
-                "--then",
-                "Ship",
-                "--ticket",
-                ROOT,
-            ],
-        );
-        let list = listed_holds(&root);
-        assert_eq!(
-            list.get(ROOT).unwrap().other_open_ask.as_ref(),
-            Some(&step.id)
-        );
-        let board = parked_board(&root);
-        assert!(
-            board
-                .stale_holds
-                .iter()
-                .any(|row| row.id == ROOT && row.other_open_ask.as_ref() == Some(&step.id))
-        );
-        assert_eq!(parked_hold_kind(&board), "asked");
-    }
-
-    #[test]
-    fn aged_rescope_reports_the_reason_only_at_the_root() {
-        #[derive(Deserialize)]
-        struct Board {
-            stale_holds: Vec<Stale>,
-        }
-        #[derive(Deserialize)]
-        struct Stale {
-            id: String,
-            reason: String,
-            age_minutes: i64,
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        run(root, &["hold", ROOT, "--reason", "Check layout"]);
-        let stale = || {
-            serde_json::from_str::<Board>(&run(root, &["stalled", "--json"]))
-                .unwrap()
-                .stale_holds
-        };
-        report(root, "held");
-        assert!(stale().is_empty());
-        let path = root.join(".git/docket/hold").join(ROOT);
-        let mut hold: docket_core::pickup::Hold =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        hold.at = "2000-01-01T00:00:00Z".into();
-        serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
-        report(root, "stalled");
-        let rows = stale();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, ROOT);
-        assert_eq!(rows[0].reason, "Check layout");
-        assert!(rows[0].age_minutes > 60);
-        hold.waits_on = LONE.into();
-        serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
-        assert!(stale().is_empty());
-        hold.waits_on = "rescope".into();
-        serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
-        assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
-        assert_turn(root, "done", "stalled", Some("held"), 0);
-        assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
-        assert_turn(root, "working", "building", None, 1);
-    }
-
-    #[test]
-    fn owner_hold_beside_pull_requires_known_terminal_absence() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
-        run(
-            root,
-            &[
-                "hold",
-                ROOT,
-                "--waits-on",
-                "owner",
-                "--reason",
-                "Open Filters. You should see Saved.",
-            ],
-        );
-        fs::File::create_new(root.join("pull"))
-            .unwrap()
-            .write_all(b"branch match")
-            .unwrap();
-        let flagged =
-            || run(root, &["stalled", "--json"]).contains(r#""pull_request_is_the_ask":true"#);
-        assert!(!flagged());
-        fs::File::create_new(root.join("live")).unwrap();
-        assert!(!flagged());
-        crate::executable::install(
-            &root.join("hc"),
-            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
-            0o700,
-        );
-        report(root, "asked");
-        assert!(flagged());
     }
 
     #[test]
     fn trial_is_waiting_not_an_idle_claim() {
-        #[derive(Deserialize)]
-        struct Ready {
-            id: String,
-            pickup: String,
-            hold: Option<docket_core::pickup::Hold>,
-            stale_claim: Option<bool>,
-        }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        fs::File::create_new(root.join("live")).unwrap();
-        run(root, &["update", LONE, "--status", "in_progress"]);
-        let instruction = "Open Filters. You should see Saved.";
-        run(
-            root,
-            &["hold", LONE, "--waits-on", "owner", "--reason", instruction],
-        );
-        let json = run(root, &["ready", "--go", "--json"]);
-        let rows: Vec<Ready> = serde_json::from_str(&json).unwrap();
-        let row = rows.into_iter().find(|r| r.id == LONE).unwrap();
-        assert_eq!(row.pickup, "waiting_on_you");
-        assert_eq!(row.hold.unwrap().reason, instruction);
-        assert!(row.stale_claim.is_none());
-        assert!(!run(root, &["ready", "--go", "--unclaimed"]).contains(LONE));
-        assert!(!run(root, &["ready", "--json"]).contains(LONE));
+        install_turns(root, "");
+        start(root, LONE);
+        let id = step(root, LONE);
+        wait(root, LONE, "Try the layout", Some(&id));
+        let diagnostics = stalled(root);
+        assert_eq!(diagnostics.account(LONE).kind, "asked");
+        assert_eq!(diagnostics.account(LONE).id.as_deref(), Some(id.as_str()));
+        assert_eq!(ready(root), [ROOT]);
     }
 
     #[test]
@@ -1705,11 +900,14 @@ esac"#,
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        assert_eq!(report(root, "stalled").skipped.len(), 2);
-        let text = run_human(root, &["stalled"]);
-        assert!(!text.contains("docket-dnc.37.3"));
-        assert!(!text.contains("docket-dnc.38"));
-        assert!(text.contains("Herdr unavailable; no last answer."));
+        let cold = stalled(root);
+        assert_eq!(cold.skipped.len(), 2);
+        assert!(cold.row(ROOT).is_none());
+        assert!(cold.row(LONE).is_none());
+        assert_eq!(cold.account(NEXT).ticket.as_deref(), Some(ROOT));
+        assert_eq!(cold.account("docket-dnc.40").ticket.as_deref(), Some(NEXT));
+        let text = human(root);
+        assert!(text.contains("Terminals were not read."));
         assert!(text.ends_with("0 stuck\n"));
         assert_eq!(
             cmd(root)
@@ -1720,97 +918,67 @@ esac"#,
                 .code(),
             Some(2)
         );
-        run(
-            root,
-            &[
-                "hold",
-                ROOT,
-                "--reason",
-                "Wait for integration",
-                "--waits-on",
-                "rescope",
-            ],
-        );
-        report(root, "held");
-        run(root, &["release", ROOT]);
-        run(
+        wait(root, ROOT, "Wait for integration", None);
+        assert_eq!(stalled(root).account(ROOT).kind, "held");
+        run(root, &["column", "clear", ROOT]);
+        let asked: Filed = read(
             root,
             &[
                 "question", "new", "--ticket", ROOT, "--title", "Ship?", "--kind", "confirm",
                 "--ask", "Ready?",
             ],
         );
-        report(root, "asked");
-        fs::File::create_new(root.join("live")).unwrap();
-        let live = report(root, "building");
-        assert!(
-            live.tickets
-                .iter()
-                .any(|r| r.accounted.terminal.as_deref() == Some("t8"))
+        assert_eq!(
+            stalled(root).account(ROOT).id.as_deref(),
+            Some(asked.id.as_str())
         );
+        write(root.join("live"), "");
+        assert_eq!(stalled(root).account(ROOT).terminal.as_deref(), Some("t8"));
         assert!(
             fs::read_to_string(root.join("calls"))
                 .unwrap()
                 .contains("get t8 --json")
         );
     }
+
     #[test]
-    fn step_precedes_hold_and_review_and_expired_holds_are_not_deleted() {
+    fn step_precedes_saved_wait_and_reads_do_not_change_the_record() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        fs::File::create_new(root.join("pull")).unwrap();
-        run(
-            root,
-            &[
-                "hold",
-                ROOT,
-                "--reason",
-                "Wait for owner",
-                "--waits-on",
-                LONE,
-            ],
-        );
-        report(root, "held");
-        run(
-            root,
-            &[
-                "step",
-                "create",
-                "Choose target",
-                "--then",
-                "Ship",
-                "--ticket",
-                ROOT,
-            ],
-        );
-        let asked = report(root, "asked");
-        assert!(run(root, &["stalled", "--json"]).contains(r#""other_open_ask":"docket-s-"#));
-        assert!(asked.tickets.iter().any(|r| {
-            r.accounted
-                .id
-                .as_ref()
-                .is_some_and(|s| s.starts_with("docket-s-"))
-        }));
-        run(root, &["close", LONE, "--reason", "Done"]);
-        let hold = root.join(".git/docket/hold").join(ROOT);
-        let before = fs::read(&hold).unwrap();
-        let json = run(root, &["stalled", "--json"]);
-        assert!(!json.contains("\"stalled\""));
-        assert_eq!(fs::read(&hold).unwrap(), before);
+        review(root, ROOT);
+        forge_listing(root, &pull("feat/docket-dnc.37.3-index", "Review", "", ""));
+        assert_eq!(stalled(root).account(ROOT).kind, "in_review");
+        wait(root, ROOT, "Check layout", None);
+        assert_eq!(stalled(root).account(ROOT).kind, "held");
+        let id = step(root, ROOT);
+        let path = root.join(format!("tickets/{ROOT}.column.json"));
+        let before = fs::read(&path).unwrap();
+        assert_eq!(stalled(root).account(ROOT).id.as_deref(), Some(id.as_str()));
+        assert_eq!(fs::read(path).unwrap(), before);
     }
+
     #[test]
-    fn fixture_pull_accounts_for_entire_chain_not_id_prefixes() {
+    fn fixture_pull_accounts_for_a_saved_review_and_its_waiting_chain() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        fs::File::create_new(root.join("pull"))
-            .unwrap()
-            .write_all(b"branch match")
-            .unwrap();
-        let pulls = report(root, "in_review");
-        assert_eq!(pulls.skipped.len(), 1);
-        assert!(pulls.tickets.iter().any(|r| r.accounted.pull == Some(7)));
+        review(root, ROOT);
+        forge_listing(
+            root,
+            &pull(
+                "feat/docket-dnc.37.3-index",
+                "Review",
+                "See docket-dnc.380.",
+                "",
+            ),
+        );
+        let board = stalled(root);
+        assert_eq!(board.skipped.len(), 1);
+        assert_eq!(board.account(ROOT).pull, Some(7));
+        assert_eq!(board.account(NEXT).ticket.as_deref(), Some(ROOT));
+        assert_eq!(board.account("docket-dnc.40").ticket.as_deref(), Some(NEXT));
+        assert!(board.row("docket-dnc.380").is_none());
     }
 
     #[test]
@@ -1818,31 +986,18 @@ esac"#,
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        crate::executable::install(
-            &root.join("gh"),
-            r#"#!/bin/sh
-[ "$1 $2" = 'pr list' ] || exit 1
-cat listing.json"#,
-            0o700,
-        );
-        let pull = |branch: &str, title: &str, body: &str, files: &str| {
-            format!(
-                r#"[{{"number":7,"body":"{body}","files":[{files}],"title":"{title}","headRefName":"{branch}","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}}]"#
-            )
-        };
-        for (listing, kind) in [
+        review(root, ROOT);
+        for (listing, matches) in [
+            (pull("feat/docket-dnc.37.3-index", "Review", "", ""), true),
             (
                 pull("feat/other", "Unrelated", "Tickets: docket-dnc.37.3.", ""),
-                "in_review",
+                true,
             ),
             (
                 pull("feat/other", "Unrelated", "See docket-dnc.37.3.", ""),
-                "stalled",
+                false,
             ),
-            (
-                pull("feat/other", "Ship docket-dnc.37.3", "", ""),
-                "stalled",
-            ),
+            (pull("feat/other", "Ship docket-dnc.37.3", "", ""), false),
             (
                 pull(
                     "feat/other",
@@ -1850,92 +1005,67 @@ cat listing.json"#,
                     "",
                     r#"{"path":"tickets/docket-dnc.37.3.md"}"#,
                 ),
-                "stalled",
+                false,
             ),
-            (pull("feat/docket-dnc.37.31-index", "", "", ""), "stalled"),
+            (
+                pull("feat/docket-dnc.37.31-index", "Unrelated", "", ""),
+                false,
+            ),
         ] {
-            fs::File::create(root.join("listing.json"))
-                .unwrap()
-                .write_all(listing.as_bytes())
-                .unwrap();
-            report(root, kind);
+            forge_listing(root, &listing);
+            let board = stalled(root);
+            assert_eq!(
+                board.row(ROOT).map(|row| row.accounted.kind.as_str()),
+                matches.then_some("in_review"),
+                "{listing}: {board:?}"
+            );
+            assert_eq!(ready(root), [LONE]);
         }
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn fresh_flock_waiter_stays_building_until_gate_limit_and_works_without_lock() {
-        use std::{thread, time::Duration};
-
+        use std::{
+            io::{BufRead, BufReader},
+            process::Stdio,
+        };
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
+        start(root, ROOT);
         let lock = root.join("gate.lock");
         let mut holder = Command::new("flock")
             .arg(&lock)
-            .args(["sleep", "5"])
+            .args(["sh", "-c", "echo acquired; read -r stop"])
             .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
+        let mut acquired = String::new();
+        BufReader::new(holder.stdout.take().unwrap())
+            .read_line(&mut acquired)
+            .unwrap();
+        assert_eq!(acquired.trim(), "acquired");
         let mut waiter = Command::new("flock")
             .arg(&lock)
-            .args(["true"])
+            .arg("true")
             .current_dir(root)
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
-
         let hc = format!(
-            "#!/bin/sh\ncase \"$1\" in\nls) echo '{{\"terminals\":[{{\"address\":\"t8\",\"state\":\"live\"}}]}}' ;;\nget) echo '{{\"address\":\"t8\",\"state\":\"live\",\"pid\":{},\"labels\":{{\"ticket\":\"{}\"}},\"status\":{{\"state\":\"working\"}}}}' ;;\n*) exit 1 ;;\nesac\n",
-            waiter.id(),
-            ROOT
+            "#!/bin/sh\ncase \"$1\" in\nls) echo '{{\"terminals\":[{{\"address\":\"t8\",\"state\":\"live\"}}]}}' ;;\nget) echo '{{\"address\":\"t8\",\"state\":\"live\",\"pid\":{},\"labels\":{{\"ticket\":\"{ROOT}\"}},\"status\":{{\"state\":\"working\"}}}}' ;;\n*) exit 1 ;;\nesac\n",
+            waiter.id()
         );
-        crate::executable::install(&root.join("hc"), &hc, 0o700);
-        let result = report(root, "building");
-        assert!(
-            result
-                .tickets
-                .iter()
-                .any(|r| r.id == ROOT && r.accounted.kind == "building")
-        );
-
-        drop(waiter.kill());
-        drop(holder.kill());
-        drop(waiter.wait());
-        drop(holder.wait());
-        drop(fs::remove_file(&lock));
-
-        // Still works cleanly with no lock file present.
-        report(root, "building");
-    }
-
-    #[derive(Deserialize)]
-    struct UsageLimitBoard {
-        board: String,
-        needs_attention: Vec<AttentionEntry>,
-        tickets: Vec<UsageTicketRow>,
-    }
-
-    #[derive(Deserialize)]
-    struct AttentionEntry {
-        id: String,
-        kind: String,
-    }
-
-    #[derive(Deserialize)]
-    struct UsageTicketRow {
-        id: String,
-        accounted: UsageAccount,
-    }
-
-    #[derive(Deserialize)]
-    struct UsageAccount {
-        kind: String,
-        terminal: Option<String>,
-        harness: Option<String>,
-        detail: Option<String>,
-        reset_at: Option<String>,
+        install(&root.join("hc"), &hc, 0o700);
+        let during = stalled(root);
+        writeln!(holder.stdin.take().unwrap(), "release").unwrap();
+        assert!(holder.wait().unwrap().success());
+        assert!(waiter.wait().unwrap().success());
+        fs::remove_file(lock).unwrap();
+        assert_eq!(during.account(ROOT).kind, "building");
+        assert_eq!(stalled(root).account(ROOT).kind, "building");
     }
 
     fn install_usage_hc(
@@ -1958,9 +1088,9 @@ cat listing.json"#,
         })
         .unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\nls)\n  for a in \"$@\"; do\n    if [ \"$a\" = \"--all\" ]; then\n      printf '%s\\n' '{all_list}'\n      exit 0\n    fi\n  done\n  printf '%s\\n' '{live_list}'\n  ;;\nget)\n  printf '%s\\n' '{get_json}'\n  ;;\nread)\n  printf '%s\\n' '{read_json}'\n  ;;\n*) exit 1 ;;\nesac\n"
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> usage-calls\ncase \"$1\" in\nls)\n  for a in \"$@\"; do\n    if [ \"$a\" = \"--all\" ]; then\n      printf '%s\\n' '{all_list}'\n      exit 0\n    fi\n  done\n  printf '%s\\n' '{live_list}'\n  ;;\nget)\n  printf '%s\\n' '{get_json}'\n  ;;\nread)\n  printf '%s\\n' '{read_json}'\n  ;;\n*) exit 1 ;;\nesac\n"
         );
-        crate::executable::install(&root.join("hc"), &script, 0o700);
+        install(&root.join("hc"), &script, 0o700);
     }
 
     #[test]
@@ -1968,57 +1098,59 @@ cat listing.json"#,
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-
-        for (live_list, all_list, get_json, screen, terminal, harness, needle, reset_at) in [
+        start(root, ROOT);
+        for (finished, terminal, harness, screen, needle, reset_at) in [
             (
-                r#"{"terminals":[{"address":"t8","state":"live"}]}"#,
-                r#"{"terminals":[{"address":"t8","state":"live"}]}"#,
-                format!(
-                    r#"{{"address":"t8","state":"live","labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"pi"}}}}"#
-                ),
-                "Working on ticket...\nError: HTTP 429 Too Many Requests: monthly allowance exceeded. Resets at 2026-12-19T00:00:00Z\nIf this looks like a pi bug, use /bug to report it.\n────────\n────────\n(google-ai-ultra) gemini-4-neon • high\n",
+                false,
                 "t8",
                 "pi",
+                "Working on ticket...\nError: HTTP 429 Too Many Requests: monthly allowance exceeded. Resets at 2026-12-19T00:00:00Z\nIf this looks like a pi bug, use /bug to report it.\n────────\n────────\n(google-ai-ultra) gemini-4-neon • high\n",
                 "429",
-                Some("2026-12-19T00:00:00Z"),
+                "2026-12-19T00:00:00Z",
             ),
             (
-                r#"{"terminals":[]}"#,
-                r#"{"terminals":[{"address":"t9","state":"finished"}]}"#,
-                format!(
-                    r#"{{"address":"t9","state":"finished","finished_ms":1797600000000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"agy"}}}}"#
-                ),
-                "Individual quota reached\nResets at 2026-12-18T22:00:00Z\n> Upgrade\n  Buy top-up credits\n  Not now\n────────\n────────\nauto · Gemini 4 Neon · high\n",
+                true,
                 "t9",
                 "agy",
+                "Individual quota reached\nResets at 2026-12-18T22:00:00Z\n> Upgrade\n  Buy top-up credits\n  Not now\n────────\n────────\nauto · Gemini 4 Neon · high\n",
                 "Individual quota reached",
-                Some("2026-12-18T22:00:00Z"),
+                "2026-12-18T22:00:00Z",
             ),
             (
-                r#"{"terminals":[]}"#,
-                r#"{"terminals":[{"address":"t10","state":"finished"}]}"#,
-                format!(
-                    r#"{{"address":"t10","state":"finished","finished_ms":1797600005000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"codex"}}}}"#
-                ),
-                "You have hit your usage limit. Try again at 2026-12-18T23:00:00Z.\n",
+                true,
                 "t10",
                 "codex",
+                "You have hit your usage limit. Try again at 2026-12-18T23:00:00Z.\n",
                 "usage limit",
-                Some("2026-12-18T23:00:00Z"),
+                "2026-12-18T23:00:00Z",
             ),
         ] {
-            install_usage_hc(root, live_list, all_list, &get_json, screen);
-            let parsed: UsageLimitBoard =
-                serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
-            assert_eq!(parsed.board, "work");
-            let row = parsed.tickets.iter().find(|r| r.id == ROOT).unwrap();
-            assert_eq!(row.accounted.kind, "usage_limit");
-            assert_eq!(row.accounted.terminal.as_deref(), Some(terminal));
-            assert_eq!(row.accounted.harness.as_deref(), Some(harness));
-            assert!(row.accounted.detail.as_deref().unwrap().contains(needle));
-            assert_eq!(row.accounted.reset_at.as_deref(), reset_at);
+            let state = if finished { "finished" } else { "live" };
+            let all = format!(r#"{{"terminals":[{{"address":"{terminal}","state":"{state}"}}]}}"#);
+            let live = if finished {
+                r#"{"terminals":[]}"#
+            } else {
+                &all
+            };
+            let get = format!(
+                r#"{{"address":"{terminal}","state":"{state}","finished_ms":1797600000000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"{harness}"}}}}"#
+            );
+            install_usage_hc(root, live, &all, &get, screen);
+            let diagnostics = stalled(root);
+            assert_eq!(diagnostics.availability, "work");
+            let stopped = diagnostics.account(ROOT);
+            assert_eq!(
+                stopped.kind,
+                "usage_limit",
+                "{harness}: {}",
+                fs::read_to_string(root.join("usage-calls")).unwrap()
+            );
+            assert_eq!(stopped.terminal.as_deref(), Some(terminal));
+            assert_eq!(stopped.harness.as_deref(), Some(harness));
+            assert!(stopped.detail.as_deref().unwrap().contains(needle));
+            assert_eq!(stopped.reset_at.as_deref(), Some(reset_at));
             assert!(
-                parsed
+                diagnostics
                     .needs_attention
                     .iter()
                     .any(|item| item.id == ROOT && item.kind == "usage_limit")
@@ -2027,11 +1159,11 @@ cat listing.json"#,
     }
 
     #[test]
-    fn stalled_keeps_unknown_terminal_screens_and_quota_holds_unchanged() {
+    fn stalled_keeps_unknown_terminal_screens_and_saved_quota_waits_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-
+        start(root, ROOT);
         install_usage_hc(
             root,
             r#"{"terminals":[{"address":"t11","state":"live"}]}"#,
@@ -2041,8 +1173,7 @@ cat listing.json"#,
             ),
             "Tests failed: 2 assertions did not match.\n",
         );
-        report(root, "build_error");
-
+        assert_eq!(stalled(root).account(ROOT).kind, "build_error");
         install_usage_hc(
             root,
             r#"{"terminals":[]}"#,
@@ -2052,8 +1183,7 @@ cat listing.json"#,
             ),
             "Done.\n",
         );
-        report(root, "stalled");
-
+        assert_eq!(stalled(root).account(ROOT).kind, "stalled");
         install_usage_hc(
             root,
             r#"{"terminals":[]}"#,
@@ -2063,19 +1193,12 @@ cat listing.json"#,
             ),
             "Individual quota reached\nResets at 2099-01-01T00:00:00Z\n",
         );
-        run(
-            root,
-            &[
-                "hold",
-                ROOT,
-                "--reason",
-                "Waiting for quota reset",
-                "--waits-on",
-                "condition:quota",
-                "--reset-at",
-                "2099-01-01T00:00:00Z",
-            ],
+        wait(root, ROOT, "Waiting for quota reset", None);
+        let board = stalled(root);
+        assert_eq!(
+            board.account(ROOT).reason.as_deref(),
+            Some("Waiting for quota reset")
         );
-        report(root, "held");
+        assert_eq!(board.account(ROOT).kind, "held");
     }
 }

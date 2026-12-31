@@ -18,7 +18,7 @@ pub(crate) fn app_running(path: &std::ffi::OsStr) -> bool {
 }
 use crate::{
     Shell,
-    selection::Pane::Go as GoText,
+    selection::Pane::Coordinator as CoordinatorText,
     theme::Theme,
     view::{FooterDensity, FooterFit},
 };
@@ -156,6 +156,15 @@ fn summary_label(
         label.child(text)
     } else {
         label.child(crate::selection::Pane::Status.plain(cx, text))
+    }
+}
+
+fn chooser_text(text: String, measuring: bool, cx: &Context<Shell>) -> gpui::AnyElement {
+    // The intrinsic width probe runs inside Shell::render, before selectable text can update Shell.
+    if measuring {
+        gpui::StyledText::new(text).into_any_element()
+    } else {
+        CoordinatorText.plain(cx, text)
     }
 }
 
@@ -411,7 +420,7 @@ impl Shell {
                 }
                 summary
             }
-            State::Choose => warning.unwrap_or_else(|| self.window_coordinator_choice(root)),
+            State::Choose => warning.unwrap_or_else(|| Self::window_coordinator_choice(root)),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
@@ -550,22 +559,25 @@ impl Shell {
                 .children(error())
                 .child(status())
         };
+        let chooser = || self.footer_chooser(root, fit, t, cx);
         let Some((id, label, event)) = action else {
-            return Some(fallback());
+            return Some(fallback().children(chooser()));
         };
         let Some(launcher) = launcher else {
             return Some(
-                fallback().child(
-                    message(
-                        "launcher-needed",
-                        "Launcher needed. Set coordinator_start.".into(),
+                fallback()
+                    .child(
+                        message(
+                            "launcher-needed",
+                            "Launcher needed. Set coordinator_start.".into(),
+                        )
+                        .text_color(rgb(t.colors[0])),
                     )
-                    .text_color(rgb(t.colors[0])),
-                ),
+                    .children(chooser()),
             );
         };
         if checking_start && self.connections.checking.is_some() {
-            return Some(fallback());
+            return Some(fallback().children(chooser()));
         }
         let runs = launcher
             .file_name()
@@ -585,7 +597,8 @@ impl Shell {
                 .when_some(runs, |row, program| {
                     row.child(message("launcher", format!("Runs {program}")).text_xs())
                 })
-                .children(error()),
+                .children(error())
+                .children(chooser()),
         )
     }
 
@@ -607,10 +620,9 @@ impl Shell {
         }))
     }
 
-    // Opening Go must not expose a Start button from an earlier poll. Leaving
-    // the tab drops the check, so an old response cannot authorize a new visit.
+    // Recheck the selected project's uncovered route before showing Start.
     pub(super) fn check_start(&mut self, cx: &Context<Self>) {
-        let visible = self.decisions_visible() && self.desk.decision == crate::State::Go;
+        let visible = !self.all_projects() && !self.watched();
         let root = self.checkout_root().filter(|_| visible).map(Path::to_owned);
         if self.connections.visible == root {
             return;
@@ -642,11 +654,25 @@ impl Shell {
                     .is_some_and(|l| l.state(false) == State::Uncovered)
                 {
                     shell.replace_link(&root, link, cx);
-                    shell.wake_ready(cx);
+                    shell.refresh_notices(cx);
                 }
                 cx.notify();
             }));
         }));
+    }
+
+    fn footer_chooser(
+        &self,
+        root: &Path,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if fit.measuring {
+            self.coordinator_chooser(root, true, t, cx)
+        } else {
+            self.connection_panel(root, t, cx)
+        }
     }
 
     pub(super) fn connection_panel(
@@ -655,17 +681,27 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
+        self.coordinator_chooser(root, false, t, cx)
+    }
+
+    fn coordinator_chooser(
+        &self,
+        root: &Path,
+        measuring: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let link = self.link(root)?;
+        let text = |text: String| chooser_text(text, measuring, cx);
         let mut panel = div().flex().flex_col().flex_none().px_3().py_2().gap_1();
         if self.progress(link).is_some() {
             return None;
         }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {
-                Ok(()) => return Some(panel.child(GoText.plain(cx, "Updating Herdr…"))),
+                Ok(()) => return Some(panel.child(text("Updating Herdr…".into()))),
                 Err(reason) => {
-                    panel = panel
-                        .child(GoText.plain(cx, format!("Could not change coordinator: {reason}")));
+                    panel = panel.child(text(format!("Could not change coordinator: {reason}")));
                 }
             }
         }
@@ -676,14 +712,15 @@ impl Shell {
         }
         Some(
             panel
-                .child(GoText.plain(cx, "Choose a coordinator"))
-                .child(Self::candidate_rows(root, link, t, cx)),
+                .child(text("Choose a coordinator".into()))
+                .child(Self::candidate_rows(root, link, measuring, t, cx)),
         )
     }
 
     fn candidate_rows(
         root: &Path,
         link: &Link,
+        measuring: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -712,7 +749,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(GoText.plain(cx, label)),
+                            .child(chooser_text(label, measuring, cx)),
                     )
                     .child(
                         t.button(("choose", i), "Use this one".into(), false)
@@ -759,7 +796,7 @@ impl Shell {
                         .insert(root.clone(), Err(e.to_string()));
                 }
                 shell.replace_link(&root, link, cx);
-                shell.wake_ready(cx);
+                shell.refresh_notices(cx);
                 cx.notify();
             }));
         })

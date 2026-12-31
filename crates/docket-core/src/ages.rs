@@ -336,18 +336,6 @@ impl Repository {
         status: Option<&str>,
         kind: Option<&str>,
     ) -> Result<Vec<Age<'_>>, ParseError> {
-        self.ages_with_live(today, status, kind, None)
-    }
-
-    /// # Errors
-    /// Returns a parse error for an invalid date.
-    pub fn ages_with_live(
-        &self,
-        today: &str,
-        status: Option<&str>,
-        kind: Option<&str>,
-        live: Option<&BTreeSet<String>>,
-    ) -> Result<Vec<Age<'_>>, ParseError> {
         let today = codec::date(today.into(), "--today")?
             .parse::<Date>()
             .map_err(|error| ParseError::new("--today", &error.to_string()))?;
@@ -360,7 +348,7 @@ impl Repository {
         let log = complete_log(&self.root);
         let files = histories(log.as_deref().unwrap_or_default());
         let ready: BTreeSet<_> = self
-            .ready_with_live(None, None, live)
+            .ready(None, None)
             .into_iter()
             .map(|ticket| &ticket.id)
             .collect();

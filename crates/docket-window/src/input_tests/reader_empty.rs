@@ -1,6 +1,6 @@
 use super::{COMPLETE, Model, Request, Session};
 use crate::theme::Theme;
-use docket_core::{Repository, Role::Owner};
+use docket_core::{Repository, steps::Steps};
 use docket_platform::Appearance::{self, Dark, Light};
 use std::{fs, io::Write, path::Path};
 
@@ -111,8 +111,13 @@ fn harbor_repo(root: &Path) -> Repository {
     );
     write(&docs.join("plan.md"), "# Plan\n\nRoll out pier updates.\n");
 
-    let mut repo = Repository::load(root).unwrap();
-    repo.edit_go("harbor-4k2", true, Some(Owner)).unwrap();
+    super::start_card(root, "harbor-4k2.3");
+    super::block_card(
+        root,
+        "harbor-4k2.4",
+        "Wait for the kiosk cache",
+        "harbor-4k2.3",
+    );
     Repository::load(root).unwrap()
 }
 
@@ -341,9 +346,9 @@ fn child_rows_align_titles_with_a_shared_status_column() {
         let sample_x = u32::from(row0.left()).saturating_add(40);
         assert_row_hairlines(&mut s, width, &ordered, sample_x);
 
-        s.assert_ink("Children harbor-4k2.3 Stuck", |t| t.wash(t.needs_you, 15));
+        s.bounds("Children harbor-4k2.3 Building");
         s.assert_ink("Children harbor-4k2.4 Blocked", |t| t.wash(t.colors[2], 15));
-        s.assert_ink("Children harbor-4k2.5 On deck", |t| t.wash(t.colors[1], 15));
+        s.bounds("Children harbor-4k2.5 Backlog");
         s.assert_ink("Children harbor-4k2.1 Done", |t| t.wash(t.closed, 15));
 
         // Dragging across a child title copies text without navigating away.
@@ -360,35 +365,22 @@ fn child_rows_align_titles_with_a_shared_status_column() {
 }
 
 #[test]
-fn reader_footer_aligns_actions_right_with_uniform_gap() {
+fn reader_keeps_chat_right_aligned_below_the_scroll_body() {
     use gpui::px;
 
-    for (width, gutter) in [(760., 16.), (1198., 10.)] {
+    for width in [760., 1198.] {
         let mut s = harbor_session(width, Dark);
-        let footer = s.bounds("reader footer");
-        let status = s.bounds("reader Approved");
+        let panel = s.bounds("reader panel");
+        let body = s.bounds("reader viewport");
         let chat = s.bounds("Chat about this");
-        let first = s.bounds("Do first");
-        let menu = s.bounds("More actions for harbor-4k2");
-
-        assert!(status.right() < chat.left());
-        assert!((status.center().y - menu.center().y).abs() <= px(1.));
-        assert!((chat.center().y - first.center().y).abs() <= px(1.));
-        assert!((first.center().y - menu.center().y).abs() <= px(1.));
-        // The hit bounds are inside the keys' borders, but ⋯ has none.
-        assert!((first.left() - chat.right() - px(6.)).abs() <= px(1.));
-        assert!((menu.left() - first.right() - px(5.)).abs() <= px(1.));
-        assert!((footer.right() - menu.right() - px(gutter)).abs() <= px(1.));
-        assert!(!s.visible("Pause harbor-4k2"));
-        assert!(!s.visible("Move to Backlog harbor-4k2"));
-        s.hit("More actions for harbor-4k2");
-        s.bounds("Pause harbor-4k2");
-        s.bounds("Move to Backlog harbor-4k2");
+        assert!(body.bottom() <= chat.top());
+        assert!(chat.bottom() <= panel.bottom());
+        assert!((panel.right() - chat.right() - px(13.)).abs() <= px(1.));
     }
 }
 
 #[test]
-fn partial_blockers_owner_hold_and_unavailable_foreign_blocker() {
+fn partial_blockers_owner_step_and_unavailable_foreign_blocker() {
     let mut s = harbor_session(1198., Dark);
     let read_texts = |s: &mut Session| {
         s.app
@@ -419,23 +411,27 @@ fn partial_blockers_owner_hold_and_unavailable_foreign_blocker() {
     assert!(!unblocks_only.contains("No blockers"), "{unblocks_only:?}");
     assert!(s.visible("Unblocks harbor-4k2.4 status"));
 
-    // Owner hold on harbor-4k2.5 (no blockers) omits "No blockers".
+    // A saved wait on a real owner step omits "No blockers".
     let root = s.dir.path().join("harbor");
-    let repo = Repository::load(&root).unwrap();
-    repo.hold(
-        "harbor-4k2.5",
-        "Play the boarding chime on Pier 3 and confirm the announcement is audible on the deck.",
-        "owner",
-        "t99",
-        &[],
-    )
-    .unwrap();
+    let instruction =
+        "Play the boarding chime on Pier 3 and confirm the announcement is audible on the deck.";
+    let step = Steps::open(&root)
+        .unwrap()
+        .create(
+            Some("harbor-4k2.5"),
+            instruction,
+            "Report what you heard.",
+            None,
+            "t99",
+        )
+        .unwrap();
+    super::block_card(&root, "harbor-4k2.5", instruction, &step.id);
     let held_repo = Repository::load(&root).unwrap();
-    assert!(held_repo.owner_hold("harbor-4k2.5", None).is_some());
     s.shell.update(&mut s.app, |shell, cx| {
         if let Some(model) = shell.model.as_mut() {
             model.repos.clear();
             model.add_repo(held_repo);
+            model.steps.insert(root.clone(), vec![step]);
         }
         shell.refresh_drawer();
         cx.notify();
@@ -470,71 +466,4 @@ fn partial_blockers_owner_hold_and_unavailable_foreign_blocker() {
         "{foreign:?}"
     );
     assert!(!foreign.contains("No blockers"), "{foreign:?}");
-
-    // Deferred child renders the muted "deferred" pill.
-    let deferred_path = root.join("tickets/harbor-4k2.5.md");
-    let deferred_text = fs::read_to_string(&deferred_path)
-        .unwrap()
-        .replace("status: open", "status: deferred");
-    overwrite(&deferred_path, &deferred_text);
-    let reloaded = Repository::load(&root).unwrap();
-    s.shell.update(&mut s.app, |shell, cx| {
-        if let Some(model) = shell.model.as_mut() {
-            model.repos.clear();
-            model.add_repo(reloaded);
-        }
-        shell.refresh_drawer();
-        cx.notify();
-    });
-    s.draw();
-    s.hit("harbor-4k2");
-    s.assert_ink("Children harbor-4k2.5 status", |t| t.wash(t.muted, 15));
-}
-
-#[test]
-fn reader_footer_handles_inherited_approval_and_locked_build() {
-    use gpui::px;
-
-    // Inherited approval ("Approved through epic harbor-4k2") stays inside footer at 658px and 1198px.
-    for width in [658., 1198.] {
-        let mut s = harbor_session(width, Dark);
-        s.hit("Children harbor-4k2.5");
-        let footer = s.bounds("reader footer");
-        let receipt = s.bounds("reader Approved through epic harbor-4k2");
-        let chat = s.bounds("Chat about this");
-        let menu = s.bounds("More actions for harbor-4k2.5");
-        let first = s.bounds("Do first");
-        for cell in [receipt, chat, menu, first] {
-            assert!(
-                footer.left() <= cell.left()
-                    && cell.right() <= footer.right()
-                    && footer.top() <= cell.top()
-                    && cell.bottom() <= footer.bottom(),
-                "width={width}: {cell:?} escaped footer {footer:?}"
-            );
-        }
-        assert!(first.right() <= menu.left());
-        assert!((first.center().y - menu.center().y).abs() <= px(1.));
-        assert!(
-            (footer.right() - menu.right() - px(if width < 800. { 16. } else { 10. })).abs()
-                <= px(1.),
-            "width={width}: actions not flush right in {footer:?}"
-        );
-    }
-
-    // Locked during build keeps lock notice and flush-right actions inside footer.
-    let mut s = harbor_session(1198., Dark);
-    let mut builds = docket_core::herdr::Snapshot::default();
-    builds.builds = vec!["harbor-4k2".into()];
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.set_builds(Ok(builds));
-        cx.notify();
-    });
-    s.draw();
-    let footer = s.bounds("reader footer");
-    let lock = s.bounds("Actions are locked during a build.");
-    let menu = s.bounds("More actions for harbor-4k2");
-    assert!(footer.left() <= lock.left() && lock.right() <= footer.right());
-    assert!(footer.top() <= lock.top() && lock.bottom() <= footer.bottom());
-    assert!((footer.right() - menu.right() - px(10.)).abs() <= px(1.));
 }

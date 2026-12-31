@@ -68,6 +68,17 @@ echo '{"terminals":[]}'
     def put(self, ident, **changes):
         (self.root / "tickets" / f"{ident}.md").write_text(ticket(ident, **changes))
 
+    def card(self, ident, *, cwd=None, column='ready', **details):
+        moves = {'ready': ('backlog', 'schedule', 'owner'),
+                 'in_progress': ('ready', 'pick_up', 'coordinator'),
+                 'review': ('in_progress', 'hand_off', 'worker')}
+        source, cause, actor = moves[column]
+        self.read('ls', cwd=cwd)  # Finish automatic migration before saving a move.
+        path = (cwd or self.root) / 'tickets' / f'{ident}.column.json'
+        path.write_text(json.dumps(dict(column=column, cause=cause, actor=actor,
+                                        at='2026-12-29T00:00:00Z', **{'from': source}, **details)) + '\n')
+        return path
+
     def run_cli(self, *args, cwd=None):
         if self.listener is not None:
             while True:
@@ -351,7 +362,7 @@ echo '{"terminals":[]}'
                 self.assertIn('unknown option', result.stderr)
             question = self.read('question', 'new', '--ticket', 'test-1', '--kind', 'text',
                                  '--title', 'Release', '--ask', 'When?')['id']
-            for cmd, args in [(['go'], ['test-1', old]), (['build-limit'], ['2', old]),
+            for cmd, args in [(['build-limit'], ['2', old]),
                               (['question', 'answer'], [question, old, '--text', old]),
                               (['question', 'reopen'], [question, old])]:
                 result = self.run_cli(*cmd, *args)
@@ -368,33 +379,32 @@ echo '{"terminals":[]}'
                 self.assertIn('--owner', help_text)
         self.assertNotIn(old, self.run_cli('--skill').stdout)
 
-    def test_hold_survives_sync(self):
-        self.put('test-1')
-        self.put('test-2', status='in_progress')
+    def test_saved_wait_survives_a_ticket_file_sync(self):
+        self.put('test-1', blocked_by=['test-2'])
+        self.put('test-2')
+        self.card('test-1')
         path = self.root / 'tickets/test-1.md'
-        with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
-            self.install_hc()
-            os.environ['PATH'] = f'{self.root}:/usr/bin'
-            self.read('go', 'test-1', '--owner')
-            result = self.run_cli('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stderr.count('docket repo request'), 1)
-            hold = json.loads(result.stdout)
-            for rewrite in [{'status': 'in_progress'}, None,
-                            {'status': 'in_progress', 'blocked_by': ['test-2']}]:
-                with self.subTest(rewrite=rewrite):
-                    if rewrite is None:
-                        path.unlink()
-                    else:
-                        self.put('test-1', **rewrite)
-                    rows = self.read('ready', '--go')
-                    if rewrite == {'status': 'in_progress'}:
-                        self.assertEqual(rows[0]['pickup'], 'building')
-                    self.put('test-1')
-                    self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
-                    self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+        wait_path = path.with_suffix('.column.json')
+        self.read('column', 'wait', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+        saved = wait_path.read_bytes()
+        original = path.read_bytes()
+        for changes in [{'status': 'in_progress'}, None, {'title': 'Edited upstream'}]:
+            with self.subTest(changes=changes):
+                if changes is None:
+                    path.unlink()
+                    missing = self.run_cli('ready')
+                    self.assertEqual(missing.returncode, 2)
+                    self.assertIn('column record has no matching ticket', missing.stderr)
+                else:
+                    self.put('test-1', blocked_by=['test-2'], **changes)
+                    self.assertEqual(self.read('ready'), [])
+                self.assertEqual(wait_path.read_bytes(), saved)
+        path.write_bytes(original)
+        self.read('close', 'test-2', '--reason', 'Done')
+        self.assertEqual(self.read('column', 'clear', 'test-1')['column'], 'ready')
+        self.assertEqual([row['id'] for row in self.read('ready')], ['test-1'])
 
-    def test_owner_hold_outcomes_require_main_and_retire_immediately(self):
+    def test_step_outcomes_from_a_linked_checkout_allow_the_main_wait_to_clear(self):
         self.put('test-1')
         (self.root / 'docket.toml').write_text('prefix = "test"\n')
         def git(*args):
@@ -405,28 +415,25 @@ echo '{"terminals":[]}'
         with tempfile.TemporaryDirectory() as linked, unittest.mock.patch.dict(
                 os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
             git('worktree', 'add', '-q', '-b', 'other', linked)
-            self.read('go', 'test-1', '--owner')
-            path = self.root / '.git/docket/hold/test-1'
+            path = self.card('test-1')
             for verb, extra in [('done', []), ('cannot-do', ['--reason', 'Unavailable'])]:
                 with self.subTest(verb=verb):
-                    self.read('hold', 'test-1', '--reason', 'Try it', '--waits-on', 'owner')
-                    step, = self.read('step', 'list', cwd=linked)
+                    step = self.read('step', 'create', 'Try the display', '--then', 'Verify', '--ticket', 'test-1')
+                    self.read('column', 'wait', 'test-1', '--reason', 'Try it', '--waits-on', step['id'])
+                    saved = path.read_bytes()
                     args = ['step', verb, step['id'], '--owner', *extra]
-                    refused = self.run_cli(*args, cwd=linked)
-                    self.assertNotEqual(refused.returncode, 0)
-                    self.assertIn('main checkout', refused.stderr)
-                    self.assertTrue(path.is_file())
-                    self.assertEqual(self.read('step', 'list'), [step])
-                    outcome = self.read(*args)
-                    self.assertFalse(path.exists())  # no intervening refresh
+                    self.assertEqual(self.read('step', 'show', step['id'], cwd=linked)['state'], 'open')
+                    self.assertNotEqual(self.run_cli('column', 'clear', 'test-1').returncode, 0)
+                    outcome = self.read(*args, cwd=linked)
+                    self.assertEqual(path.read_bytes(), saved)
                     self.assertEqual(outcome['state'], verb.replace('-', '_'))
                     self.assertEqual(self.read('step', 'show', step['id'])['state'], outcome['state'])
+                    self.assertEqual(self.read('column', 'clear', 'test-1')['column'], 'ready')
 
-    def test_linked_owner_edits_require_main(self):
-        import shlex
+    def test_linked_board_edits_require_main(self):
         self.put('test-1')
         self.put('test-2', status='deferred')
-        self.put('test-3')
+        self.card('test-1')
         def git(*args):
             subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args],
                            cwd=self.root, check=True)
@@ -445,48 +452,28 @@ echo '{"terminals":[]}'
                 result = self.run_cli(*args, cwd=linked / 'tickets')
                 self.assertEqual(result.returncode, 2, result)
                 self.assertIn('main checkout', result.stderr)
-                self.assertIn(str(self.root.resolve()), result.stderr)
-                self.assertIn(shlex.join(['docket', *args]), result.stderr)
                 self.assertEqual(snapshot(), before)
 
-            approve = ('go', 'test-2', '--owner')
-            refused(*approve)
-            self.read('go', 'test-1', '--owner')
-            clear = ('go', 'test-1', '--clear', '--owner')
-            park = ('triage', 'test-1', 'park', '--owner', '--reason', "don't ship $yet")
-            bring = ('triage', 'test-2', 'bring-back', '--owner')
-            stale = ('triage', 'test-1', 'close-stale', '--owner')
-            wanted = ('triage', 'test-3', 'still-wanted', '--owner')
-            migrate = ('go', '--migrate', '--owner')
-            clean = ('check', '--clean-go', '--owner')
-            for args in (clear, park, bring, stale, wanted, migrate, clean, ('park-unmarked',)):
-                refused(*args)
-            self.assertIn('go', self.read('show', 'test-1'))
-            self.assertTrue(self.read('triage', '--backlog', cwd=linked))
-            self.read(*migrate)
-            self.read(*clean)
-            self.read(*bring)
-            self.assertEqual(self.read(*approve)['status'], 'open')
-            self.assertEqual(self.read(*clear)['status'], 'deferred')
-            self.read('go', 'test-1', '--owner')
-            self.assertEqual(self.read(*park)['status'], 'deferred')
-            self.read(*wanted)
-            self.assertEqual(self.read(*stale)['status'], 'closed')
+            self.read('ready')  # Save first-load migration before snapshotting.
+            wait = ('column', 'wait', 'test-1', '--reason', "don't ship $yet")
+            refused(*wait)
+            refused('close', 'test-1', '--reason', 'Done')
+            self.assertEqual(self.read(*wait)['column'], 'blocked')
+            self.assertEqual(self.read('column', 'clear', 'test-1')['column'], 'ready')
+            self.assertEqual(self.read('close', 'test-1', '--reason', 'Done')['status'], 'closed')
+            refused('reopen', 'test-2')
 
-    def test_linked_store(self):
+    def test_linked_store_shares_limits_but_board_moves_travel_with_tickets(self):
         self.put('test-1')
+        self.card('test-1')
+        self.read('ready')
         def git(*args, cwd=self.root):
             return subprocess.check_output(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args], cwd=cwd)
         git('add', '.')
         git('commit', '-qm', 'base')
         with tempfile.TemporaryDirectory() as linked:
             git('worktree', 'add', '-q', '-b', 'other', linked)
-            mark = self.read('go', 'test-1', '--owner')
-            self.assertEqual(self.read('ready', '--go', cwd=linked),
-                             [dict(mark, pickup='unclaimed', pulls_checked=False)])
-            with unittest.mock.patch.dict(os.environ, HC_TERMINAL_ID='t8'):
-                hold = self.read('hold', 'test-1', '--reason', 'Split it', cwd=linked)
-            self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
+            self.assertEqual(self.read('ready', cwd=linked), self.read('ready'))
             self.read('build-limit', '--repo', '2', '--owner', cwd=linked)
             self.assertEqual((self.root / '.git/docket/build-limit').read_text().strip(), '2')
             for path in [linked, self.root]:
@@ -494,34 +481,20 @@ echo '{"terminals":[]}'
             self.read('update', 'test-1', '--title', 'Merged', cwd=linked)
             git('commit', '-qam', 'change', cwd=linked)
             git('merge', '--ff-only', 'other')
-            self.assertEqual(self.read('show', 'test-1')['go'], mark['go'])
-            self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
-            self.read('go', 'test-1', '--clear', '--owner')
-            record = self.root / '.git/docket/hold/test-1'
-            for _ in range(2):
-                self.assertFalse(self.read('hold', '--list', cwd=linked))
-                self.assertTrue(record.exists())
-            self.assertFalse(self.read('ready', '--go'))
-            self.assertFalse(record.exists())
-            self.assertFalse(self.read('hold', '--list'))
-            # Main writers can contend for the checkout lock or see a stale ticket.
-            from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(2) as pool:
-                results = list(pool.map(lambda p: self.run_cli('go', 'test-1', '--owner', cwd=p),
-                                        [self.root, self.root]))
-            winner = self.read('show', 'test-1')['go']
-            self.assertTrue(any(r.returncode == 0 for r in results))
-            for result in results:
-                if result.returncode:
-                    self.assertRegex(result.stderr, 'Ticket changed|docket-write-lock: write lock')
-                else:
-                    self.assertEqual(json.loads(result.stdout)['go'], winner)
+            row, = self.read('ready')
+            self.assertEqual((row['id'], row['title']), ('test-1', 'Merged'))
+            self.read('column', 'wait', 'test-1', '--reason', 'Split it')
+            self.assertEqual(self.read('ready'), [])
+            self.assertEqual(self.read('ready', cwd=linked), [])
+            self.assertEqual(json.loads((Path(linked) / 'tickets/test-1.column.json').read_text())['column'], 'ready')
+            git('add', 'tickets/test-1.column.json')
+            git('commit', '-qm', 'Wait on the board')
             with tempfile.TemporaryDirectory() as clone:
                 git('clone', '-q', '.', clone)
-                self.assertFalse(self.read('ready', '--go', cwd=clone))
-                self.assertFalse((Path(clone) / '.git/docket').exists())
+                self.assertEqual(self.read('ready', cwd=clone), [])
+                self.assertFalse((Path(clone) / '.git/docket/build-limit').exists())
 
-    def test_linked_checkout_predates_go_ticket(self):
+    def test_linked_checkout_predates_scheduled_ticket(self):
         def git(*args, cwd=self.root):
             return subprocess.check_output(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args], cwd=cwd)
         self.put('test-1')
@@ -530,23 +503,10 @@ echo '{"terminals":[]}'
         with tempfile.TemporaryDirectory() as linked:
             git('worktree', 'add', '-q', '-b', 'older', linked)
             self.put('test-2')
-            # An older branch cannot distinguish deleted tickets from newly filed ones.
-            mark = self.read('go', 'test-2', '--owner')
-            with unittest.mock.patch.dict(os.environ, HC_TERMINAL_ID='t8'):
-                self.read('hold', 'test-2', '--reason', 'Split it')
-            self.assertFalse(self.read('hold', '--list', cwd=linked))
-            check = self.run_cli('check', cwd=linked)
-            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-            result = json.loads(check.stdout)
-            self.assertTrue(result['valid'])
-            self.assertEqual(result['warnings'], ['ticket test-1 has no Go; run docket park-unmarked'])
-            self.assertFalse(self.read('ready', '--go', cwd=linked))
-            cleaned = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
-            self.assertNotEqual(cleaned.returncode, 0)
-            self.assertIn('main checkout', cleaned.stderr)
-            self.read('release', 'test-2')
-            self.assertEqual(self.read('ready', '--go'),
-                             [dict(mark, pickup='unclaimed', pulls_checked=False)])
+            self.card('test-2')
+            self.assertTrue(self.read('check', cwd=linked)['valid'])
+            self.assertEqual(self.read('ready', cwd=linked), [])
+            self.assertEqual([row['id'] for row in self.read('ready')], ['test-2'])
             self.read('update', 'test-1', '--title', 'Change', cwd=linked)
             hook = self.root / '.git/hooks/pre-commit'
             hook.parent.mkdir(exist_ok=True)
@@ -555,8 +515,8 @@ echo '{"terminals":[]}'
             from unittest.mock import patch
             with patch.dict(os.environ, DOCKET_BIN=BINARY):
                 git('-c', f'core.hooksPath={hook.parent}', 'commit', '-qam', 'change', cwd=linked)
-            (self.root / '.git/docket/go/test-2').write_text('{}')
-            self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
+            self.assertEqual(self.read('ready', cwd=linked), [])
+            self.assertEqual([row['id'] for row in self.read('ready')], ['test-2'])
 
     def test_obsolete_not_now_is_ignored(self):
         self.read('build-limit', '1', '--owner')
@@ -567,58 +527,32 @@ echo '{"terminals":[]}'
         report = self.read('check')
         self.assertTrue(report['valid'])
         self.assertFalse(report.get('warnings'))
-        self.read('check', '--clean-go', '--owner')
-        self.assertTrue(entry.exists())
+        self.assertEqual(entry.read_text(), '0' * 64)
 
-    def test_store_check(self):
+    def test_check_rejects_an_invalid_repo_build_limit(self):
+        self.capacity_fixture()
         self.read('build-limit', '1', '--owner')
+        self.read('build-limit', '2', '--repo', '--owner')
         self.put('test-1')
-        mark = self.read('go', 'test-1', '--owner')['go']
-        path = self.root / '.git/docket/go/test-1'
-        limit = path.parents[1] / 'build-limit'
+        limit = self.root / '.git/docket/build-limit'
         limit.write_text('-1')
         self.assertEqual(self.run_cli('check').returncode, 2)
         limit.unlink()
-        path.rename(path.with_name('test-2'))
-        report = self.read('check')
-        self.assertTrue(report['valid'])
-        self.assertEqual(len(report['warnings']), 2)
-        self.assertIn('ticket test-1 has no Go; run docket park-unmarked', report['warnings'])
-        self.assertTrue(any('test-2' in warning for warning in report['warnings']))
-        self.read('check', '--clean-go', '--owner')
-        self.assertFalse(path.with_name('test-2').exists())
-        for invalid in [{}, mark | {'by': 'agent'}, mark | {'at': 'today'}, mark | {'x': 1}]:
-            path.write_text(json.dumps(invalid))
-            self.assertEqual(self.run_cli('check').returncode, 2)
-        path.unlink()
-        path.with_name('.tmpAbc123').write_text(json.dumps(mark))
-        self.assertFalse(self.read('ready', '--go'))
         self.assertTrue(self.read('check')['valid'])
-        self.read('close', 'test-1', '--reason', 'done')
-        path.write_text(json.dumps(mark))
-        self.assertNotIn('go', self.read('show', 'test-1'))
-        self.assertIn('test-1', str(self.read('check')['warnings']))
-        self.assertTrue(path.exists())
-        self.assertNotEqual(self.run_cli('check', '--clean-go').returncode, 0)
-        self.read('check', '--clean-go', '--owner')
-        self.assertFalse(path.exists())
 
-    def test_legacy_mark_migrates_only_on_owner_request(self):
+    def test_an_inline_legacy_mark_does_not_schedule_the_card(self):
         self.put('test-1', go=dict(by='ryan', at='2026-12-13T01:02:03Z'))
         path = self.root / 'tickets/test-1.md'
         original = path.read_bytes()
         self.assertEqual(self.run_cli('check').returncode, 0)
         self.assertEqual(path.read_bytes(), original)
-        self.assertNotEqual(self.run_cli('go', '--migrate').returncode, 0)
-        self.assertEqual(self.read('go', '--migrate', '--owner'), ['tickets/test-1.md'])
+        self.assertEqual(self.read('ready'), [])
+        migration = self.root / 'tickets/.board-cutover.json'
+        saved = migration.read_bytes()
+        self.assertEqual(self.read('ready'), [])
+        self.assertEqual(migration.read_bytes(), saved)
         self.assertEqual(path.read_bytes(), original)
-        mark = json.loads((self.root / '.git/docket/go/test-1').read_text())
-        self.assertEqual(mark, dict(by='owner', at='2026-12-13T01:02:03Z'))
-        self.read('go', 'test-1', '--clear', '--owner')
-        self.read('go', '--migrate', '--owner')
-        self.assertFalse(self.read('ready', '--go'))
-        self.read('update', 'test-1', '--title', 'Changed')
-        self.assertNotIn('go:', path.read_text())
+        self.assertFalse((self.root / '.git/docket/go/test-1').exists())
 
     def capacity_fixture(self):
         self.install_hc()
@@ -627,10 +561,10 @@ echo '{"terminals":[]}'
         (self.root / 'run').mkdir()
         (self.root / 'docket.toml').write_text('prefix = "test"\n')
 
-    def test_linked_pulls_follow_code_and_go_stays_with_tickets(self):
+    def test_linked_pulls_follow_code_and_board_moves_stay_with_tickets(self):
         self.capacity_fixture()
         self.put('test-1')
-        self.read('go', 'test-1', '--owner')
+        saved = self.card('test-1')
         self.read('build-limit', '1', '--owner')
         def git(*args):
             subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
@@ -643,15 +577,13 @@ echo '{"terminals":[]}'
         gh = self.root / 'gh'
         gh.write_text('#!/bin/sh\necho "$@" >> "$HOME/requests"\necho "[]"\n')
         gh.chmod(0o700)
-        row, = self.read('ready', '--go', '--json')
-        self.assertTrue(row['pulls_checked'])
+        self.read('ticket-state', '--json')
         self.assertIn('--repo github.com/silverleaf/darkroom', (self.root / 'requests').read_text())
-        self.assertTrue((self.root / '.git/docket/go/test-1').exists())
+        self.assertTrue(saved.is_file())
         self.assertFalse((self.root / 'darkroom/.git/docket').exists())
         git('remote', 'add', 'origin', 'https://github.com/demo/private.git')
         (self.root / 'darkroom').rename(self.root / 'offline')
-        row, = self.read('ready', '--go', '--json')
-        self.assertFalse(row['pulls_checked'])
+        self.read('ticket-state', '--json')
         self.assertNotIn('private', (self.root / 'requests').read_text())
 
     def test_check_warns_only_until_global_limit_is_set(self):
@@ -666,7 +598,7 @@ echo '{"terminals":[]}'
     def test_capacity_requires_global_limit(self):
         self.capacity_fixture()
         self.put('test-1')
-        self.read('go', 'test-1', '--owner')
+        self.card('test-1')
         for repo_limit in [None, 2]:
             if repo_limit:
                 self.read('build-limit', str(repo_limit), '--repo', '--owner')
@@ -686,19 +618,19 @@ echo '{"terminals":[]}'
         ids = ['test-2', 'test-1']
         for priority, ident in enumerate(ids):
             self.put(ident, priority=priority)
-            self.read('go', ident, '--owner')
+            self.card(ident)
         hc = self.install_hc('''case "$1" in
 ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
 get) echo '{"state":"live","labels":{"ticket":"test-9"}}' ;;
 esac
 ''')
-        for limit, repo, slots, why in [
-            ('--clear', '--clear', 0, 'limit_unset'),
-            ('1', '--clear', 0, 'limit_reached'),
-            ('3', '1', 0, 'limit_reached'),
-            ('3', '--clear', 2, None),
-            ('2', '--clear', 1, 'limit_reached'),
-            ('--clear', '--clear', None, None),
+        for limit, repo, slots, ranked in [
+            ('--clear', '--clear', 0, False),
+            ('1', '--clear', 0, True),
+            ('3', '1', 0, True),
+            ('3', '--clear', 2, True),
+            ('2', '--clear', 1, True),
+            ('3', '--clear', None, False),
         ]:
             with self.subTest(limit=limit, repo=repo, slots=slots):
                 self.read('build-limit', limit, '--owner')
@@ -706,74 +638,53 @@ esac
                 if slots is None:
                     hc.write_text('#!/bin/sh\nexit 1\n')
                 cap = self.fresh_capacity()
-                ready = self.read('ready', '--go', '--json')
-                stalled = self.read('stalled', '--json')['tickets']
-                accounts = {r['id']: r['accounted'] for r in stalled}
+                ready = self.read('ready', '--json')
+                stalled = self.read('stalled', '--json')
                 self.assertEqual(cap['next'], ids[:slots or 0])
                 self.assertEqual([r['id'] for r in ready], ids)
-                for row in ready:
-                    account = accounts[row['id']]
-                    if row['id'] in ids[:slots]:
-                        # ready --go reads the grant the capacity read logged (docket-nwi.13).
-                        self.assertEqual(row['pickup'], 'granted' if slots is not None else 'unclaimed')
-                        self.assertNotIn('why', row)
-                        self.assertEqual(account['kind'], 'stalled')
-                    else:
-                        self.assertEqual(row['pickup'], 'waiting_for_slot')
-                        self.assertEqual(row['why'], why)
-                        # A wait in the history also carries its place in line.
-                        account.pop('place', None)
-                        self.assertEqual(account, dict(kind='waiting_for_slot', why=why))
-                if slots is not None:
-                    ranked = limit != '--clear'
-                    self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots if ranked else 0)
-                    self.assertEqual(cap['excluded']['unclaimed'], 0 if ranked else len(ids))
+                waits = ids[slots:] if ranked else []
+                self.assertCountEqual([r['ticket'] for r in stalled.get('slot_waits', [])], waits)
+                self.assertCountEqual([r['id'] for r in stalled['tickets']
+                                       if r['accounted']['kind'] == 'waiting_for_slot'], waits)
+                if ranked:
+                    self.assertEqual([r['ticket'] for r in cap['waiting']], waits)
 
     def test_stopped_turn_outranks_slot_wait_and_wait_accounts_for_dependants(self):
         self.capacity_fixture()
         for ident, blockers in [('test-1', []), ('test-2', []), ('test-3', ['test-2'])]:
             self.put(ident, blocked_by=blockers)
-            self.read('go', ident, '--owner')
+            self.card(ident, column='in_progress' if ident == 'test-1' else 'ready')
+        self.read('column', 'wait', 'test-3', '--reason', 'Await dependency', '--waits-on', 'test-2')
+        self.read('build-limit', '0', '--owner')
         self.install_hc('''case "$1" in
 ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
 get) echo '{"state":"live","labels":{"ticket":"test-1"},"status":{"state":"done"}}' ;;
 esac
 ''')
-        self.assertEqual([r['pickup'] for r in self.read('ready', '--go', '--json')],
-                         ['turn_ended', 'waiting_for_slot'])
+        self.assertEqual(self.fresh_capacity()['granted'], [])
+        self.assertEqual([r['id'] for r in self.read('ready', '--json')], ['test-2'])
         self.assertEqual({r['id']: r['accounted']['kind'] for r in self.read('stalled', '--json')['tickets']},
                          {'test-1': 'turn_ended', 'test-2': 'waiting_for_slot', 'test-3': 'blocked_by'})
-        counts = self.fresh_capacity()['excluded']
-        self.assertEqual((counts['turn_ended'], counts['waiting_for_slot'], counts['unclaimed']), (1, 0, 1))
 
-    @unittest.skipUnless(os.name == 'posix', 'PTY requires POSIX')
-    def test_plain_design_omission_and_go_hold_precedence(self):
-        import pty
+    def test_a_saved_blocker_takes_a_design_round_out_of_admission(self):
         self.capacity_fixture()
-        os.environ['HOME'] = str(self.root)
         ticket = self.read('new', 'Card', '--labels', 'design', '--body', DESIGN_BODY)['id']
-        self.read('go', ticket, '--owner')
-        master, slave = pty.openpty()
-        try:
-            result = subprocess.run([BINARY, 'ready'], cwd=self.root, stdout=slave, timeout=10)
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(os.read(master, 65536).decode().strip(),
-                             f'Not ready: {ticket} needs design approval (missing)')
-        finally:
-            os.close(master)
-            os.close(slave)
+        self.card(ticket)
+        self.read('build-limit', '1', '--owner')
+        self.assertEqual([r['id'] for r in self.read('ready')], [ticket])
+        granted, = self.fresh_capacity()['granted']
+        self.assertEqual((granted['ticket'], granted['job']), (ticket, 'design_round'))
+        self.read('column', 'wait', ticket, '--reason', 'Rescope')
         self.assertEqual(self.read('ready'), [])
-        self.read('hold', ticket, '--reason', 'Rescope')
-        row, = self.read('ready', '--go')
-        self.assertEqual(row['pickup'], 'held')
-        self.assertNotIn('why', row)
-        self.assertEqual(self.fresh_capacity()['excluded']['needs_design'], 0)
+        result = self.read('capacity', '--json')
+        self.assertEqual(result['granted'], [])
+        self.assertEqual(result['free'], 1)
 
     def test_design_dispatch_across_worktrees(self):
         self.capacity_fixture()
         os.environ['HOME'] = str(self.root)
-        gh = self.root / 'gh'  # No pull listing: stay offline.
-        gh.write_text('#!/bin/sh\nexit 1\n')
+        gh = self.root / 'gh'  # Offline forge listing.
+        gh.write_text('#!/bin/sh\necho "[]"\n')
         gh.chmod(0o700)
         def git(*args):
             subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
@@ -781,10 +692,11 @@ esac
         git('remote', 'add', 'origin', 'https://github.com/demo/alpha.git')
         epic = self.read('new', 'Epic', '--type', 'epic', '--labels', 'design',
                          '--body', DESIGN_BODY)['id']
-        self.read('go', epic, '--owner')
         marked = self.read('new', 'Card', '--parent', epic, '--priority', '0', '--labels', 'design',
                            '--body', DESIGN_BODY)['id']
         plain = self.read('new', 'Sibling', '--parent', epic, '--body', BODY)['id']
+        for ident in (marked, plain):
+            self.card(ident)
         self.read('build-limit', '1', '--owner')
         git('add', 'tickets', 'docket.toml')
         git('commit', '-qm', 'fixture')
@@ -799,27 +711,19 @@ esac
                 # The pickups before any capacity read, from an empty wait history.
                 history.unlink(missing_ok=True)
                 ready = self.read('ready', '--json', cwd=cwd)
-                self.assertEqual([r['id'] for r in ready], [plain] if reason else [marked, plain])
-                rows = self.read('ready', '--go', '--json', cwd=cwd)
-                self.assertEqual([(r['id'], r['pickup'], r.get('why'), r['pulls_checked']) for r in rows],
-                                 [(marked, 'needs_design' if reason else 'unclaimed', reason, False),
-                                  (plain, 'unclaimed' if reason else 'waiting_for_slot',
-                                   None if reason else 'limit_reached', False)])
-                self.assertEqual(self.read('ready', '--go', '--unclaimed', cwd=cwd),
-                                 [rows[1 if reason else 0]])
+                self.assertEqual([r['id'] for r in ready], [marked, plain])
                 cap = self.fresh_capacity(cwd=cwd)
                 self.assertEqual(cap['next'], [marked if joins else plain])
-                self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
-                                 needs_design=int(not joins), waiting_for_slot=int(joins), unclaimed=0))
-                after = {r['id']: r['pickup'] for r in self.read('ready', '--go', '--json', cwd=cwd)}
-                self.assertEqual(after, {marked: 'granted' if joins else 'needs_design',
-                                         plain: 'waiting_for_slot' if joins else 'granted'})
+                grant, = cap['granted']
+                self.assertEqual(grant['job'], 'design_round' if joins and reason else 'new')
+                self.assertEqual([r['ticket'] for r in cap['waiting']], [plain] if joins else [])
+                self.assertEqual([r['id'] for r in self.read('ready', cwd=cwd)], [marked, plain])
         check('missing')
         def accounts():
             return {row['id']: row['accounted']['kind'] for row in self.read('stalled', '--json')['tickets']}
         # The design round holds the one slot; the plain ticket waits in line behind it.
         self.assertEqual(accounts()[plain], 'waiting_for_slot')
-        self.assertEqual(accounts()[marked], 'stalled')
+        self.assertNotIn(marked, accounts())
         url = f'https://github.com/demo/alpha/blob/{"a"*40}/{marked}/badge/a.png?raw=true'
         proposal = ['question', 'new', '--ticket', marked, '--kind', 'design', '--title', 'Badge',
                     '--ask', 'Which badge?', '--option', 'Blue', '--option', 'Neither', '--evidence', url,
@@ -848,29 +752,26 @@ esac
         check('missing')
         record = self.root / '.git' / 'docket' / 'questions' / f'{q}.md'
         record.write_text(record.read_text().replace('Which badge?', 'Changed badge?'))
-        for args in [('ready',), ('ready', '--go'), ('capacity',)]:
-            self.assertEqual(self.run_cli(*args, '--json').returncode, 2)
+        self.assertEqual([r['id'] for r in self.read('ready')], [marked, plain])
+        self.assertEqual(self.run_cli('capacity', '--json').returncode, 2)
 
-    def test_capacity_filters_pickup_before_filling_slots(self):
+    def test_capacity_filters_saved_waits_and_open_steps_before_filling_slots(self):
         self.capacity_fixture()
         for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
             self.put(ident)
-            self.read('go', ident, '--owner')
-        self.read('hold', 'test-1', '--reason', 'Rescope')
-        self.read('hold', 'test-2', '--reason', 'Check', '--waits-on', 'owner')
-        self.read('step', 'create', 'Verify', '--then', 'Ship', '--ticket', 'test-3')
-        self.read('hold', 'test-4', '--reason', 'Review')
-        self.read('update', 'test-4', '--status', 'in_progress')
-        self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+            self.card(ident, column='in_progress' if ident == 'test-4' else 'ready')
+        self.read('column', 'wait', 'test-1', '--reason', 'Rescope')
+        step = self.read('step', 'create', 'Connect display', '--then', 'Verify', '--ticket', 'test-2')
+        self.read('column', 'wait', 'test-2', '--reason', 'Check', '--waits-on', step['id'])
+        step = self.read('step', 'create', 'Verify', '--then', 'Ship', '--ticket', 'test-3')
+        self.read('column', 'wait', 'test-3', '--reason', 'Check', '--waits-on', step['id'])
+        self.assertEqual([t['id'] for t in self.read('ready')], ['test-5', 'test-6'])
         self.read('build-limit', '4', '--owner')
-        free = self.read('ready', '--go', '--unclaimed')
-        self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
         for slots, expected in [(1, ['test-5']), (0, [])]:
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.fresh_capacity()
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1, needs_design=0,
-                                                      waiting_for_slot=2 - slots, unclaimed=0))
+            self.assertEqual([r['ticket'] for r in result['waiting']], ['test-5', 'test-6'][slots:])
 
     def test_capacity_respects_foreign_blocker(self):
         self.capacity_fixture()
@@ -883,7 +784,7 @@ esac
         (self.root / 'docket/config.toml').write_text(f'repos = ["{other}"]\n')
         self.put('test-1', blocked_by=['other-1'])
         self.read('build-limit', '1', '--owner')
-        self.read('go', 'test-1', '--owner')
+        self.card('test-1')
         self.assertEqual(self.fresh_capacity()['next'], [])
         self.read('close', 'other-1', '--reason', 'Done', cwd=other)
         self.assertEqual(self.fresh_capacity()['next'], ['test-1'])
@@ -891,11 +792,8 @@ esac
     def test_capacity_counts_distinct_builds_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
-            self.put(ident, priority=1 if ident == 'test-3' else 2,
-                     status='in_progress' if ident == 'test-3' else 'open')
-            self.read('go', ident, '--owner')
-        marks = self.root / '.git/docket/go'
-        (marks / 'test-4').write_bytes((marks / 'test-1').read_bytes())
+            self.put(ident, priority=1 if ident == 'test-3' else 2)
+            self.card(ident, column='in_progress' if ident == 'test-1' else 'ready')
         hc = self.install_hc('''case "$1:$2" in
 ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
 get:t1|get:t2) echo '{"state":"live","labels":{"ticket":"test-1"}}' ;;
@@ -909,8 +807,7 @@ esac
             self.assertEqual(result['running'], 2)
             self.assertCountEqual(result['ids'], ['test-1', 'other-1'])
             self.assertEqual(result['next'], [])
-            self.assertEqual(result['excluded']['building'], 1)
-            self.assertEqual([t['id'] for t in self.read('ready', '--go')], ['test-3', 'test-2'])
+            self.assertEqual([t['id'] for t in self.read('ready')], ['test-3', 'test-2'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
             original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
@@ -942,9 +839,7 @@ esac
             result = self.fresh_capacity()
             self.assertIsNone(result['running'])
             self.assertIsNone(result['excluded'])
-            fallback = self.run_cli('ready', '--go')
-            self.assertIn('liveness unknown', fallback.stderr)
-            self.assertEqual([t['id'] for t in json.loads(fallback.stdout)], ['test-1', 'test-2'])
+            self.assertEqual([t['id'] for t in self.read('ready')], ['test-3', 'test-2'])
             self.assertEqual(result['next'], [])
 
     def test_ages_follow_commits_not_working_copy_or_import_dates(self):
@@ -971,7 +866,7 @@ esac
         imported, active, new = self.read(*args)
         self.assertEqual([imported['id'], active['id'], new['id']], ['test-2', 'test-1', 'test-3'])
         self.assertEqual((imported['commits'], imported['status_since'], imported['ready'], imported['dirty']),
-                         (1, None, True, False))
+                         (1, None, False, False))
         self.assertEqual((active['last_commit'], active['last_note'], active['status_since']),
                          ('2026-12-14', '2026-12-15', '2026-12-13'))
         self.assertEqual((active['age_days'], active['idle_days'], active['commits'], active['ready'], active['dirty']),
@@ -1000,6 +895,7 @@ esac
         self.put("test-a", type="epic")
         for suffix in ("10", "2", "1"):
             self.put(f"test-a.{suffix}", parent="test-a")
+            self.card(f"test-a.{suffix}")
         # Foreman's old order is .1, .10, .2. The new order is .1, .2, .10.
         expected = ["test-a.1", "test-a.2", "test-a.10"]
         self.assertEqual([t["id"] for t in self.read("ls")], ["test-a", *expected])
@@ -1018,7 +914,7 @@ esac
         self.assertIn("test-hold.md", result.stderr)
         self.assertTrue("status" in result.stderr or "parked" in result.stderr)
 
-    def test_ready_filters_blockers_and_priority_then_date(self):
+    def test_ready_reads_saved_cards_in_priority_then_date_order(self):
         self.put("test-epic", type="epic", blocked_by=["test-blocker"])
         self.put("test-blocker", status="deferred")
         self.put("test-blocked", blocked_by=["test-blocker"])
@@ -1027,6 +923,8 @@ esac
         self.put("test-later", blocked_by=["test-done"], parent="test-epic", priority=1)
         self.put("test-older", created="2025-01-01", priority=1)
         self.put("test-first", priority=0, type="bug")
+        for ident in ['test-later', 'test-older', 'test-first']:
+            self.card(ident)
         self.assertEqual([t["id"] for t in self.read("ready")], ["test-first", "test-older", "test-later"])
         self.assertEqual(self.read("ready", "--status", "closed"), [])
         self.assertEqual([t["id"] for t in self.read("ready", "--type", "bug")], ["test-first"])
@@ -1036,6 +934,7 @@ esac
     def test_filters_accept_equals_syntax(self):
         self.put("test-closed", status="closed")
         self.put("test-bug", type="bug")
+        self.card("test-bug")
         self.assertEqual([t["id"] for t in self.read("ls", "--status=closed")], ["test-closed"])
         self.assertEqual([t["id"] for t in self.read("ready", "--type=bug")], ["test-bug"])
 

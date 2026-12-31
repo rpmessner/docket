@@ -82,13 +82,11 @@ fn answered_questions_do_not_add_to_open_attention() {
         s.hit("Open");
         s.bounds("Questions 1");
         s.bounds("Pull requests 1");
-        s.bounds("Go approvals 1");
-        s.assert_desk_count(3);
+        s.assert_desk_count(2);
     }
 }
 
 fn seed_harbour_repo(repo_root: &std::path::Path) -> docket_core::Repository {
-    use docket_core::Role;
     let tickets = repo_root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
     let url = "git@github.com:demo/harbour.git";
@@ -158,11 +156,7 @@ fn seed_harbour_repo(repo_root: &std::path::Path) -> docket_core::Repository {
         put(go.join(id), r#"{"by":"owner","at":"2026-12-15T12:00:00Z"}"#);
     }
 
-    let mut repo = docket_core::Repository::load(repo_root).unwrap();
-    for id in ["harbour-3", "harbour-4"] {
-        repo.keep_backlog(id, Some(Role::Owner)).unwrap();
-    }
-    repo
+    docket_core::Repository::load(repo_root).unwrap()
 }
 
 fn seed_harbour_questions(repo_root: &std::path::Path) -> Vec<docket_core::question::Question> {
@@ -375,7 +369,7 @@ fn withdrawn_session(
     appearance: docket_platform::Appearance,
     with_open: bool,
 ) -> (Session, String) {
-    let mut s = Session::sized(width, 720.);
+    let mut s = Session::sized(width, 720.).on_list();
     let (mut questions, id) = withdrawn_fixture(&mut s);
     if !with_open {
         questions.retain(|q| q.header.status != State::Open);

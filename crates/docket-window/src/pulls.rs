@@ -192,8 +192,8 @@ pub(super) struct Feed {
     fixes: BTreeMap<(String, String), send_back::SavedFix>,
     recording: std::collections::BTreeSet<String>,
     record_errors: BTreeMap<String, String>,
-    // Preserve the matching holder if the merge check beats the approval paste.
-    merged: BTreeMap<String, Option<String>>,
+    // The merge check can beat the approval paste.
+    merged: std::collections::BTreeSet<String>,
     // Reserve before dispatch; only a confirmed paste earns the card's receipt.
     advisory: BTreeMap<(String, String, String), bool>,
     pub(super) path: Option<OsString>,
@@ -303,12 +303,6 @@ impl Feed {
             .get(root)
             .is_some_and(|cache| cache.rows.is_some() && cache.error.is_none())
     }
-    /// The listing was tried and failed: open pulls are unknown, not absent.
-    pub(super) fn read_failed(&self, root: &Path) -> bool {
-        self.listings
-            .get(root)
-            .is_some_and(|cache| cache.error.is_some())
-    }
     pub(super) fn collision_roster(
         &self,
         root: &Path,
@@ -316,6 +310,7 @@ impl Feed {
         self.listings.get(root)?.collision_roster.clone()
     }
 
+    #[cfg(test)]
     pub(super) fn ticket_reviews(&self, root: &Path) -> BTreeMap<String, u64> {
         let mut reviews = BTreeMap::new();
         if self.checked(root)
@@ -338,9 +333,12 @@ impl Feed {
         &'a self,
         repo: &Repository,
         id: &str,
-        hold: Option<&str>,
-    ) -> (docket_core::ticket_state::Pull<'a>, Option<jiff::Timestamp>) {
-        use docket_core::ticket_state::{MergeClock, Pull as Evidence};
+        url: Option<&str>,
+    ) -> (
+        docket_core::board_evidence::Pull<'a>,
+        Option<jiff::Timestamp>,
+    ) {
+        use docket_core::board_evidence::{MergeClock, Pull as Evidence};
         use forge::merge_info::TicketDecision;
         let Some(cache) = self.listings.get(&repo.root) else {
             return (Evidence::None, None);
@@ -348,7 +346,7 @@ impl Feed {
         let Some(rows) = cache.rows.as_deref() else {
             return (Evidence::None, None);
         };
-        let Some(row) = hold
+        let Some(row) = url
             .and_then(|url| rows.iter().find(|row| row.url == url))
             .or_else(|| {
                 rows.iter().find(|row| {
@@ -464,9 +462,8 @@ impl Feed {
             .get(root)
             .and_then(|cache| cache.rows.as_ref())
             .is_some_and(|rows| {
-                rows.iter().any(|p| {
-                    self.receipts.contains_key(&p.url) && !self.merged.contains_key(&p.url)
-                })
+                rows.iter()
+                    .any(|p| self.receipts.contains_key(&p.url) && !self.merged.contains(&p.url))
             })
     }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
@@ -629,7 +626,7 @@ impl Shell {
         }
     }
     /// Whether something needs this repo's pull listing at the regular period:
-    /// the screen shows it, Go may pick a ticket up, a build is live, or a
+    /// the screen shows it, the board has scheduled work, a build is live, or a
     /// notice or merge is waiting on a read. Anything else reads slowly.
     fn pulls_wanted(&self, index: usize, repo: &crate::model::Checkout) -> bool {
         let root = repo.root.as_path();
@@ -646,9 +643,7 @@ impl Shell {
             return true;
         }
         repo.readable().is_some_and(|tickets| {
-            !tickets
-                .ready_go_with_live(None, None, self.live.as_ref())
-                .is_empty()
+            !tickets.ready_cards(None, None).is_empty()
                 || self
                     .live
                     .iter()
@@ -712,52 +707,6 @@ impl Shell {
             rules,
         })
     }
-    fn merge_holder(
-        pull: &Pull,
-        repo: &Repository,
-        holds: &BTreeMap<String, docket_core::pickup::Hold>,
-        previous: Option<&String>,
-    ) -> Option<String> {
-        let mut linked = holds
-            .iter()
-            .filter(|(_, hold)| hold.waits_on.eq_ignore_ascii_case(&pull.url));
-        // Close-out can remove both the hold and the open ticket before the
-        // merge is visible. Never override a current link, even an ambiguous one.
-        let Some((id, hold)) = linked.next() else {
-            return previous.cloned();
-        };
-        (id == pull.ticket_hint(repo)? && linked.next().is_none()).then(|| hold.by.clone())
-    }
-
-    fn notice_tickets(
-        dir: &Path,
-        watched: bool,
-        result: &forge::Listing,
-        merged: bool,
-    ) -> Option<Repository> {
-        if !watched
-            && (merged || result.as_ref().is_ok_and(|rows| !rows.is_empty()))
-            && let Ok(repo) = Repository::load(dir)
-        {
-            Some(repo)
-        } else {
-            None
-        }
-    }
-
-    fn listing_holders(rows: &[Pull], tickets: Option<&Repository>) -> BTreeMap<String, String> {
-        let Some(repo) = tickets else {
-            return BTreeMap::new();
-        };
-        let holds = repo.observed_holds(&[]);
-        rows.iter()
-            .filter_map(|pull| {
-                let by = Self::merge_holder(pull, repo, &holds, None)?;
-                Some((pull.url.clone(), by))
-            })
-            .collect()
-    }
-
     fn pull_ticket(&self, root: &Path, pull: &Pull) -> Option<String> {
         let repo = self
             .model
@@ -779,14 +728,7 @@ impl Shell {
         self.pull_ticket(root, pull)
     }
 
-    fn merged_notice(
-        &self,
-        root: &Path,
-        url: &str,
-        target: &str,
-        holder: Option<&str>,
-        cx: &Context<Self>,
-    ) {
+    fn merged_notice(&self, root: &Path, url: &str, target: &str, cx: &Context<Self>) {
         let Some((slug, number)) = docket_core::forge::pull_identity(url) else {
             return;
         };
@@ -794,38 +736,21 @@ impl Shell {
             return;
         };
         let wake = delivery::Wake::Merged(repo.to_owned(), number);
-        if let Some(mut subject) = self.pulls.subjects.get(url).cloned() {
-            subject.legacy_merge &= holder != Some(target);
+        if let Some(subject) = self.pulls.subjects.get(url).cloned() {
             Self::wake_pull(root, Some(target), wake, subject, cx);
         }
     }
 
-    fn confirmed_merge(
-        &mut self,
-        root: &Path,
-        url: String,
-        tickets: Option<&Repository>,
-        cx: &Context<Self>,
-    ) {
+    fn confirmed_merge(&mut self, root: &Path, url: String, cx: &Context<Self>) {
         // The approval paste and the forced listing race. The second
         // completion sends; a repeated disappearance never does.
-        if !self.pulls.receipts.contains_key(&url) || self.pulls.merged.contains_key(&url) {
+        if !self.pulls.receipts.contains_key(&url) || self.pulls.merged.contains(&url) {
             return;
         }
-        let holder = tickets.and_then(|repo| {
-            let cache = self.pulls.listings.get(root)?;
-            let pull = cache.previous().find(|p| p.url == url)?;
-            Self::merge_holder(
-                pull,
-                repo,
-                &repo.observed_holds(&[]),
-                cache.holders.get(&url),
-            )
-        });
         if let Some(Receipt::Sent(target)) = self.pulls.receipts.get(&url) {
-            self.merged_notice(root, &url, target, holder.as_deref(), cx);
+            self.merged_notice(root, &url, target, cx);
         }
-        self.pulls.merged.insert(url, holder);
+        self.pulls.merged.insert(url);
     }
 
     fn previous_pulls(cache: &Cache) -> Vec<(String, u64)> {
@@ -846,14 +771,13 @@ impl Shell {
         &mut self,
         root: &Path,
         outcomes: Vec<(String, String, u64, Result<forge::Outcome, &'static str>)>,
-        tickets: Option<&Repository>,
         cx: &Context<Self>,
     ) {
         for (repo, url, n, state) in outcomes {
             let notice = match state {
                 Ok(forge::Outcome::Open) => continue,
                 Ok(forge::Outcome::Merged) => {
-                    self.confirmed_merge(root, url, tickets, cx);
+                    self.confirmed_merge(root, url, cx);
                     continue;
                 }
                 Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
@@ -881,7 +805,7 @@ impl Shell {
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (result, outcomes, details, tickets) = cx
+            let (result, outcomes, details) = cx
                 .background_spawn(async move {
                     let mut details = None;
                     let timeout = Duration::from_secs(12);
@@ -915,11 +839,7 @@ impl Shell {
                             }
                         }
                     }
-                    let merged = outcomes
-                        .iter()
-                        .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)));
-                    let tickets = Self::notice_tickets(&dir, watched, &result, merged);
-                    (result, outcomes, details, tickets)
+                    (result, outcomes, details)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -945,11 +865,8 @@ impl Shell {
                 if let Ok(rows) = &result {
                     shell.warn_advisory(&root, rows, cx);
                 }
-                shell.apply_outcomes(&root, outcomes, tickets.as_ref(), cx);
+                shell.apply_outcomes(&root, outcomes, cx);
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
-                    if let Ok(rows) = &result {
-                        cache.holders = Self::listing_holders(rows, tickets.as_ref());
-                    }
                     if cache.finish(result, cx.background_executor().now()) {
                         // An approval landed during this read. Keep it until the follow-up.
                         Self::read_pulls(root.clone(), cache, shell.pulls.path.clone(), cx);
@@ -962,7 +879,7 @@ impl Shell {
                     }
                     shell.check_captures(&root, cx);
                     shell.compare_approvals(&root, cx);
-                    shell.wake_ready(cx);
+                    shell.refresh_notices(cx);
                     shell.check_alerts(cx);
                     cx.notify();
                 }
@@ -1413,9 +1330,9 @@ impl Shell {
                     shell.pulls.approved_notices.insert(key, receipt.clone());
                 }
                 if let Receipt::Sent(target) = &receipt
-                    && let Some(holder) = shell.pulls.merged.get(&url)
+                    && shell.pulls.merged.contains(&url)
                 {
-                    shell.merged_notice(&root, &url, target, holder.as_deref(), cx);
+                    shell.merged_notice(&root, &url, target, cx);
                 }
                 shell.pulls.receipts.insert(url, receipt);
                 cx.notify();

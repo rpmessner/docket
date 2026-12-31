@@ -59,6 +59,5 @@ fn dock_badge_follows_decisions_across_projects_without_rendering() {
             .expect("answer question");
         refresh();
     }
-    // Each fixture project already has one ticket waiting for Go.
-    assert_eq!(counts.try_iter().collect::<Vec<_>>(), [2, 3, 4, 3, 2]);
+    assert_eq!(counts.try_iter().collect::<Vec<_>>(), [0, 1, 2, 1, 0]);
 }

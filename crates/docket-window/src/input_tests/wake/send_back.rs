@@ -56,7 +56,6 @@ fn approval_does_not_create_an_answered_card() {
         assert!(!s.visible("Approve"));
         s.assert_ink("pull row", |t| t.closed);
         watch_shot(&mut s, &format!("approved-{width}"));
-        s.reveal("Answered", "›");
         s.hit("Answered");
         s.draw();
         watch_shot(&mut s, &format!("answered-{width}"));
@@ -86,9 +85,7 @@ fn combined_send_back() {
     .expect("config");
     super::install(&mut s, super::Model::read(config.path()));
     s.draw();
-    s.hit("Project picker");
-    s.draw();
-    s.hit("All projects");
+    s.hit("All projects tab");
     s.draw();
     s.hit("Pull requests");
     s.draw();
@@ -545,9 +542,7 @@ fn blank_reason_still_sends_in_one_click() {
     fix_roster("fix-roster", &["t42"]);
     s.hit("pull row");
     s.bounds("Reason (optional)");
-    s.hit("More actions for PR #7");
-    s.bounds("Resolve conflicts with the base branch first.");
-    s.list_key("escape");
+    s.bounds("Resolve conflicts with main before approving");
     s.hit(BUTTON);
     s.draw();
     let records = list(Some(URL)).unwrap();
@@ -647,8 +642,8 @@ fn no_coordinator() {
 }
 
 #[test]
-fn leaves_in_review_and_retires_pull_hold() {
-    if !isolated("send_back::leaves_in_review_and_retires_pull_hold") {
+fn sent_back_pull_stops_counting_as_waiting_for_review() {
+    if !isolated("send_back::sent_back_pull_stops_counting_as_waiting_for_review") {
         return;
     }
     let listing = SAMPLE
@@ -656,22 +651,6 @@ fn leaves_in_review_and_retires_pull_hold() {
         .replace("feat/index", "feat/test-1.1-index");
     let mut s = open(658., &listing);
     let root = s.dir.path().join("alpha");
-    let mut repo = docket_core::Repository::load(&root).expect("repo");
-    repo.edit_go("test-1.1", true, Some(docket_core::Role::Owner))
-        .expect("go");
-    let hold = repo
-        .hold("test-1.1", "Await merge", URL, "t99", &[])
-        .expect("pull hold");
-    s.shell.update(&mut s.app, |shell, _| {
-        if let Some(model) = &mut shell.model {
-            model
-                .holds
-                .entry(root.clone())
-                .or_default()
-                .insert("test-1.1".into(), hold);
-        }
-    });
-    assert!(root.join(".git/docket/hold/test-1.1").exists());
     let before = s.shell.read_with(&s.app, |shell, _| {
         (
             shell.pulls.branch_pull(&root, "test-1.1"),
@@ -684,18 +663,15 @@ fn leaves_in_review_and_retires_pull_hold() {
     s.draw();
 
     assert!(messages().contains("alpha #7 sent back: checks failed: Tests at abcdef1."));
-    assert!(!root.join(".git/docket/hold/test-1.1").exists());
     let after = s.shell.read_with(&s.app, |shell, _| {
-        let has_hold = shell
-            .model
-            .as_ref()
-            .and_then(|m| m.holds.get(&root))
-            .is_some_and(|h| h.contains_key("test-1.1"));
         (
             shell.pulls.branch_pull(&root, "test-1.1"),
             shell.pulls.ticket_reviews(&root).get("test-1.1").copied(),
-            has_hold,
         )
     });
-    assert_eq!(after, (None, None, false));
+    assert_eq!(after, (None, None));
+    assert!(matches!(
+        list(Some(URL)).expect("send-back history")[0].delivery,
+        Delivery::Sent(_)
+    ));
 }

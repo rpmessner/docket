@@ -9,7 +9,6 @@ use std::{
 #[derive(Deserialize, Default)]
 struct Config {
     owner_name: Option<String>,
-    unclaimed_minutes: Option<u64>,
     #[serde(flatten)]
     routing: docket_core::coordinator::Config,
     #[serde(default)]
@@ -123,6 +122,14 @@ impl From<docket_core::Repository> for Checkout {
             health: Health::Readable(Box::new(repo)),
         }
     }
+}
+
+// Repository errors also feed the CLI and journal. Translate only for the window.
+pub(crate) fn approval_error(error: &docket_core::RepositoryError) -> String {
+    if let Some(problem) = error.incomplete() {
+        return problem.to_string().trim_end_matches('.').to_owned();
+    }
+    cause(error)
 }
 
 pub(super) fn cause(error: &docket_core::RepositoryError) -> String {
@@ -310,9 +317,6 @@ impl StageFeed {
 pub(super) struct Model {
     pub checkins: CheckinFeed,
     pub owner_name: Option<String>,
-    pub unclaimed_minutes: Option<u64>,
-    pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
-    pub status_holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
@@ -336,7 +340,6 @@ pub(super) struct Model {
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
-    pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub list_dates: BTreeMap<PathBuf, BTreeMap<String, (i32, i32)>>,
     pub stages: StagesByRoot,
     pub factory: Option<docket_core::factory::Blueprint>,
@@ -363,22 +366,6 @@ impl Model {
             .iter()
             .enumerate()
             .filter(|(_, r)| !self.parked.contains(&r.root))
-    }
-    pub(super) fn refresh_parking(&mut self) {
-        self.parked = self
-            .repos
-            .iter()
-            .filter(|r| {
-                self.routing.is_parked(&r.root)
-                    && !r
-                        .readable()
-                        .is_some_and(docket_core::Repository::board_active)
-            })
-            .map(|r| r.root.clone())
-            .collect();
-        self.routes.retain(|root, _| !self.parked.contains(root));
-        self.watched_contacts
-            .retain(|root, _| !self.parked.contains(root));
     }
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
         self.routes.get(root)?.route.address()
@@ -472,32 +459,10 @@ impl Model {
                 name(&repo.root)
             )),
         }
-        self.status_holds
-            .insert(repo.root.clone(), repo.observed_holds(&self.routing.repos));
-        match repo.active_holds(&self.routing.repos) {
-            Ok(holds) => {
-                self.holds.insert(repo.root.clone(), holds);
-            }
-            Err(error) => {
-                self.repos.push(Checkout {
-                    root: repo.root,
-                    health: Health::Unreadable {
-                        reason: cause(&error),
-                        since: jiff::Zoned::now().to_string(),
-                    },
-                });
-                return;
-            }
-        }
         let messages = crate::view::messages::load(&repo.root);
         self.messages.insert(repo.root.clone(), messages);
         let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
-        if docket_core::steps::Steps::may_have_records(main)
-            || self
-                .holds
-                .get(&repo.root)
-                .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
-        {
+        if docket_core::steps::Steps::may_have_records(main) {
             match docket_core::steps::Steps::open(&repo.root)
                 .and_then(|s| Ok((s.read_for_display()?, s)))
             {
@@ -529,13 +494,6 @@ impl Model {
                 }
             }
         }
-        self.queue.insert(
-            repo.root.clone(),
-            repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
-                .into_iter()
-                .map(|ticket| ticket.id.clone())
-                .collect(),
-        );
         self.read_remote(&repo.root);
         self.repos.push(repo.into());
     }
@@ -573,7 +531,6 @@ impl Model {
         self.observe(&store.join("go"));
         self.observe(&store.join("kept"));
         self.observe(&store.join("hold"));
-        self.observe(&store.join(docket_core::store_paths::PAUSE));
         for dir in docket_core::steps::Steps::watch_paths(&main) {
             self.observe(&dir);
         }
@@ -707,12 +664,6 @@ impl Model {
     }
     fn read_data_dir(&mut self) {
         self.data_dir = docket_platform::data_dir().into_iter().next();
-        if let (Some(watch), Some(data)) = (&self.watch, &self.data_dir)
-            && let Err(error) = watch.file(&docket_core::first::path(data))
-        {
-            self.notices
-                .push(format!("Could not watch First: {error}."));
-        }
     }
 
     pub(super) fn read(config: &Path) -> Self {
@@ -768,7 +719,6 @@ impl Model {
                 model.routing = data.routing;
                 model.limits = data.builds;
                 model.notifications = data.notifications;
-                model.unclaimed_minutes = data.unclaimed_minutes;
                 model.routing.watch = model.routing.watched_roots();
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
@@ -812,7 +762,6 @@ impl Model {
                 .notices
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
-        model.refresh_parking();
         model.read_factory();
         (model.stages, model.status_records) = model.stage_feed.read();
         let snapshot = model.feed.read();
@@ -841,10 +790,6 @@ impl Model {
             return &[];
         }
         self.steps.get(root).map_or(&[], Vec::as_slice)
-    }
-
-    pub(super) fn incomplete_questions(&self, root: &Path) -> bool {
-        self.unreadable_questions.contains(root) || !self.partial_questions(root).is_empty()
     }
 
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
@@ -913,6 +858,8 @@ mod tests {
         std::fs::File::create(root.join("tickets/test-1.md")).expect("ticket").write_all(b"---\nid: test-1\ntitle: Test\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-19\nclosed: null\nclose_reason: null\n---\n").expect("ticket");
         let build = root.join("builds/test-1");
         std::fs::create_dir_all(&build).expect("build folder");
+        // Finish first-load board migration before arming the ticket watcher.
+        docket_core::Repository::load(root).expect("migrate fixture");
         let model = Model::read(&model_config);
         assert!(model.repos[0].readable().is_some());
         let watch = model.watch.as_ref().expect("watch");

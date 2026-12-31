@@ -4,7 +4,10 @@ mod support;
 #[cfg(test)]
 mod tests {
     use super::fixtures::proposal;
-    use docket_core::question::{Action, Question, State};
+    use docket_core::{
+        column::{Actor, Change, Event, Run},
+        question::{Action, Question, State},
+    };
     use serde::Deserialize;
     use std::io::Write;
     #[derive(Deserialize)]
@@ -80,7 +83,8 @@ mod tests {
         for command in [
             "ready",
             "show",
-            "update",
+            "capacity",
+            "slot redeem",
             "note",
             "close",
             "question new",
@@ -90,16 +94,31 @@ mod tests {
         }
         assert!(guide.contains("Only the owner"));
         let created = repo.ticket(&["new", "Fix search", "--body", proposal()]);
-        assert_eq!(created.status, "deferred");
-        repo.ticket(&["go", &created.id, "--owner"]);
+        assert_eq!(created.status, "open");
+        assert!(repo.json::<Vec<Ticket>>(&["ready"]).is_empty());
+        docket_core::Repository::move_column(
+            repo.0.path(),
+            &created.id,
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::Schedule,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .expect("owner schedules the card");
         let [ticket]: [Ticket; 1] = repo.json(&["ready"]);
         let id = &ticket.id;
         assert_eq!(repo.ticket(&["show", id]).title, "Fix search");
-        assert_eq!(
-            repo.ticket(&["update", id, "--status", "in_progress"])
-                .status,
-            "in_progress"
-        );
+        let refused = repo
+            .cmd(&["update", id, "--status", "in_progress"])
+            .output()
+            .expect("status update");
+        assert!(!refused.status.success(), "{refused:?}");
+        assert_eq!(repo.ticket(&["show", id]).status, "open");
+        assert_eq!(repo.json::<Vec<Ticket>>(&["ready"])[0].id, *id);
         assert!(
             repo.ticket(&["note", id, "Reproduced"])
                 .body
@@ -249,29 +268,14 @@ echo '{"terminals":[]}'
     #[test]
     fn empty_lists_explain_themselves_only_on_a_terminal() {
         let repo = Repo::new();
-        let warning =
-            "warning: Herdr unavailable; build liveness unknown, using in_progress status.\r\n";
         for verb in ["ls", "tree", "ready"] {
             assert_eq!(repo.json::<Vec<String>>(&[verb]), Vec::<String>::new());
-            let prefix = if verb == "ready" { warning } else { "" };
-            assert_eq!(
-                repo.terminal(&format!("{verb} --json")),
-                format!("{prefix}[]")
-            );
+            assert_eq!(repo.terminal(&format!("{verb} --json")), "[]");
         }
         assert_eq!(repo.terminal("tree"), "No root tickets.");
         assert_eq!(repo.terminal("ls"), "No tickets.");
-        let active = repo.ticket(&[
-            "new",
-            "First",
-            "--body",
-            proposal(),
-            "--status",
-            "in_progress",
-        ]);
-        repo.ticket(&["go", &active.id, "--owner"]);
-        repo.ticket(&["update", &active.id, "--status", "in_progress"]);
-        let blocked = repo.ticket(&[
+        let active = repo.ticket(&["new", "First", "--body", proposal()]);
+        repo.ticket(&[
             "new",
             "Second",
             "--body",
@@ -279,15 +283,11 @@ echo '{"terminals":[]}'
             "--blocked-by",
             &active.id,
         ]);
-        repo.ticket(&["go", &blocked.id, "--owner"]);
         repo.ticket(&["new", "Container", "--body", proposal(), "--type", "epic"]);
-        assert_eq!(
-            repo.terminal("ready"),
-            format!("{warning}Nothing ready: 1 blocked, 1 in progress.")
-        );
+        assert_eq!(repo.terminal("ready"), "No cards in Ready.");
         assert_eq!(
             repo.terminal("ls --type bug --status closed"),
-            "No tickets match status=closed, type=bug."
+            "No tickets match closed bug."
         );
         let fallback = repo
             .cmd(&["ready"])
@@ -296,6 +296,6 @@ echo '{"terminals":[]}'
             .expect("ready");
         assert!(fallback.status.success());
         assert_eq!(fallback.stdout, b"[]\n");
-        assert_eq!(repo.terminal("ready --json"), format!("{warning}[]"));
+        assert_eq!(repo.terminal("ready --json"), "[]");
     }
 }

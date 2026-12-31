@@ -43,7 +43,7 @@ fn write_current_status(root: &std::path::Path) {
 }
 
 fn make_rail_fixture(width: f32, light: bool) -> Session {
-    let mut s = Session::sized(width, 810.);
+    let mut s = Session::sized(width, 810.).on_list();
     let (repo, _) = seed_project(&s);
     s.shell.update(&mut s.app, |shell, _| {
         let mut model = Model::default();
@@ -586,11 +586,10 @@ fn seed_project(s: &Session) -> (docket_core::Repository, Vec<String>) {
             approved.push(id);
         }
     }
-    let mut repo = docket_core::Repository::load(&root).unwrap();
     for id in &approved {
-        repo.edit_go(id, true, Some(docket_core::Role::Owner))
-            .unwrap();
+        schedule_card(&root, id);
     }
+    let mut repo = docket_core::Repository::load(&root).unwrap();
     repo.repo_limit = Some(6);
     approved.truncate(3);
     (repo, approved)

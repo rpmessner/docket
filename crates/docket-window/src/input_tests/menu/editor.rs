@@ -162,7 +162,7 @@ fn paste_via_menu(s: &mut Session, editor: &Entity<Editor>, text: &str) {
 }
 
 #[test]
-fn editor_menu_opens_on_decision_and_backlog_editors() {
+fn editor_menu_opens_on_question_and_step_editors() {
     // 1. Answer box
     {
         let mut s = Session::sized(1198., 720.);
@@ -211,17 +211,6 @@ fn editor_menu_opens_on_decision_and_backlog_editors() {
             .shell
             .update(&mut s.app, |shell, _| shell.steps.editor.clone().unwrap());
         paste_via_menu(&mut s, &result, "step result");
-    }
-
-    // 3. Backlog park reason editor
-    {
-        let mut s = Session::sized(1198., 800.);
-        s.hit("needs you alpha");
-        s.row_action("test-1.1", "Move to Backlog");
-        let editor = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.backlog.editor.clone().unwrap());
-        paste_via_menu(&mut s, &editor, "wait for review");
     }
 }
 

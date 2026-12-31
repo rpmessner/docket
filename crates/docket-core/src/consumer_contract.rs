@@ -1,5 +1,4 @@
-//! Consumer wire contract. Before removing a pickup spelling,
-//! publish it as retired for one contract version while it still works.
+//! Versioned wire contract for commands and their replies.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -201,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn v4_keeps_the_released_guard_hook_as_its_only_consumer() {
+    fn guard_hook_remains_the_only_consumer_and_guard_keys_do_not_change() {
         let contract: Contract = serde_json::from_str(JSON).unwrap();
         let released = release(3);
         let guard = released
@@ -256,7 +255,11 @@ mod tests {
             assert!(contract.pickup_values.contains(name));
             assert!(retired > 0 && retired <= version);
         }
-        if let Some(prior) = version.checked_sub(1).filter(|&v| v > 0) {
+        // A live endpoint must retire individual spellings before removing them.
+        // v5 removes the endpoint itself: Ready is now a saved column.
+        if let Some(prior) = version.checked_sub(1).filter(|&v| v > 0)
+            && contract.launcher_fields.contains_key("ready --go")
+        {
             let previous = release(prior);
             for old in previous.pickup_values {
                 assert!(

@@ -155,11 +155,11 @@ fn trend(after: bool) -> std::sync::Arc<gpui::RenderImage> {
 }
 fn comparison(width: u16) -> Session {
     let mut s = atlas(width);
-    s.hit(if width == 658 {
-        "Decisions"
+    if width == 658 {
+        s.hit("Decisions");
     } else {
-        "Show decisions"
-    });
+        s.bounds("Hide decisions");
+    }
     let mut pics = vec![];
     let mut rows = vec![];
     for n in 1..=3 {
@@ -575,11 +575,7 @@ fn evidence_fixture(width: f32, appearance: docket_platform::Appearance) -> Sess
                 .unwrap();
         }
     }
-    let mut repo = docket_core::Repository::load(&root).unwrap();
-    for id in ["docket-dnc.37", ID] {
-        repo.edit_go(id, true, Some(docket_core::Role::Owner))
-            .unwrap();
-    }
+    schedule_card(&root, ID);
     let mut model = Model::default();
     model.limits.global = Some(8);
     model.theme = Theme::default().resolve(Some(appearance)).pinned();

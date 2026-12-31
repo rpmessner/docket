@@ -13,4 +13,7 @@ nice -n 19 /usr/sbin/mise exec -- cargo test --offline --locked \
 # The real binary: one read is one hold of the machine lock.
 nice -n 19 /usr/sbin/mise exec -- cargo test --offline --locked \
 	-p docket-cli --no-default-features --test slot_lock || status=$?
+# Saved Ready → Backlog → Ready between reads invalidates the original grant.
+nice -n 19 /usr/sbin/mise exec -- cargo test --offline --locked \
+	-p docket-cli --no-default-features --test slots reschedul || status=$?
 exit "$status"

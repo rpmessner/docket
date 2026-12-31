@@ -1,9 +1,11 @@
+mod board_fixture;
 mod executable;
 mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
-    use super::fixtures::proposal;
+    use super::{board_fixture::move_card, fixtures::proposal};
+    use docket_core::column::{Actor, Column, Event, Move, Run};
     use serde::Deserialize;
     use std::{
         fs,
@@ -52,13 +54,6 @@ esac
             0o700,
         );
     }
-    fn refused(root: &std::path::Path, id: &str, reason: &str, expected: &str) {
-        refused_command(
-            root,
-            &["hold", id, "--waits-on", "owner", "--reason", reason],
-            expected,
-        );
-    }
     fn refused_command(root: &std::path::Path, args: &[&str], expected: &str) {
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
@@ -74,45 +69,10 @@ esac
         let message = String::from_utf8(out.stderr).unwrap();
         assert!(message.contains(expected), "{message}");
     }
-    #[test]
-    fn instruction_hold_checks_the_id_and_round_trips_without_a_step() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        setup(root);
-        let run = |args: &[&str]| invoke(root, "t42", args, true);
-        run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
-            .unwrap()
-            .id;
-        run(&["go", &id, "--owner"]);
-        for target in [
-            "instruction:",
-            "instruction:f960114c3a0",
-            "instruction:f960114c3a070",
-            "instruction:F960114c3a07",
-            "instruction:g960114c3a07",
-        ] {
-            refused_command(
-                root,
-                &["hold", &id, "--waits-on", target, "--reason", "Stopped"],
-                "expected a valid wait target",
-            );
-        }
-        let target = "instruction:f960114c3a07";
-        run(&["hold", &id, "--waits-on", target, "--reason", "Stopped"]);
-        run(&["check"]);
-        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
-            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
-        assert_eq!(holds[&id].waits_on, target);
-        assert_eq!(run(&["step", "list"]), b"[]\n");
-        run(&["release", &id]);
-        assert_eq!(run(&["hold", "--list"]), b"{}\n");
-    }
-
     const PULL: &str = "https://github.com/demo/app/pull/12";
 
     #[test]
-    fn pull_hold_names_the_pull_without_a_step_until_merged_or_closed() {
+    fn terminal_pull_observation_notifies_the_window_without_filing_a_step() {
         let temp = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir()
@@ -121,10 +81,6 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
-            .unwrap()
-            .id;
-        run(&["go", &id, "--owner"]);
         assert!(
             Command::new("git")
                 .current_dir(root)
@@ -140,29 +96,8 @@ esac
                 r#"{{"url":"{PULL}","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"feat/test-1","baseRefName":"main"}}"#).unwrap();
         };
         for state in ["MERGED", "CLOSED"] {
-            run(&[
-                "hold",
-                &id,
-                "--waits-on",
-                PULL,
-                "--reason",
-                "Wait for review",
-            ]);
-            let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
-            assert!(steps.is_empty());
-            // A pending response for the same URL predates this hold.
-            docket_core::Repository::retire_pull_holds(root, PULL, std::time::UNIX_EPOCH).unwrap();
-            let rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
-            assert_eq!(rows[0].hold.waits_on, PULL);
-            assert_eq!(rows[0].pickup, "held");
-            if state == "MERGED" {
-                assert!(!root.join("calls").exists());
-            }
             reply("OPEN");
             run(&["pull", "show", PULL]);
-            let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
-                serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
-            assert_eq!(holds[&id].waits_on, PULL);
             reply(state);
             let runtime = root.join("docket");
             assert_eq!(root.symlink_metadata().unwrap().mode() & 0o7777, 0o700);
@@ -170,43 +105,32 @@ esac
             let path = runtime.join("123.sock");
             let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
             listener.set_nonblocking(true).unwrap();
-            let with_hold = run(&["pull", "show", PULL]);
+            let finished = run(&["pull", "show", PULL]);
             let socket = listener.accept().unwrap().0.into();
             let (request, _) = docket_wire::read::<docket_wire::Request>(&socket).unwrap();
             assert!(matches!(request, docket_wire::Request::PullFinished(url) if url == PULL));
             fs::remove_file(path).unwrap();
-            assert_eq!(run(&["hold", "--list"]), b"{}\n");
-            assert_eq!(with_hold, run(&["pull", "show", PULL]));
-            let other = "https://github.com/demo/app/pull/13";
-            run(&["hold", &id, "--waits-on", other, "--reason", "Other review"]);
-            assert_eq!(with_hold, run(&["pull", "show", PULL]));
-            let other_rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
-            assert_eq!(other_rows[0].hold.waits_on, other);
+            assert_eq!(finished, run(&["pull", "show", PULL]));
+            let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
+            assert!(steps.is_empty());
         }
         let before = run(&["pull", "show", PULL]);
-        // A broken hold store cannot change the pull verdict or its exit status.
-        fs::File::create_new(root.join(".git/docket/hold/invalid")).unwrap();
+        // Pull verdicts no longer consult the historical store.
+        let legacy = root.join(".git/docket/hold");
+        fs::create_dir_all(&legacy).unwrap();
+        let invalid = legacy.join("invalid");
+        fs::File::create_new(&invalid).unwrap();
         assert_eq!(before, run(&["pull", "show", PULL]));
+        assert!(invalid.exists());
     }
 
     #[test]
-    fn pull_approval_is_not_an_owner_hold_or_step() {
+    fn pull_approval_is_not_an_owner_step() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
-            .unwrap()
-            .id;
-        run(&["go", &id, "--owner"]);
-        for reason in [
-            "approve pull request 12",
-            "waiting for your Approve on pull request 12",
-            "Merge PR #12",
-        ] {
-            refused(root, &id, reason, "--waits-on <pull-request-url>");
-        }
         for instruction in [
             "Approve pull request 12",
             "Ship https://github.com/demo/app/pull/12",
@@ -214,7 +138,7 @@ esac
             refused_command(
                 root,
                 &["step", "create", instruction, "--then", "Resume"],
-                "--waits-on <pull-request-url>",
+                "Hand off the card to Review",
             );
         }
         run(&[
@@ -229,7 +153,7 @@ esac
     }
 
     #[test]
-    fn owner_hold_does_not_duplicate_a_step() {
+    fn board_wait_does_not_duplicate_an_open_step() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         setup(root);
@@ -238,7 +162,7 @@ esac
         let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
-        run(&["go", &id, "--owner"]);
+        move_card(root, &id, Actor::Owner, Event::Schedule, Run::Idle);
         let step = serde_json::from_slice::<Item>(&run(&[
             "step",
             "create",
@@ -249,47 +173,63 @@ esac
             &id,
         ]))
         .unwrap();
-        refused(root, &id, "Try the display", &step.id);
-        linked(root, &id, &step.id, "Connect display", 1);
-        run(&["step", "done", &step.id, "--owner"]);
-        released(root, &id, &step.id);
-    }
-    #[derive(Deserialize)]
-    struct Row {
-        pickup: String,
-        hold: docket_core::pickup::Hold,
-    }
-    fn linked(root: &std::path::Path, id: &str, ask: &str, text: &str, count: usize) {
-        let run = |args: &[&str]| invoke(root, "t42", args, true);
-        run(&[
-            "hold",
-            id,
-            "--waits-on",
-            ask,
-            "--reason",
-            "Waiting on review",
-        ]);
+        link_wait(root, &id, &step.id);
         let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
-        assert_eq!(steps.len(), count);
-        let rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
-        assert_eq!(rows[0].pickup, "waiting_on_you");
-        assert_eq!(rows[0].hold.waits_on, ask);
-        assert_eq!(rows[0].hold.reason, "Waiting on review");
-        assert_eq!(rows[0].hold.ask_text.as_deref(), Some(text));
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].id, step.id);
+        run(&["step", "done", &step.id, "--owner"]);
+        clear_wait(root, &id, &step.id);
     }
-    fn released(root: &std::path::Path, id: &str, ask: &str) {
-        let holds = invoke(root, "t42", &["hold", "--list"], true);
-        assert_eq!(String::from_utf8(holds).unwrap().trim(), "{}");
-        assert!(!root.join(".git/docket/hold").join(id).exists());
-        invoke(
+
+    fn link_wait(root: &std::path::Path, id: &str, ask: &str) {
+        let result = invoke(
             root,
             "t42",
-            &["hold", id, "--waits-on", ask, "--reason", "Review"],
-            false,
+            &[
+                "column",
+                "wait",
+                id,
+                "--waits-on",
+                ask,
+                "--reason",
+                "Waiting on review",
+            ],
+            true,
+        );
+        let moved: Move = serde_json::from_slice(&result).unwrap();
+        assert_eq!(moved.column(), Column::Blocked);
+        assert_eq!(moved.wait_target(), Some(ask));
+        assert_eq!(moved.public_reason(), Some("Waiting on review"));
+        refused_command(
+            root,
+            &["column", "clear", id],
+            "linked question or step is still open",
         );
     }
+
+    fn clear_wait(root: &std::path::Path, id: &str, ask: &str) {
+        let result = invoke(root, "t42", &["column", "clear", id], true);
+        let moved: Move = serde_json::from_slice(&result).unwrap();
+        assert_eq!(moved.column(), Column::Ready);
+        assert_eq!(moved.wait_target(), None);
+        assert!(!root.join(".git/docket/hold").exists());
+        refused_command(
+            root,
+            &[
+                "column",
+                "wait",
+                id,
+                "--waits-on",
+                ask,
+                "--reason",
+                "Review",
+            ],
+            "open ask",
+        );
+    }
+
     #[test]
-    fn owner_hold_does_not_duplicate_a_question_or_publish_a_note() {
+    fn board_wait_does_not_duplicate_a_question_or_publish_a_note() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         setup(root);
@@ -298,15 +238,7 @@ esac
         let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
-        run(&["go", &id, "--owner"]);
-        for note in [
-            "Waits for approval",
-            " waiting",
-            "BLOCKED: review",
-            "Pending decision",
-        ] {
-            refused(root, &id, note, "what to do and what to expect");
-        }
+        move_card(root, &id, Actor::Owner, Event::Schedule, Run::Idle);
         let question = serde_json::from_slice::<docket_core::question::Question>(&run(&[
             "question", "new", "--ticket", &id, "--title", "Ship?", "--kind", "confirm", "--ask",
             "Ready?",
@@ -314,46 +246,17 @@ esac
         .unwrap()
         .header
         .id;
-        refused(root, &id, "Try it", &question);
-        linked(root, &id, &question, "Ship?", 0);
+        let path = root.join("tickets").join(format!("{id}.md"));
+        let ticket = fs::read(&path).unwrap();
+        link_wait(root, &id, &question);
+        assert_eq!(run(&["step", "list"]), b"[]\n");
+        let questions: Vec<docket_core::question::Question> =
+            serde_json::from_slice(&run(&["question", "ls"])).unwrap();
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].header.id, question);
+        assert_eq!(fs::read(path).unwrap(), ticket);
         run(&["question", "answer", &question, "--owner", "--accept"]);
-        released(root, &id, &question);
-    }
-    #[test]
-    fn a_step_filed_over_an_owner_hold_replaces_it() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        setup(root);
-        let run = |args: &[&str]| invoke(root, "t42", args, true);
-        run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
-            .unwrap()
-            .id;
-        run(&["go", &id, "--owner"]);
-        run(&[
-            "hold",
-            &id,
-            "--waits-on",
-            "owner",
-            "--reason",
-            "Try the display",
-        ]);
-        let list = || String::from_utf8(run(&["hold", "--list"])).unwrap();
-        assert!(!list().contains("other_open_ask"));
-        // Filing an ask replaces the hold, so no duplicate can arise through the CLI.
-        let step = serde_json::from_slice::<Item>(&run(&[
-            "step",
-            "create",
-            "Connect display",
-            "--then",
-            "Check layout",
-            "--ticket",
-            &id,
-        ]))
-        .unwrap();
-        assert_eq!(list(), "{}\n");
-        run(&["step", "withdraw", &step.id]);
-        assert_eq!(list(), "{}\n");
+        clear_wait(root, &id, &question);
     }
     #[test]
     fn blocked_ticket_and_owner_flag_boundaries() {
@@ -771,31 +674,20 @@ esac
             "--ticket",
             &id,
         ];
+        move_card(root, &id, Actor::Owner, Event::Schedule, Run::Idle);
         let s = item(&create);
-        run(&["go", &id, "--owner"]);
-        let pickup = || String::from_utf8(run(&["ready", "--go"])).unwrap();
-        assert!(pickup().contains("waiting_on_you"));
+        link_wait(root, &id, &s.id);
+        assert_eq!(run(&["ready"]), b"[]\n");
         assert_eq!(
             item(&["step", "done", &s.id, "--owner"]).delivered,
             Some(true)
         );
-        run(&[
-            "hold",
-            &id,
-            "--reason",
-            "Check results",
-            "--waits-on",
-            "owner",
-        ]);
-        let list = || serde_json::from_slice::<Vec<Item>>(&run(&["step", "list"])).unwrap();
-        assert_eq!(list().len(), 1);
-        let legacy = &list()[0].id;
-        assert!(pickup().contains("waiting_on_you"));
-        assert_eq!(item(&["step", "done", legacy, "--owner"]).state, "done");
-        assert!(list().is_empty());
-        assert!(pickup().contains("waiting_for_slot"));
-        assert_eq!(item(&["step", "show", legacy]).state, "done");
-        run(&["update", &id, "--status", "in_progress"]);
+        clear_wait(root, &id, &s.id);
+        let ready: Vec<Ticket> = serde_json::from_slice(&run(&["ready"])).unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].id, id);
+        assert_eq!(item(&["step", "show", &s.id]).state, "done");
+        move_card(root, &id, Actor::Coordinator, Event::PickUp, Run::Running);
         let started = item(&create);
         fs::File::create_new(root.join("fail")).unwrap();
         assert_eq!(
@@ -807,7 +699,7 @@ esac
         run(&["close", &id, "--reason", "finished"]);
         call("t42", &create, false);
         let sent = fs::read_to_string(root.join("messages")).unwrap();
-        assert_eq!(sent.lines().count(), 4);
+        assert_eq!(sent.lines().count(), 3);
         assert!(!sent.contains("private"));
         assert!(sent.contains("docket step show"));
     }
@@ -1116,35 +1008,6 @@ esac
         let rows: Vec<Item> =
             serde_json::from_slice(&invoke(root, "t42", &["step", "list"], true)).unwrap();
         assert_eq!(rows.len(), 1);
-    }
-
-    #[test]
-    fn a_new_ask_replaces_the_owner_hold() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let (a, b) = two_tickets(root);
-        let run = |args: &[&str]| invoke(root, "t42", args, true);
-        for ticket in [&a, &b] {
-            run(&["go", ticket, "--owner"]);
-            run(&[
-                "hold",
-                ticket,
-                "--waits-on",
-                "owner",
-                "--reason",
-                "Try the display",
-            ]);
-        }
-        let first = filed(&file_step(root, &a, "Check the display"));
-        assert!(!first.reused);
-        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
-            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
-        assert!(!holds.contains_key(&a) && holds.contains_key(&b));
-        // The same for a question.
-        assert!(!filed(&file_question(root, &b, "Pick")).reused);
-        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
-            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
-        assert!(holds.is_empty());
     }
 
     #[test]

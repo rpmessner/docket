@@ -1,10 +1,11 @@
+mod board_fixture;
 mod executable;
 mod support;
 
 #[cfg(test)]
 mod tests {
     use super::{executable, support};
-    use docket_core::slots::history::{Event, WaitLine};
+    use docket_core::slots::history::{Event as SlotEvent, WaitLine};
     use serde::Deserialize;
     use std::{fs, io::Write, path::Path, process::Command};
 
@@ -12,34 +13,10 @@ mod tests {
     struct Report {
         herdr: Observation,
         projects: Vec<Project>,
-        blocked: Blocked,
     }
 
     #[derive(Debug, Deserialize)]
-    struct Blocked {
-        count: usize,
-        causes: Vec<Group>,
-    }
-
-    #[derive(Debug, Deserialize)]
-    struct Group {
-        kind: String,
-        category: String,
-        url: Option<String>,
-        project: Option<std::path::PathBuf>,
-        state: Option<String>,
-        label: String,
-        backlog: bool,
-        holds_up: usize,
-        tickets: Vec<TicketRef>,
-        ticket: Option<TicketRef>,
-        #[serde(default)]
-        cycle_members: Vec<TicketRef>,
-    }
-
-    #[derive(Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
     struct TicketRef {
-        project: Option<std::path::PathBuf>,
         id: String,
     }
 
@@ -162,40 +139,14 @@ mod tests {
         report
     }
 
-    #[derive(Deserialize)]
-    struct Preview {
-        tickets: Vec<PreviewRow>,
-        uncertain: Vec<PreviewUncertain>,
-    }
-
-    #[derive(Deserialize)]
-    struct PreviewRow {
-        id: String,
-        column: String,
-    }
-
-    #[derive(Deserialize)]
-    struct PreviewUncertain {
-        id: String,
-    }
-
     fn read_json<T: serde::de::DeserializeOwned>(home: &Path, root: &Path, args: &[&str]) -> T {
         let out = docket(home, root).args(args).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
-    impl Preview {
-        fn rows(&self) -> Vec<(&str, &str)> {
-            self.tickets
-                .iter()
-                .map(|r| (r.id.as_str(), r.column.as_str()))
-                .collect()
-        }
-    }
-
     #[test]
-    fn previews_closed_and_deferred_work_without_settling_pauses() {
+    fn migration_ignores_settled_pauses_and_does_not_schedule_deferred_work() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let a = root.join("alpha");
@@ -210,18 +161,22 @@ mod tests {
             &a.join(".git/docket/go/alpha-2"),
             r#"{"at":"2026-12-25T00:00:00Z","by":"owner"}"#,
         );
-        experimentally_ready(&a, "alpha-2");
-        let report: Preview = read_json(root, &a, &["column", "preview", "--json"]);
+        let report = state(root, &a, false);
+        let rows: Vec<_> = report.projects[0]
+            .tickets
+            .iter()
+            .map(|r| (r.id.as_str(), r.column.as_str()))
+            .collect();
         assert_eq!(
-            report.rows(),
+            rows,
             [
-                ("alpha-1", "ready"),
+                ("alpha-1", "backlog"),
                 ("alpha-2", "backlog"),
                 ("alpha-3", "done")
             ]
         );
         assert_eq!(fs::read_to_string(pause).unwrap(), record);
-        assert_eq!(fs::read_dir(a.join("tickets")).unwrap().count(), 4);
+        assert!(read_json::<Vec<TicketRef>>(root, &a, &["ready", "--json"]).is_empty());
     }
 
     fn experimentally_ready(root: &Path, id: &str) {
@@ -232,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_each_open_ticket_in_one_or_all_projects_on_a_cold_herdr_read() {
+    fn lists_saved_cards_in_one_or_all_projects_on_a_cold_herdr_read() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let a = root.join("alpha");
@@ -256,32 +211,14 @@ mod tests {
         assert_eq!(one.projects.len(), 1);
         let tickets = &one.projects.first().unwrap().tickets;
         assert_eq!(
-            tickets,
-            &[
-                Row {
-                    id: "alpha-1".into(),
-                    backlog: false,
-                    column: "backlog".into(),
-                    state: Some("needs_approval".into()),
-                    reason: None,
-                    cause: Some(Cause::Owner),
-                    started_at: None,
-                    age_seconds: None,
-                    round: None,
-                    deck: None,
-                },
-                Row {
-                    id: "alpha-2".into(),
-                    backlog: true,
-                    column: "backlog".into(),
-                    state: None,
-                    reason: None,
-                    cause: None,
-                    started_at: None,
-                    age_seconds: None,
-                    round: None,
-                    deck: None,
-                },
+            tickets
+                .iter()
+                .map(|row| (row.id.as_str(), row.column.as_str(), row.backlog))
+                .collect::<Vec<_>>(),
+            [
+                ("alpha-1", "backlog", true),
+                ("alpha-2", "backlog", true),
+                ("alpha-3", "done", false)
             ]
         );
         let all = state(root, root, true);
@@ -309,188 +246,9 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn holds_group_by_known_machine_without_changing_tracked_files() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let checkout = root.join("demo-public-project");
-        project(&checkout, "demo");
-        for n in 4..=6 {
-            extra_ticket(&checkout, &format!("demo-{n}"), "task", "null", "", "");
-        }
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .current_dir(&checkout)
-                .envs(support::sandbox(root))
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            out.stdout
-        };
-        git(&["add", "docket.toml", "tickets"]);
-        git(&[
-            "-c",
-            "user.name=Demo",
-            "-c",
-            "user.email=demo@example.invalid",
-            "commit",
-            "-qm",
-            "Public tickets",
-        ]);
-        executable::install(
-            &root.join("hc"),
-            r#"#!/bin/sh
-if [ "$*" = 'machine ls --json' ]; then
-    printf '%s\n' '{"machines":[{"name":"demo_mac","id":"mac-id","state":"disconnected"}]}'
-    exit 0
-fi
-exit 1
-"#,
-            0o700,
-        );
-        let hold = |id, reason, target| {
-            let mut command = docket(root, &checkout);
-            command
-                .env("HC_TERMINAL_ID", "t42")
-                .args(["hold", id, "--reason", reason]);
-            if let Some(target) = target {
-                command.args(["--waits-on", target]);
-            }
-            command.output().unwrap()
-        };
-        let unknown = hold("demo-4", "Run the checks", Some("machine:unknown"));
-        assert_eq!(unknown.status.code(), Some(2));
-        assert!(!checkout.join(".git/docket/hold/demo-4").exists());
-        let created = hold("demo-4", "Run the checks", Some("machine:demo_mac"));
-        assert!(created.status.success(), "{created:?}");
-        let stored: docket_core::pickup::Hold =
-            serde_json::from_slice(&fs::read(checkout.join(".git/docket/hold/demo-4")).unwrap())
-                .unwrap();
-        assert_eq!(stored.waits_on, "rescope");
-        assert_eq!(stored.reason, "Run the checks");
-        assert!(
-            hold("demo-5", "Check the export", Some("machine:demo_mac"))
-                .status
-                .success()
-        );
-        assert!(hold("demo-6", "Confirm the layout", None).status.success());
-        let page = state(root, &checkout, false).blocked;
-        let groups: Vec<_> = page
-            .causes
-            .iter()
-            .map(|g| (g.category.as_str(), g.label.as_str(), g.holds_up))
-            .collect();
-        assert_eq!(
-            groups,
-            [
-                ("dates_and_machines", "demo_mac", 2),
-                ("other_reasons", "Confirm the layout", 1)
-            ]
-        );
-        assert_eq!(git(&["status", "--porcelain"]), b"");
-        assert!(
-            docket(root, &checkout)
-                .args(["release", "demo-4"])
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
-        assert_eq!(git(&["status", "--porcelain"]), b"");
-        assert!(hold("demo-4", "Wait for a draft", None).status.success());
-        assert!(
-            state(root, &checkout, false)
-                .blocked
-                .causes
-                .iter()
-                .any(|g| g.category == "other_reasons" && g.label == "Wait for a draft")
-        );
-    }
-
-    #[test]
-    fn blocked_json_groups_chains_cycles_and_dates_without_a_planning_state() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let a = root.join("alpha");
-        let b = root.join("beta");
-        project(&a, "alpha");
-        project(&b, "beta");
-        fs::create_dir(root.join("docket")).unwrap();
-        write(
-            &root.join("docket/config.toml"),
-            format!("repos = [{a:?}, {b:?}]\n"),
-        );
-        extra_ticket(&a, "alpha-4", "epic", "null", "", "wayfinder:map");
-        extra_ticket(&a, "alpha-5", "task", "alpha-4", "", "wayfinder:task");
-        extra_ticket(&a, "alpha-6", "task", "null", "beta-6, alpha-3", "");
-        extra_ticket(&b, "beta-6", "task", "null", "beta-2", "");
-        extra_ticket(&a, "alpha-7", "task", "null", "", "");
-        extra_ticket(&a, "alpha-9", "task", "null", "beta-9", "");
-        extra_ticket(&b, "beta-9", "task", "null", "alpha-9", "");
-        let holds = a.join(".git/docket/hold");
-        fs::create_dir_all(&holds).unwrap();
-        let expired = holds.join("alpha-7");
-        let hold = r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait until the window opens","waits_on":"until:2020-12-27T00:00:00Z","recheck":{"reset_at":"2020-12-27T00:00:00Z"}}"#;
-        write(&expired, hold);
-        let all = state(root, root, true);
-        assert_eq!(all.blocked.count, 5);
-        let observed: Vec<_> = all
-            .blocked
-            .causes
-            .iter()
-            .map(|g| (g.kind.as_str(), g.holds_up))
-            .collect();
-        assert_eq!(observed, [("ticket", 2), ("cycle", 2), ("date", 1)]);
-        assert!(
-            all.blocked
-                .causes
-                .iter()
-                .any(|g| g.label == "Was due 27 December")
-        );
-        write(
-            &root.join("docket/config.toml"),
-            format!("repos = [{b:?}]\n"),
-        );
-        let one = state(root, &a, false).blocked;
-        assert_eq!(one.count, 3);
-        let circle = one
-            .causes
-            .iter()
-            .find(|group| group.kind == "cycle")
-            .expect("circle crosses back to the current unregistered checkout");
-        assert_eq!(
-            circle
-                .cycle_members
-                .iter()
-                .map(|t| t.id.as_str())
-                .collect::<Vec<_>>(),
-            ["alpha-9", "beta-9"]
-        );
-        assert_eq!(circle.holds_up, 1);
-        assert!(one.causes.iter().any(|g| {
-            g.ticket
-                .as_ref()
-                .is_some_and(|t| t.project.as_deref() == Some(b.as_path()) && t.id == "beta-2")
-                && g.backlog
-                && g.holds_up == 1
-        }));
-        for lane in [all.blocked, one] {
-            let mut assigned = std::collections::BTreeSet::new();
-            for group in lane.causes {
-                assert_eq!(group.holds_up, group.tickets.len());
-                for ticket in group.tickets {
-                    assert!(assigned.insert(ticket));
-                }
-            }
-            assert_eq!(lane.count, assigned.len());
-        }
-        assert_eq!(fs::read_to_string(expired).unwrap(), hold);
-    }
-
     #[test]
     fn on_deck_previews_grants_in_machine_order_without_making_them() {
+        use docket_core::column::{Actor, Event, Run};
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let a = root.join("alpha");
@@ -515,12 +273,13 @@ exit 1
                 include_str!("../../docket-core/tests/fixtures/complete.ticket")
                     .replace("test-1", &format!("{prefix}-1")),
             );
-            // Scratch Go marks predate this read. No owner or coordinator service involved.
-            let go = docket(root, path)
-                .args(["go", &format!("{prefix}-1"), "--owner"])
-                .output()
-                .unwrap();
-            assert!(go.status.success(), "{go:?}");
+            super::board_fixture::move_card(
+                path,
+                &format!("{prefix}-1"),
+                Actor::Owner,
+                Event::Schedule,
+                Run::Idle,
+            );
         }
         fs::create_dir_all(root.join("docket")).unwrap();
         write(
@@ -561,7 +320,7 @@ exit 1
             .collect();
         let grants: Vec<_> = lines
             .iter()
-            .filter(|line| line.event == Event::Granted)
+            .filter(|line| line.event == SlotEvent::Granted)
             .map(|line| line.ticket.as_str())
             .collect();
         assert_eq!(grants, ["beta-1", "alpha-1"]);
@@ -576,12 +335,8 @@ exit 1
         }
         write(&history, &old);
         let missed = ticket(state(root, &a, false), "alpha-1");
-        assert_eq!(missed.state.as_deref(), Some("stuck"));
-        assert_eq!(
-            missed.reason.as_deref(),
-            Some("Got a slot but didn't start")
-        );
-        assert_eq!(missed.deck, None);
+        assert_eq!(missed.column, "ready");
+        assert_ne!(missed.deck, Some(Deck::Starting));
         assert_eq!(fs::read(history).unwrap(), old);
     }
 
@@ -626,7 +381,7 @@ exit 1
     }
 
     #[test]
-    fn column_preview_preserves_unmarked_reviews_and_distinguishes_legacy_go_waits() {
+    fn migration_excludes_groupings_and_preserves_unmarked_reviews_and_legacy_waits() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let root = home.join("alpha");
@@ -693,44 +448,371 @@ esac
             "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nexec /usr/bin/cat \"$HOME/listing.json\"\n",
             0o755,
         );
-        let preview: Preview = read_json(home, &root, &["column", "preview", "--json"]);
+        let report = state(home, &root, false);
+        let rows: Vec<_> = report.projects[0]
+            .tickets
+            .iter()
+            .map(|r| (r.id.as_str(), r.column.as_str()))
+            .collect();
         assert_eq!(
-            preview.rows(),
+            rows,
             [
                 ("alpha-1", "review"),
                 ("alpha-2", "backlog"),
                 ("alpha-3", "done"),
                 ("alpha-4.1", "backlog"),
-                ("alpha-5", "blocked"),
+                ("alpha-5", "backlog"),
                 ("alpha-6", "blocked"),
                 ("alpha-7", "in_progress"),
-                ("alpha-8", "blocked"),
-                ("alpha-9.1", "ready"),
+                ("alpha-8", "backlog"),
+                ("alpha-9.1", "backlog"),
             ]
         );
-        assert!(
-            !preview
-                .uncertain
-                .iter()
-                .any(|row| matches!(row.id.as_str(), "alpha-4" | "alpha-9"))
-        );
-        for id in ["alpha-1", "alpha-8", "alpha-9.1"] {
-            assert!(preview.uncertain.iter().any(|r| r.id == id));
-        }
-        assert_eq!(
-            ticket(state(home, &root, false), "alpha-1").column,
-            "backlog",
-            "a proposal is not saved"
-        );
-        experimentally_ready(&root, "alpha-1");
-        let saved: Preview = read_json(home, &root, &["column", "preview", "--json"]);
-        assert!(saved.rows().contains(&("alpha-1", "ready")));
-        assert_eq!(ticket(state(home, &root, false), "alpha-1").column, "ready");
+        let repo = docket_core::Repository::load(&root).unwrap();
+        let timer = repo.get("alpha-8").unwrap().previous_wait().unwrap();
+        assert_eq!(timer.reason, "Confirm the window opened");
+        assert_eq!(timer.waits_on, "until:2026-12-26T01:00:00Z");
+        assert!(read_json::<Vec<TicketRef>>(home, &root, &["ready", "--json"]).is_empty());
     }
 
     #[test]
-    fn board_switch_requires_fresh_owner_resolutions_and_keeps_live_work_and_receipts() {
-        use docket_core::pull::receipt::Store;
+    fn automatic_board_move_preserves_review_but_does_not_schedule_legacy_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        setup_forge(home, &root);
+        for id in [
+            "alpha-4", "alpha-5", "alpha-6", "alpha-7", "alpha-8", "alpha-9",
+        ] {
+            extra_ticket(&root, id, "task", "null", "", "");
+        }
+        fs::remove_file(root.join(".git/docket/go/alpha-6")).unwrap();
+        let retired = root.join("builds/alpha-8");
+        fs::create_dir_all(&retired).unwrap();
+        write(
+            &retired.join("loop.md"),
+            concat!(
+                "# Loop: alpha-8 (factory blueprint pilot)\n\n",
+                "- Stage log: {\"at\":\"2026-12-26T00:00:00Z\",\"kind\":\"stage\",\"from\":\"close-out\",\"to\":\"end\",\"reason\":\"build retired\",\"evidence\":\"retire --keep\"}\n",
+            ),
+        );
+        executable::install(
+            &home.join("hc"),
+            concat!(
+                "#!/bin/sh\ncase \"$*\" in\n",
+                " 'ls --json') echo '{\"terminals\":[{\"address\":\"t7\",\"state\":\"live\"},{\"address\":\"t8\",\"state\":\"live\"}]}' ;;\n",
+                " 'get t7 --json') echo '{\"address\":\"t7\",\"state\":\"live\",\"labels\":{\"ticket\":\"alpha-9\"},\"status\":{\"state\":\"working\"}}' ;;\n",
+                " 'get t8 --json') echo '{\"address\":\"t8\",\"state\":\"live\",\"labels\":{\"ticket\":\"alpha-8\"},\"status\":{\"state\":\"working\"}}' ;;\n",
+                " 'ls --all'*) echo '{\"terminals\":[]}' ;;\n",
+                " *) exit 1 ;;\nesac\n",
+            ),
+            0o755,
+        );
+        let holds = root.join(".git/docket/hold");
+        fs::create_dir(&holds).unwrap();
+        write(
+            &holds.join("alpha-4"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait for the test machine","waits_on":"rescope"}"#,
+        );
+        write(
+            &holds.join("alpha-7"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Recheck the agreed scope","waits_on":"rescope"}"#,
+        );
+        let pauses = root.join(".git/docket/pause");
+        fs::create_dir(&pauses).unwrap();
+        write(
+            &pauses.join("alpha-5"),
+            r#"{"ticket":"alpha-5","until":null,"by":"owner","at":"2026-12-26T00:00:00Z"}"#,
+        );
+        executable::install(
+            &home.join("gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nexec /usr/bin/cat \"$HOME/listing.json\"\n",
+            0o755,
+        );
+        write(
+            &home.join("listing.json"),
+            r#"[{"number":1,"title":"Fixture","url":"https://github.com/example/alpha/pull/1","headRefName":"feat/alpha-1-fixture","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","createdAt":"2026-12-26T15:00:00Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[],"body":""}]"#,
+        );
+        let report = state(home, &root, false);
+        let rows: std::collections::BTreeMap<_, _> = report
+            .projects
+            .into_iter()
+            .flat_map(|p| p.tickets)
+            .map(|row| (row.id, row.column))
+            .collect();
+        for (id, column) in [
+            ("alpha-1", "review"),
+            ("alpha-2", "backlog"),
+            ("alpha-3", "done"),
+            ("alpha-4", "backlog"),
+            ("alpha-5", "backlog"),
+            ("alpha-6", "backlog"),
+            ("alpha-7", "backlog"),
+            ("alpha-8", "backlog"),
+            ("alpha-9", "in_progress"),
+        ] {
+            assert_eq!(rows.get(id).map(String::as_str), Some(column), "{id}");
+        }
+        let migrated = docket_core::Repository::load(&root).unwrap();
+        let previously_held = migrated.get("alpha-7").unwrap();
+        let previous = previously_held.previous_wait().unwrap();
+        assert_eq!(previous.waits_on, "rescope");
+        assert_eq!(previous.reason, "Recheck the agreed scope");
+        assert_eq!(previously_held.column_move(), None);
+        let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(ready.is_empty(), "{ready:?}");
+    }
+
+    #[test]
+    fn closing_a_board_card_leaves_the_legacy_approval_as_migration_input() {
+        use docket_core::{Repository, column::Column};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("alpha");
+        project(&root, "alpha");
+        let path = root.join(".git/docket/go/alpha-1");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mark = r#"{"by":"owner","at":"2026-12-25T12:00:00Z"}"#;
+        write(&path, mark);
+        let ready: Vec<TicketRef> = read_json(dir.path(), &root, &["ready", "--json"]);
+        assert_eq!(ready.len(), 0);
+        let closed: TicketRef = read_json(
+            dir.path(),
+            &root,
+            &["close", "alpha-1", "--reason", "No longer needed", "--json"],
+        );
+        assert_eq!(closed.id, "alpha-1");
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(repo.get("alpha-1").unwrap().column(), Column::Done);
+        assert_eq!(fs::read_to_string(path).unwrap(), mark);
+    }
+
+    #[test]
+    fn migration_keeps_a_binding_instruction_on_the_blocked_card() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("alpha");
+        project(&root, "alpha");
+        let path = root.join("tickets/alpha-1.md");
+        let mut body = fs::read_to_string(&path).unwrap();
+        body.push_str("\n## Notes\n\n- 2026-12-25 owner: [instruction f960114c3a07 stop round 1 terminal t42] Wait here\n");
+        fs::remove_file(&path).unwrap();
+        write(&path, &body);
+        fs::create_dir_all(root.join(".git/docket/hold")).unwrap();
+        write(
+            &root.join(".git/docket/hold/alpha-1"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait here","waits_on":"instruction:f960114c3a07"}"#,
+        );
+        for _ in 0..2 {
+            let repo = docket_core::Repository::load(&root).unwrap();
+            let card = repo.get("alpha-1").unwrap();
+            assert_eq!(card.column(), docket_core::column::Column::Blocked);
+            let saved = card.column_move().unwrap();
+            assert_eq!(saved.wait_target(), Some("instruction:f960114c3a07"));
+            assert_eq!(saved.public_reason(), Some("Wait here"));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
+    }
+
+    #[test]
+    fn automatic_board_move_is_saved_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        let seed = root.join("tickets/.board-cutover.json");
+        drop(state(home, &root, false));
+        assert!(seed.is_file(), "opening the project did not save the move");
+        let first = fs::read(&seed).unwrap();
+        drop(state(home, &root, false));
+        assert_eq!(fs::read(&seed).unwrap(), first);
+    }
+
+    #[test]
+    fn all_projects_saves_columns_for_every_project() {
+        #[derive(Deserialize)]
+        struct Route {
+            source: Option<String>,
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let alpha = home.join("alpha");
+        let beta = home.join("beta");
+        project(&alpha, "alpha");
+        project(&beta, "beta");
+        fs::create_dir_all(home.join("docket")).unwrap();
+        write(
+            &home.join("docket/config.toml"),
+            format!("repos = [{alpha:?}, {beta:?}]\nparked = [{beta:?}]\nnotifications = false\n"),
+        );
+        let report = state(home, &alpha, true);
+        assert_eq!(report.projects.len(), 2);
+        let routes: std::collections::BTreeMap<std::path::PathBuf, Route> =
+            read_json(home, &alpha, &["coordinator", "--json"]);
+        assert_ne!(routes[&beta].source.as_deref().unwrap(), "parked");
+        for (root, project) in [alpha, beta].iter().zip(report.projects) {
+            assert!(
+                root.join("tickets/.board-cutover.json").is_file(),
+                "{root:?}"
+            );
+            assert_eq!(project.tickets.len(), 3);
+            assert_eq!(
+                project
+                    .tickets
+                    .iter()
+                    .filter(|row| row.column == "done")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn migration_keeps_an_open_owner_step_at_its_existing_id() {
+        use docket_core::{
+            Repository, Role,
+            ask::{Outcome, Reuse, Scope},
+            question::{Draft, Kind, Questions},
+            steps::{Action, Extras, State, Steps},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        extra_ticket(&root, "alpha-4", "task", "null", "", "");
+        let holds = root.join(".git/docket/hold");
+        fs::create_dir(&holds).unwrap();
+        write(
+            &holds.join("alpha-4"),
+            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"t7","reason":"Pull a boss on three different classes and note the class and spec","waits_on":"owner"}"#,
+        );
+        let stamp: jiff::Timestamp = "2026-12-26T00:00:00Z".parse().unwrap();
+        let id = format!("alpha-s-hold-alpha-4-{}", stamp.as_nanosecond());
+        assert_eq!(
+            ticket(state(home, &root, false), "alpha-4").column,
+            "blocked"
+        );
+        let steps = Steps::open(&root).unwrap();
+        let copied = steps.show(&id).unwrap();
+        assert_eq!(copied.state, State::Open);
+        assert_eq!(
+            copied.instruction,
+            "Pull a boss on three different classes and note the class and spec"
+        );
+        assert_eq!(copied.then, "Resume alpha-4");
+        assert_eq!(copied.asked_by, "t7");
+        assert_eq!(copied.created, "2026-12-26T00:00:00Z");
+        assert_eq!(copied.ticket.as_deref(), Some("alpha-4"));
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(
+            repo.get("alpha-4")
+                .unwrap()
+                .column_move()
+                .unwrap()
+                .wait_target(),
+            Some(id.as_str())
+        );
+        let saved = root.join(format!(".git/docket/steps/{id}.json"));
+        assert!(saved.is_file());
+        assert_eq!(
+            steps.list().unwrap().as_slice(),
+            std::slice::from_ref(&copied)
+        );
+        let no_forge = || -> Result<Option<String>, String> { panic!("the saved step is the ask") };
+        let scope = Scope::One(&no_forge);
+        assert!(matches!(steps.file_or_reuse(
+            Reuse { ticket: "alpha-4", scope },
+            "Open the map", "Check the map", None, "t7", Extras::default(),
+        ).unwrap(), Outcome::Conflict { kind: "step", id: waiting } if waiting == id));
+        let question = Questions::open(&root)
+            .unwrap()
+            .file_or_reuse(
+                Draft {
+                    ticket: Some("alpha-4".into()),
+                    pull: None,
+                    title: "What did you see?".into(),
+                    kind: Kind::Confirm,
+                    options: Vec::new(),
+                    recommendation: None,
+                    asked_by: None,
+                    ask: "Describe the starting screen.".into(),
+                    evidence: Vec::new(),
+                },
+                None,
+                scope,
+            )
+            .unwrap();
+        assert!(
+            matches!(question, Outcome::Conflict { kind: "step", id: waiting } if waiting == id)
+        );
+        let (answered, _) = steps
+            .respond(
+                &copied,
+                Action::Done(Some("Recorded the results")),
+                Role::Owner,
+            )
+            .unwrap();
+        assert_eq!(answered.id, id);
+        assert_eq!(steps.show(&id).unwrap().state, State::Done);
+    }
+
+    #[test]
+    fn decision_bookmarks_cannot_enter_ready_or_get_slots() {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+        };
+        #[derive(Deserialize, Debug)]
+        struct Capacity {
+            next: Vec<String>,
+            granted: Vec<serde::de::IgnoredAny>,
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("alpha");
+        project(&root, "alpha");
+        extra_ticket(&root, "alpha-4", "decision", "null", "", "");
+        assert_eq!(
+            ticket(state(home, &root, false), "alpha-4").column,
+            "backlog"
+        );
+        let entered_ready = Repository::move_column(
+            &root,
+            "alpha-4",
+            None,
+            Change {
+                cause: Event::Schedule,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        );
+        assert!(entered_ready.is_err(), "a decision card can enter Ready");
+        // A saved Ready move from an older window still cannot start a decision.
+        experimentally_ready(&root, "alpha-4");
+        let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(ready.is_empty(), "{ready:?}");
+        fs::create_dir_all(home.join("docket")).unwrap();
+        write(
+            &home.join("docket/config.toml"),
+            format!("repos = [{root:?}]\nnotifications = false\n[builds]\nglobal = 1\n"),
+        );
+        executable::install(
+            &home.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o755,
+        );
+        let capacity: Capacity = read_json(home, &root, &["capacity", "--json"]);
+        assert_eq!(capacity.next, Vec::<String>::new());
+        assert!(capacity.granted.is_empty(), "{capacity:?}");
+    }
+
+    #[test]
+    fn automatic_board_move_keeps_live_work_and_exact_head_approval() {
+        use docket_core::{
+            Repository,
+            column::{Actor, Change, Event, Run},
+            pull::receipt::{Store, Verdict},
+        };
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let root = home.join("alpha");
@@ -775,58 +857,29 @@ esac
         };
         let listing = home.join("listing.json");
         write(&listing, roster(&head));
-        let preview = docket(home, &root)
-            .args(["column", "preview", "--json"])
-            .output()
-            .unwrap();
-        assert!(preview.status.success(), "{preview:?}");
-        let preview_path = home.join("preview.json");
-        write(&preview_path, String::from_utf8(preview.stdout).unwrap());
-        let answers_path = home.join("answers.json");
-        write(
-            &answers_path,
-            r#"{"alpha-1":"review","alpha-5":"backlog","alpha-6":"backlog"}"#,
-        );
-        let preview_path = preview_path.to_str().unwrap();
-        let answers_path = answers_path.to_str().unwrap();
-        let switch = |flags: &[&str]| {
-            docket(home, &root)
-                .args(["column", "switch", preview_path])
-                .args(flags)
-                .output()
-                .unwrap()
-        };
-        let owner = ["--owner", "--legacy-stopped", "--resolve", answers_path];
         let seed = root.join("tickets/.board-cutover.json");
-        for flags in [
-            &[][..],
-            &["--owner"][..],
-            &["--owner", "--legacy-stopped"][..],
-        ] {
-            assert!(!switch(flags).status.success());
-            assert!(!seed.exists());
-        }
-        write(&listing, roster(&"b".repeat(40)));
-        let stale = switch(&owner);
-        assert!(!stale.status.success());
-        assert!(
-            std::str::from_utf8(&stale.stderr)
-                .unwrap()
-                .contains("preview is stale"),
-            "{stale:?}"
-        );
         assert!(!seed.exists());
-        write(&listing, roster(&head));
-        let out = switch(&owner);
-        assert!(out.status.success(), "{out:?}");
-        assert!(
-            !switch(&owner).status.success(),
-            "cutover is not repeatable"
-        );
-        assert_eq!(
-            receipt.check(&head),
-            docket_core::pull::receipt::Verdict::OwnerApproved
-        );
+        let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(ready.is_empty(), "no legacy work may start automatically");
+        let saved = fs::read(&seed).unwrap();
+        let again: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
+        assert!(again.is_empty());
+        assert_eq!(fs::read(seed).unwrap(), saved);
+        assert_eq!(receipt.check(&head), Verdict::OwnerApproved);
+        assert_ne!(receipt.check(&"b".repeat(40)), Verdict::OwnerApproved);
+        Repository::move_column(
+            &root,
+            "alpha-7",
+            None,
+            Change {
+                actor: Actor::Owner,
+                cause: Event::Schedule,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        )
+        .unwrap();
         assert_saved_board(home, &root, url);
     }
 
@@ -837,7 +890,6 @@ esac
             next: Vec<String>,
         }
         let repo = Repository::load(root).unwrap();
-        assert!(repo.board_active());
         for (id, column) in [
             ("alpha-1", Column::Review),
             ("alpha-2", Column::Backlog),
@@ -895,11 +947,9 @@ esac
         let other = home.join("beta");
         project(&other, "beta");
         extra_ticket(&other, "beta-1", "task", "null", "", "");
-        assert!(!Repository::load(&other).unwrap().board_active());
-        assert_eq!(
-            Repository::load(&other).unwrap().ready_go(None, None).len(),
-            1
-        );
+        let beta: Vec<TicketRef> = read_json(home, &other, &["ready", "--json"]);
+        assert!(beta.is_empty());
+        assert!(other.join("tickets/.board-cutover.json").is_file());
     }
 
     fn reopen_on_board(root: &Path) {
@@ -927,7 +977,7 @@ esac
     }
 
     #[test]
-    fn approved_unmerged_work_and_a_pull_waiting_for_review_group_by_their_actual_causes() {
+    fn pull_observations_do_not_reschedule_a_review_or_its_dependent() {
         use docket_core::pull::receipt::Store;
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
@@ -961,36 +1011,29 @@ esac
             0o755,
         );
 
-        let lane = state(home, &root, false).blocked;
-        assert_eq!(lane.count, 2);
-        let owner = lane.causes.first().unwrap();
-        assert_eq!(
-            (owner.kind.as_str(), owner.category.as_str()),
-            ("pull", "waiting_for_you")
-        );
-        assert_eq!(owner.url.as_deref(), Some(review));
-        assert_eq!(owner.project.as_deref(), Some(root.as_path()));
-        let key = |id: &str| TicketRef {
-            id: id.into(),
-            project: Some(root.clone()),
+        let report = state(home, &root, false);
+        let row = |id| {
+            report.projects[0]
+                .tickets
+                .iter()
+                .find(|row| row.id == id)
+                .unwrap()
         };
-        assert_eq!(owner.tickets, [key("alpha-5")]);
-        let other = lane.causes.get(1).unwrap();
-        assert_eq!(
-            (other.kind.as_str(), other.category.as_str()),
-            ("ticket", "other_work")
-        );
-        assert_eq!(other.ticket, Some(key("alpha-1")));
-        assert_eq!(other.state.as_deref(), Some("finishing_up"));
-        assert_eq!(other.tickets, [key("alpha-4")]);
+        for (id, url) in [("alpha-1", approved), ("alpha-5", review)] {
+            let review = row(id);
+            assert_eq!(review.column, "review");
+            assert_eq!(review.cause, Some(Cause::Pull { url: url.into() }));
+        }
+        assert_eq!(row("alpha-4").column, "backlog");
         assert_eq!(
             fs::read_to_string(home.join("forge-reads")).unwrap(),
-            "list\n"
+            "list\nlist\n"
         );
+        assert!(read_json::<Vec<TicketRef>>(home, &root, &["ready", "--json"]).is_empty());
     }
 
     #[test]
-    fn listed_head_reads_the_same_owner_verdict_without_releasing_its_hold() {
+    fn a_changed_or_unavailable_pull_head_does_not_change_the_saved_review_card() {
         use docket_core::pull::receipt::Store;
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
@@ -1001,22 +1044,7 @@ esac
             .replace("test-1", "alpha-1");
         write(&ticket_path, &ready);
         let url = "https://github.com/example/alpha/pull/1";
-        let cli = |args: &[&str]| {
-            let out = docket(home, &root).args(args).output().unwrap();
-            assert!(out.status.success(), "{out:?}");
-            out.stdout
-        };
-        drop(cli(&["go", "alpha-1", "--owner"]));
-        drop(cli(&[
-            "hold",
-            "alpha-1",
-            "--waits-on",
-            url,
-            "--reason",
-            "Review the pull request",
-        ]));
-        let hold_path = root.join(".git/docket/hold/alpha-1");
-        let hold = fs::read(&hold_path).unwrap();
+
         executable::install(
             &home.join("gh"),
             "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\nIFS= read -r line < \"$HOME/listing.json\" || exit 1\nprintf '%s\\n' \"$line\"\n",
@@ -1032,31 +1060,23 @@ esac
             );
         };
         let row = || ticket(state(home, &root, false), "alpha-1");
-        let waiting = Some(Cause::Pull { url: url.into() });
         let head = "a".repeat(40);
         list_head(&head);
-        assert_eq!(row().cause, waiting);
+        let original = row();
+        assert_eq!(original.column, "review");
+        assert_eq!(original.cause, Some(Cause::Pull { url: url.into() }));
+        let board_path = root.join("tickets/.board-cutover.json");
+        let saved = fs::read(&board_path).unwrap();
         let store = Store::local(url, &root, false).unwrap();
         store.publish(&head).unwrap();
-        let approved = row();
-        assert_eq!(approved.state.as_deref(), Some("finishing_up"));
-        assert_eq!(approved.reason.as_deref(), Some("Approved"));
-        assert_eq!(
-            approved.started_at,
-            Some(store.approved_at(&head).unwrap().to_string())
-        );
-        write(
-            &ticket_path,
-            ready.replace("blocked_by: []", "blocked_by: [alpha-2]"),
-        );
-        assert_eq!(
-            row().cause,
-            Some(Cause::Ticket {
-                id: "alpha-2".into()
-            })
-        );
-        list_head(&"b".repeat(40));
-        assert_eq!(row().cause, waiting);
+        let approved = store.approved_at(&head).unwrap();
+        assert_eq!(row().started_at, original.started_at);
+        let changed = "b".repeat(40);
+        list_head(&changed);
+        assert_eq!(row().column, "review");
+        assert_eq!(row().cause, original.cause);
+        assert!(store.approved_at(&changed).is_err());
+        assert_eq!(store.approved_at(&head).unwrap(), approved);
         fs::remove_file(home.join("listing.json")).unwrap();
         let report = state(home, &root, false);
         assert_eq!(
@@ -1067,7 +1087,7 @@ esac
                 age_seconds: None,
             }
         );
-        assert_eq!(fs::read(hold_path).unwrap(), hold);
+        assert_eq!(fs::read(board_path).unwrap(), saved);
     }
 
     #[test]
@@ -1099,19 +1119,16 @@ esac
             report = dir.join("report-r4.md").display(),
         );
         write(&loop_file, &record);
-        let row = || ticket(state(&home, &root, false), "alpha-1");
-        let without_evidence = row();
-        assert_eq!(without_evidence.state.as_deref(), Some("building"));
-        assert_eq!(without_evidence.round, Some(4));
-        assert_eq!(without_evidence.started_at, None);
-        assert_eq!(without_evidence.age_seconds, None);
+        let read_loop = || docket_core::doc::read_loop_in(&root, "alpha-1").unwrap();
+        assert_eq!(read_loop().stage_in_round_at(), None);
+        assert_eq!(read_loop().round_brief_at(&root), None);
 
         let brief_time: jiff::Timestamp = "2026-12-27T11:00:00Z".parse().unwrap();
         fs::File::create(&brief)
             .unwrap()
             .set_modified(brief_time.into())
             .unwrap();
-        assert_eq!(row().started_at.as_deref(), Some("2026-12-27T11:00:00Z"));
+        assert_eq!(read_loop().round_brief_at(&root), Some(brief_time));
 
         write(
             &loop_file,
@@ -1119,11 +1136,14 @@ esac
                 "{record}- Stage log: {{\"at\":\"2026-12-27T12:00:00Z\",\"kind\":\"stage\",\"from\":\"correct\",\"to\":\"correct\",\"graph\":\"allowed\"}}\n"
             ),
         );
-        assert_eq!(row().started_at.as_deref(), Some("2026-12-27T12:00:00Z"));
+        assert_eq!(
+            read_loop().stage_in_round_at(),
+            Some("2026-12-27T12:00:00Z".parse().unwrap())
+        );
     }
 
     #[test]
-    fn review_shows_a_gate_pass_until_a_result_for_its_head() {
+    fn review_gate_start_stays_pending_until_a_result_for_its_head() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().canonicalize().unwrap();
         let root = home.join("alpha");
@@ -1144,9 +1164,9 @@ esac
             "# Loop: alpha-1\n\n- Build name: alpha-1\n- Tickets: alpha-1\n- Worktree: {worktree}\n- Branch: feat/alpha-1\n- Base SHA: {other}\n- Coordinator: t2\n- Model: fixture\n- Terminal: t1\n- Brief: {worktree}/builds/alpha-1/brief.md\n- Report: {worktree}/builds/alpha-1/report.md\n- Fix rounds: 0\n- Stage log: {{\"at\":\"{entered}\",\"kind\":\"stage\",\"from\":\"build\",\"to\":\"review\",\"graph\":\"allowed\"}}\n",
             worktree = root.display(),
         );
-        let row = || ticket(state(&home, &root, false), "alpha-1");
+        let read_loop = || docket_core::doc::read_loop_in(&root, "alpha-1").unwrap();
         write(&log, &legacy);
-        assert_eq!(row().reason.as_deref(), Some("In review"));
+        assert_eq!(read_loop().pending_gate_at(), None);
 
         let result = |check, head, result| {
             format!(
@@ -1161,23 +1181,35 @@ esac
             result("gate", head.as_str(), "skip"),
         );
         write(&log, &running);
-        let answer = row();
-        assert_eq!(answer.state.as_deref(), Some("finishing_up"));
-        assert_eq!(answer.reason.as_deref(), Some("Tests running"));
-        assert_eq!(answer.started_at, Some(started.to_string()));
+        assert_eq!(read_loop().pending_gate_at(), Some(started));
 
         for verdict in ["pass", "fail"] {
             write(&log, format!("{running}{}", result("gate", &head, verdict)));
-            assert_eq!(row().reason.as_deref(), Some("In review"));
+            assert_eq!(read_loop().pending_gate_at(), None);
         }
     }
 
     #[test]
     fn repeated_reads_leave_slot_files_and_coordinator_untouched() {
+        use docket_core::column::{Actor, Event as MoveEvent, Run};
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let a = root.join("alpha");
         project(&a, "alpha");
+        super::board_fixture::move_card(
+            &a,
+            "alpha-1",
+            Actor::Owner,
+            MoveEvent::Schedule,
+            Run::Idle,
+        );
+        let started = super::board_fixture::move_card(
+            &a,
+            "alpha-1",
+            Actor::Coordinator,
+            MoveEvent::PickUp,
+            Run::Running,
+        );
         fs::create_dir(root.join("docket")).unwrap();
         write(
             &root.join("docket/config.toml"),
@@ -1191,6 +1223,7 @@ esac
 case "$1 $2" in
   'ls --json') printf '%s\n' '{"terminals":[{"address":"t1","state":"live"}]}' ;;
   'get t1') printf '%s\n' '{"address":"t1","state":"live","labels":{"role":"coordinator"},"status":{"state":"idle"}}' ;;
+  'ls --all') printf '%s\n' '{"terminals":[]}' ;;
   *) printf '%s\n' "$*" >> "$HOME/unexpected-hc"; exit 1 ;;
 esac
 "#,
@@ -1209,8 +1242,11 @@ esac
             let report = state(root, &a, false);
             assert_eq!(report.herdr.status, "fresh");
             let row = report.projects.first().unwrap().tickets.first().unwrap();
-            assert_eq!(row.state.as_deref(), Some("stuck"));
-            assert_eq!(row.started_at.as_deref(), Some("2020-01-01T00:05:00Z"));
+            assert_eq!(row.column, "in_progress");
+            assert_eq!(
+                row.started_at.as_deref(),
+                Some(started.at().to_string().as_str())
+            );
             assert!(
                 !root.join("unexpected-hc").exists(),
                 "only Herdr reads allowed"
@@ -1242,7 +1278,7 @@ esac
         assert!(stuck.status.success(), "{stuck:?}");
         assert_eq!(
             String::from_utf8(stuck.stdout).unwrap().replace('\r', ""),
-            "alpha-1 alpha-1 — Finished, waiting for review\n1 stuck\n"
+            "Pull request read skipped.\nalpha-1 alpha-1 — Claimed, nothing running\n1 stuck\n"
         );
         assert_eq!(fs::read(&history).unwrap(), original);
         assert!(!root.join("unexpected-hc").exists());

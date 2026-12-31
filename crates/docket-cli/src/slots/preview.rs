@@ -1,5 +1,5 @@
 //! Project the coordinator's rank without taking a lock, saving lines or notifying.
-use super::{HoldRead, Machine, Pulls, RankInput, report_rounds, whole_second};
+use super::{Machine, Pulls, RankInput, report_rounds, whole_second};
 use docket_core::{
     Repository,
     capacity::{BuildSettings, Limits},
@@ -41,7 +41,7 @@ pub(crate) fn read(
         &BuildSettings::new(limits, config, machine.caps(reader)),
     )?;
     let previous = collision::rosters(history);
-    let mut projects = machine.projects(reader, config, pulls, &previous, HoldRead::Passive)?;
+    let mut projects = machine.projects(reader, config, pulls, &previous)?;
     let evidence = projects
         .iter_mut()
         .filter_map(|p| {

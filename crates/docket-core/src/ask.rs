@@ -124,7 +124,7 @@ pub(crate) fn decide(
         .filter(|s| {
             s.ticket.as_deref() == Some(ticket)
                 && s.state == StepState::Open
-                && !s.id.contains(&hold_step)
+                && !(release && s.id.contains(&hold_step))
         })
         .collect();
     let open_questions: Vec<&Question> = questions

@@ -10,7 +10,7 @@ use docket_core::{
     Repository, Ticket,
     column::Column,
     graph::State,
-    ticket_state::{self, Deck},
+    slots::line::{QueueOrder, Slot},
 };
 use gpui::{Div, FocusHandle, FontWeight, ScrollHandle, Stateful, div, prelude::*, px, rgb};
 
@@ -37,6 +37,12 @@ pub(super) struct Board {
 }
 
 impl Board {
+    pub(super) fn reset_scroll(&self) {
+        for handle in &self.scroll {
+            handle.set_offset(gpui::Point::default());
+        }
+    }
+
     pub(super) fn snapshot(&self) -> Self {
         Self {
             open_edge: self.open_edge,
@@ -260,9 +266,9 @@ impl Shell {
         if let Some(ready) = cards.get_mut(1) {
             ready.sort_by_cached_key(|(repo, ticket)| {
                 let deck = match self.status_slot(repo, &ticket.id) {
-                    ticket_state::Slot::Granted { .. } => Deck::Starting,
-                    ticket_state::Slot::Queued { place, .. } => Deck::Queued { place },
-                    ticket_state::Slot::None | ticket_state::Slot::Lapsed { .. } => Deck::Unranked,
+                    Slot::Granted { .. } => QueueOrder::Starting,
+                    Slot::Queued { place, .. } => QueueOrder::Queued { place },
+                    Slot::None | Slot::Lapsed { .. } => QueueOrder::Unranked,
                 };
                 let project = project_order.iter().position(|root| *root == repo.root);
                 (
@@ -348,10 +354,22 @@ impl Shell {
                         .into_iter()
                         .map(|(repo, ticket)| self.board_card(repo, ticket, t, cx)),
                 );
+            // Opening an edge adds a fifth full lane. Give the longest heading
+            // room at compact widths where the other lanes can still share the rest.
             panel
                 .flex_1()
+                .when(
+                    column == Column::InProgress
+                        && self.home.board.open_edge.is_some()
+                        && self.single_width() >= 600,
+                    |panel| panel.min_w(px(126.)),
+                )
                 .child(head)
-                .child(crate::scroll_cue::wrap(body, scroll, t.surface, t))
+                .child(if count == 0 {
+                    body.into_any_element()
+                } else {
+                    crate::scroll_cue::wrap(body, scroll, t.surface, t).into_any_element()
+                })
         };
         self.board_drop_zone(panel, column, t, cx)
     }

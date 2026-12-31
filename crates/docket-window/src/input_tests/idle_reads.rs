@@ -95,14 +95,24 @@ fn opening_the_pull_requests_screen_reads_the_repo_at_once() {
 }
 
 #[test]
-fn go_pickup_reads_in_review_for_an_open_pull_in_a_repo_whose_screen_is_closed() {
+fn ready_card_keeps_pull_reads_current_for_a_project_offscreen() {
+    use docket_core::column::{Actor, Change, Event, Run};
     let mut s = Session::open();
     counting(&s, "[]");
     let beta = s.dir.path().join("beta");
-    docket_core::Repository::load(&beta)
-        .expect("load")
-        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
-        .expect("go");
+    docket_core::Repository::move_column(
+        &beta,
+        "test-1.1",
+        None,
+        Change {
+            actor: Actor::Owner,
+            cause: Event::Schedule,
+            run: Run::Idle,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    )
+    .expect("schedule");
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().expect("model");
         let repo = docket_core::Repository::load(&beta).expect("reload");
@@ -116,13 +126,7 @@ fn go_pickup_reads_in_review_for_an_open_pull_in_a_repo_whose_screen_is_closed()
     tick(&mut s, 61);
     assert!(
         lists(&s, "beta") > before,
-        "a go-ready repo reads each minute"
+        "a project with a Ready card reads each minute"
     );
-    let pickup = s.shell.read_with(&s.app, |shell, _| {
-        let model = shell.model.as_ref().expect("model");
-        let repo = model.repos[1].readable().expect("readable");
-        let ticket = repo.get("test-1.1").expect("ticket");
-        model.pickup(&shell.pulls, &beta, ticket, false, None).state
-    });
-    assert_eq!(pickup, docket_core::pickup::Pickup::WaitingOnYou);
+    assert_eq!(s.state().pulls.get(&beta), Some(&vec![7]));
 }

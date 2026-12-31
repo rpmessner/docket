@@ -80,6 +80,9 @@ pub struct WaitLine {
     /// The Go clock the job ranked with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go_at: Option<Timestamp>,
+    /// Saved scheduling move that authorized this unused start grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<Timestamp>,
     /// A start seen with no grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ungranted: bool,
@@ -137,6 +140,7 @@ impl WaitLine {
             place: None,
             why: None,
             go_at: None,
+            scheduled_at: None,
             ungranted: false,
             total: None,
             terminal_turn: None,

@@ -26,26 +26,6 @@ pub(super) fn beside_number(id: &str, theme: Theme) -> impl IntoElement + use<> 
     }
 }
 
-pub(super) fn rail_reveal(row: Stateful<Div>, id: &str, theme: Theme) -> Stateful<Div> {
-    row.group("rail-number")
-        .map(crate::hit!(format!("Reveal number {id}")))
-        .child(RailNumber {
-            id: id.to_owned(),
-            theme,
-            with_id: true,
-        })
-}
-
-pub(super) fn rail_line(content: Div, source: &str, id: &str, t: Theme) -> Div {
-    let row = div()
-        .id(SharedString::from(format!("number-{source}-{id}")))
-        .map(crate::hit!(format!("rail {source}")))
-        .flex()
-        .items_center()
-        .child(content.flex_1().min_w_0());
-    div().child(rail_reveal(row, id, t))
-}
-
 impl RenderOnce for RailNumber {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { id, theme, with_id } = self;

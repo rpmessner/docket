@@ -21,24 +21,17 @@ fn fixture(width: u16, state: &str) -> Session {
     }
     model.routes = model.routing.links(&snapshot);
     if state == "attention" {
-        let crate::model::Health::Readable(repo) = &mut model.repos.first_mut().unwrap().health
-        else {
-            panic!("expected a readable fixture")
-        };
         for id in ["docket-lib.3.17", "docket-lib.4.17", "docket-lib.5.17"] {
-            repo.edit_go(id, true, Some(docket_core::Role::Owner))
-                .unwrap();
+            crate::input_tests::schedule_card(&root, id);
         }
+        model.repos[0] = docket_core::Repository::load(&root).unwrap().into();
     } else if state == "missing" {
         for title in ["Restore the harbour map", "Show tide times", "Add a legend"] {
             let ticket = docket_core::Repository::write(&root, |repo| {
                 crate::input_tests::proposed_task(repo, title.into(), None)
             })
             .unwrap();
-            docket_core::Repository::load(&root)
-                .unwrap()
-                .edit_go(&ticket.id, true, Some(docket_core::Role::Owner))
-                .unwrap();
+            crate::input_tests::schedule_card(&root, &ticket.id);
         }
         model.repos.clear();
         model.add_repo(docket_core::Repository::load(&root).unwrap());
@@ -61,12 +54,13 @@ fn fixture(width: u16, state: &str) -> Session {
         dir,
         f32::from(width),
         if width == 658 { 580. } else { 684. },
-    );
+    )
+    .on_list();
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     if state == "missing" {
         s.shell
-            .update(&mut s.app, |shell, cx| shell.refresh_ready(true, cx));
+            .update(&mut s.app, |shell, cx| shell.refresh_notices(cx));
     }
     if width >= 658 {
         open(&mut s, "step");
@@ -190,23 +184,16 @@ fn one_line_footer_fits_whole_labels() {
         return;
     }
     let full_slots = "Running in all projects: unknown · Approved work waits for Herdr";
-    let partial_herdr = "Herdr's hc not found at ~/.local/bin/hc or on PATH";
     for (width, state, herdr, slots, checkins) in [
         (
             658,
             "missing",
-            "Herdr: hc not found",
+            "Herdr offline",
             "Running: unknown · Approved work waits for Herdr",
             false,
         ),
-        (
-            900,
-            "missing",
-            "Herdr: hc not found",
-            "Running: unknown · Approved work waits for Herdr",
-            true,
-        ),
-        (1198, "missing", partial_herdr, full_slots, true),
+        (900, "missing", "Herdr offline", full_slots, true),
+        (1198, "missing", "Herdr offline", full_slots, true),
         (1198, "quiet", "Herdr offline", full_slots, true),
     ] {
         let mut s = fixture(width, state);
@@ -225,14 +212,11 @@ fn one_line_footer_fits_whole_labels() {
         }
         if width == 658 {
             for (label, full) in [
-                (
-                    herdr,
-                    format!("{partial_herdr} for alpha. 3 approvals are waiting."),
-                ),
-                (slots, full_slots.to_owned()),
-                ("checkins trigger", "Check-ins: 0 enrolled".to_owned()),
+                (herdr, "Cannot verify sessions in Herdr."),
+                (slots, full_slots),
+                ("checkins trigger", "Check-ins: 0 enrolled"),
             ] {
-                assert_tooltip(&mut s, label, &full);
+                assert_tooltip(&mut s, label, full);
             }
         }
     }
@@ -250,7 +234,7 @@ fn footer_keeps_whole_words_below_the_pictured_width() {
     assert_unclipped(&mut s, "coordinator status", 12.5);
     assert_unclipped(&mut s, "running status", 11.8);
     assert!(s.bounds("build indicator").right() <= s.bounds("footer panel").right());
-    s.check_selectable("Herdr: hc not found", "Herdr: hc");
+    s.check_selectable("Herdr offline", "Herdr");
 
     let mut s = fixture(240, "missing");
     assert_unclipped(&mut s, "coordinator status", 12.5);

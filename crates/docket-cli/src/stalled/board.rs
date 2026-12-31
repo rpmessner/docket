@@ -1,13 +1,18 @@
-use super::{Accounted, CliError, Evidence, Repository, output};
-use crate::parked_hold::ParkedWait;
+use super::{Accounted, CliError, Evidence, Repository};
 use docket_core::{
-    Approval, Decision, Status, TicketType,
-    coordinator::Config,
-    pickup::{Hold, Pickup},
-    stalled::StaleHold,
+    Ticket, TicketType,
+    column::{Column, Move},
+    question::{self, State},
+    slots::reading::Standing,
+    stalled::Slotted,
+    steps,
 };
+use jiff::Timestamp;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,69 +26,14 @@ enum Availability {
 pub(super) struct Board<'a> {
     #[serde(rename = "board")]
     availability: Availability,
-    stale_holds: Vec<StaleHold>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    parked_holds: BTreeMap<&'a str, ParkedHold<'a>>,
+    stale_holds: [(); 0],
     finished_epics: Vec<Finished<'a>>,
-    go_outside_queue: Vec<Outside<'a>>,
+    go_outside_queue: [(); 0],
     needs_design: Vec<Design<'a>>,
-    needs_attention: Vec<Stop>,
+    pub(super) needs_attention: Vec<Stop>,
     skipped_builds: Vec<Stop>,
     unreported: Option<Vec<Unreported<'a>>>,
     unreported_reason: Option<&'static str>,
-}
-
-#[derive(Serialize)]
-struct ParkedHold<'a> {
-    waits_on: &'a str,
-    #[serde(flatten)]
-    wait: ParkedWait<'a>,
-}
-
-impl<'a> Board<'a> {
-    pub(super) fn observe_parked_holds(
-        &mut self,
-        holds: &'a BTreeMap<String, Hold>,
-        config: &Config,
-        read_succeeded: bool,
-        owns: &dyn Fn(&str) -> bool,
-    ) {
-        for (id, hold) in holds.iter().filter(|(id, _)| owns(id)) {
-            if let Some(wait) = ParkedWait::observe(hold, config, read_succeeded) {
-                if wait.ready() {
-                    self.availability = Availability::Work;
-                }
-                self.parked_holds.insert(
-                    id,
-                    ParkedHold {
-                        waits_on: &hold.waits_on,
-                        wait,
-                    },
-                );
-            }
-        }
-    }
-
-    fn stopped_build(&mut self, id: &str, state: &Accounted, reason: Option<&'static str>) {
-        let stop = Stop {
-            id: id.to_owned(),
-            state: state.clone(),
-            reason,
-        };
-        if reason.is_some() {
-            self.skipped_builds.push(stop);
-        } else {
-            self.needs_attention.push(stop);
-        }
-        self.availability = Availability::Work;
-    }
-
-    pub(super) fn parked() -> Self {
-        Self {
-            unreported_reason: Some("Repository is parked."),
-            ..Self::default()
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -94,27 +44,16 @@ struct Finished<'a> {
 }
 
 #[derive(Serialize)]
-struct Outside<'a> {
-    id: &'a str,
-    title: &'a str,
-    status: Status,
-    go: bool,
-    blocked_by: &'a [String],
-    root: String,
-    why: String,
-}
-
-#[derive(Serialize)]
 struct Design<'a> {
     id: &'a str,
     why: &'static str,
 }
 
 #[derive(Serialize)]
-struct Stop {
-    id: String,
+pub(super) struct Stop {
+    pub(super) id: String,
     #[serde(flatten)]
-    state: Accounted,
+    pub(super) state: Accounted,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
 }
@@ -125,9 +64,88 @@ struct Unreported<'a> {
     report: std::path::PathBuf,
 }
 
+fn open_ask<'a>(evidence: &'a Evidence<'_>, ticket: &Ticket) -> Option<&'a str> {
+    let owns = |id: Option<&str>| id == Some(ticket.id.as_str());
+    evidence
+        .questions
+        .iter()
+        .find_map(|q| {
+            (q.header.status == State::Open && owns(q.header.ticket.as_deref()))
+                .then_some(q.header.id.as_str())
+        })
+        .or_else(|| {
+            evidence.steps.iter().find_map(|s| {
+                (s.state == steps::State::Open && owns(s.ticket.as_deref()))
+                    .then_some(s.id.as_str())
+            })
+        })
+}
+
+fn card_observation(
+    repo: &Repository,
+    ticket: &Ticket,
+    evidence: &Evidence<'_>,
+    slots: &Slotted,
+    now: Timestamp,
+) -> Option<Accounted> {
+    let column = ticket.column();
+    if !ticket.on_board() || column == Column::Done {
+        return None;
+    }
+    let id = &ticket.id;
+    let build = evidence.build_observation(id, now);
+    if matches!(
+        build,
+        Some(Accounted::Building { .. } | Accounted::GateStalled { .. })
+    ) {
+        return build;
+    }
+    if let Some(ask) = open_ask(evidence, ticket) {
+        return Some(Accounted::Asked { id: ask.into() });
+    }
+    if let Some(Standing::Waiting { job, place }) = slots.get(id)
+        && (column == Column::Ready || column == Column::Review && job.finishing())
+    {
+        return Some(Accounted::WaitingForSlot {
+            why: docket_core::capacity::SlotWait::InLine,
+            place: *place,
+        });
+    }
+    let moved = ticket.column_move();
+    let reason = moved.and_then(Move::public_reason);
+    if column == Column::Blocked {
+        if let Some(blocker) = moved.and_then(Move::wait_target).filter(|target| {
+            ticket.blocked_by.iter().any(|id| id == target) && !repo.blocker_closed(ticket, target)
+        }) {
+            return Some(Accounted::BlockedBy {
+                ticket: blocker.into(),
+                reason: reason.unwrap_or("Waiting for another ticket").into(),
+                error: None,
+            });
+        }
+        if let Some(reason) = reason {
+            return Some(Accounted::Held {
+                reason: reason.into(),
+                clearable: None,
+            });
+        }
+    }
+    if column == Column::Review
+        && let Some(&pull) = evidence.pulls.get(id)
+    {
+        return Some(Accounted::InReview { pull });
+    }
+    build.or_else(|| {
+        (column == Column::InProgress && evidence.terminals.is_some()).then(|| Accounted::Stalled {
+            root: id.clone(),
+            why: "Claimed, nothing running".into(),
+        })
+    })
+}
+
 fn unreported<'a>(
     repo: &'a Repository,
-    main: &std::path::Path,
+    main: &Path,
     evidence: &Evidence<'_>,
     branches: Option<&BTreeSet<String>>,
     skipped: &[Stop],
@@ -141,18 +159,9 @@ fn unreported<'a>(
     for ticket in repo.list(None, None) {
         let id = ticket.id.as_str();
         if !owns(id)
-            || ticket.status() != Status::InProgress
-            || ticket.ticket_type == TicketType::Epic
+            || !matches!(ticket.column(), Column::InProgress | Column::Review)
             || skipped.iter().any(|row| row.id == id)
-            || repo.unreadable_hold(id)
-            || docket_core::pickup::open_question(evidence.questions, id).is_some()
-            || evidence.steps.iter().any(|step| {
-                step.ticket.as_deref() == Some(id) && step.state == docket_core::steps::State::Open
-            })
-            || evidence
-                .holds
-                .and_then(|holds| holds.get(id))
-                .is_some_and(|hold| hold.waits_on != "rescope")
+            || open_ask(evidence, ticket).is_some()
         {
             continue;
         }
@@ -163,12 +172,10 @@ fn unreported<'a>(
         };
         if let Ok(relative) = current.path.strip_prefix(main)
             && evidence.questions.iter().any(|q| {
-                q.header.kind == docket_core::question::Kind::Review
+                q.header.kind == question::Kind::Review
                     && q.header.ticket.as_deref() == Some(id)
-                    && docket_core::question::review::verdict(q).is_some()
-                    && q.evidence
-                        .iter()
-                        .any(|item| std::path::Path::new(item) == relative)
+                    && question::review::verdict(q).is_some()
+                    && q.evidence.iter().any(|item| Path::new(item) == relative)
             })
         {
             continue;
@@ -193,181 +200,107 @@ fn unreported<'a>(
 
 pub(super) fn observe<'a>(
     repo: &'a Repository,
-    main: &std::path::Path,
+    main: &Path,
     evidence: &Evidence<'_>,
-    live: Option<&BTreeSet<String>>,
     pulls: (Option<&BTreeSet<String>>, Option<&'static str>),
     owns: &dyn Fn(&str) -> bool,
-    slots: &docket_core::stalled::Slotted,
+    slots: &Slotted,
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
-    observe_with(
-        repo,
-        main,
-        evidence,
-        live,
-        pulls,
-        owns,
-        docket_core::stalled::board_account_slotted(repo, evidence, jiff::Timestamp::now(), slots),
-    )
+    observe_at(repo, main, evidence, pulls, owns, slots, Timestamp::now())
 }
 
 #[cfg(test)]
 pub(super) fn observe_at_secs<'a>(
     repo: &'a Repository,
-    main: &std::path::Path,
+    main: &Path,
     evidence: &Evidence<'_>,
-    live: Option<&BTreeSet<String>>,
+    _live: Option<&BTreeSet<String>>,
     pulls: (Option<&BTreeSet<String>>, Option<&'static str>),
     owns: &dyn Fn(&str) -> bool,
     now_secs: i64,
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
-    observe_with(
+    observe_at(
         repo,
         main,
         evidence,
-        live,
         pulls,
         owns,
-        docket_core::stalled::board_account_at_secs(repo, evidence, now_secs),
+        &Slotted::new(),
+        Timestamp::from_second(now_secs).unwrap_or_else(|_| Timestamp::now()),
     )
 }
 
-fn observe_with<'a>(
+fn observe_at<'a>(
     repo: &'a Repository,
-    main: &std::path::Path,
+    main: &Path,
     evidence: &Evidence<'_>,
-    live: Option<&BTreeSet<String>>,
     (branches, skip): (Option<&BTreeSet<String>>, Option<&'static str>),
     owns: &dyn Fn(&str) -> bool,
-    (states, mut stale_holds): (BTreeMap<String, Accounted>, Vec<StaleHold>),
+    slots: &Slotted,
+    now: Timestamp,
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
-    stale_holds.retain(|hold| owns(&hold.id));
-    let has_clearable = stale_holds.iter().any(|hold| hold.clearable == Some(true));
-    let mut board = Board {
-        availability: if has_clearable {
-            Availability::Work
-        } else {
-            Availability::Empty
-        },
-        stale_holds,
-        ..Board::default()
-    };
-    record_attention(&mut board, &states, skip, owns);
+    let mut states = BTreeMap::new();
+    let mut board = Board::default();
+    for ticket in repo
+        .list(None, None)
+        .into_iter()
+        .filter(|ticket| owns(&ticket.id))
+    {
+        let id = ticket.id.as_str();
+        if ticket.ticket_type == TicketType::Epic
+            && let Some(children) = repo.finished_epic(id)
+        {
+            board.finished_epics.push(Finished {
+                id,
+                title: &ticket.title,
+                children,
+            });
+            board.availability = Availability::Work;
+        }
+        if let Some(state) = card_observation(repo, ticket, evidence, slots, now) {
+            let reason = match &state {
+                Accounted::TurnEnded { .. }
+                | Accounted::BuildBlocked { .. }
+                | Accounted::BuildError { .. }
+                | Accounted::AgentDead { .. } => Some(skip),
+                Accounted::GateStalled { .. }
+                | Accounted::UsageLimit { .. }
+                | Accounted::Stalled { .. } => Some(None),
+                Accounted::Building { .. }
+                | Accounted::Asked { .. }
+                | Accounted::Held { .. }
+                | Accounted::InReview { .. }
+                | Accounted::WaitingForSlot { .. }
+                | Accounted::BlockedBy { .. } => None,
+            };
+            if let Some(reason) = reason {
+                let row = Stop {
+                    id: id.into(),
+                    state: state.clone(),
+                    reason,
+                };
+                if reason.is_some() {
+                    board.skipped_builds.push(row);
+                } else {
+                    board.needs_attention.push(row);
+                }
+                board.availability = Availability::Work;
+            }
+            states.insert(id.into(), state);
+        } else if ticket.column() == Column::Ready && !slots.contains_key(id) {
+            match question::design_wait(ticket, evidence.questions)? {
+                Some("pending") => {}
+                Some(why) => {
+                    board.needs_design.push(Design { id, why });
+                    board.availability = Availability::Work;
+                }
+                None => board.availability = Availability::Work,
+            }
+        }
+    }
     match unreported(repo, main, evidence, branches, &board.skipped_builds, owns) {
         Ok(rows) => board.unreported = Some(rows),
         Err(reason) => board.unreported_reason = Some(reason),
     }
-    let facts = output::Facts::observed(repo, evidence)?;
-    let mut queued = BTreeSet::new();
-    for ticket in repo.ready_go_with_live(None, None, Some(live.unwrap_or(&BTreeSet::new()))) {
-        if !owns(&ticket.id) || (live.is_none() && !facts.available_offline(repo, ticket)) {
-            continue;
-        }
-        let id = ticket.id.as_str();
-        queued.insert(id);
-        match facts.pickup(ticket) {
-            Pickup::Unclaimed => board.availability = Availability::Work,
-            Pickup::NeedsDesign => {
-                if let Some(why) = facts.design(ticket).filter(|why| *why != "pending") {
-                    board.needs_design.push(Design { id, why });
-                    board.availability = Availability::Work;
-                }
-            }
-            Pickup::Building
-            | Pickup::TurnEnded
-            | Pickup::BuildBlocked
-            | Pickup::BuildError
-            | Pickup::Held
-            | Pickup::InReview
-            | Pickup::WaitingOnYou
-            | Pickup::WaitingForUndo
-            | Pickup::WaitingForSlot
-            | Pickup::Granted
-            | Pickup::Paused
-            | Pickup::Map => {}
-        }
-    }
-    if repo.ready_with_live(None, None, live).iter().any(|ticket| {
-        owns(&ticket.id)
-            && repo.pause_for(&ticket.id).is_none()
-            && ticket.status() == Status::Open
-            && facts.design(ticket).is_none()
-            && !queued.contains(ticket.id.as_str())
-    }) {
-        board.availability = Availability::Work;
-    }
-    for ticket in repo.list(None, None) {
-        let id = ticket.id.as_str();
-        if !owns(id) {
-            continue;
-        }
-        let title = ticket.title.as_str();
-        if ticket.ticket_type == TicketType::Epic {
-            if let Some(children) = repo.finished_epic(id) {
-                board.finished_epics.push(Finished {
-                    id,
-                    title,
-                    children,
-                });
-                board.availability = Availability::Work;
-            }
-            continue;
-        }
-        if repo.pause_for(id).is_some()
-            || !matches!(ticket.status(), Status::Open | Status::Deferred)
-            || !matches!(ticket.decision(), Decision::Go(Approval::Own { .. }))
-            || queued.contains(id)
-            || live.is_some_and(|ids| ids.contains(id))
-        {
-            continue;
-        }
-        let (root, why) = match states.get(id) {
-            Some(Accounted::BlockedBy { .. }) if ticket.status() == Status::Open => continue,
-            Some(Accounted::Stalled { root, why }) => (root.clone(), why.clone()),
-            _ => (id.to_owned(), "Not eligible for ready --go".into()),
-        };
-        board.go_outside_queue.push(Outside {
-            id,
-            title,
-            status: ticket.status(),
-            go: true,
-            blocked_by: &ticket.blocked_by,
-            root,
-            why,
-        });
-    }
     Ok((states, board))
-}
-
-fn record_attention(
-    board: &mut Board<'_>,
-    states: &BTreeMap<String, Accounted>,
-    skip: Option<&'static str>,
-    owns: &dyn Fn(&str) -> bool,
-) {
-    for (id, state) in states {
-        if !owns(id) {
-            continue;
-        }
-        match state {
-            Accounted::TurnEnded { .. }
-            | Accounted::BuildBlocked { .. }
-            | Accounted::BuildError { .. }
-            | Accounted::AgentDead { .. } => board.stopped_build(id, state, skip),
-            // A live build stuck on the gate or stopped on a usage limit cannot be explained away by an unread PR.
-            Accounted::GateStalled { .. } | Accounted::UsageLimit { .. } => {
-                board.stopped_build(id, state, None);
-            }
-            Accounted::Building { .. }
-            | Accounted::Asked { .. }
-            | Accounted::Held { .. }
-            | Accounted::InReview { .. }
-            | Accounted::WaitingForSlot { .. }
-            | Accounted::Map { .. }
-            | Accounted::WaitingForUndo
-            | Accounted::Paused
-            | Accounted::BlockedBy { .. }
-            | Accounted::Stalled { .. } => {}
-        }
-    }
 }

@@ -1,11 +1,11 @@
 mod ages;
 mod args;
 mod board_events;
+mod board_report;
 mod capacity;
 mod catalog;
 mod check;
 mod checkins;
-mod column_preview;
 mod connect;
 mod consumer_contract;
 mod doc;
@@ -18,7 +18,6 @@ mod instruction;
 mod message;
 mod model_defaults;
 mod output;
-mod parked_hold;
 mod pull;
 mod question;
 mod registry;
@@ -28,7 +27,6 @@ mod slots;
 mod stalled;
 mod steps;
 mod ticket_rules;
-mod ticket_state;
 mod ui;
 mod wait_report;
 mod work_branch;
@@ -157,7 +155,6 @@ fn warns_about_window(path: &str) -> bool {
             | "repo review-routing"
             | "contract"
             | "ticket-state"
-            | "column preview"
             | "connect"
             | "connect end"
     ) && !path.starts_with("ui ")
@@ -167,7 +164,7 @@ fn needs_window(args: &Args<'_>) -> bool {
     matches!(
         args.cmd.path,
         "question new" | "step create" | "instruction abandon"
-    ) || (args.cmd.path == "hold" && !args.options.contains_key("--list"))
+    )
 }
 
 fn agy_session_hook(input: &[String]) -> io::Result<bool> {
@@ -299,8 +296,8 @@ fn command_error(cmd: &catalog::Command, needs_setup: bool, error: CliError) -> 
     }
 }
 
-/// After a command that can give Go or change ticket text, score what is due
-/// for an opted-in project. Go has already succeeded; scoring never fails it.
+/// After ticket writes or checks, score Ready work for opted-in projects.
+/// The command has already completed; scoring does not change its result.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);
@@ -312,19 +309,15 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     if args.cmd.path.starts_with("column ") {
         let root = write::checkout(&args, input)?;
         match args.cmd.path {
-            "column preview" => column_preview::run(&root, args.json)?,
-            "column switch" => column_preview::switch(&root, &args)?,
             "column wait" | "column clear" => board_events::command::run(&root, &args)?,
             _ => return Err(usage("unknown column command").into()),
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
-        && !args.options.contains_key("--migrate")
-        && !args.options.contains_key("--clear");
-    let go_queue = args.cmd.path == "ready" && args.options.contains_key("--go");
+    let scores = matches!(args.cmd.path, "update" | "new" | "check");
+    let ready = args.cmd.path == "ready";
     let code = command(args, input)?;
-    if go_queue && code == ExitCode::SUCCESS {
+    if ready && code == ExitCode::SUCCESS {
         consumer_contract::warn_once();
     }
     if scores && let Ok(root) = Repository::discover(&env::current_dir()?) {
@@ -371,9 +364,6 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 }
                 writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
             }
-        }
-        Job::Write if args.cmd.path == "triage" => {
-            ages::triage(&checkout()?, &args)?;
         }
         Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
             capacity::set(&args)?;
@@ -422,7 +412,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             return wait_report::read(&args).map(|()| ExitCode::SUCCESS);
         }
         Job::Read if args.cmd.path == "ticket-state" => {
-            ticket_state::run(args.options.contains_key("--all-projects"), json)?;
+            board_report::run(args.options.contains_key("--all-projects"), json)?;
         }
         Job::Read => read(&args)?,
     }
@@ -470,13 +460,11 @@ fn coordinator(json: bool) -> Result<(), CliError> {
 
 fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a str>> {
     let scope = args.options.get("--scope").copied();
-    if let Some(id) = scope {
-        if args.cmd.path == "ready" && !args.options.contains_key("--go") {
-            return Err(usage("--scope requires --go"));
-        }
-        if id != "repo" && repo.initiative(id) != Some(id) {
-            return Err(usage("--scope requires a top-level epic ID or repo"));
-        }
+    if let Some(id) = scope
+        && id != "repo"
+        && repo.initiative(id) != Some(id)
+    {
+        return Err(usage("--scope requires a top-level epic ID or repo"));
     }
     Ok(scope)
 }
@@ -514,16 +502,6 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
         return output::repo_status(&label, next, args.json).map_err(CliError::Stdout);
     }
     let repository = Repository::load(&root)?;
-    if repository.board_active()
-        && args.cmd.path == "ready"
-        && ["--go", "--unmarked", "--unclaimed"]
-            .iter()
-            .any(|flag| args.options.contains_key(flag))
-    {
-        return Err(
-            usage("this project uses the board; use docket ready or docket capacity").into(),
-        );
-    }
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();
@@ -544,24 +522,10 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             status,
             ticket_type,
             scope,
-            match args.cmd.path {
-                "ready"
-                    if args.options.contains_key("--unclaimed")
-                        && !args.options.contains_key("--go") =>
-                {
-                    return Err(usage("--unclaimed requires --go").into());
-                }
-                "ready" if args.options.contains_key("--unmarked") => {
-                    if args.options.contains_key("--go") {
-                        return Err(usage("Choose either --go or --unmarked").into());
-                    }
-                    output::List::Unmarked
-                }
-                "ready" if args.options.contains_key("--go") => output::List::Go {
-                    unclaimed: args.options.contains_key("--unclaimed"),
-                },
-                "ready" => output::List::Ready,
-                _ => output::List::All,
+            if args.cmd.path == "ready" {
+                output::List::Ready
+            } else {
+                output::List::All
             },
             args.json,
         ),

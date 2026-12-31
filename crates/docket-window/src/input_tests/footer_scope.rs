@@ -1,7 +1,7 @@
 use super::{COMPLETE, Session};
 use crate::{Shell, model::Model};
 use docket_core::{
-    Repository, Role,
+    Repository,
     coordinator::global::Global,
     herdr::{Build, Snapshot, Turn},
 };
@@ -13,10 +13,6 @@ const EPIC: &str = "docket-map";
 const RUNNING: &str = "7 running in all projects";
 const LIMIT: &str = "Limit for all projects: 10";
 const LONG_TITLE: &str = "Keep keyboard focus on the last active project when switching workspaces";
-
-fn repo(root: &Path, prefix: &str) -> Repository {
-    repo_with_title(root, prefix, "Atlas release")
-}
 
 fn repo_with_title(root: &Path, prefix: &str, title: &str) -> Repository {
     let tickets = root.join("tickets");
@@ -70,16 +66,13 @@ fn fixture(width: f32) -> Session {
 
 fn fixture_with_title(width: f32, title: &str) -> Session {
     let (shell, dir) = footer_fixture(title);
-    Session::with_shell(shell, dir, width, 684.)
+    Session::with_shell(shell, dir, width, 684.).on_list()
 }
 
 fn footer_fixture(title: &str) -> (Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("docket");
     let mut repo = repo_with_title(&root, "docket", title);
-    for id in ["docket-map.1", "docket-map.2"] {
-        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
-    }
     repo.repo_limit = Some(3);
     let mut model = Model::default();
     model.add_repo(repo);
@@ -164,32 +157,6 @@ fn one_row(s: &mut Session, labels: &[&str]) {
             "{label}: off the footer row"
         );
         left = bounds.right();
-    }
-}
-
-#[test]
-fn stuck_button_opens_home_without_changing_project_scope() {
-    for all in [false, true] {
-        let mut s = fixture(1198.);
-        let other = repo(&s.dir.path().join("atlas"), "atlas");
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.model.as_mut().unwrap().add_repo(other);
-            shell.view_all(docket_core::graph::State::Ready, cx);
-            if all {
-                shell.show_all().unwrap();
-            }
-            shell.navigate(crate::Event::ShowTriage, cx);
-        });
-        s.draw();
-        assert_ne!(s.state().screen, "List");
-        assert_eq!(s.state().all_projects, all);
-        hover(&mut s, "2 stuck", "Open Home at the top");
-        s.hit("2 stuck");
-        assert_eq!(s.state().tickets, "Home");
-        assert_eq!(s.state().all_projects, all);
-        s.bounds("Home Stuck 2");
-        s.bounds("Home number docket-map.1");
-        s.bounds("Home number docket-map.2");
     }
 }
 
@@ -494,16 +461,17 @@ fn capacity_condenses_only_when_the_row_runs_out_of_room() {
     if !isolated("capacity_condenses_only_when_the_row_runs_out_of_room") {
         return;
     }
-    let mut s = coordinator_fixture(859., false, false, "docket-map.5");
+    let mut s = coordinator_fixture(1198., false, false, "docket-map.5");
     assert!(checkins_text(&mut s));
-    let boundary = (658..859)
+    let boundary = (658..1198)
         .rev()
         .find(|&width| {
             resize(&mut s, width);
             !checkins_text(&mut s)
         })
         .expect("the coordinator action and the stalled chip leave too little room by 658 px");
-    assert!(s.visible("1 running"));
+    let running = s.bounds("running status");
+    assert!(running.right() <= s.bounds("build indicator").left());
     hover(
         &mut s,
         "running status",
@@ -518,7 +486,6 @@ fn capacity_condenses_only_when_the_row_runs_out_of_room() {
     super::kit::key(&mut s, "escape");
     resize(&mut s, boundary.saturating_add(1));
     assert!(checkins_text(&mut s));
-    assert!(!s.visible("1 running"));
     resize(&mut s, boundary);
     hide_stalled(&mut s);
     assert!(
@@ -672,7 +639,7 @@ fn capacity_has_scope_at_both_footer_widths() {
         one_row(
             &mut s,
             &[
-                "Start repo coordinator + chat",
+                "coordinator status",
                 "2 stuck",
                 running,
                 limit,

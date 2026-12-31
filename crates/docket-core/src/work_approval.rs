@@ -252,6 +252,11 @@ impl Incomplete {
     }
 }
 
+pub(crate) fn needs_proposal(ticket: &crate::Ticket) -> bool {
+    ticket.status() != crate::Status::Closed
+        && (!ticket.is_backlogged() || !crate::backlog::decided(ticket))
+}
+
 #[must_use]
 pub fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
     let (verdict, visual_line_error) = inspect(ticket);
@@ -276,13 +281,6 @@ pub(crate) fn require_visual_line(ticket: &crate::Ticket) -> std::io::Result<()>
         }));
     }
     Ok(())
-}
-
-/// Only replace a stale approval refusal when the locked ticket lacks answers.
-pub(crate) fn stale_form(ticket: &crate::Ticket) -> Option<Incomplete> {
-    let mut problem = incomplete(ticket)?;
-    problem.stale = true;
-    matches!(problem.gaps.first(), Some(Gap::Missing(_))).then_some(problem)
 }
 
 /// Approved work may have legacy gaps. A Specified edit must still be

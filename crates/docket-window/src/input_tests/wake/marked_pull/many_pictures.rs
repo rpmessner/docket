@@ -60,10 +60,35 @@ fn large_body(id: &str, pin: &str) -> String {
 }
 
 fn open_pictures_for_range_label() -> Session {
-    // At this window height the Pictures viewport shows three rows plus 8 px.
-    let (mut s, _store, _, text) = fixture(658, false, 981., large_proposal, large_body);
+    use gpui::{px, size};
+    const START_HEIGHT: u16 = 920;
+    let (mut s, _store, _, text) = fixture(
+        658,
+        false,
+        f32::from(START_HEIGHT),
+        large_proposal,
+        large_body,
+    );
     refresh(&mut s, &text);
     s.hit("View 10 changes");
+    s.draw();
+    let first = u32::from(s.bounds("Open comparison 1").top());
+    let second = u32::from(s.bounds("Open comparison 2").top());
+    let row = second.saturating_sub(first);
+    // The card's action row is inset by 12px padding and its 1px border.
+    let top = first.saturating_sub(13);
+    let footer = u32::from(s.bounds("Showing 1–4 of 10").top());
+    let outside = u32::from(START_HEIGHT).saturating_sub(footer.saturating_sub(top));
+    let height = outside
+        .saturating_add(row.saturating_mul(3))
+        .saturating_add(8);
+    let height = px(f32::from(u16::try_from(height).expect("fixture height")));
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            w.resize(size(px(658.), height));
+            w.bounds_changed(cx);
+        })
+        .unwrap();
     s.draw();
     s
 }
@@ -77,7 +102,10 @@ fn assert_range_label(s: &mut Session, expected: &str) {
             .find(|name| name.starts_with("Showing "))
             .cloned()
     });
-    assert_eq!(label.as_deref(), Some(expected));
+    let label = label.expect("the list displays its range");
+    let panel = s.bounds("Pull request changes");
+    let footer = s.bounds(&label);
+    assert_eq!(label, expected, "panel {panel:?}, footer {footer:?}");
 }
 
 #[test]

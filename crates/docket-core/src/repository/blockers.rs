@@ -15,12 +15,7 @@ pub struct ForeignBlocker {
     #[serde(skip)]
     pub title: Option<String>,
     #[serde(skip)]
-    pub(crate) decision: Option<crate::Decision>,
-    #[serde(skip)]
     pub epic: Option<(String, String)>,
-    /// The root's ancestors in its own repo, nearest first.
-    #[serde(skip)]
-    pub lineage: Vec<String>,
 }
 
 impl Ticket {
@@ -50,26 +45,6 @@ fn read(root: &Path) -> Result<Repository, RepositoryError> {
     crate::capacity::lock_shared_within(&lock, crate::capacity::READ_LOCK_WAIT)
         .map_err(|e| io(&common, e))?;
     Repository::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))
-}
-
-impl Repository {
-    /// Ancestor epics of a ticket here, nearest first. Unknown ids have none.
-    pub(crate) fn lineage(&self, id: &str) -> Vec<String> {
-        self.get(id).map_or_else(Vec::new, |t| lineage(self, t))
-    }
-}
-
-fn lineage(repo: &Repository, ticket: &Ticket) -> Vec<String> {
-    let mut seen = BTreeSet::new();
-    let mut ids = Vec::new();
-    let mut parent = ticket.parent.as_deref();
-    while let Some(id) = parent
-        && seen.insert(id)
-    {
-        ids.push(id.to_owned());
-        parent = repo.get(id).and_then(|t| t.parent.as_deref());
-    }
-    ids
 }
 
 #[derive(Default)]
@@ -142,16 +117,14 @@ impl Catalog {
                 .map(|t| (r, t))
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
-        let (status, decision, title, epic, lineage, error) = match blocker {
+        let (status, title, epic, error) = match blocker {
             Ok((r, t)) => (
                 Some(t.status()),
-                Some(t.decision().clone()),
                 Some(t.title.clone()),
                 t.blocking_epic(r).map(|e| (e.id.clone(), e.title.clone())),
-                lineage(r, t),
                 None,
             ),
-            Err(reason) => (None, None, None, None, Vec::new(), Some(reason)),
+            Err(reason) => (None, None, None, Some(reason)),
         };
         ForeignBlocker {
             id: id.to_owned(),
@@ -159,10 +132,8 @@ impl Catalog {
             status,
             error,
             label,
-            decision,
             title,
             epic,
-            lineage,
         }
     }
     fn cycle(&self, local: &Repository, start: &Ticket) -> bool {
@@ -185,43 +156,6 @@ impl Catalog {
     }
 }
 impl Repository {
-    pub(super) fn configured_ask_root(id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
-        let catalog = Catalog::configured(roots, BTreeSet::new());
-        let Ok(repo) = catalog.target(id) else {
-            return None;
-        };
-        Some(repo.root.clone())
-    }
-    pub(super) fn configured_target(
-        &self,
-        id: &str,
-        roots: &[PathBuf],
-    ) -> Option<(PathBuf, Status)> {
-        let catalog = Catalog::load(&self.root, roots);
-        let Ok(repo) = catalog.target(id) else {
-            return None;
-        };
-        Some((repo.root.clone(), repo.get(id)?.status()))
-    }
-    pub(super) fn configured_statuses<'a>(
-        &self,
-        ids: BTreeSet<&'a str>,
-        roots: &[PathBuf],
-    ) -> BTreeMap<&'a str, Status> {
-        if ids.is_empty() {
-            return BTreeMap::new();
-        }
-        let catalog = Catalog::load(&self.root, roots);
-        ids.into_iter()
-            .filter_map(|id| {
-                let Ok(repo) = catalog.target(id) else {
-                    return None;
-                };
-                Some((id, repo.get(id)?.status()))
-            })
-            .collect()
-    }
-
     pub(super) fn foreign(&self, id: &str) -> bool {
         let Some((prefix, _)) = id.split_once('-') else {
             return false;
@@ -287,9 +221,7 @@ impl Repository {
     }
     #[must_use]
     pub fn blocker_closed(&self, ticket: &Ticket, id: &str) -> bool {
-        if self.board_active()
-            && let Some(blocker) = self.get(id)
-        {
+        if let Some(blocker) = self.get(id) {
             return blocker.column() == crate::column::Column::Done
                 || (!blocker.on_board() && blocker.status() == Status::Closed);
         }

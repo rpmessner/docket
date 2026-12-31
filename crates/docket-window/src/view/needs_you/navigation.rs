@@ -7,7 +7,7 @@ use gpui::{
 impl Shell {
     pub(super) fn desk_item_navigation(
         &self,
-        [questions, steps, pulls, go]: [usize; 4],
+        [questions, steps, pulls, _]: [usize; 4],
         (total, unread): (usize, usize),
         t: Theme,
         cx: &Context<Self>,
@@ -26,7 +26,6 @@ impl Shell {
                 Some(Kind::Question) => questions,
                 Some(Kind::Step) => steps,
                 Some(Kind::Pull) => pulls,
-                Some(Kind::Go) => go,
                 Some(Kind::Mail) => unread,
             };
             format!("{queue} · {count}")

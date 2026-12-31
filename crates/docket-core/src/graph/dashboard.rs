@@ -153,7 +153,6 @@ pub fn projects(repo: &Repository, live: Option<&BTreeSet<String>>) -> Vec<Proje
 
 #[derive(Clone, Copy, Debug)]
 pub enum Unreadable {
-    Hold,
     Question,
 }
 
@@ -163,20 +162,13 @@ impl Unreadable {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Hold => crate::pickup::HOLD_UNREADABLE,
             Self::Question => "Question unreadable",
         }
     }
 
     #[must_use]
-    pub fn for_ticket(repo: &Repository, ticket: &Ticket, question: bool) -> Option<Self> {
-        if ticket.status() == Status::Closed {
-            None
-        } else if repo.unreadable_hold(&ticket.id) {
-            Some(Self::Hold)
-        } else {
-            question.then_some(Self::Question)
-        }
+    pub fn for_ticket(ticket: &Ticket, question: bool) -> Option<Self> {
+        (ticket.status() != Status::Closed && question).then_some(Self::Question)
     }
 }
 
@@ -187,8 +179,8 @@ pub struct BoardWaits {
 }
 
 impl BoardWaits {
-    fn unreadable(&self, repo: &Repository, ticket: &Ticket) -> Option<Unreadable> {
-        Unreadable::for_ticket(repo, ticket, self.unreadable_questions.contains(&ticket.id))
+    fn unreadable(&self, ticket: &Ticket) -> Option<Unreadable> {
+        Unreadable::for_ticket(ticket, self.unreadable_questions.contains(&ticket.id))
     }
 }
 
@@ -198,7 +190,7 @@ fn lane(
     live: Option<&BTreeSet<String>>,
     waits: &BoardWaits,
 ) -> State {
-    if waits.slots.contains_key(&ticket.id) || waits.unreadable(repo, ticket).is_some() {
+    if waits.slots.contains_key(&ticket.id) || waits.unreadable(ticket).is_some() {
         State::Blocked
     } else {
         super::state(repo, ticket, live)
@@ -289,7 +281,6 @@ pub fn project_board<'a>(
 
 fn wait_detail(
     id: &str,
-    owner: bool,
     slot: Option<&crate::capacity::SlotWait>,
 ) -> Option<(String, Option<String>)> {
     let label = match slot {
@@ -297,7 +288,6 @@ fn wait_detail(
         Some(crate::capacity::SlotWait::LimitReached | crate::capacity::SlotWait::InLine) => {
             "Waiting for a slot"
         }
-        None if owner => return Some((format!("{id} · Waiting on you"), None)),
         None => return None,
     };
     Some((format!("{id} · {label}"), Some(label.into())))
@@ -307,7 +297,6 @@ fn card<'a>(
     repo: &Repository,
     ticket: &'a Ticket,
     state: State,
-    live: Option<&BTreeSet<String>>,
     waits: &BoardWaits,
     unblocks: usize,
 ) -> Card<'a> {
@@ -317,18 +306,17 @@ fn card<'a>(
         .filter(|id| !repo.blocker_closed(ticket, id))
         .map(|id| ticket.blocker_label(id))
         .collect();
-    let owner_wait = repo.owner_hold(&ticket.id, live).is_some();
     let slot_wait = waits.slots.get(&ticket.id);
-    let unreadable = waits.unreadable(repo, ticket);
+    let unreadable = waits.unreadable(ticket);
     let (detail, compact) = if unreadable.is_some() {
         (format!("{} · {}", ticket.id, Unreadable::STATUS), None)
     } else {
-        wait_detail(&ticket.id, owner_wait, slot_wait)
+        wait_detail(&ticket.id, slot_wait)
             .unwrap_or_else(|| detail(ticket, state, &blockers, unblocks))
     };
     Card {
         ticket,
-        waiting: owner_wait || slot_wait.is_some() || unreadable.is_some(),
+        waiting: slot_wait.is_some() || unreadable.is_some(),
         unreadable,
         detail,
         compact,
@@ -344,7 +332,7 @@ pub fn project_board_with_waits<'a>(
     scope: Scope<'_>,
     waits: &BoardWaits,
 ) -> Dashboard<'a> {
-    build_board(repo, live, scope, waits, headers(), |ticket| {
+    build_board(repo, scope, waits, headers(), |ticket| {
         Lane::Tickets(lane(repo, ticket, live, waits))
     })
 }
@@ -367,9 +355,9 @@ pub fn display_board<'a>(
         Tickets(State::Stalled),
         Tickets(State::Closed),
     ];
-    build_board(repo, live, scope, waits, lanes.map(header), |ticket| {
+    build_board(repo, scope, waits, lanes.map(header), |ticket| {
         let state = super::display_state(repo, ticket, live);
-        if waits.unreadable(repo, ticket).is_some() {
+        if waits.unreadable(ticket).is_some() {
             return Tickets(State::Blocked);
         }
         match (state, waits.slots.get(&ticket.id)) {
@@ -400,7 +388,6 @@ fn count_cells(headers: &mut [Header], cells: &mut [Cell<'_>]) -> (usize, usize)
 
 fn build_board<'a, const LANES: usize>(
     repo: &'a Repository,
-    live: Option<&BTreeSet<String>>,
     scope: Scope<'_>,
     waits: &BoardWaits,
     mut headers: [Header; LANES],
@@ -430,7 +417,7 @@ fn build_board<'a, const LANES: usize>(
         };
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
         cell.cards
-            .push(card(repo, ticket, lane.state(), live, waits, unblocks));
+            .push(card(repo, ticket, lane.state(), waits, unblocks));
     }
     let mut rows = Vec::new();
     let mut finished = Vec::new();

@@ -84,7 +84,6 @@ pub(super) struct RepoView {
     list: gpui::UniformListScrollHandle,
     scroll: crate::control::Scroll,
     desk: Desk,
-    pub(super) go: crate::go::Panel,
 }
 
 #[derive(Clone)]
@@ -126,6 +125,24 @@ impl Default for Desk {
     }
 }
 impl Shell {
+    pub(crate) fn decision_tab_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.decisions_visible() || event.keystroke.key != "tab" {
+            return;
+        }
+        if event.keystroke.modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     pub(super) fn pane(&mut self, event: Event) -> Result<(), String> {
         if self.watched() && event != Event::Decisions {
             return Err("Watched for pull requests only.".into());
@@ -161,15 +178,8 @@ impl Shell {
         use navigation::Event as Nav;
         self.desk.step_preview.clear();
         let reading = self.desk.layout.reading();
-        let from_go = self.desk.decision == navigation::State::GoReading;
-        if from_go
-            && !next.drawer()
-            && let Ok(closed) = navigation::step(self.desk.decision, Nav::Close)
-        {
-            self.desk.decision = closed.to;
-        }
         let from_card = !next.drawer() && std::mem::take(&mut self.desk.return_to_decisions);
-        let pane = if (from_go || from_card) && event == Nav::Close && !next.drawer() {
+        let pane = if from_card && event == Nav::Close && !next.drawer() {
             Event::Decisions
         } else if event == Nav::Switch {
             if !reading {
@@ -215,9 +225,6 @@ impl Shell {
         }
         if self.screen.document() {
             return Some("Ticket".into());
-        }
-        if self.desk.decision == navigation::State::GoReading {
-            return Some("Go".into());
         }
         let destination = step(layout, Event::Return).map_or(layout, |next| next.to);
         Some(if destination.narrow() {
@@ -271,22 +278,23 @@ impl Shell {
         let finder = self.finder();
         if finder.graph() {
             self.cancel_gesture();
-            self.graph.dismiss_batch();
             self.graph
                 .apply(navigation::Event::Close, None, &mut self.selected);
             self.graph.invalidate();
         }
         self.search = None;
         let mut desk = take(&mut self.desk);
-        if desk.decision == navigation::State::GoReading
-            && let Ok(next) = navigation::step(desk.decision, navigation::Event::Switch)
-        {
-            desk.decision = next.to;
+        if desk.layout.reading() {
+            // The reader itself isn't saved. Remember the side it would close to.
+            let event = if take(&mut desk.return_to_decisions) {
+                Event::Decisions
+            } else {
+                Event::Return
+            };
+            if let Ok(next) = step(desk.layout, event) {
+                desk.layout = next.to;
+            }
         }
-        self.desk.layout = desk.layout;
-        self.desk.decision = desk.decision;
-        desk.covered_image = None;
-        desk.image_question = None;
         let mut scroll = take(&mut self.scroll);
         self.scroll.notices = take(&mut scroll.notices);
         self.inboxes.insert(root.clone(), take(&mut self.inbox));
@@ -299,7 +307,6 @@ impl Shell {
                 list: take(&mut self.list_scroll),
                 scroll,
                 desk,
-                go: take(&mut self.go),
             },
         );
     }
@@ -312,7 +319,6 @@ impl Shell {
             .and_then(|r| self.inboxes.remove(r))
             .unwrap_or_default();
         if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
-            view.desk.layout = self.desk.layout;
             view.scroll.notices = std::mem::take(&mut self.scroll.notices);
             self.screen = view.finder;
             self.selected = view.epic;
@@ -320,7 +326,7 @@ impl Shell {
             self.list_scroll = view.list;
             self.scroll = view.scroll;
             self.desk = view.desk;
-            self.go = view.go;
+            self.resize_desk();
             self.refresh_evidence();
         } else {
             self.desk.decision = navigation::step(self.desk.decision, event)
@@ -348,10 +354,7 @@ impl Shell {
     ) -> Result<(), String> {
         use navigation::Event as Nav;
         if self.all_projects()
-            && matches!(
-                event,
-                Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowSteps | Nav::ShowGo
-            )
+            && matches!(event, Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowSteps)
         {
             if let Some(id) = target {
                 if matches!(event, Nav::ShowQuestions | Nav::ShowPulls) {
@@ -359,7 +362,7 @@ impl Shell {
                     return Ok(());
                 }
                 // IDs are checkout-local. A missing or ambiguous target needs the chooser.
-                if let Some(index) = self.decision_owner(event, id) {
+                if let Some(index) = self.step_owner(id) {
                     self.change_repo(index);
                     return self.transition(Nav::Switch, None);
                 }
@@ -372,17 +375,17 @@ impl Shell {
         }
         Ok(())
     }
-    fn decision_owner(&self, event: navigation::Event, id: &str) -> Option<usize> {
+    fn step_owner(&self, id: &str) -> Option<usize> {
         let mut hits = self
             .model
             .as_ref()?
             .active_projects()
             .filter_map(|(i, checkout)| {
-                let repo = checkout.readable()?;
-                let found = (event == navigation::Event::ShowSteps
-                    && self.owner_rows(i).iter().any(|step| step.id == id))
-                    || (event == navigation::Event::ShowGo && repo.get(id).is_some());
-                found.then_some(i)
+                checkout.readable()?;
+                self.owner_rows(i)
+                    .iter()
+                    .any(|step| step.id == id)
+                    .then_some(i)
             });
         hits.next().filter(|_| hits.next().is_none())
     }
@@ -404,10 +407,7 @@ impl Shell {
         }
         self.uncover()?;
         if self.decision_image()
-            && matches!(
-                event,
-                Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
-            )
+            && matches!(event, Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls)
         {
             self.viewer = None;
             self.desk.image_question = None;
@@ -447,27 +447,16 @@ impl Shell {
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else if next.to == navigation::State::GoReading {
-            let pick = if self.screen.graph() {
-                Nav::Toggle
-            } else {
-                Nav::Pick
-            };
-            self.apply_transition(pick, target.as_deref())?;
         } else if event == Nav::ShowQuestions
             && target.is_none()
-            && (previous.pulls()
-                || matches!(
-                    previous,
-                    navigation::State::Go | navigation::State::GoReading | navigation::State::Steps
-                ))
+            && (previous.pulls() || previous == navigation::State::Steps)
         {
             if self.desk.preview.is_open() {
                 self.desk.decision = navigation::step(next.to, Nav::Inspect)
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else if !matches!(next.to, navigation::State::Go | navigation::State::Steps) {
+        } else if next.to != navigation::State::Steps {
             if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
                 self.desk.engaged = None;
                 self.desk.question.clone_from(&target);
@@ -496,10 +485,7 @@ impl Shell {
         self.desk.mail.active = false;
         self.desk.results = false;
         self.desk.decision = screen;
-        if matches!(
-            event,
-            Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
-        ) {
+        if matches!(event, Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls) {
             self.desk.needs_you.inspect();
         }
     }
@@ -521,14 +507,8 @@ impl Shell {
             Event::Wide
         });
     }
-    pub(super) fn saved_columns_view(&self) -> bool {
-        let repos = self.ticket_repos();
-        (self.saved_board || (!repos.is_empty() && repos.iter().all(|repo| repo.board_active())))
-            && !self.watched()
-            && (self.home_finder() || self.screen.list() || self.screen.graph())
-    }
     pub(super) fn board_page(&self) -> bool {
-        self.saved_columns_view() && self.settings.is_none() && self.home_finder()
+        !self.watched() && self.settings.is_none() && self.home_finder()
     }
     pub(super) fn decisions_visible(&self) -> bool {
         !self.desk.layout.reading()

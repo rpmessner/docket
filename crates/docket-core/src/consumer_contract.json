@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "consumers": [
     {
       "id": "guard-hook",
@@ -9,23 +9,13 @@
       "must_learn": "the command inventory, JSON refusal codes and guard path keys"
     }
   ],
-  "pickup_values": [
-    "build_blocked", "build_error", "building", "granted", "held", "in_review", "map",
-    "needs_design", "paused", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
-  ],
+  "pickup_values": [],
   "retired_pickup_values": {},
   "guard_paths_keys": [
     "checkout", "config", "data", "data_root", "git_common", "owner_commands", "owner_flags",
     "owner_ui_send", "projects", "projects_local", "settings"
   ],
   "launcher_fields": {
-    "ready --go": [
-      "blocked_by", "body", "close_reason", "closed", "created", "discovered_from", "foreign_blockers",
-      "go", "go_from", "held_by", "hold", "id", "kind", "labels", "parent", "pause", "pickup", "priority",
-      "provenance", "pulls_checked", "related", "send_back", "stage", "stale_claim", "started_by",
-      "status", "supersedes", "title", "type", "unreadable_hold", "why"
-    ],
-    "ready --go[].pause": ["at", "by", "ticket", "until"],
     "branch": ["code_repo", "default_branch", "work_branch"],
     "capacity": ["granted", "ids", "launching", "limit", "next", "remaining", "repo_limit", "repo_running", "running", "status", "total", "waiting"],
     "capacity.granted[]": ["admission", "expires", "id", "job", "ticket"],
@@ -49,7 +39,8 @@
     "contract": ["command_arguments", "commands", "guard_paths_keys", "launcher_fields", "pickup_values", "refusal_codes", "refusal_fields", "result_codes", "scalar_results", "version"],
     "coordinator.*": ["address", "global_address", "reason", "source", "warning"],
     "doc path": ["path"],
-    "hold.*": ["at", "ask_text", "by", "other_open_ask", "reason", "waits_on"],
+    "column wait": ["from", "column", "cause", "actor", "at", "public_reason", "wait_target"],
+    "column clear": ["from", "column", "cause", "actor", "at"],
     "instruction list": ["acceptance", "build", "id", "kind", "reason", "state", "ticket"],
     "instruction list[].build": ["brief", "terminal"],
     "instruction new": ["id"],
@@ -70,7 +61,6 @@
     "model-defaults show.next.*.model": ["harness", "id", "label", "name"],
     "model-defaults set": ["next", "saved", "version"],
     "new": ["id"],
-    "pause": ["at", "by", "ticket", "until"],
     "pull check-body": ["complete", "gaps", "version"],
     "pull check-body.gaps[]": ["item", "reason", "subject"],
     "pull checkout": ["checkout", "reason"],
@@ -144,13 +134,14 @@
     "branch": ["--json"],
     "capacity": ["--json"],
     "capacity report": ["--by-project", "--json", "--since", "--until"],
-    "check": ["--all", "--clean-closed", "--json"],
+    "check": ["--all", "--json"],
     "close": ["--reason"],
     "contract": ["--json"],
     "coordinator": ["--json"],
     "doc path": ["--json", "--next"],
     "guard paths": ["--json"],
-    "hold": ["--json", "--list", "--reason", "--waits-on"],
+    "column wait": ["--json", "--reason", "--waits-on"],
+    "column clear": ["--json"],
     "instruction check": ["--json"],
     "instruction list": ["--json"],
     "instruction new": ["--actor", "--json", "--round", "--stop", "--terminal", "--text"],
@@ -166,7 +157,6 @@
     "model-defaults show": ["--json"],
     "new": ["--body", "--discovered-from", "--json", "--owner-request", "--type"],
     "note": ["--actor"],
-    "pause": ["--json", "--owner", "--until"],
     "pull check-body": ["--json"],
     "pull checkout": ["--json"],
     "pull sent-back": ["--json"],
@@ -175,12 +165,10 @@
     "question ls": ["--json"],
     "question new": ["--ask", "--design-options", "--evidence", "--json", "--kind", "--one-ask", "--option", "--recommend", "--recommendation", "--supersedes", "--ticket", "--title"],
     "question show": ["--json"],
-    "ready": ["--go", "--json", "--scope"],
-    "release": ["--json"],
+    "ready": ["--json", "--scope"],
     "repo review-routing": ["--json"],
     "repo rules": ["--json", "--pull"],
     "repo status": ["--json"],
-    "resume": ["--json", "--owner"],
     "settings rule-copy": ["--json"],
     "settings show": ["--json"],
     "show": ["--json"],
@@ -203,7 +191,8 @@
   "command_arguments": {
     "close": ["TICKET"],
     "doc path": ["KIND TICKET"],
-    "hold": ["TICKET", "(none with --list)"],
+    "column wait": ["TICKET"],
+    "column clear": ["TICKET"],
     "instruction check": ["TICKET..."],
     "instruction list": ["[TICKET]"],
     "instruction new": ["TICKET"],
@@ -214,16 +203,13 @@
     "model-defaults set": ["KEY=VALUE..."],
     "new": ["TITLE"],
     "note": ["TICKET TEXT"],
-    "pause": ["TICKET"],
     "pull check-body": ["FILE BASE HEAD [TICKET...]"],
     "pull checkout": ["URL"],
     "pull sent-back": ["URL"],
     "pull show": ["URL"],
     "pull verify-design": ["DESIGN_LINE"],
     "question show": ["ID"],
-    "release": ["TICKET"],
     "repo rules": ["TICKET"],
-    "resume": ["TICKET"],
     "settings rule-copy": ["TICKET"],
     "show": ["TICKET"],
     "slot ask": ["TICKET fix_round|resume|step_up|after_pick"],
@@ -240,9 +226,7 @@
     "update": ["TICKET"]
   },
   "scalar_results": {
-    "doc path (without --json)": "plain path followed by a newline",
-    "release --json": "ticket ID as a JSON string",
-    "resume --json": "ticket ID as a JSON string"
+    "doc path (without --json)": "plain path followed by a newline"
   },
   "refusal_fields": ["code", "message"],
   "refusal_codes": [

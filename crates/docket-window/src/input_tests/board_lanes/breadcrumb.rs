@@ -27,6 +27,28 @@ fn reload_graph(s: &mut Session) {
 #[test]
 fn jump_to_epic() {
     let mut s = graph(1198.);
+    let root = s.dir.path().join("docket");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // The jump menu travels within one category. Keep all six epics active
+    // after reload, while only the first epic supplies the live animation.
+    for id in [
+        "docket-q4a.18",
+        "docket-dnc.37.18",
+        "docket-k6f.18",
+        "docket-v2z.17",
+        "docket-m8p.18",
+        "docket-h3j.17",
+    ] {
+        start_card(&root, id);
+    }
+    reload_graph(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
         shell.desk.layout = crate::desk::State::SplitTickets;
         shell.live = Some([String::from("docket-q4a.18")].into());
@@ -291,13 +313,12 @@ fn graph_counts_follow_the_shared_status_order() {
         let mut s = graph(width);
         s.draw();
         let order = [
-            "Building",
-            "Finishing up",
-            "On deck",
+            "Backlog",
+            "Ready",
+            "In progress",
+            "Review",
             "Blocked",
-            "Stuck",
             "Done",
-            "Needs your approval",
         ]
         .map(|label| {
             let b = s.bounds(&format!("Graph count {label}"));

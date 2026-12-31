@@ -6,7 +6,6 @@ mod checkins;
 mod connection;
 mod control;
 mod issue_chat;
-mod jev;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
 macro_rules! hit {
@@ -19,19 +18,16 @@ macro_rules! hit {
     };
 }
 pub(crate) use hit;
-mod backlog;
 mod desk;
 mod display_state;
 mod divider;
 mod drawer;
 mod editor;
-mod epic_park;
 mod epic_progress;
 mod evidence;
 #[cfg(test)]
 #[path = "../../test-support/executable.rs"]
 mod executable;
-mod go;
 mod graph;
 mod history;
 pub mod home;
@@ -45,7 +41,6 @@ pub(crate) fn local_evidence_pill(t: theme::Theme) -> gpui::Div {
         .child(theme::Icon::Monitor.draw(11., t.accent))
         .child("On this machine")
 }
-mod first;
 mod journal;
 mod kit;
 mod list;
@@ -58,7 +53,6 @@ mod number;
 mod open_build;
 mod overview;
 mod paired;
-mod pause;
 mod prose;
 mod pulls;
 mod questions;
@@ -71,7 +65,6 @@ mod server;
 mod shot;
 mod steps;
 mod theme;
-mod triage_page;
 mod update;
 mod view;
 mod viewer;
@@ -97,7 +90,6 @@ struct Shell {
     journal: Option<journal::Journal>,
     scroll: control::Scroll,
     home: home::Home,
-    saved_board: bool,
     size: gpui::Size<gpui::Pixels>,
     scale: f32,
     appearance: Option<docket_platform::Appearance>,
@@ -121,8 +113,6 @@ struct Shell {
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
     graph: graph::Viewport,
-    epic_park: epic_park::Panel,
-    last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
     list_scroll: gpui::UniformListScrollHandle,
@@ -135,11 +125,6 @@ struct Shell {
     inbox: questions::Inbox,
     results: results::Results,
     steps: steps::Panel,
-    go: go::Panel,
-    backlog: backlog::Panel,
-    first: first::Panel,
-    triage_page: triage_page::Panel,
-    pause: pause::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screenshot_mode: paired::mode::State,
@@ -156,7 +141,7 @@ struct Shell {
     open_build: open_build::Builds,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     last_status_builds: Option<display_state::LastBuilds>,
-    recorded_status_stops: std::collections::BTreeMap<String, docket_core::ticket_state::Build>,
+    recorded_status_stops: std::collections::BTreeMap<String, docket_core::board_evidence::Build>,
     status_slots: display_state::Slots,
     builds: Option<Vec<String>>,
     slots: Option<SlotReading>,
@@ -293,7 +278,6 @@ impl Shell {
         Self {
             started,
             alerts: alerts::Alerts::desktop(),
-            saved_board: env::var_os("DOCKET_SAVED_BOARD").is_some_and(|value| value == "1"),
             active,
             chats: issue_chat::Chats::startup(&docket_platform::expand_home("~".into())),
             ..Self::empty(journal)
@@ -322,7 +306,6 @@ impl Shell {
             journal,
             scroll: control::Scroll::default(),
             home: home::Home::default(),
-            saved_board: false,
             size: gpui::Size::default(),
             scale: 1.,
             appearance: None,
@@ -340,8 +323,6 @@ impl Shell {
             views: std::collections::BTreeMap::default(),
             last_write: None,
             graph: graph::Viewport::default(),
-            epic_park: epic_park::Panel::default(),
-            last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,
             list_scroll: gpui::UniformListScrollHandle::default(),
@@ -354,11 +335,6 @@ impl Shell {
             inbox: questions::Inbox::default(),
             results: results::Results::default(),
             steps: steps::Panel::default(),
-            go: go::Panel::default(),
-            backlog: backlog::Panel::default(),
-            first: first::Panel::default(),
-            triage_page: triage_page::Panel::default(),
-            pause: pause::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,
@@ -392,9 +368,7 @@ impl Shell {
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
         // A read already in flight at publication can still contain the open
         // question. Retry before installing, even if the receipt has expired.
-        if self.last_write.is_some_and(|write| write > started)
-            || self.last_batch.is_some_and(|write| write > started)
-        {
+        if self.last_write.is_some_and(|write| write > started) {
             return false;
         }
         self.flush_wheel();
@@ -419,22 +393,6 @@ impl Shell {
         }
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
-        let work_root = self.ledger_work_root().map(std::path::Path::to_owned);
-        self.go.reload(|| {
-            if let Some(root) = &work_root {
-                model
-                    .repos
-                    .iter()
-                    .find(|repo| &repo.root == root)?
-                    .readable()
-            } else {
-                model.repos.get(current?)?.readable()
-            }
-        });
-        for (root, view) in &mut self.views {
-            view.go
-                .reload(|| model.repos.iter().find(|r| &r.root == root)?.readable());
-        }
         self.pulls.configure(&model);
         if current.is_none() {
             self.save_view();
@@ -442,10 +400,9 @@ impl Shell {
         self.connections.observe(&model.routes);
         self.chats.configure(&model, cx);
         self.model = Some(model);
-        self.triage_page.in_turn.remeasure();
         self.refresh_scope();
         self.start_pulls(cx);
-        self.refresh_ready(startup, cx);
+        self.refresh_notices(cx);
         self.repo = current.unwrap_or_default();
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
@@ -462,8 +419,6 @@ impl Shell {
         cx.notify();
         true
     }
-    // A lone Go mark may be the last file event. At the normal live poll
-    // cadence, force a full snapshot only for pending notices.
     async fn wait_for_refresh(
         this: &gpui::WeakEntity<Self>,
         watch: &docket_platform::Watch,
@@ -480,12 +435,9 @@ impl Shell {
             }
             // An ignored or external checkout can vanish or recover without
             // generating a file event in the ticket project.
-            let Ok(Some(links)) = this.update(cx, |shell, _| {
-                if shell.pending_ready() {
-                    return None;
-                }
-                Some(shell.model.as_ref()?.links.clone())
-            }) else {
+            let Ok(Some(links)) =
+                this.update(cx, |shell, _| Some(shell.model.as_ref()?.links.clone()))
+            else {
                 return Ok(());
             };
             if !links.is_empty()
@@ -535,7 +487,6 @@ impl Shell {
                         }
                         if let Some(model) = &mut shell.model {
                             model.set_questions(snapshot);
-                            shell.wake_ready(cx);
                             shell.check_alerts(cx);
                             shell.graph.invalidate();
                             shell.refresh_drawer();
@@ -753,7 +704,7 @@ impl Shell {
                             model.initiatives = initiatives;
                             model.scopes = scopes;
                             model.watched_contacts = watched_contacts;
-                            shell.wake_ready(cx);
+                            shell.refresh_notices(cx);
                             shell.check_ended(cx);
                             cx.notify();
                         } else if cleared
@@ -802,7 +753,7 @@ impl Shell {
     }
 }
 
-pub use go::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
+pub use builds::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
 
 /// Launch the native user interface without requiring a repository in the current directory.
 /// # Errors
@@ -827,7 +778,6 @@ pub fn run_replacement(read_slots: SlotReader) -> io::Result<()> {
 
 fn launch(read_slots: Option<SlotReader>, activate: bool) -> io::Result<()> {
     let path = docket_platform::window_config()?;
-    jev::enable();
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
         docket_platform::prepare_notifications(cx);

@@ -95,18 +95,11 @@ mod tests {
                 "build-limit",
                 "capacity order",
                 "capacity set",
-                "check",
-                "column switch",
-                "first",
-                "go",
                 "model-defaults set",
-                "park",
-                "pause",
                 "project-type",
                 "question answer",
                 "question reopen",
                 "repo add",
-                "resume",
                 "settings change",
                 "settings connect",
                 "settings discard",
@@ -121,12 +114,10 @@ mod tests {
                 "step done",
                 "ticket-rules clear",
                 "ticket-rules set",
-                "triage",
-                "unpark",
                 "work-branch"
             ]
         );
-        assert_eq!(facts.owner_ui_send, ["answer", "go", "ungo"]);
+        assert_eq!(facts.owner_ui_send, ["answer"]);
     }
 
     #[test]

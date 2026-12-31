@@ -3,7 +3,7 @@ use crate::{CliError, output};
 use board::Board;
 use docket_core::{
     Repository,
-    coordinator::Config,
+    column::Column,
     forge::{self, pull_identity},
     herdr,
     question::Questions,
@@ -20,6 +20,7 @@ use docket_platform::checkout;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{self, Write as _},
     path::Path,
     time::Duration,
 };
@@ -46,10 +47,6 @@ struct ChangedFile {
     path: String,
     #[serde(default, deserialize_with = "forge::optional_evidence")]
     change_type: Option<String>,
-}
-
-pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
-    pull_index(root).map(|index| index.mentions)
 }
 
 /// The open pull request that reviews `ticket`, read the way `docket stalled`
@@ -209,11 +206,7 @@ struct Row<'a> {
     title: &'a str,
     accounted: Accounted,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pause: Option<&'a docket_core::pause::Pause>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     grant_lapses: Option<&'a LapseSummary>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     send_back: Option<output::SendBack<'a>>,
 }
@@ -235,7 +228,13 @@ fn slot_waits<'a>(
                 return None;
             };
             repo.get(id)
-                .filter(|_| owns(id) && (job.finishing() || repo.pause_for(id).is_none()))
+                .filter(|_| {
+                    owns(id)
+                        && (job.finishing()
+                            || repo
+                                .get(id)
+                                .is_some_and(|ticket| ticket.column() == Column::Ready))
+                })
                 .map(|ticket| SlotWait {
                     ticket: &ticket.id,
                     job: *job,
@@ -256,25 +255,8 @@ struct Report<'a> {
     slot_waits: Vec<SlotWait<'a>>,
 }
 
-impl Report<'_> {
-    fn parked() -> Self {
-        Self {
-            board: Board::parked(),
-            ..Self::default()
-        }
-    }
-}
-
 pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
-    let config = Config::read()?;
-    if !json {
-        return crate::ticket_state::stalled(repo, &config, scope);
-    }
-    if config.is_parked(&repo.root) {
-        return output::json(&Report::parked()).map_err(CliError::Stdout);
-    }
     let mut skipped = Vec::new();
-    let holds = repo.observed_holds(&config.repos);
     let main = Repository::main_checkout(&repo.root)?;
     // Questions and steps live in the clone store, so a checkout folder says nothing.
     let (questions, steps) = if main.join("docket.toml").try_exists()? {
@@ -286,7 +268,6 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         (Vec::new(), Vec::new())
     };
     let index = pull_index(&repo.root);
-    let pulls_unknown = index.is_none();
     let pulls = index.unwrap_or_else(|| {
         skipped.push("Pull request read skipped.");
         PullIndex {
@@ -297,38 +278,30 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         }
     });
     let pull_skip = skipped.first().copied();
-    let (terminals, capacity, live, owns) = match herdr::snapshot() {
+    let (terminals, live, owns) = match herdr::snapshot() {
         Ok(mut snapshot) => {
             snapshot.observe_repo(repo);
             snapshot.inspect_usage_limits(repo);
-            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
-            let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
             (
                 Some(snapshot.ticket_terminals()),
-                Some(capacity),
                 Some(snapshot.building_ids()),
                 output::queue_filter(repo, scope, Some(&snapshot))?,
             )
         }
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            (None, None, None, output::queue_filter(repo, scope, None)?)
+            (None, None, output::queue_filter(repo, scope, None)?)
         }
     };
-    let foreign_asks = docket_core::stalled::foreign_asks(repo);
     let evidence = Evidence {
         terminals,
-        capacity,
         questions: &questions,
         steps: &steps,
-        holds: Some(&holds),
         pulls: pulls.mentions,
-        pulls_unknown,
-        foreign_asks: foreign_asks.into(),
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
     let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
-    let (slots, lapses) = match crate::slots::pickup_history(&limits) {
+    let (slots, lapses) = match crate::slots::slot_history(&limits) {
         Ok(history) => (
             reading::standings(&history, jiff::Timestamp::now()),
             GrantLapses::read(&history),
@@ -336,26 +309,44 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         Err(_unreadable) => (BTreeMap::new(), GrantLapses::default()),
     };
     let prefix = repo.prefix().unwrap_or_default();
-    let (states, mut board) = board::observe(
+    let (states, board) = board::observe(
         repo,
         &main,
         &evidence,
-        live.as_ref(),
         (pulls.branches.as_ref(), pull_skip),
         &owns,
         &slots,
     )?;
-    board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
     let slot_waits = slot_waits(repo, &slots, &owns);
     let tickets = ticket_rows(repo, states, &owns, &questions, live.as_ref(), &lapses);
-    output::json(&Report {
+    let report = Report {
         board,
         tickets,
         project_grant_lapses: lapses.project(prefix),
         skipped,
         slot_waits,
-    })
+    };
+    if json {
+        output::json(&report)
+    } else {
+        human(&report)
+    }
     .map_err(CliError::Stdout)
+}
+
+fn human(report: &Report<'_>) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    for skipped in &report.skipped {
+        writeln!(out, "{skipped}")?;
+    }
+    let mut count = 0_usize;
+    for row in &report.tickets {
+        if let Some((_, reason)) = row.accounted.problem(row.id) {
+            writeln!(out, "{} {} — {reason}", row.id, row.title)?;
+            count = count.saturating_add(1);
+        }
+    }
+    writeln!(out, "{count} stuck")
 }
 
 fn ticket_rows<'a>(
@@ -372,10 +363,8 @@ fn ticket_rows<'a>(
         .filter(|(id, _)| owns(id))
         .filter_map(|(id, mut accounted)| {
             let ticket = repo.get(&id)?;
-            let pause = repo.pause_for(&id);
             let grant_lapses = lapses.ticket(prefix, &id).filter(|_| {
-                pause.is_none()
-                    && !ticket.is_backlogged()
+                ticket.column() != Column::Backlog
                     && !live.is_some_and(|live| live.contains(&id))
                     && (matches!(&accounted, Accounted::WaitingForSlot { .. })
                         || matches!(&accounted, Accounted::Stalled { root, .. } if root == &id))
@@ -390,9 +379,7 @@ fn ticket_rows<'a>(
                 id: &ticket.id,
                 title: &ticket.title,
                 accounted,
-                pause,
                 grant_lapses,
-                unreadable_hold: repo.unreadable_hold(&id),
                 send_back: output::SendBack::for_ticket(questions, &id),
             })
         })
@@ -479,9 +466,7 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
-                    pause: None,
                     grant_lapses: None,
-                    unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,
                 })
             })

@@ -153,13 +153,7 @@ impl Shell {
     pub(in crate::view) fn review_desk_header(&self, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.needs_you;
         let history = panel.filter != Filter::Open && !self.desk.results;
-        let [questions, steps, pulls, go] = if self.saved_columns_view() {
-            self.board_decision_counts()
-        } else if self.all_projects() {
-            self.all_counts()
-        } else {
-            self.project_counts(self.repo)
-        };
+        let [questions, steps, pulls, go] = self.board_decision_counts();
         let total = [questions, steps, pulls, go]
             .into_iter()
             .fold(self.delivery_count(), usize::saturating_add);
@@ -282,7 +276,7 @@ impl Shell {
 
     fn queue_switcher(
         &self,
-        [questions, steps, pulls, go]: [usize; 4],
+        [questions, steps, pulls, _]: [usize; 4],
         (total, unread): (usize, usize),
         compact: bool,
         t: Theme,
@@ -294,7 +288,6 @@ impl Shell {
             (Some(Kind::Question), questions),
             (Some(Kind::Pull), pulls),
             (Some(Kind::Step), steps),
-            (Some(Kind::Go), go),
             (Some(Kind::Mail), unread),
         ];
         let pulls_incomplete = self.desk_pulls_incomplete();
@@ -330,30 +323,25 @@ impl Shell {
                     .text_color(rgb(t.muted))
                     .child("Switch queue"),
             )
-            .children(
-                choices
-                    .into_iter()
-                    .filter(|(kind, _)| !self.saved_columns_view() || *kind != Some(Kind::Go))
-                    .map(|(kind, n)| {
-                        let name = kind.map_or("All decisions", Kind::label);
-                        activate(
-                            kit::navigation_link(
-                                t,
-                                name,
-                                caption(kind, n),
-                                kit::LinkArrow::Forward,
-                                (active == kind).into(),
-                            )
-                            .w_full()
-                            .px_2()
-                            .justify_start()
-                            .aria_selected(active == kind)
-                            .map(crate::hit!(format!("desk queue {name}"))),
-                            cx,
-                            move |s, w, cx| s.open_decision_list(kind, w, cx),
-                        )
-                    }),
-            );
+            .children(choices.into_iter().map(|(kind, n)| {
+                let name = kind.map_or("All decisions", Kind::label);
+                activate(
+                    kit::navigation_link(
+                        t,
+                        name,
+                        caption(kind, n),
+                        kit::LinkArrow::Forward,
+                        (active == kind).into(),
+                    )
+                    .w_full()
+                    .px_2()
+                    .justify_start()
+                    .aria_selected(active == kind)
+                    .map(crate::hit!(format!("desk queue {name}"))),
+                    cx,
+                    move |s, w, cx| s.open_decision_list(kind, w, cx),
+                )
+            }));
         self.review_desk_menu(Menu::Queue, trigger, items, t, cx)
     }
 
@@ -513,15 +501,9 @@ impl Shell {
             let label = if panel.by_age { "By age" } else { "By kind" };
             tools = tools.child(self.review_desk_menu(Menu::Order, label.into(), items, t, cx));
         }
-        tools
-            .children(self.ledger_options(t, cx))
-            .when(
-                panel.filter == Filter::Open && panel.kind == Some(Kind::Pull),
-                |row| row.child(self.desk_pull_refresh(t, cx)),
-            )
-            .when(
-                panel.filter == Filter::Open && panel.kind == Some(Kind::Go),
-                |row| row.children(self.desk_ready_go(t, cx)),
-            )
+        tools.children(self.ledger_options(t, cx)).when(
+            panel.filter == Filter::Open && panel.kind == Some(Kind::Pull),
+            |row| row.child(self.desk_pull_refresh(t, cx)),
+        )
     }
 }

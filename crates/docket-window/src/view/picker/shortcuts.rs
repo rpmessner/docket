@@ -216,7 +216,6 @@ impl Shell {
                         .then(|| self.open_decision_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
                     self.pull_count(i),
-                    Some(self.go_count(i)),
                 ]
             }))
         })
