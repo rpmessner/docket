@@ -129,11 +129,12 @@ fn footer_frame(key: String, line: impl IntoElement, error: Option<Div>) -> Div 
 fn footer_line(tools: Div, primary: impl IntoElement) -> Div {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .justify_between()
-        .gap_2()
-        .child(tools)
-        .child(primary)
+        .gap_x_2()
+        .gap_y_1()
+        .child(tools.flex_none())
+        .child(div().flex_none().ml_auto().child(primary))
 }
 
 #[derive(IntoElement)]
@@ -145,8 +146,7 @@ struct CardLine {
 
 impl RenderOnce for CardLine {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The inset matches Chat and the tool gap. It yields on the narrowest split
-        // so the menu can use the whole card rather than spilling past its edge.
+        // The menu's inset yields when it needs the full card width.
         let inset = self.chat.is_some().then(|| div().w(px(36.)));
         let mut tools = div().flex().items_center().gap_1().children(self.chat);
         let mut popup = None;
