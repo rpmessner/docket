@@ -235,8 +235,8 @@ fn all_projects_epic_filter_narrows_cards_and_survives_graph_handoff() {
     s.hit("Graph");
     assert!(s.state().all_projects);
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    assert!(s.visible("test-2.1") && !s.visible("test-1.1"));
-    assert!(!s.visible("Next epic") && !s.visible("Epic status: All"));
+    assert!(s.visible("1 more card isn’t waiting on anything and isn’t holding anything up"));
+    assert!(!s.visible("test-2.1") && !s.visible("test-1.1"));
     s.list_key("right");
     assert_eq!(s.state().epic.as_deref(), Some("test-2"));
     s.hit("Clear epic filter");
@@ -323,7 +323,7 @@ fn epic_menu_keeps_a_finished_epic_selected_after_reload() {
     s.hit("Epic filter");
     s.hit("Read me");
     s.hit("Graph");
-    assert!(s.visible("test-1.1"));
+    assert!(s.visible("1 more card isn’t waiting on anything and isn’t holding anything up"));
     move_to("test-1.1", Some(&ready), Event::CloseWithoutDelivery);
     Repository::write(&root, |repo| {
         let mut epic = repo.get("test-1").unwrap().clone();
@@ -339,7 +339,7 @@ fn epic_menu_keeps_a_finished_epic_selected_after_reload() {
     });
     s.draw();
     assert!(s.visible("Epic filter: Read me"));
-    assert!(s.visible("test-1.1") && !s.visible("test-2.1"));
+    assert!(s.visible("1 more card isn’t waiting on anything and isn’t holding anything up"));
     s.hit("List");
     assert!(s.visible("List test-1.1 Done") && !s.visible("List test-2.1 Backlog"));
     s.hit("Clear epic filter");
@@ -351,5 +351,5 @@ fn epic_menu_keeps_a_finished_epic_selected_after_reload() {
     assert!(s.visible("Epic filter: Read me"));
     s.hit("Graph");
     s.hit("Clear epic filter");
-    assert!(s.visible("tile-test-1") && s.visible("tile-test-2"));
+    assert!(s.visible("2 more cards aren’t waiting on anything and aren’t holding anything up"));
 }

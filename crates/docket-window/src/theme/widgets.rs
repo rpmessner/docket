@@ -78,7 +78,7 @@ macro_rules! icons {
     };
 }
 icons! {
-    ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
+    ZoomIn => "zoom-in", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
     Approved => "circle-check", Files => "files", Document => "file-text", Clock => "clock",
     Branch => "git-branch", Conflict => "git-compare",
@@ -233,12 +233,6 @@ impl Theme {
     pub(crate) fn ticket_id_style(self, d: Div, clickable: bool, cx: &App) -> Div {
         d.text_size(px(12.))
             .font_family(mono(cx))
-            .text_color(rgb(if clickable { self.accent } else { self.muted }))
-    }
-
-    pub(crate) fn ticket_id_cached(self, d: Div, clickable: bool) -> Div {
-        d.text_size(px(12.))
-            .font_family(mono_cached())
             .text_color(rgb(if clickable { self.accent } else { self.muted }))
     }
 

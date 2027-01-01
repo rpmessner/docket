@@ -106,11 +106,7 @@ impl Sections {
 }
 impl Shell {
     pub(super) fn ticket_id(&self) -> Option<&str> {
-        if self.screen.graph() {
-            self.graph.state().0
-        } else {
-            self.selected.as_deref()
-        }
+        self.selected.as_deref()
     }
     pub(super) fn refresh_drawer(&mut self) {
         let next = self.read_drawer();

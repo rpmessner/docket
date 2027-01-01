@@ -133,9 +133,8 @@ fn linked_header() {
                     .pinned();
             });
             s.draw();
-            let bytes = s.shell.update(&mut s.app, |shell, cx| {
+            let bytes = s.shell.update(&mut s.app, |shell, _cx| {
                 shell.scale = 1.;
-                shell.graph.capture_motion = Some(cx.reduce_motion());
                 let (reply, bytes) = shell.request(docket_wire::Request::Shot);
                 assert!(!bytes.is_empty(), "{reply:?}");
                 bytes
@@ -280,9 +279,8 @@ fn capture_target_branch() {
         let Some(folder) = &out else {
             continue;
         };
-        let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        let bytes = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(docket_wire::Request::Shot);
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes

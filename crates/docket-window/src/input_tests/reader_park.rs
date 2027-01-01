@@ -135,6 +135,9 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
         s.hit(&format!("decision alpha {id}"));
         "question ticket test-1.1"
     } else {
+        if route == "Graph" {
+            s.link_fixture_ticket();
+        }
         s.hit(route);
         CHILD
     }
@@ -158,7 +161,11 @@ fn reader_returns_to_origin() {
                 };
                 let offsets = other_offsets(&mut s);
                 let row = s.bounds(target);
-                s.hit(target);
+                if route == "Graph" {
+                    s.open_fixture_ticket(target);
+                } else {
+                    s.hit(target);
+                }
                 assert!(s.visible("reader panel"), "{route} at {width}: {target}");
                 if escape {
                     s.list_key("escape");

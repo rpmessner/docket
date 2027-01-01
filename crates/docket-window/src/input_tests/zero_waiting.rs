@@ -96,11 +96,9 @@ fn open_harbour_pulls(width: f32, appearance: Appearance) -> (Session, std::path
 }
 
 fn capture_frame(s: &mut Session, shot_name: Option<&str>) -> image::RgbaImage {
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+    let bytes = s.shell.update(&mut s.app, |shell, _cx| {
         shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
         let (reply, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes
     });

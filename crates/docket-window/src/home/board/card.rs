@@ -184,6 +184,26 @@ fn epic_badge(
 }
 
 impl Shell {
+    pub(crate) fn graph_owner_wait(&self, repo: &Repository, ticket: &Record) -> Option<String> {
+        if ticket.column() != Column::Blocked {
+            return None;
+        }
+        let wait = self.saved_card_wait(repo, ticket)?;
+        matches!(
+            wait.cause,
+            Cause::Owner | Cause::Question { .. } | Cause::Step { .. } | Cause::Pull { .. }
+        )
+        .then(|| format!("You: {}", wait.explanation))
+    }
+
+    fn saved_card_wait<'a>(&'a self, repo: &'a Repository, ticket: &'a Record) -> Option<Wait<'a>> {
+        saved_wait(
+            ticket,
+            self.status_blockers(repo, ticket).next(),
+            self.status_asks(repo, ticket).next(),
+        )
+    }
+
     pub(super) fn board_card(
         &self,
         repo: &Repository,
@@ -197,11 +217,7 @@ impl Shell {
         };
         let now = self.ticket_clock();
         let blocked = (ticket.column() == Column::Blocked).then(|| {
-            let wait = saved_wait(
-                ticket,
-                self.status_blockers(repo, ticket).next(),
-                self.status_asks(repo, ticket).next(),
-            );
+            let wait = self.saved_card_wait(repo, ticket);
             blocked_line(repo, ticket, wait, t, cx)
         });
         let gate_running = self
@@ -263,7 +279,7 @@ impl Shell {
             .home_terminal(&ticket.id)
             .and_then(|term| self.home_build_action(&ticket.id, term, t, cx))
             .or_else(|| {
-                self.build_action(&ticket.id, crate::open_build::Placement::Home, t, cx)
+                self.build_action(&ticket.id, t, cx)
                     .map(crate::open_build::Action::into_element)
             });
         div()

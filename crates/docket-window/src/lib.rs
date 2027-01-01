@@ -49,7 +49,6 @@ mod model;
 mod navigation;
 mod number;
 mod open_build;
-mod overview;
 mod paired;
 mod prose;
 mod pulls;
@@ -504,10 +503,10 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                let (next, (stages, mut status_records)) = cx
+                let (next, mut status_records) = cx
                     .background_spawn(async move {
-                        let stages = feed.read();
-                        (feed, stages)
+                        let records = feed.read();
+                        (feed, records)
                     })
                     .await;
                 feed = next;
@@ -516,8 +515,7 @@ impl Shell {
                         let mut changed = false;
                         if let Some(model) = &mut shell.model {
                             model::observe_build_rounds(&mut status_records, &model.status_records);
-                            if model.stages != stages || model.status_records != status_records {
-                                model.stages = stages;
+                            if model.status_records != status_records {
                                 model.status_records = status_records;
                                 shell.graph.invalidate();
                                 changed = true;

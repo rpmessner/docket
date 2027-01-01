@@ -113,9 +113,6 @@ impl Shell {
         if let Scope::All(all) = &mut self.scope {
             all.target = Some(root.to_owned());
         }
-        let map = std::mem::take(&mut self.graph.map);
-        self.graph = crate::graph::Viewport::default();
-        self.graph.map = map;
         true
     }
     pub(super) fn combined_row(&self) -> &Row {
@@ -183,7 +180,7 @@ impl Shell {
                         desk,
                         finder,
                         selected: self.selected.take(),
-                        graph: std::mem::replace(&mut self.graph, crate::graph::Viewport::at_map()),
+                        graph: take(&mut self.graph),
                         list: take(&mut self.list_scroll),
                         target: self
                             .repo()

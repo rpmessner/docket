@@ -256,10 +256,8 @@ fn go_action(s: &mut Session, action: Action) {
 fn capture(s: &mut Session, out: Option<&Path>, folder: &str, name: &str, greyscale: bool) {
     s.draw();
     s.draw();
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
-        shell.graph.capture_motion = Some(cx.reduce_motion());
+    let bytes = s.shell.update(&mut s.app, |shell, _cx| {
         let (reply, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
         assert!(
             !bytes.is_empty(),
             "shot failed for {folder}/{name}: {reply:?}"
@@ -421,27 +419,10 @@ fn status_vocabulary_graph_uses_board_columns_including_for_stuck_work() {
     let mut s = atlas_status_fixture(1642.);
     go_action(&mut s, Action::Graph(Some(ATLAS.into())));
     assert_eq!(s.state().stalled.values().map(Vec::len).sum::<usize>(), 1);
-    for prefix in ["Graph count", "Graph legend"] {
-        let mut left = gpui::px(0.);
-        for word in [
-            "Backlog",
-            "Ready",
-            "In progress",
-            "Review",
-            "Blocked",
-            "Done",
-        ] {
-            let bounds = s.bounds(&format!("{prefix} {word}"));
-            assert!(bounds.left() > left, "{prefix} {word} is out of order");
-            left = bounds.left();
-        }
-    }
-    for (id, word) in SHARED_STATES {
-        assert!(
-            s.visible(&format!("Graph node {id} {word}")),
-            "{id}: {word}"
-        );
-    }
+    assert!(s.visible("Graph node atlas-1.1 Blocked"));
+    assert!(s.visible(&format!("Graph node {CLAIM} In progress")));
+    assert!(!s.visible("Graph counts"));
+    assert!(!s.visible("Graph legend"));
 }
 
 const SHARED_STATES: [(&str, &str); 5] = [
@@ -598,104 +579,6 @@ fn home_and_list_use_shared_borders_and_list_uses_accent_ids() {
 }
 
 #[test]
-fn graph_nodes_use_accent_ids_and_shaped_marks() {
-    let mut s = Session::sized(1198., 920.);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().unwrap().theme =
-            Theme::default().resolve(Some(Appearance::Dark)).pinned();
-    });
-    s.graph();
-    s.draw();
-    assert_border_ink(&mut s, "Graph", Theme::control_border);
-    s.assert_ink("node test-1.1 id", |t| t.accent);
-}
-
-#[test]
-fn graph_node_marks_clear_ids_and_pulse_ring_is_concentric() {
-    let (mut s, harbor, beacon) = harbor_fixture(1198., 920., Appearance::Light);
-    go_action(&mut s, Action::Graph(Some("harb-1".into())));
-    go_action(&mut s, Action::Pulls);
-    reseed_pulls(&mut s, &harbor, &beacon);
-    let png = s.shell.update(&mut s.app, |shell, cx| {
-        shell.graph.capture_motion = Some(cx.reduce_motion());
-        let (reply, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
-        assert!(!bytes.is_empty(), "{reply:?}");
-        bytes
-    });
-    let frame = image::load_from_memory(&png).unwrap().into_rgba8();
-    let theme = s.window_theme();
-    let [_, sr, sg, sb] = theme.surface.to_be_bytes();
-    let near_surface = |x: u32, y: u32| {
-        let px = frame.get_pixel(x, y).0;
-        px[0].abs_diff(sr) <= 3 && px[1].abs_diff(sg) <= 3 && px[2].abs_diff(sb) <= 3
-    };
-    // With light = 0 (Closed and Blocked nodes), no pulse ring renders and nothing bleeds outside mark.
-    for id in ["harb-1.1", "harb-1.4", "harb-1.5"] {
-        assert!(
-            !s.visible(&format!("node {id} pulse")),
-            "{id}: light=0 node should not render a pulse ring"
-        );
-        let mark = s.bounds(&format!("node {id} mark"));
-        let id_box = s.bounds(&format!("node {id} id"));
-        assert!(
-            mark.right() < id_box.left(),
-            "{id}: mark {mark:?} overlaps or touches id {id_box:?}"
-        );
-        let halo_x = u32::from(mark.left()).saturating_sub(2);
-        let halo_y = u32::from(mark.top()).saturating_sub(2);
-        assert!(
-            near_surface(halo_x, halo_y),
-            "{id}: unexpected ink at ({halo_x},{halo_y}) outside light=0 mark {mark:?}"
-        );
-    }
-    // With light > 0 (Building and approved Ready nodes), the pulse ring is concentric around
-    // mark with equal margins, clears the ticket ID, and never covers Ready's hollow center.
-    for id in ["harb-1.2", "harb-1.3", "harb-1.6"] {
-        assert!(
-            s.visible(&format!("node {id} pulse")),
-            "{id}: light>0 node should render a pulse ring"
-        );
-        let card = s.bounds(id);
-        let mark = s.bounds(&format!("node {id} mark"));
-        let pulse = s.bounds(&format!("node {id} pulse"));
-        let id_box = s.bounds(&format!("node {id} id"));
-        let left_margin = mark.left() - pulse.left();
-        let right_margin = pulse.right() - mark.right();
-        let top_margin = mark.top() - pulse.top();
-        let bottom_margin = pulse.bottom() - mark.bottom();
-        assert!(
-            left_margin >= gpui::px(2.) && top_margin >= gpui::px(2.),
-            "{id}: pulse {pulse:?} does not ring outside mark {mark:?}"
-        );
-        assert!(
-            (left_margin - right_margin).abs() <= gpui::px(0.5)
-                && (top_margin - bottom_margin).abs() <= gpui::px(0.5)
-                && (left_margin - top_margin).abs() <= gpui::px(0.5),
-            "{id}: pulse {pulse:?} is not concentric with mark {mark:?} (margins l={left_margin:?} r={right_margin:?} t={top_margin:?} b={bottom_margin:?})"
-        );
-        assert!(
-            pulse.left() >= card.left() && pulse.top() >= card.top(),
-            "{id}: pulse {pulse:?} clipped outside card {card:?}"
-        );
-        assert!(
-            pulse.right() < id_box.left(),
-            "{id}: pulse {pulse:?} touches or overlaps id {id_box:?}"
-        );
-    }
-    // Ready nodes keep a clean hollow center inside both the ring mark and the outer pulse ring.
-    for id in ["harb-1.3", "harb-1.6"] {
-        let mark = s.bounds(&format!("node {id} mark"));
-        let cx = u32::from(mark.left()).saturating_add(u32::from(mark.size.width) / 2);
-        let cy = u32::from(mark.top()).saturating_add(u32::from(mark.size.height) / 2);
-        assert!(
-            near_surface(cx, cy),
-            "{id}: ready ring center ({cx},{cy}) is not hollow inside {mark:?}"
-        );
-    }
-}
-
-#[test]
 fn reader_chat_keeps_its_border_below_the_status() {
     let mut s = Session::sized(1198., 920.);
     s.shell.update(&mut s.app, |shell, _| {
@@ -744,27 +627,6 @@ fn assert_border_ink(session: &mut Session, name: &str, role: impl FnOnce(Theme)
     );
 }
 
-fn grey_mark_patch(s: &mut Session, name: &str, size: u32) -> Vec<u8> {
-    let png = s.shell.update(&mut s.app, |shell, cx| {
-        shell.graph.capture_motion = Some(cx.reduce_motion());
-        let (reply, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
-        assert!(!bytes.is_empty(), "{reply:?}");
-        bytes
-    });
-    let grey = image::load_from_memory(&png).unwrap().into_luma8();
-    let bounds = s.bounds(name);
-    let left = u32::from(bounds.left());
-    let top = u32::from(bounds.top());
-    let mut patch = Vec::new();
-    for y in top..top.saturating_add(size).min(grey.height()) {
-        for x in left..left.saturating_add(size).min(grey.width()) {
-            patch.push(grey.get_pixel(x, y).0[0]);
-        }
-    }
-    patch
-}
-
 #[test]
 fn pulls_use_secondary_pictures_button_muted_ticket_id_and_status_pills() {
     let (mut s, harbor, beacon) = harbor_fixture(1198., 1120., Appearance::Dark);
@@ -786,45 +648,6 @@ fn pulls_use_secondary_pictures_button_muted_ticket_id_and_status_pills() {
     reseed_pulls(&mut s, &harbor, &beacon);
     s.assert_ink("Pull harbor #42", |t| t.wash(t.colors[1], 15));
     s.assert_ink("Pull harbor #40", |t| t.wash(t.colors[2], 15));
-}
-
-#[test]
-fn greyscale_distinguishes_blocked_from_ready_on_list_and_graph() {
-    let (mut s, _, _) = harbor_fixture(1198., 920., Appearance::Dark);
-    go_action(&mut s, Action::List);
-    // harb-1.3 is Ready (hollow ring); harb-1.4 is Blocked (circle with slash).
-    let ready_list = grey_mark_patch(&mut s, "harb-1.3", 26);
-    let blocked_list = grey_mark_patch(&mut s, "harb-1.4", 26);
-    // Normalize each patch to binary ink vs background so hue luminance differences don't count.
-    let shape = |patch: &[u8]| -> Vec<bool> {
-        let min = *patch.iter().min().unwrap_or(&0);
-        let max = *patch.iter().max().unwrap_or(&0);
-        let mid = min.saturating_add(max.saturating_sub(min) / 2);
-        patch.iter().map(|&v| v > mid).collect()
-    };
-    let diff_list = shape(&ready_list)
-        .into_iter()
-        .zip(shape(&blocked_list))
-        .filter(|(a, b)| a != b)
-        .count();
-    assert!(
-        diff_list >= 12,
-        "List Blocked and Ready shapes look identical in greyscale ({diff_list} differing pixels)"
-    );
-
-    let (mut s, _, _) = harbor_fixture(1198., 920., Appearance::Dark);
-    go_action(&mut s, Action::Graph(Some("harb-1".into())));
-    let ready_graph = grey_mark_patch(&mut s, "harb-1.3", 22);
-    let blocked_graph = grey_mark_patch(&mut s, "harb-1.4", 22);
-    let diff_graph = shape(&ready_graph)
-        .into_iter()
-        .zip(shape(&blocked_graph))
-        .filter(|(a, b)| a != b)
-        .count();
-    assert!(
-        diff_graph >= 8,
-        "Graph Blocked and Ready shapes look identical in greyscale ({diff_graph} differing pixels)"
-    );
 }
 
 #[test]
@@ -915,9 +738,7 @@ fn window_strings_use_pictures_and_approved_count_formats() {
     for (rel, forbidden) in [
         ("list/view.rs", "format!(\"{matches} tickets\")"),
         ("list/view.rs", "\"1 ticket\""),
-        ("overview.rs", "format!(\"{name} · {}\""),
         ("pulls/view.rs", "Other target branches ·"),
-        ("graph/breadcrumb.rs", "format!(\"{count} {label}\")"),
     ] {
         let text = fs::read_to_string(root.join(rel)).expect("read screen file");
         assert!(

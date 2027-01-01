@@ -142,11 +142,11 @@ impl Shell {
         } else if self.screen.graph() {
             body = body.child(
                 div()
+                    .flex()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
                     .overflow_hidden()
-                    .child(self.graph.render(t, self, cx)),
+                    .child(self.graph.render(t, cx)),
             );
         }
         body
@@ -422,7 +422,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         self.prepare_mermaid(t, cx);
-        self.prepare_local(start, t, window, cx);
+        self.prepare_local(t, window, cx);
         self.begin_home_frame();
         let board = self.board_page();
         let shared = self.ticket_header_visible();
@@ -535,21 +535,14 @@ impl Shell {
         }
     }
 
-    fn prepare_local(
-        &mut self,
-        start: std::time::Instant,
-        t: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.prepare();
+    fn prepare_local(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_visit();
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
             self.refresh_pulls(cx);
             return;
         }
-        self.prepare_graph(start, window, cx);
+        self.prepare_graph(window, cx);
         self.prepare_editors(t, window, cx);
         self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
@@ -722,7 +715,7 @@ impl Shell {
             }))
             // Split view already forwards the desk's first Tab via divider_key.
             .when(
-                !self.split_visible() && self.current() == State::Dashboard,
+                !self.split_visible() && matches!(self.current(), State::Dashboard | State::Graph),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                         if e.keystroke.key == "tab"

@@ -626,9 +626,8 @@ fn a_finished_review_cannot_be_commented() {
 }
 
 fn shot(s: &mut Session) -> Vec<u8> {
-    s.shell.update(&mut s.app, |shell, cx| {
+    s.shell.update(&mut s.app, |shell, _cx| {
         shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
         let (reply, bytes) = shell.request(Request::Shot);
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes

@@ -362,9 +362,8 @@ fn shared_header_fits_with_notices() {
                 .chain(shared)
                 .chain(
                     match view {
-                        "Board" => [None, None],
                         "List" => [Some("Search shortcut /"), Some("List status menu")],
-                        _ => [Some("Graph zoom"), None],
+                        _ => [None, None],
                     }
                     .into_iter()
                     .flatten(),
@@ -403,11 +402,9 @@ fn list_header_evidence_shots() {
         ("658-light", 658., Light),
     ] {
         let mut s = harbour_session(width, appearance);
-        let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        let bytes = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(Request::Shot);
-            shell.graph.capture_motion = None;
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });

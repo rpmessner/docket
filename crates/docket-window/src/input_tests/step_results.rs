@@ -7,10 +7,8 @@ fn shot(s: &mut Session, width: u16, frame: &str) {
         return;
     };
     s.draw();
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
-        shell.graph.capture_motion = Some(cx.reduce_motion());
+    let bytes = s.shell.update(&mut s.app, |shell, _cx| {
         let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-        shell.graph.capture_motion = None;
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes
     });

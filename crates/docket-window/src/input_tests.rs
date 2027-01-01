@@ -15,14 +15,11 @@ mod design;
 mod divider;
 mod dock;
 mod dock_badge;
-mod docket_web_shots;
 mod finished;
 mod graph_backlog;
-mod graph_factory;
+mod graph_dependencies;
 mod graph_fit;
 mod graph_input;
-mod graph_stages;
-mod graph_unblocks;
 mod history;
 mod home;
 pub(crate) mod kit;
@@ -467,6 +464,7 @@ pub(crate) use wake::isolated_case as isolated_herdr_case;
 #[test]
 fn ticket_reader_preserves_each_finder_and_needs_you_opens_questions() {
     let mut s = Session::sized(1198., 689.);
+    s.link_fixture_ticket();
     drop(s.ask(None));
     for finder in ["Graph", "List", "Board"] {
         s.hit(finder);
@@ -890,17 +888,6 @@ impl Session {
         assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
         self.draw();
     }
-    fn filter_fixture_graph(&mut self, label: &str) {
-        let reply = self.shell.update(&mut self.app, |shell, _| {
-            shell
-                .request(Request::Send(docket_wire::Action::EpicMap(Some(
-                    label.into(),
-                ))))
-                .0
-        });
-        assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
-        self.draw();
-    }
     fn row_action(&mut self, id: &str, label: &str) {
         self.hit(&format!("More actions for {id}"));
         self.hit(&format!("{label} {id}"));
@@ -1163,6 +1150,31 @@ impl Session {
     fn click(&mut self, x: f32, y: f32) {
         self.press(x, y);
         self.release(x, y);
+    }
+    fn link_fixture_ticket(&mut self) {
+        let root = self
+            .shell
+            .update(&mut self.app, |s, _| s.repo().unwrap().root.clone());
+        let text = COMPLETE
+            .replace("test-1", "test-1.2")
+            .replace("parent: null", "parent: test-1")
+            .replace("blocked_by: []", "blocked_by: [test-1.1]");
+        fs::File::create_new(root.join("tickets/test-1.2.md"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        self.shell.update(&mut self.app, |s, _| {
+            let checkout = s
+                .model
+                .as_mut()
+                .unwrap()
+                .repos
+                .iter_mut()
+                .find(|r| r.root == root)
+                .unwrap();
+            *checkout = docket_core::Repository::load(&root).unwrap().into();
+            s.graph.invalidate();
+        });
     }
     fn graph(&mut self) {
         self.hit("Graph");
@@ -2377,6 +2389,9 @@ fn board_move_explains_a_busy_checkout_and_can_retry() {
 fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
     for tab in ["List", "Graph"] {
         let mut s = Session::sized(1198., 480.);
+        if tab == "Graph" {
+            s.link_fixture_ticket();
+        }
         let (_, id) = s.ask(None);
         s.open_fixture_question();
         s.hit(tab);
@@ -3018,6 +3033,7 @@ fn drawer_document_and_back_from_both_screens() {
     for graph in [false, true] {
         let mut test = Session::open();
         if graph {
+            test.link_fixture_ticket();
             test.graph();
         }
         test.open_fixture_ticket("test-1.1");
@@ -3044,11 +3060,16 @@ fn clicks_name_the_list_ticket_repo_and_controls() {
     test.hit("Close");
     assert_eq!(test.state().screen, "List");
     test.hit("beta");
+    test.link_fixture_ticket();
     test.graph();
-    if test.state().graph_mode.as_deref() == Some("map") {
-        test.hit("tile-test-1");
-    }
-    test.hit("test-1.1");
+    let p = test.bounds("test-1.1").center();
+    test.press(p.x.into(), p.y.into());
+    test.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+        position: p,
+        click_count: 2,
+        ..Default::default()
+    }));
+    test.draw();
     test.hit("Close");
     test.hit("Questions");
     test.hit("Home");
@@ -3094,40 +3115,9 @@ fn clicks_name_the_list_ticket_repo_and_controls() {
     assert!(clicks.next().is_none());
 }
 #[test]
-fn graph_frames_stop_for_idle_reduced_and_hidden_views() {
-    let mut test = Session::open();
-    let root = test.dir.path().join("alpha");
-    test.graph();
-    let pending = |test: &mut Session| {
-        test.shell
-            .update(&mut test.app, |s, _| s.graph.frame_pending())
-    };
-    assert!(!pending(&mut test));
-    start_card(&root, "test-1.1");
-    test.shell.update(&mut test.app, |s, _| {
-        s.model.as_mut().unwrap().repos[0] = docket_core::Repository::load(&root).unwrap().into();
-        s.live = Some(std::collections::BTreeSet::from([String::from("test-1.1")]));
-        s.graph.invalidate();
-    });
-    test.draw();
-    assert!(pending(&mut test));
-    test.shell
-        .update(&mut test.app, |_, cx| cx.set_reduce_motion(true));
-    test.draw();
-    assert!(!pending(&mut test));
-    test.shell
-        .update(&mut test.app, |_, cx| cx.set_reduce_motion(false));
-    test.draw();
-    assert!(pending(&mut test));
-    test.shell
-        .update(&mut test.app, |s, cx| s.navigate(crate::Event::Home, cx));
-    test.draw();
-    assert!(!pending(&mut test));
-}
-
-#[test]
 fn small_pointer_motion_still_selects_a_graph_card() {
     let mut test = Session::open();
+    test.link_fixture_ticket();
     test.graph();
     let p = test.bounds("test-1.1").center();
     test.press(p.x.into(), p.y.into());

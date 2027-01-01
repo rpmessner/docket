@@ -121,13 +121,6 @@ fn ticket_filter_clicks() {
             s.hit(label);
             s.draw();
         }
-        s.hit("Graph");
-        s.draw();
-        for label in ["Active", "Cross-blocked", "Idle", "Finished", "All"] {
-            s.filter_fixture_graph(label);
-            s.draw();
-            assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
-        }
     }
 }
 
@@ -138,40 +131,31 @@ fn grouped_finders() {
         assert!(s.state().all_projects);
         assert_eq!(s.state().tickets, "Home");
         assert!(s.visible("Column In progress (0)"));
-        for tab in ["List", "Graph"] {
-            s.hit(tab);
-            s.draw();
-            assert!(s.state().all_projects, "{label} {tab}");
-            capture(&mut s, &format!("{label}-{tab}"));
-            assert!(s.visible("Section alpha"), "{label} {tab}");
-            let first = s.bounds("Section alpha");
-            let left = u32::from(s.bounds("Ticket header").left());
-            assert_eq!(
-                u32::from(first.left()),
-                left.saturating_add(16),
-                "{label} {tab}"
-            );
-            assert!(
-                first.top() < s.bounds("Section beta").top(),
-                "{label} {tab}"
-            );
-            if tab == "List" {
-                s.shell.update(&mut s.app, |shell, cx| {
-                    shell
-                        .list_scroll
-                        .scroll_to_item(8, gpui::ScrollStrategy::Top);
-                    cx.notify();
-                });
-                s.draw();
-            }
-            assert!(s.visible("Section gamma"), "{label} {tab}");
-        }
-        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-        s.hit("tile-alpha-1");
+        s.hit("List");
+        assert!(s.state().all_projects);
+        capture(&mut s, &format!("{label}-List"));
+        let first = s.bounds("Section alpha");
+        let left = u32::from(s.bounds("Ticket header").left());
+        assert_eq!(u32::from(first.left()), left.saturating_add(16));
+        assert!(first.top() < s.bounds("Section beta").top());
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .list_scroll
+                .scroll_to_item(8, gpui::ScrollStrategy::Top);
+            cx.notify();
+        });
         s.draw();
+        assert!(s.visible("Section gamma"));
+        s.graph();
+        assert!(s.state().all_projects);
+        assert!(
+            s.visible("6 more cards aren’t waiting on anything and aren’t holding anything up")
+        );
+        s.hit("Epic filter");
+        s.hit("Prepare release · alpha");
         assert_eq!(s.state().epic.as_deref(), Some("alpha-1"));
         s.side(gpui::NavigationDirection::Back);
-        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        assert_eq!(s.state().epic, None);
         s.side(gpui::NavigationDirection::Forward);
         assert_eq!(s.state().epic.as_deref(), Some("alpha-1"));
         s.hit("gamma");

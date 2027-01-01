@@ -95,7 +95,7 @@ fn sample_with(
 
 fn sample_seeded(
     width: f32,
-    rows: bool,
+    _rows: bool,
     data: &[Epic<'_>],
     height: f32,
     proposal: impl Fn(&str, String) -> String,
@@ -104,7 +104,7 @@ fn sample_seeded(
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
     seed_board(&root, data, proposal, seed);
-    session(sandbox, width, height, rows)
+    session(sandbox, width, height)
 }
 
 pub(super) fn albums(root: &std::path::Path) {
@@ -175,7 +175,7 @@ fn seed_board(
         }
     }
 }
-fn session(sandbox: tempfile::TempDir, width: f32, height: f32, rows: bool) -> Session {
+fn session(sandbox: tempfile::TempDir, width: f32, height: f32) -> Session {
     let root = sandbox.path().join("docket");
     let mut shell = Shell::empty(None);
     let mut model = Model::default();
@@ -193,9 +193,5 @@ fn session(sandbox: tempfile::TempDir, width: f32, height: f32, rows: bool) -> S
     } else {
         crate::desk::State::NarrowTickets
     };
-    if rows {
-        // Compare all six epics without changing the normal map entry rule.
-        shell.graph.map.load_graph(2);
-    }
     Session::with_shell(shell, sandbox, width, height)
 }

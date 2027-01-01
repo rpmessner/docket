@@ -28,9 +28,8 @@ fn linked_session_toned(width: u16, tone: Option<&str>) -> Session {
 
 fn save_shot(s: &mut Session, folder: &Path, name: &str) {
     s.draw();
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+    let bytes = s.shell.update(&mut s.app, |shell, _cx| {
         shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
         let (reply, bytes) = shell.request(docket_wire::Request::Shot);
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes
