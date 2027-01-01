@@ -2,7 +2,7 @@
 id: docket-nwi
 title: "Wayfinder: allocate build slots so approved work isn't blocked"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["wayfinder:map"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-30
+close_reason: "Dropped by the owner, not delivered"
 ---
 
 ## For you
@@ -76,3 +76,6 @@ Draft for owner approval: spec `docs/specs/build-slots.md`, design pack `docs/sp
 ## Notes
 - 2026-12-18 user: 2026-12-19 owner-chat: owner asked for project priority (one slot per unparked project, the rest filled from the prioritized project). Not in docket-nwi.5's answer (spare slots go by global ticket rank, parked projects not addressed). Filed docket-nwi.8 as a grilling ticket; the replay (docket-nwi.7) now waits on it.
 - 2026-12-19 user: 2026-12-19 owner (docket-q-ed41066d8bd1d891): spec docs/specs/build-slots.md approved, yes to all five. Unblockers rank above project order (project order breaks ties within a tier); a lending project reclaims its slot before other projects' finishing work; the owner sets the total (8) and parking never changes it; Jev scores live beside the Go mark; ungranted working turns count with a warning.
+- 2026-12-30 user: [instruction dccd25e45996] The owner agreed in chat on 2026-12-30 (Backlog grooming, answer "yes"): close docket-nwi.70 and docket-nwi.71 without finishing them, because they only serve the deleted workflow scripts. Then close the epic docket-nwi, after checking that no other child is open. Reason to record: dropped by the owner, not delivered. Keep both branches (feat/docket-nwi.70-slot-show at 213f26aa, chore/docket-nwi.71-document-gates at b6fbe99c). Remove a worktree only if it has no uncommitted work; otherwise leave it and tell owner chat (t109n). docket-uba.8, docket-uba.9, docket-e8q and docket-el7 stay in Backlog.
+- 2026-12-30 user: [instruction dccd25e45996 acting] closing nwi.70, nwi.71, then epic
+- 2026-12-30 user: [instruction dccd25e45996 done] docket-nwi.70, docket-nwi.71 and epic docket-nwi closed: Dropped by the owner, not delivered; both worktrees clean and removed; branches kept at 213f26aa and b6fbe99c
