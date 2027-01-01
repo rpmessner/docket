@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/752",
+      "head": "7691f8cff57ea6c4f93619f5698016f194a6df47",
+      "result": "pass",
+      "commands": [
+        "command /usr/sbin/mise exec -- cargo fmt --all --check",
+        "CARGO_BUILD_WARNINGS=deny /usr/sbin/mise exec -- cargo clippy --workspace --all-targets --all-features --locked",
+        "CARGO_BUILD_WARNINGS=deny /usr/sbin/mise exec -- cargo build --locked -p docket-cli --no-default-features",
+        "INSTA_UPDATE=no /usr/sbin/mise exec -- cargo test --workspace --locked",
+        "command /usr/sbin/mise exec -- cargo deny --locked check",
+        "python3 scripts/lint_floor.py guard/lints.floor.toml Cargo.toml",
+        "scripts/guard-text.sh",
+        "python3 -m unittest discover -s scripts -p 'test_*.py'",
+        "python3 -B -m unittest discover -s scripts/mac"
+      ],
+      "at": "2027-01-01T01:39:18.08342428Z"
+    }
+  ]
+}

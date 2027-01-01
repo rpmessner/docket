@@ -2,7 +2,7 @@
 id: docket-uba.17.3
 title: "One epic menu that carries across the tabs"
 type: feature
-status: deferred
+status: closed
 priority: 2
 parent: docket-uba.17
 blocked_by: ["docket-uba.17.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-30
-closed: null
-close_reason: null
+closed: 2026-12-31
+close_reason: "Merged to main in PR #723; its leftover foreman run was stopped"
 ---
 
 ## For you
@@ -48,3 +48,6 @@ Specified
 ## Details
 Design: docs/specs/window-frame.md. The owner picked this layout from three clickable mockups and approved the final mockup in chat on 2026-12-30, so do not file a design question.
 Picture: board-epic-menu.png in docs/specs/window-frame.
+
+## Notes
+- 2026-12-31 user: [instruction 4d26f60d4232 stop round 1 terminal t10my] Stop: merged in #723. The owner asked for this leftover run to be stopped.

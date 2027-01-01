@@ -2,7 +2,7 @@
 id: docket-uba.17.9
 title: "Delete check-ins and automatic updates"
 type: chore
-status: deferred
+status: closed
 priority: 2
 parent: docket-uba.17
 blocked_by: ["docket-uba.17.5","docket-uba.17.8"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-30
-closed: null
-close_reason: null
+closed: 2026-12-31
+close_reason: "docket-uba.17.9 — Delete check-ins and automatic updates. PR #744 at 5005d2d0c8ac45c6aecb0b136cd1415cd0b914d7, clean worktree. Linux scratch install and open-window relaunch verified; full local gate passed at this head. Native Mac verification deferred by owner. Legacy desktop record deleted again at handoff; recheck after closeout because the old binary can recreate it. The README documents the checked install fallback for the existing dotfiles sync gap."
 ---
 
 ## For you

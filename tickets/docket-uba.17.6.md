@@ -2,7 +2,7 @@
 id: docket-uba.17.6
 title: "Everything in Ready starts right away"
 type: feature
-status: deferred
+status: closed
 priority: 2
 parent: docket-uba.17
 blocked_by: ["docket-uba.17.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-30
-closed: null
-close_reason: null
+closed: 2026-12-31
+close_reason: "docket-uba.17.6 — Everything in Ready starts right away. PR #750 at 7e8c491a748e8fa9ada9c549d06102b9874f171d. Ready starts are no longer capped or held for overlapping files; the Board drops the slot caption. Review, full gate at four test threads, both legacy slot models, and before/after Board captures passed."
 ---
 
 ## For you

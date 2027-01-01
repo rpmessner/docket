@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/docket/pull/750",
+      "head": "7e8c491a748e8fa9ada9c549d06102b9874f171d",
+      "result": "pass",
+      "commands": [
+        "env RUST_TEST_THREADS=4 scripts/gate.sh",
+        "timeout 900 bash .agents/skills/verify-slots/verify-slots.sh",
+        "timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh"
+      ],
+      "at": "2027-01-01T00:04:36.741627618Z"
+    }
+  ]
+}

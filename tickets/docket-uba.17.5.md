@@ -2,7 +2,7 @@
 id: docket-uba.17.5
 title: "Chat moves to the Projects menu and the bottom bar goes"
 type: feature
-status: deferred
+status: closed
 priority: 2
 parent: docket-uba.17
 blocked_by: ["docket-uba.17.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-30
-closed: null
-close_reason: null
+closed: 2026-12-31
+close_reason: "Merged in PR #741 (3f917e01a)."
 ---
 
 ## For you
