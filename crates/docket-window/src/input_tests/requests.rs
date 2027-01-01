@@ -10,11 +10,11 @@ fn put(path: &Path, text: &str) {
 }
 
 #[test]
-fn migrated_owner_request_stays_in_backlog_with_a_free_slot() {
+fn retired_owner_request_stays_in_backlog_with_a_free_slot() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     let id = "test-1.1";
-    // Start from a pre-migration checkout that recorded a request as a Go mark.
+    // An old request mark must not affect first-load board placement.
     let cutover = root.join("tickets/.board-cutover.json");
     if cutover.exists() {
         fs::remove_file(cutover).unwrap();
@@ -22,15 +22,9 @@ fn migrated_owner_request_stays_in_backlog_with_a_free_slot() {
     let go = root.join(".git/docket/go");
     fs::create_dir_all(go.join("history")).unwrap();
     let at = jiff::Timestamp::now().to_string();
-    let request = docket_core::owner_request::Request {
-        id: id.into(),
-        terminal: "t72".into(),
-        quote: "Restore search".into(),
-        at: at.clone(),
-    };
     put(
         &go.join("history").join(id),
-        &serde_json::to_string(&request).unwrap(),
+        &format!(r#"{{"id":"{id}","terminal":"t72","quote":"Restore search","at":"{at}"}}"#),
     );
     let mark = format!(r#"{{"by":"owner_request","at":"{at}"}}"#);
     put(&go.join(id), &mark);

@@ -95,7 +95,7 @@ fn foreign_blocker_must_close_before_the_diagram_shows_backlog() {
 }
 
 #[test]
-fn an_unreadable_legacy_hold_does_not_schedule_a_card_or_change_graph() {
+fn retired_hold_files_do_not_schedule_cards_or_change_the_graph() {
     let (dir, _repo) = fixture();
     assert!(
         std::process::Command::new("git")

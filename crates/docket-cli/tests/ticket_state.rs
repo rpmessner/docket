@@ -381,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_excludes_groupings_and_preserves_unmarked_reviews_and_legacy_waits() {
+    fn first_load_excludes_groupings_and_uses_live_evidence_not_old_waits() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let root = home.join("alpha");
@@ -462,16 +462,14 @@ esac
                 ("alpha-3", "done"),
                 ("alpha-4.1", "backlog"),
                 ("alpha-5", "backlog"),
-                ("alpha-6", "blocked"),
+                ("alpha-6", "backlog"),
                 ("alpha-7", "in_progress"),
                 ("alpha-8", "backlog"),
                 ("alpha-9.1", "backlog"),
             ]
         );
         let repo = docket_core::Repository::load(&root).unwrap();
-        let timer = repo.get("alpha-8").unwrap().previous_wait().unwrap();
-        assert_eq!(timer.reason, "Confirm the window opened");
-        assert_eq!(timer.waits_on, "until:2026-12-26T01:00:00Z");
+        assert_eq!(repo.get("alpha-8").unwrap().previous_wait(), None);
         assert!(read_json::<Vec<TicketRef>>(home, &root, &["ready", "--json"]).is_empty());
     }
 
@@ -555,16 +553,14 @@ esac
         }
         let migrated = docket_core::Repository::load(&root).unwrap();
         let previously_held = migrated.get("alpha-7").unwrap();
-        let previous = previously_held.previous_wait().unwrap();
-        assert_eq!(previous.waits_on, "rescope");
-        assert_eq!(previous.reason, "Recheck the agreed scope");
+        assert_eq!(previously_held.previous_wait(), None);
         assert_eq!(previously_held.column_move(), None);
         let ready: Vec<TicketRef> = read_json(home, &root, &["ready", "--json"]);
         assert!(ready.is_empty(), "{ready:?}");
     }
 
     #[test]
-    fn closing_a_board_card_leaves_the_legacy_approval_as_migration_input() {
+    fn closing_a_board_card_does_not_modify_the_retired_mark() {
         use docket_core::{Repository, column::Column};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("alpha");
@@ -587,7 +583,7 @@ esac
     }
 
     #[test]
-    fn migration_keeps_a_binding_instruction_on_the_blocked_card() {
+    fn saved_cutover_keeps_a_binding_instruction_on_the_blocked_card() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("alpha");
         project(&root, "alpha");
@@ -596,10 +592,9 @@ esac
         body.push_str("\n## Notes\n\n- 2026-12-25 owner: [instruction f960114c3a07 stop round 1 terminal t42] Wait here\n");
         fs::remove_file(&path).unwrap();
         write(&path, &body);
-        fs::create_dir_all(root.join(".git/docket/hold")).unwrap();
         write(
-            &root.join(".git/docket/hold/alpha-1"),
-            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"coordinator","reason":"Wait here","waits_on":"instruction:f960114c3a07"}"#,
+            &root.join("tickets/.board-cutover.json"),
+            r#"{"at":"2026-12-26T00:00:00Z","moves":{"alpha-1":{"from":"in_progress","column":"blocked","cause":"wait","actor":"coordinator","at":"2026-12-26T00:00:00Z","public_reason":"Wait here","wait_target":"instruction:f960114c3a07"}},"previous_waits":{"alpha-1":{"reason":"Wait here","waits_on":"instruction:f960114c3a07"}}}"#,
         );
         for _ in 0..2 {
             let repo = docket_core::Repository::load(&root).unwrap();
@@ -608,6 +603,9 @@ esac
             let saved = card.column_move().unwrap();
             assert_eq!(saved.wait_target(), Some("instruction:f960114c3a07"));
             assert_eq!(saved.public_reason(), Some("Wait here"));
+            let history = card.previous_wait().unwrap();
+            assert_eq!(history.reason, "Wait here");
+            assert_eq!(history.waits_on, "instruction:f960114c3a07");
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), body);
     }
@@ -666,7 +664,7 @@ esac
     }
 
     #[test]
-    fn migration_keeps_an_open_owner_step_at_its_existing_id() {
+    fn an_imported_owner_step_remains_open_at_its_saved_id() {
         use docket_core::{
             Repository, Role,
             ask::{Outcome, Reuse, Scope},
@@ -678,14 +676,24 @@ esac
         let root = home.join("alpha");
         project(&root, "alpha");
         extra_ticket(&root, "alpha-4", "task", "null", "", "");
-        let holds = root.join(".git/docket/hold");
-        fs::create_dir(&holds).unwrap();
-        write(
-            &holds.join("alpha-4"),
-            r#"{"at":"2026-12-26T00:00:00Z","approved_at":"2026-12-25T00:00:00Z","by":"t7","reason":"Pull a boss on three different classes and note the class and spec","waits_on":"owner"}"#,
-        );
-        let stamp: jiff::Timestamp = "2026-12-26T00:00:00Z".parse().unwrap();
+        let created = "2026-12-26T00:00:00Z";
+        let stamp: jiff::Timestamp = created.parse().unwrap();
         let id = format!("alpha-s-hold-alpha-4-{}", stamp.as_nanosecond());
+        let instruction = "Pull a boss on three different classes and note the class and spec";
+        let saved = root.join(format!(".git/docket/steps/{id}.json"));
+        fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        write(
+            &saved,
+            serde_json::to_vec(&serde_json::json!({
+                "id": id, "repo": "alpha", "ticket": "alpha-4", "instruction": instruction,
+                "then": "Resume alpha-4", "asked_by": "t7", "created": created, "state": "open"
+            }))
+            .unwrap(),
+        );
+        write(&root.join("tickets/.board-cutover.json"), serde_json::to_vec(&serde_json::json!({
+            "at": created, "moves": { "alpha-4": { "from": "in_progress", "column": "blocked",
+                "cause": "wait", "actor": "coordinator", "at": created, "public_reason": "Waiting for the owner step", "wait_target": id } }
+        })).unwrap());
         assert_eq!(
             ticket(state(home, &root, false), "alpha-4").column,
             "blocked"
@@ -710,7 +718,6 @@ esac
                 .wait_target(),
             Some(id.as_str())
         );
-        let saved = root.join(format!(".git/docket/steps/{id}.json"));
         assert!(saved.is_file());
         assert_eq!(
             steps.list().unwrap().as_slice(),

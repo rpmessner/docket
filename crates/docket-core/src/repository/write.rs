@@ -42,7 +42,7 @@ impl Repository {
             id: self.next_id(parent.as_deref())?,
             title,
             ticket_type: crate::TicketType::Task,
-            record: crate::ticket::Record::new(crate::Status::Open, ""),
+            status: crate::Status::Open,
             column_move: None,
             previous_wait: None,
             priority: 2,

@@ -230,9 +230,6 @@ impl Shell {
             cx.notify();
         }
     }
-    pub(super) fn answered_count(&self) -> usize {
-        self.questions().iter().filter(|q| listed(q)).count()
-    }
     pub(super) fn has_answer_history(&self) -> bool {
         self.questions()
             .iter()

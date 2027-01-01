@@ -252,20 +252,6 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
         ticket.ticket_type.as_str(),
         ticket.created
     )?;
-    if let docket_core::Decision::Go(approval) = ticket.decision() {
-        match approval {
-            docket_core::Approval::Own { go } => {
-                let source = if ticket.owner_request().is_some() {
-                    "from your message"
-                } else {
-                    "Owner"
-                };
-                writeln!(out, "Go: {source} at {}", go.at)?;
-            }
-            docket_core::Approval::Inherited { go_from } => writeln!(out, "Go: via {go_from}")?,
-            docket_core::Approval::Settings { .. } => writeln!(out, "Started by: settings")?,
-        }
-    }
     if let Some(stage) = &ticket.stage {
         writeln!(out, "Stage: {stage}")?;
     }

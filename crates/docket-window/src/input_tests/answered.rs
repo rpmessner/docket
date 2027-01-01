@@ -241,7 +241,11 @@ fn answered_tab_count_captures() {
             s.app.run_until_parked();
             s.draw();
             s.shell.update(&mut s.app, |shell, _| {
-                assert_eq!(shell.answered_count(), 109);
+                let listed = shell
+                    .questions()
+                    .iter()
+                    .filter(|q| crate::answered::listed(q));
+                assert_eq!(listed.count(), 109);
             });
             if width < 800. {
                 s.hit("Decisions");

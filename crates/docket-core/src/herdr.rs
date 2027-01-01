@@ -1273,12 +1273,6 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
     query_with_caller(args, deadline, Caller::Inherit)
 }
 
-pub(crate) fn valid_machine_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && !name.contains(|c: char| c.is_whitespace() || c.is_control())
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum Caller {
     Inherit,

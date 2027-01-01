@@ -436,11 +436,7 @@ mod tests {
     fn write_repo(root: &std::path::Path) -> Repository {
         fs::create_dir_all(root.join("tickets")).unwrap();
         let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
-            .replace("status: open", "status: in_progress")
-            .replace(
-                "close_reason: null",
-                "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
-            );
+            .replace("status: open", "status: in_progress");
         fs::File::create_new(root.join("tickets/test-1.md"))
             .unwrap()
             .write_all(ticket.as_bytes())

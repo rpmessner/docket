@@ -1,5 +1,4 @@
 use super::{Epic, Repository, State};
-use crate::Decision;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,13 +26,12 @@ pub struct Summary {
     pub closed: usize,
     pub total: usize,
     pub ready: usize,
-    pub go: usize,
 }
 
-fn group(done: bool, building: bool, ready: usize, go: usize, outside: bool) -> EpicGroup {
+fn group(done: bool, building: bool, ready: usize, outside: bool) -> EpicGroup {
     if done {
         EpicGroup::Finished
-    } else if building || ready > 0 || go > 0 {
+    } else if building || ready > 0 {
         EpicGroup::Active
     } else if outside {
         EpicGroup::CrossBlocked
@@ -121,9 +119,6 @@ impl Summary {
                 .filter(|(t, s)| *s != State::Closed && repo.finished_epic(&t.id).is_none())
         };
         let ready = remaining().filter(|(_, s)| *s == State::Ready).count();
-        let go = remaining()
-            .filter(|(t, _)| matches!(t.decision(), Decision::Go(_)))
-            .count();
         let blockers = outside_blockers(repo, epic, remaining().map(|(ticket, _)| ticket));
         Self {
             group: group(
@@ -134,14 +129,12 @@ impl Summary {
                     }),
                 count(State::Building) > 0,
                 ready,
-                go,
                 !blockers.is_empty(),
             ),
             blockers,
             closed,
             total,
             ready,
-            go,
         }
     }
 }
@@ -243,15 +236,14 @@ mod tests {
 
     #[test]
     fn epic_group_precedence() {
-        for (done, building, ready, go, outside, expected) in [
-            (true, false, 0, 0, false, EpicGroup::Finished),
-            (false, true, 0, 0, true, EpicGroup::Active),
-            (false, false, 1, 0, true, EpicGroup::Active),
-            (false, false, 0, 1, true, EpicGroup::Active),
-            (false, false, 0, 0, true, EpicGroup::CrossBlocked),
-            (false, false, 0, 0, false, EpicGroup::Idle),
+        for (done, building, ready, outside, expected) in [
+            (true, false, 0, false, EpicGroup::Finished),
+            (false, true, 0, true, EpicGroup::Active),
+            (false, false, 1, true, EpicGroup::Active),
+            (false, false, 0, true, EpicGroup::CrossBlocked),
+            (false, false, 0, false, EpicGroup::Idle),
         ] {
-            assert_eq!(group(done, building, ready, go, outside), expected);
+            assert_eq!(group(done, building, ready, outside), expected);
         }
     }
 }

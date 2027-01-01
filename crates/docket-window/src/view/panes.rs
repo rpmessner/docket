@@ -245,9 +245,6 @@ impl Shell {
     }
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
         let watched = self.watched();
-        let answered = !self.desk.results
-            && self.desk.answers != crate::answered::State::Waiting
-            && matches!(self.desk.decision, State::Questions | State::Evidence);
         let [questions, steps, pulls, _] = if self.all_projects() {
             self.all_counts()
         } else {
@@ -265,7 +262,6 @@ impl Shell {
                 Event::ShowQuestions,
                 !self.desk.mail.active
                     && !self.desk.results
-                    && !answered
                     && matches!(self.desk.decision, State::Questions | State::Evidence),
                 questions,
             ),
@@ -304,28 +300,7 @@ impl Shell {
                 },
             );
         }
-        if !watched {
-            items.push(super::strip::Item {
-                label: "Answered",
-                event: None,
-                active: answered,
-                count: self.legacy_answered_count(),
-                unread: false,
-            });
-        }
         items
-    }
-    fn legacy_answered_count(&self) -> usize {
-        if self.all_projects() {
-            self.model
-                .iter()
-                .flat_map(crate::model::Model::active_projects)
-                .filter(|(_, repo)| repo.readable().is_some())
-                .map(|(index, _)| self.answers_at(index))
-                .fold(0, usize::saturating_add)
-        } else {
-            self.answered_count()
-        }
     }
     fn combined_body(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         if let Some(tab) = self.chooser_tab() {

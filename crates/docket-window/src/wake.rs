@@ -18,15 +18,10 @@ pub(super) type Ledger = BTreeMap<PathBuf, Receipts>;
 #[derive(Clone)]
 pub(super) struct PullSubject {
     pub ticket: Option<String>,
-    // Both approval and merge were observed without scoped routes.
-    pub legacy_merge: bool,
 }
 impl PullSubject {
     pub(super) fn new(ticket: Option<String>) -> Self {
-        Self {
-            ticket,
-            legacy_merge: false,
-        }
+        Self { ticket }
     }
 }
 
@@ -229,7 +224,6 @@ impl Shell {
                 }
                 Ok(())
             }
-            current if matches!(notice, Wake::Merged(..)) && current != address => Ok(()),
             Some(_) => notice.attempt(live),
             _ if address.is_some() => Err(DeliveryError::Refused(
                 "Coordinator changed or unavailable".into(),
@@ -249,16 +243,6 @@ impl Shell {
         let snapshot = docket_core::herdr::snapshot();
         let routes = config.notices(checkout, &snapshot);
         let live = match notice {
-            Wake::Merged(..) if !routes.scoped() => {
-                if !subject?.legacy_merge {
-                    return None;
-                }
-                return Self::attempt_wake(
-                    notice,
-                    address,
-                    &config.resolve_pull(checkout, &snapshot),
-                );
-            }
             Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) if ticket.is_none() => {
                 return deferred::attempt(
                     checkout,
@@ -275,7 +259,7 @@ impl Shell {
                 if Some(target) == address || Some(target) == routes.repo.address() {
                     return None;
                 }
-                return Self::attempt_wake(notice, Some(target), route);
+                return Some(notice.attempt(route));
             }
             Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) => routes.ticket(ticket),
             Wake::ResultsAccepted { ticket: id, .. } => routes.ticket(Some(id)),

@@ -1,10 +1,9 @@
 //! Serialize writers across worktrees. Readers take the shared directory lock
 //! before opening any files, so even a multi-file action is one queue change.
 use super::{Repository, RepositoryError, invalid, io};
-use crate::{Role, Status, ticket::GoMark, valid_id};
+use crate::Role;
 use std::{fs, io::ErrorKind, path::Path};
 
-mod holds;
 pub mod message;
 pub(crate) mod records;
 pub mod steps;
@@ -93,102 +92,6 @@ impl Repository {
                     .parse()
                     .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
             );
-        }
-        Ok(())
-    }
-
-    pub(super) fn read_legacy_admission(
-        &mut self,
-        dir: &Path,
-        marks: &mut std::collections::BTreeMap<String, GoMark>,
-    ) -> Result<(), RepositoryError> {
-        let migrated = dir.join(paths::MIGRATED);
-        let has_migrations = directory(&migrated)?;
-        for (id, mark) in &self.legacy {
-            let path = migrated.join(id);
-            if has_migrations
-                && (path.is_symlink() || path.try_exists().map_err(|e| io(&path, e))?)
-            {
-                let at = read(&path)?;
-                if !at.ends_with('Z') || at.parse::<jiff::Timestamp>().is_err() {
-                    return Err(invalid(&path, "expected a UTC migration timestamp"));
-                }
-                if at == mark.at {
-                    marks.remove(id);
-                }
-            }
-        }
-        self.read_holds(&dir.join(paths::HOLD))?;
-        if !self.holds.records.is_empty() {
-            self.holds
-                .approvals
-                .extend(marks.values().map(|m| m.at.clone()));
-        }
-        let mut invalid_epic = false;
-        Self::read_marks(&dir.join(paths::GO), |id, mark| {
-            invalid_epic |= mark.request.is_some()
-                && self
-                    .get(id)
-                    .is_some_and(|t| t.ticket_type == crate::TicketType::Epic);
-            if !self.holds.records.is_empty() {
-                self.holds.approvals.insert(mark.at.clone());
-            }
-            if self
-                .get(id)
-                .is_some_and(|ticket| ticket.status() != Status::Closed)
-            {
-                marks.insert(id.to_owned(), mark);
-            }
-        })?;
-        if invalid_epic {
-            return Err(invalid(dir, "an epic cannot have message approval"));
-        }
-        Ok(())
-    }
-
-    fn read_marks(dir: &Path, mut accept: impl FnMut(&str, GoMark)) -> Result<(), RepositoryError> {
-        if !directory(dir)? {
-            return Ok(());
-        }
-        for entry in fs::read_dir(dir).map_err(|e| io(dir, e))? {
-            let path = entry.map_err(|e| io(dir, e))?.path();
-            let id = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| invalid(&path, "invalid go filename"))?;
-            if id == "history" && dir.ends_with(paths::GO) && directory(&path)? {
-                continue;
-            }
-            // NamedTempFile remnants from an interrupted staging pass are not marks.
-            if id.starts_with(".tmp") {
-                continue;
-            }
-            if !valid_id(id) {
-                return Err(invalid(&path, "invalid go ticket id"));
-            }
-            let mut mark: GoMark =
-                serde_json::from_str(&read(&path)?).map_err(|e| invalid(&path, e.to_string()))?;
-            if !mark.at.ends_with('Z') || mark.at.parse::<jiff::Timestamp>().is_err() {
-                return Err(invalid(&path, "expected a UTC go timestamp"));
-            }
-            if mark.by == crate::ticket::Source::OwnerRequest {
-                let history = dir.join("history");
-                if !dir.ends_with(paths::GO) || !directory(&history)? {
-                    return Err(invalid(&path, "missing request history"));
-                }
-                let record: crate::owner_request::Request =
-                    serde_json::from_str(&read(&history.join(id))?)
-                        .map_err(|e| invalid(&path, e.to_string()))?;
-                if record.id != id
-                    || record.at != mark.at
-                    || record.quote.trim().is_empty()
-                    || record.terminal.trim().is_empty()
-                {
-                    return Err(invalid(&path, "request history does not match approval"));
-                }
-                mark.request = Some(record);
-            }
-            accept(id, mark);
         }
         Ok(())
     }

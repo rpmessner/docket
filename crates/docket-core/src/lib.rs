@@ -24,10 +24,8 @@ pub mod instruction;
 pub mod issue_chat;
 pub mod jev;
 mod layout;
-pub mod legacy_hold;
 pub mod onboarding;
 pub mod owner_ops;
-pub mod owner_request;
 pub mod project_type;
 pub mod provenance;
 pub mod pull;
@@ -49,6 +47,4 @@ pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
 pub use repository::{ForeignBlocker, Repository, RepositoryError, Tree, message, steps};
-pub use ticket::{
-    Approval, Decision, Role, StartedBy, Status, Ticket, TicketType, natural_cmp, valid_id,
-};
+pub use ticket::{Role, Status, Ticket, TicketType, natural_cmp, valid_id};

@@ -172,7 +172,10 @@ pub(super) fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> b
         .env("DOCKET_WAKE_TEST", "1")
         .env(
             "STATUS",
-            if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {
+            if matches!(
+                test,
+                "pulls" | "unscoped_approval_does_not_send_a_merge_notice" | "send_back::watched"
+            ) {
                 "done"
             } else {
                 "working"
@@ -793,8 +796,8 @@ fn pull_refresh_records_pin_changes_without_reading_capacity() {
 }
 
 #[test]
-fn approved_merge() {
-    if !isolated("approved_merge") {
+fn unscoped_approval_does_not_send_a_merge_notice() {
+    if !isolated("unscoped_approval_does_not_send_a_merge_notice") {
         return;
     }
     let mut s = Session::open();
@@ -814,7 +817,7 @@ esac"#;
     let first = messages();
     assert_eq!(
         first.matches("[docket] alpha #7 is merged.").count(),
-        1,
+        0,
         "{first}"
     );
     for body in [&format!("echo '{SAMPLE}'"), gone] {
@@ -827,10 +830,10 @@ esac"#;
     assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");
     assert_eq!(
         sent.matches("[docket] alpha #7 is merged.").count(),
-        1,
+        0,
         "{sent}"
     );
-    assert_eq!(sent.lines().count(), 2);
+    assert_eq!(sent.lines().count(), 1);
 }
 
 fn board_fixture(width: f32, count: usize) -> Session {

@@ -62,78 +62,6 @@ pub enum Role {
     Owner,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Source {
-    Owner,
-    OwnerRequest,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GoMark {
-    pub(crate) by: Source,
-    #[serde(skip)]
-    pub(crate) request: Option<crate::owner_request::Request>,
-    pub at: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum Approval {
-    Own {
-        go: GoMark,
-    },
-    Inherited {
-        go_from: String,
-    },
-    /// The project's settings let this ticket start alone. Never the owner's Go.
-    Settings {
-        started_by: StartedBy,
-    },
-}
-
-/// Who started a ticket that no Go covers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StartedBy {
-    Settings,
-}
-
-/// Only the direct grant serializes as `go`. Inheritance is not a second grant.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum Decision {
-    Undecided,
-    Go(Approval),
-    Backlog {
-        #[serde(skip)]
-        since: Option<String>,
-        #[serde(skip)]
-        reason: Option<String>,
-    },
-}
-
-/// Keep the wire status and its decision together. Only the status machine can
-/// change the former; readers never see the stored mark of a deferred ticket.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct Record {
-    status: Status,
-    #[serde(flatten)]
-    decision: Decision,
-}
-
-impl Record {
-    pub(crate) fn new(status: Status, body: &str) -> Self {
-        let decision = if status == Status::Deferred {
-            Decision::parked(body)
-        } else {
-            Decision::Undecided
-        };
-        Self { status, decision }
-    }
-}
-
 impl Ticket {
     /// Epics and planning maps group work; other planning tickets are ordinary cards.
     #[must_use]
@@ -171,53 +99,19 @@ impl Ticket {
         self.previous_wait.as_ref()
     }
 
-    pub(crate) fn load_mark(&mut self, go: GoMark) {
-        if !self.is_backlogged() && self.status() != Status::Closed {
-            self.record.decision = Decision::Go(Approval::Own { go });
-        }
-    }
-
-    pub(crate) fn inherit(&mut self, epic: Option<String>) {
-        if !self.is_backlogged() && self.status() != Status::Closed && self.own_go().is_none() {
-            self.record.decision = epic.map_or(Decision::Undecided, |go_from| {
-                Decision::Go(Approval::Inherited { go_from })
-            });
-        }
-    }
-
-    /// Start this ticket by the project's settings. Never replaces the owner's own Go.
-    pub(crate) fn start_alone(&mut self) {
-        if !self.is_backlogged() && self.status() != Status::Closed && self.own_go().is_none() {
-            self.record.decision = Decision::Go(Approval::Settings {
-                started_by: StartedBy::Settings,
-            });
-        }
-    }
-
-    pub(crate) fn clear_unowned(&mut self) {
-        if matches!(
-            self.decision(),
-            Decision::Go(Approval::Inherited { .. } | Approval::Settings { .. })
-        ) {
-            self.record.decision = Decision::Undecided;
-        }
-    }
-
     pub fn transition(&mut self, event: crate::status::Event, date: &str) {
         use crate::status::{Effect, step};
         let next = match step(self.status(), event) {
             Ok(next) => next,
             Err(never) => match never {},
         };
-        self.record.status = next.to;
+        self.status = next.to;
         for effect in next.effects {
             match effect {
                 Effect::ClearClosure => {
                     self.closed = None;
                     self.close_reason = None;
                 }
-                Effect::ClearGo => self.record.decision = Decision::Undecided,
-                Effect::Park => self.record.decision = Decision::parked(&self.body),
                 Effect::StampIfMissing => {
                     self.closed.get_or_insert_with(|| date.to_owned());
                 }
@@ -226,28 +120,13 @@ impl Ticket {
     }
 
     #[must_use]
-    pub const fn decision(&self) -> &Decision {
-        &self.record.decision
-    }
-
-    #[must_use]
     pub const fn is_backlogged(&self) -> bool {
-        matches!(self.decision(), Decision::Backlog { .. })
-    }
-
-    #[must_use]
-    pub const fn own_go(&self) -> Option<&GoMark> {
-        match self.decision() {
-            Decision::Go(Approval::Own { go }) => Some(go),
-            Decision::Go(Approval::Inherited { .. } | Approval::Settings { .. })
-            | Decision::Undecided
-            | Decision::Backlog { .. } => None,
-        }
+        matches!(self.status, Status::Deferred)
     }
 
     #[must_use]
     pub const fn status(&self) -> Status {
-        self.record.status
+        self.status
     }
 
     pub fn add_note(&mut self, actor: &str, text: &str) {
@@ -306,8 +185,7 @@ pub struct Ticket {
     pub related: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
-    #[serde(flatten)]
-    pub(crate) record: Record,
+    pub(crate) status: Status,
     pub supersedes: Vec<String>,
     pub title: String,
     #[serde(rename = "type")]

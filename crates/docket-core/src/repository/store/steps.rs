@@ -2,13 +2,12 @@
 mod delivery;
 mod details;
 use super::records::Records;
-use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
-use crate::question::delivery::DeliveryError;
+use super::{Repository, RepositoryError, Role, directory, invalid, io, read};
+use crate::{Status, question::delivery::DeliveryError};
 pub use delivery::{Delivery, State as DeliveryState};
 pub use details::{Context, Details, Instruction};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -441,80 +440,6 @@ impl Steps {
     }
     fn read_stored(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
         decode(&Records::Steps.source(&self.root, id)?, &self.prefix)
-    }
-
-    fn legacy_owner_asks(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
-        let mut rows = Vec::new();
-        for (ticket, hold) in &repo.holds.records {
-            if hold.waits_on != "owner"
-                || repo.legacy_approval_source(ticket).is_none()
-                || !repo.holds.approvals.contains(&hold.approved_at)
-            {
-                continue;
-            }
-            let id = owner_hold_id(&self.prefix, ticket, &hold.at)
-                .ok_or_else(|| invalid(&self.root, "invalid owner hold time"))?;
-            rows.push(OwnerStep {
-                id,
-                repo: self.prefix.clone(),
-                ticket: Some(ticket.clone()),
-                instruction: hold.reason.clone(),
-                then: format!("Resume {ticket}"),
-                copy: None,
-                evidence: vec![],
-                details: None,
-                result: None,
-                asked_by: hold.by.clone(),
-                created: hold.at.clone(),
-                state: State::Open,
-                reason: None,
-                resolved: None,
-                remote_id: None,
-            });
-        }
-        Ok(rows)
-    }
-
-    /// Called only during migration, under the common store lock. An interrupted
-    /// migration reuses the same real step, and an already answered step stays answered.
-    pub(in crate::repository) fn import_owner_asks(
-        repo: &Repository,
-        common_store: &Path,
-    ) -> Result<BTreeMap<String, String>, RepositoryError> {
-        if repo.holds.records.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let prefix = repo
-            .prefix()
-            .ok_or_else(|| invalid(&repo.root, "missing prefix"))?;
-        let steps = Self {
-            root: repo.root.clone(),
-            prefix: prefix.to_owned(),
-        };
-        let dir = common_store.join(crate::store_paths::STEPS);
-        let mut waiting = BTreeMap::new();
-        for mut ask in steps.legacy_owner_asks(repo)? {
-            let source = Records::Steps.source(&steps.root, &ask.id)?;
-            match fs::symlink_metadata(&source) {
-                Ok(_) => {
-                    let existing = decode(&source, prefix)?;
-                    if existing.state != State::Open {
-                        continue;
-                    }
-                    if existing != ask {
-                        return Err(invalid(&source, "imported owner ask changed"));
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    ask.publish(&dir, None)?;
-                }
-                Err(error) => return Err(io(&source, error)),
-            }
-            if let Some(ticket) = ask.ticket.take() {
-                waiting.insert(ticket, ask.id);
-            }
-        }
-        Ok(waiting)
     }
 
     pub(super) fn records(&self, _repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {

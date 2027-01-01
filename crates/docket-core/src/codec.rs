@@ -32,16 +32,6 @@ type Fields<'a> = BTreeMap<&'a str, &'a Yaml>;
 /// # Errors
 /// Returns the field and reason for malformed frontmatter or invalid ticket facts.
 pub fn parse(text: &str) -> Result<Ticket, ParseError> {
-    let (mut ticket, mark) = parse_stored(text)?;
-    if let Some(go) = mark {
-        ticket.load_mark(go);
-    }
-    Ok(ticket)
-}
-
-pub(crate) fn parse_stored(
-    text: &str,
-) -> Result<(Ticket, Option<crate::ticket::GoMark>), ParseError> {
     let (header, body) = frontmatter(text)?;
     let documents = YamlLoader::load_from_str(header)
         .map_err(|error| ParseError::new("frontmatter", &error.to_string()))?;
@@ -88,12 +78,12 @@ pub(crate) fn parse_stored(
     } else {
         None
     };
-    let ticket = Ticket {
+    Ok(Ticket {
         foreign_blockers: BTreeMap::new(),
         id: id(&fields, "id")?,
         title: string(&fields, "title")?,
         ticket_type,
-        record: crate::ticket::Record::new(status, body),
+        status,
         column_move: None,
         previous_wait: None,
         stage: fields
@@ -122,12 +112,7 @@ pub(crate) fn parse_stored(
             .map(|value| provenance(value))
             .transpose()?,
         body: body.trim_start_matches('\n').into(),
-    };
-    let mark = fields
-        .get("go")
-        .map(|value| go_mark(value, status))
-        .transpose()?;
-    Ok((ticket, mark))
+    })
 }
 
 impl std::str::FromStr for TicketType {
@@ -163,7 +148,6 @@ const KEYS: &[&str] = &[
     "kind",
     "stage",
     "provenance",
-    "go",
 ];
 
 fn provenance(value: &Yaml) -> Result<crate::Provenance, ParseError> {
@@ -189,34 +173,6 @@ fn provenance(value: &Yaml) -> Result<crate::Provenance, ParseError> {
         fields.insert(key.to_owned(), value);
     }
     crate::Provenance::from_fields(&fields)
-}
-
-fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseError> {
-    if status == Status::Closed {
-        return Err(ParseError::new(
-            "go",
-            "closed tickets cannot have a go mark",
-        ));
-    }
-    let invalid = || ParseError::new("go", "expected {by: owner, at: UTC timestamp}");
-    let map = value
-        .as_hash()
-        .filter(|m| m.len() == 2)
-        .ok_or_else(invalid)?;
-    let field = |key: &str| map.get(&Yaml::String(key.into())).and_then(Yaml::as_str);
-    if !matches!(field("by"), Some("owner" | "ryan")) {
-        return Err(invalid());
-    }
-    let at = field("at")
-        .filter(|s| s.ends_with('Z'))
-        .ok_or_else(invalid)?;
-    at.parse::<jiff::Timestamp>()
-        .map_err(|error| ParseError::new("go", &error.to_string()))?;
-    Ok(crate::ticket::GoMark {
-        by: crate::ticket::Source::Owner,
-        request: None,
-        at: at.into(),
-    })
 }
 
 fn frontmatter(text: &str) -> Result<(&str, &str), ParseError> {
