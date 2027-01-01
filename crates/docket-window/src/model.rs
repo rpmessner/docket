@@ -217,7 +217,6 @@ pub(super) struct StageFeed {
     targets: BTreeMap<PathBuf, (PathBuf, Vec<String>)>,
 }
 
-type StagesByRoot = BTreeMap<PathBuf, crate::graph::stages::Stages>;
 type StatusRecords = BTreeMap<PathBuf, BTreeMap<String, crate::display_state::BuildRecord>>;
 
 pub(super) fn observe_build_rounds(current: &mut StatusRecords, previous: &StatusRecords) {
@@ -253,28 +252,15 @@ impl StageFeed {
         }
     }
 
-    pub(super) fn read(&self) -> (StagesByRoot, StatusRecords) {
-        let mut stages_by_root = BTreeMap::new();
+    pub(super) fn read(&self) -> StatusRecords {
         let mut records_by_root = BTreeMap::new();
         for (root, (main, ids)) in &self.targets {
-            let mut stages = BTreeMap::new();
             let mut records = BTreeMap::new();
             let mut other_members = BTreeMap::<_, Option<_>>::new();
             for id in ids {
                 let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
                     continue;
                 };
-                let observed = record.last_stage_move();
-                if let Some(stage) = &observed {
-                    stages.insert(
-                        id.clone(),
-                        crate::graph::stages::Stage::new(
-                            stage.destination,
-                            stage.off_graph,
-                            stage.origin,
-                        ),
-                    );
-                }
                 if !record.abandoned() {
                     let facts = crate::display_state::BuildRecord::read(&record, main, id);
                     for member in record.tickets().iter().filter(|member| *member != id) {
@@ -291,10 +277,9 @@ impl StageFeed {
                     records.entry(id).or_insert(record);
                 }
             }
-            stages_by_root.insert(root.clone(), stages);
             records_by_root.insert(root.clone(), records);
         }
-        (stages_by_root, records_by_root)
+        records_by_root
     }
 }
 
@@ -324,8 +309,6 @@ pub(super) struct Model {
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
     pub list_dates: BTreeMap<PathBuf, BTreeMap<String, (i32, i32)>>,
-    pub stages: StagesByRoot,
-    pub factory: Option<docket_core::factory::Blueprint>,
     pub status_records: StatusRecords,
     pub stage_feed: StageFeed,
     pub notices: Vec<String>,
@@ -570,32 +553,6 @@ impl Model {
             .insert(repo.root.clone(), (main.to_owned(), targets));
     }
 
-    fn read_factory(&mut self) {
-        let mut paths = self
-            .remotes
-            .iter()
-            .filter_map(|(root, remote)| {
-                remote
-                    .repo()
-                    .filter(|repo| repo.slug().eq_ignore_ascii_case("rpmessner/skills"))?;
-                let Ok(main) = docket_core::Repository::main_checkout(root) else {
-                    return None;
-                };
-                Some(main.join("factory/factory.yaml"))
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        if paths.len() == 1
-            && let Some(path) = paths.pop_first()
-        {
-            if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
-                self.observe(parent);
-            }
-            if let Ok(blueprint) = docket_core::factory::Blueprint::read(&path) {
-                self.factory = Some(blueprint);
-            }
-        }
-    }
-
     fn read_requests(&mut self, data: &Config) {
         let requests = docket_platform::data_dir()
             .and_then(|dir| docket_core::onboarding::pending(&dir, &data.routing));
@@ -712,8 +669,7 @@ impl Model {
                 .notices
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
-        model.read_factory();
-        (model.stages, model.status_records) = model.stage_feed.read();
+        model.status_records = model.stage_feed.read();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
         model
@@ -828,10 +784,7 @@ mod tests {
                 .poll(&mut Context::from_waker(Waker::noop()))
                 .is_ready()
         );
-        assert_eq!(
-            model.stage_feed.read().0[root]["test-1"],
-            crate::graph::stages::Stage::new("review", true, None)
-        );
+        assert!(model.stage_feed.read()[root].contains_key("test-1"));
     }
 
     #[test]

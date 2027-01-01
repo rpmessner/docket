@@ -279,8 +279,7 @@ impl Shell {
         let finder = self.finder();
         if finder.graph() {
             self.cancel_gesture();
-            self.graph
-                .apply(navigation::Event::Close, None, &mut self.selected);
+            self.graph.clear();
             self.graph.invalidate();
         }
         self.search = None;

@@ -296,10 +296,8 @@ fn capture_order() {
     for width in [658, 1198] {
         let mut s = fixture(width, 1850.);
         seed(&mut s, "alpha", MIXED.get(..6).unwrap());
-        let png = s.shell.update(&mut s.app, |shell, cx| {
-            shell.graph.capture_motion = Some(cx.reduce_motion());
+        let png = s.shell.update(&mut s.app, |shell, _cx| {
             let (_, png) = shell.request(docket_wire::Request::Shot);
-            shell.graph.capture_motion = None;
             png
         });
         let path = std::path::PathBuf::from(&side).join(format!("order-{width}.png"));

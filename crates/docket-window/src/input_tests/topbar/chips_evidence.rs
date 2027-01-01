@@ -286,11 +286,9 @@ fn topbar_chips_evidence_capture() {
         });
         s.draw();
 
-        let png = s.shell.update(&mut s.app, |shell, cx| {
+        let png = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(Request::Shot);
-            shell.graph.capture_motion = None;
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });

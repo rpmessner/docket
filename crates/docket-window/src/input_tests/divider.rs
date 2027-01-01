@@ -53,6 +53,9 @@ fn dragging_keeps_question_scroll_and_both_selections() {
 fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
     for tab in ["List", "Graph"] {
         let mut s = Session::open();
+        if tab == "Graph" {
+            s.link_fixture_ticket();
+        }
         s.hit(tab);
         s.open_fixture_ticket("test-1.1");
         s.press(787., 350.);

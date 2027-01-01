@@ -211,30 +211,22 @@ pub(super) fn drag_card(s: &mut Session, id: &str, destination: &str) {
 fn dragging_a_backlog_card_persists_it_as_ready_and_list_and_graph_agree() {
     let mut s = board();
     let root = s.dir.path().join("alpha");
+    s.link_fixture_ticket();
+    s.draw();
     s.hit("Column Backlog");
     drag_card(&mut s, "test-1.1", "Ready");
     moved(&mut s, &root, "test-1.1", Column::Ready);
     reload(&mut s, &root);
     s.hit("List");
     assert!(s.visible("List test-1.1 Ready"));
-    let observed = s.shell.update(&mut s.app, |shell, _| {
+    s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().expect("project");
         let list = shell.parity_list(repo).remove("test-1.1");
         let ticket = repo.get("test-1.1").expect("ticket");
         assert_eq!(list, shell.parity_reader(repo, ticket));
-        list
     });
-    s.hit("Graph");
-    assert!(s.visible("Graph legend Ready") || s.visible("Epic filter: All epics"));
-    let graph_state = s.shell.update(&mut s.app, |shell, _| {
-        let repo = shell.repo().expect("project");
-        shell
-            .parity_graph(repo)
-            .remove("test-1.1")
-            .expect("graph card")
-    });
-    assert_eq!(graph_state.0, Some(crate::display_state::State::OnDeck));
-    assert_eq!(observed, Some(graph_state));
+    s.graph();
+    assert!(s.visible("Graph node test-1.1 Ready"));
 }
 
 #[test]

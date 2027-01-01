@@ -134,19 +134,7 @@ struct Number {
     theme: Theme,
 }
 
-pub(super) fn breadcrumb_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
-    Number {
-        id: id.to_owned(),
-        presentation: Presentation::Breadcrumb,
-        theme,
-    }
-}
-
 enum Presentation {
-    Breadcrumb,
-    Tile {
-        selected: bool,
-    },
     Inline {
         selected: bool,
     },
@@ -166,15 +154,6 @@ pub(crate) fn list_overlay(line: Div, id: &str, parent: &docket_core::Ticket, th
         parent: parent.id.clone(),
         theme,
     })
-}
-
-// The copy icon for a Graph card; the caller draws the ID beside it.
-pub(crate) fn tile_copy(id: &str, selected: bool, theme: Theme) -> impl IntoElement + use<> {
-    Number {
-        id: id.to_owned(),
-        presentation: Presentation::Tile { selected },
-        theme,
-    }
 }
 
 pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme) -> Stateful<Div> {
@@ -248,23 +227,12 @@ impl Presentation {
     fn uses_icon(&self) -> bool {
         matches!(
             self,
-            Self::Breadcrumb
-                | Self::Tile { .. }
-                | Self::PullHeaderIcon
-                | Self::ListOverlay { compact: true, .. }
+            Self::PullHeaderIcon | Self::ListOverlay { compact: true, .. }
         )
     }
 
     fn style(&self, d: Stateful<Div>, t: Theme) -> Stateful<Div> {
         match self {
-            Self::Breadcrumb => d
-                .focusable()
-                .opacity(0.)
-                .group_hover("card-number", |d| d.opacity(1.)),
-            Self::Tile { selected } => d.focusable().when(!selected, |d| {
-                d.opacity(0.)
-                    .group_hover("ticket-number", |d| d.opacity(1.))
-            }),
             Self::Inline { selected } => d.focusable().when(!selected, |d| {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
@@ -343,17 +311,10 @@ impl RenderOnce for Number {
             .when(header_icon, |d| {
                 d.role(gpui::Role::Button).aria_label(label)
             })
-            .when(
-                !header_icon
-                    && !matches!(
-                        self.presentation,
-                        Presentation::Breadcrumb | Presentation::Tile { .. }
-                    ),
-                |row| {
-                    let overlay = matches!(self.presentation, Presentation::ListOverlay { .. });
-                    row.child(parent_id(id, overlay))
-                },
-            )
+            .when(!header_icon, |row| {
+                let overlay = matches!(self.presentation, Presentation::ListOverlay { .. });
+                row.child(parent_id(id, overlay))
+            })
             .child(
                 div()
                     .id("copy-ticket")

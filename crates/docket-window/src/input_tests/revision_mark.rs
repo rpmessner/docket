@@ -52,7 +52,6 @@ fn revision_marker_and_card_have_their_own_header_space() {
                 "Open project sidebar",
                 "Epic filter",
                 "List status menu",
-                "Graph zoom",
             ] {
                 if s.visible(control) {
                     let button = s.bounds(control);

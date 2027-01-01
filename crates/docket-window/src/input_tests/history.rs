@@ -115,37 +115,24 @@ fn scroll_without_navigate_never_travels() {
 }
 
 #[test]
-fn map_graph_and_reader_are_distinct_visits() {
+fn graph_filter_and_reader_are_distinct_visits() {
     let mut s = Session::open();
-    let root = s.dir.path().join("alpha");
-    schedule_card(&root, "test-1.1");
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().unwrap().repos[0] =
-            docket_core::Repository::load(&root).unwrap().into();
-    });
+    s.link_fixture_ticket();
     s.graph();
-    s.hit("Epic map");
-    s.filter_fixture_graph("Active");
-    let map = s.state();
-    s.hit("tile-test-1");
-    s.side_over(Back, "test-1.1");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    assert_eq!(s.state().graph_filter, map.graph_filter);
-    assert_eq!(s.state().history_position, map.history_position);
-    s.side_over(Forward, "tile-test-1");
+    let graph = s.state();
+    s.hit("Epic filter");
+    s.hit("Read me");
+    s.side(Back);
+    assert_eq!(s.state().epic, None);
+    assert_eq!(s.state().history_position, graph.history_position);
+    s.side(Forward);
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
     s.open_fixture_ticket("test-1.1");
-    s.side_over(Back, "brief.md");
+    s.side(Back);
     assert_eq!(s.state().screen, "Graph");
     assert_eq!(s.state().ticket_selection, None);
-    s.side_over(Forward, "Review desk");
+    s.side(Forward);
     assert_eq!(s.state().screen, "GraphReading");
-    s.side(Back);
-    s.side(Back);
-    s.side(Back);
-    assert_eq!(s.state().graph_filter.as_deref(), Some("all"));
-    s.side(Back);
-    assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
 }
 
 #[test]
@@ -443,9 +430,12 @@ fn bounded_history_evicts_the_oldest_place() {
 #[test]
 fn graph_reader_returns_across_repos() {
     let mut s = Session::open();
+    s.link_fixture_ticket();
     s.graph();
+    s.hit("Epic filter");
+    s.hit("Read me");
     let epic = s.state().epic.expect("epic");
-    s.hit("test-1.1");
+    s.open_fixture_ticket("test-1.1");
     s.hit("beta");
     s.side(Back);
     assert_eq!(s.state().epic, Some(epic));

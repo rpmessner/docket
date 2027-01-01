@@ -169,11 +169,9 @@ fn reader_empty_captures() {
         ("658-light", 658., Light),
     ] {
         let mut s = harbor_session(width, appearance);
-        let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        let bytes = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(Request::Shot);
-            shell.graph.capture_motion = None;
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });
@@ -220,11 +218,9 @@ fn empty_blockers_replace_none_sections_with_no_blockers_line() {
 }
 
 fn assert_row_hairlines(s: &mut Session, width: f32, ordered: &[(&str, &str)], sample_x: u32) {
-    let png = s.shell.update(&mut s.app, |shell, cx| {
+    let png = s.shell.update(&mut s.app, |shell, _cx| {
         shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
         let (reply, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes
     });

@@ -6,12 +6,7 @@ use crate::{
 };
 use docket_core::herdr::{BuildShortcut, LocalBuild, Snapshot};
 use gpui::{Div, IntoElement, SharedString, Stateful, div, prelude::*, px, rgb};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 docket_fsm::machine! {
     states { Idle, Focusing, Focused, Ended }
@@ -102,19 +97,6 @@ impl Builds {
         matches!(self.shortcuts.get(id), Some(BuildShortcut::Remote(_)))
     }
 
-    pub(super) fn card_live<'a>(
-        &self,
-        local: Option<&'a BTreeSet<String>>,
-    ) -> Option<Cow<'a, BTreeSet<String>>> {
-        let mut live = Cow::Borrowed(local?);
-        for (id, shortcut) in &self.shortcuts {
-            if matches!(shortcut, BuildShortcut::Remote(_)) && !live.contains(id) {
-                live.to_mut().insert(id.clone());
-            }
-        }
-        Some(live)
-    }
-
     fn phase(&self, id: &str) -> State {
         self.requests.get(id).copied().unwrap_or(State::Idle)
     }
@@ -150,21 +132,6 @@ impl Action {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Placement {
-    Home,
-    Graph,
-}
-
-impl Placement {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Home => "home-build",
-            Self::Graph => "graph-build",
-        }
-    }
-}
-
 const OPEN: &str = "Open build in Herdr";
 
 #[derive(IntoElement)]
@@ -172,7 +139,6 @@ struct OpenButton {
     key: SharedString,
     face: Stateful<Div>,
     theme: Theme,
-    placement: Placement,
 }
 
 impl RenderOnce for OpenButton {
@@ -184,37 +150,20 @@ impl RenderOnce for OpenButton {
         let show_tip = focus.is_focused(window) && window.last_input_was_keyboard();
         self.face.track_focus(&focus).when(show_tip, |d| {
             let tip = cx.new(|_| Tip(OPEN.into(), self.theme));
-            let width = px(168.);
-            let overlay = match self.placement {
-                Placement::Home => div()
-                    .absolute()
-                    .right_0()
-                    .bottom_full()
-                    .mb_1()
-                    .w(width)
-                    .child(tip),
-                Placement::Graph => div().absolute().left_0().top_0().child(
-                    gpui::anchored()
-                        .anchor(gpui::Anchor::BottomLeft)
-                        .offset(gpui::point(px(0.), px(-4.)))
-                        .snap_to_window_with_margin(px(8.))
-                        .child(div().w(width).child(tip)),
-                ),
-            };
+            let overlay = div()
+                .absolute()
+                .right_0()
+                .bottom_full()
+                .mb_1()
+                .w(px(168.))
+                .child(tip);
             d.child(gpui::deferred(overlay))
         })
     }
 }
 
-fn focus(ticket: &str, target: &LocalBuild, placement: Placement) -> Event {
-    let read = || {
-        if matches!(placement, Placement::Home) {
-            target.still_live(ticket)
-        } else {
-            target.still_building(ticket)
-        }
-    };
-    match read() {
+fn focus(ticket: &str, target: &LocalBuild) -> Event {
+    match target.still_live(ticket) {
         Ok(true) => {}
         Ok(false) => return Event::Gone,
         Err(_) => return Event::Failed,
@@ -231,7 +180,7 @@ fn focus(ticket: &str, target: &LocalBuild, placement: Placement) -> Event {
     });
     if focused {
         Event::Opened
-    } else if matches!(read(), Ok(false)) {
+    } else if matches!(target.still_live(ticket), Ok(false)) {
         Event::Gone
     } else {
         Event::Failed
@@ -239,13 +188,7 @@ fn focus(ticket: &str, target: &LocalBuild, placement: Placement) -> Event {
 }
 
 impl Shell {
-    fn focus_build(
-        &mut self,
-        id: String,
-        target: LocalBuild,
-        placement: Placement,
-        cx: &mut Context<Self>,
-    ) {
+    fn focus_build(&mut self, id: String, target: LocalBuild, cx: &mut Context<Self>) {
         if !self.open_build.advance(&id, Event::Press) {
             return;
         }
@@ -253,7 +196,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (id, outcome) = cx
                 .background_spawn(async move {
-                    let outcome = focus(&id, &target, placement);
+                    let outcome = focus(&id, &target);
                     (id, outcome)
                 })
                 .await;
@@ -278,14 +221,8 @@ impl Shell {
         .detach();
     }
 
-    pub(super) fn build_action(
-        &self,
-        id: &str,
-        placement: Placement,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Action> {
-        self.build_action_for(id, placement, self.open_build.shortcuts.get(id), t, cx)
+    pub(super) fn build_action(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Action> {
+        self.build_action_for(id, self.open_build.shortcuts.get(id), t, cx)
     }
 
     pub(super) fn home_build_action(
@@ -295,43 +232,26 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        self.build_action_for(
-            id,
-            Placement::Home,
-            Some(&BuildShortcut::Local(local.clone())),
-            t,
-            cx,
-        )
-        .map(Action::into_element)
+        self.build_action_for(id, Some(&BuildShortcut::Local(local.clone())), t, cx)
+            .map(Action::into_element)
     }
 
     fn build_action_for(
         &self,
         id: &str,
-        placement: Placement,
         shortcut: Option<&BuildShortcut>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Action> {
-        let graph = matches!(placement, Placement::Graph);
-        let compact = matches!(placement, Placement::Home);
         if self.open_build.ended(id) {
-            return Some(Action::Ended(notice(
-                id,
-                "This build ended.".into(),
-                graph,
-                t,
-            )));
+            return Some(Action::Ended(notice(id, "This build ended.".into(), t)));
         }
         match shortcut? {
-            BuildShortcut::Remote(machine) => Some(Action::Remote(notice(
-                id,
-                format!("Runs on {machine}"),
-                graph,
-                t,
-            ))),
+            BuildShortcut::Remote(machine) => {
+                Some(Action::Remote(notice(id, format!("Runs on {machine}"), t)))
+            }
             BuildShortcut::Local(target) => {
-                let key = SharedString::from(format!("{} {id}", placement.key()));
+                let key = SharedString::from(format!("home-build {id}"));
                 #[cfg(test)]
                 let target_label = format!("{OPEN} {id}");
                 let busy = self.open_build.phase(id) == State::Focusing;
@@ -343,14 +263,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(if compact { 21. } else { 32. }))
-                    .h(px(if compact {
-                        21.
-                    } else if graph {
-                        24.
-                    } else {
-                        32.
-                    }))
+                    .size(px(21.))
                     .rounded(px(4.))
                     .border_1()
                     .border_color(rgb(t.control_border()))
@@ -373,7 +286,7 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
                         if !busy {
-                            s.focus_build(id.clone(), target.clone(), placement, cx);
+                            s.focus_build(id.clone(), target.clone(), cx);
                         }
                     }))
                     .when(!busy, |d| {
@@ -386,7 +299,6 @@ impl Shell {
                         key,
                         face,
                         theme: t,
-                        placement,
                     },
                 )))
             }
@@ -394,7 +306,7 @@ impl Shell {
     }
 }
 
-fn notice(id: &str, label: String, graph: bool, t: Theme) -> Div {
+fn notice(id: &str, label: String, t: Theme) -> Div {
     let tip = label.clone();
     div().min_w_0().child(
         div()
@@ -402,7 +314,7 @@ fn notice(id: &str, label: String, graph: bool, t: Theme) -> Div {
             .map(crate::hit!(label.clone()))
             .cursor_default()
             .min_w_0()
-            .max_w(px(if graph { 92. } else { 116. }))
+            .max_w(px(116.))
             .text_xs()
             .text_color(rgb(t.muted))
             .truncate()

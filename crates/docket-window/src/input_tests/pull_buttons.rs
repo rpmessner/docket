@@ -556,9 +556,7 @@ fn capture_pull_buttons() {
             false,
         );
         // Match the UI shot command: don't reuse Board focus handles in the snapshot window.
-        s.shell.update(&mut s.app, |shell, cx| {
-            shell.graph.capture_motion = Some(cx.reduce_motion());
-        });
+        s.shell.update(&mut s.app, |_, _| {});
         s.save_offscreen_fixture(&out, &width.to_string());
     }
 }

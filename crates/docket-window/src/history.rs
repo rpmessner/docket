@@ -30,9 +30,6 @@ struct Place {
     root: PathBuf,
     combined: Option<crate::scope::Row>,
     ticket_root: Option<PathBuf>,
-    on_map: bool,
-    filter: Option<docket_core::graph::EpicGroup>,
-    highlight: Option<String>,
     home_epic: Option<(PathBuf, String)>,
     step_page: Option<String>,
     step_focus: Option<String>,
@@ -42,7 +39,6 @@ struct Place {
     ledger: crate::view::needs_you::Visit,
     messages: bool,
     answers: crate::answered::State,
-    epic: Option<String>,
     ticket: Option<String>,
     document: Option<String>,
     page: Option<String>,
@@ -54,7 +50,7 @@ struct Place {
 
 struct Entry {
     place: Place,
-    map: crate::graph::MapPosition,
+    graph_pick: Option<crate::graph::Key>,
     filters: crate::list::Filters,
     steps: Point<Pixels>,
     scroll: crate::control::Scroll,
@@ -125,14 +121,8 @@ impl Shell {
             combined: self.all_projects().then(|| self.combined_row().clone()),
             ticket_root: self
                 .repo()
-                .filter(|_| {
-                    self.all_projects()
-                        && (self.screen.drawer() || (self.screen.graph() && !self.graph.on_map()))
-                })
+                .filter(|_| self.all_projects() && self.screen.drawer())
                 .map(|r| r.root.clone()),
-            on_map: self.graph.on_map(),
-            filter: self.graph.map.filter,
-            highlight: self.graph.highlighted_epic(),
             home_epic: self
                 .home_epic()
                 .map(|(repo, epic)| (repo.root.clone(), epic.id.clone())),
@@ -147,9 +137,6 @@ impl Shell {
             ledger: self.desk.needs_you.visit(),
             messages: self.desk.mail.active,
             answers: self.desk.answers,
-            epic: (self.screen.graph() && !self.graph.on_map())
-                .then(|| self.selected.clone())
-                .flatten(),
             ticket: self
                 .screen
                 .drawer()
@@ -170,7 +157,7 @@ impl Shell {
         };
         Some(Entry {
             place,
-            map: self.graph.map_position(),
+            graph_pick: self.graph.selected.clone(),
             filters: self.filters(),
             steps: self.steps.scroll.offset(),
             scroll: self.scroll.copy(),
@@ -222,17 +209,6 @@ impl Shell {
             None => index,
         };
         let checkout = self.model.as_ref()?.repos.get(ticket_index)?;
-        if let Some(epic) = &p.epic {
-            let repo = checkout.readable()?;
-            if repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
-                || !repo
-                    .list(None, None)
-                    .iter()
-                    .any(|t| t.parent.as_ref() == Some(epic))
-            {
-                return None;
-            }
-        }
         if let Some(id) = &p.ticket {
             let repo = checkout.readable()?;
             let ticket = repo.get(id)?;
@@ -324,10 +300,6 @@ impl Shell {
         self.search = None;
         self.restore_home_epic(p.home_epic.as_ref());
         self.restore_finder(p)?;
-        self.graph.restore_map(&entry.map);
-        if p.finder.graph() {
-            self.selected = self.graph.current_epic();
-        }
         self.restore_decision(p)?;
         self.desk.needs_you = entry.ledger.position();
         self.restore_ledger_mail();
@@ -346,6 +318,7 @@ impl Shell {
             .set_offset(entry.list);
         self.steps.scroll.set_offset(entry.steps);
         self.graph.framing = entry.camera;
+        self.graph.selected.clone_from(&entry.graph_pick);
         Ok(())
     }
     fn restore_finder(&mut self, p: &Place) -> Result<(), String> {
@@ -366,7 +339,7 @@ impl Shell {
             | Screen::ListDocument => return Err("Not a ticket view".into()),
         };
         if !self.watched() {
-            self.apply_transition(finder, p.epic.as_deref())?;
+            self.apply_transition(finder, None)?;
         }
         Ok(())
     }

@@ -60,6 +60,8 @@ fn harbor(width: f32) -> Session {
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, width, 800.);
     s.graph();
+    s.hit("Epic filter");
+    s.hit(TITLE);
     assert_eq!(s.state().epic.as_deref(), Some("bay-100"));
     s
 }
@@ -96,7 +98,7 @@ fn large_graph_opens_centered_on_readable_attention() {
         let surface = s.bounds("Graph surface");
         for id in ATTENTION {
             let card = s.bounds(id);
-            let text = s.bounds(&format!("node {id} id"));
+            let text = s.bounds(&format!("node {id} title"));
             assert!(text.size.height >= px(10.), "{id} at {width}px: {text:?}");
             assert!(
                 contains(surface, card) && contains(card, text),
@@ -113,59 +115,34 @@ fn large_graph_opens_centered_on_readable_attention() {
 }
 
 #[test]
-fn large_graph_caption_strip_keeps_the_full_title_above_the_controls() {
+fn large_graph_pans_zooms_and_fits_all_linked_cards() {
     for width in WIDTHS {
         let mut s = harbor(width);
-        assert!(
-            s.visible(&format!("Graph text {TITLE}")),
-            "title cut at {width}px"
+        let before = s.state();
+        let p = s.bounds("Graph surface").center();
+        let end = point(p.x + px(26.), p.y + px(13.));
+        s.press(p.x.into(), p.y.into());
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: end,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+        s.release(end.x.into(), end.y.into());
+        let [x, y] = before.pan.unwrap();
+        assert_eq!(
+            s.state().pan,
+            Some([x.saturating_add(2600), y.saturating_add(1300)])
         );
-        let title = s.bounds("Graph title");
-        let counts = s.bounds("Graph counts");
-        let zoom = s.bounds("Graph zoom");
-        assert!(s.bounds("Epic map").right() <= title.left());
-        assert!(title.bottom() <= counts.top());
-        let header = s.bounds("Ticket header");
-        assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
-        assert!(zoom.right() <= header.right() && zoom.left() > s.bounds("Graph").right());
-        assert!(s.visible("65%"));
-    }
-}
-
-#[test]
-fn large_graph_fit_shows_every_ticket_by_id() {
-    for (width, zoom) in [(658., 39), (1198., 34)] {
-        let mut s = harbor(width);
-        assert!(s.visible("Fit"), "Fit control missing at {width}px");
-        s.hit("Fit");
-        assert_eq!(s.state().zoom, Some(zoom));
-        let fitted = s.state().pan;
+        assert_eq!(s.state().selection, None);
+        kit::key(&mut s, "=");
+        assert_eq!(s.state().zoom, Some(75));
+        kit::key(&mut s, "0");
+        assert!(s.state().zoom.unwrap() < 65);
         let surface = s.bounds("Graph surface");
         for (n, _, _) in harbor_nodes() {
             let id = format!("bay-{n:03}");
-            let card = s.bounds(&id);
-            let text = s.bounds(&format!("node {id} id"));
-            assert!(
-                contains(surface, card) && contains(card, text),
-                "{id} at {width}px"
-            );
-            assert!(s.visible(&format!("node {id} mark")));
-            assert!(!s.visible(&format!("node {id} title")));
+            assert!(contains(surface, s.bounds(&id)), "{id} at {width}px");
+            assert!(s.visible(&format!("node {id} title")));
         }
-        s.hit("Epic filter");
-        s.hit("Survey the tide gauge");
-        assert_eq!(s.state().epic.as_deref(), Some("bay-200"));
-        assert_eq!(s.state().zoom, Some(100));
-        s.side(gpui::NavigationDirection::Back);
-        assert_eq!(s.state().epic.as_deref(), Some("bay-100"));
-        assert_eq!((s.state().zoom, s.state().pan), (Some(zoom), fitted));
-        s.side(gpui::NavigationDirection::Forward);
-        s.hit("Epic filter");
-        s.hit(TITLE);
-        assert_eq!(s.state().zoom, Some(65));
-        s.hit("Zoom out");
-        assert_eq!(s.state().zoom, Some(55));
-        assert!(s.visible("node bay-016 id"));
-        assert!(!s.visible("node bay-016 title"));
     }
 }

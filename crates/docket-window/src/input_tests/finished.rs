@@ -21,9 +21,11 @@ fn open(width: f32, done: usize, title: &str) -> Session {
             let mut ticket = if index == 0 {
                 repo.get("test-1.1").unwrap().clone()
             } else {
-                proposed_task(repo, title.into(), Some("test-1".into()))?
+                let mut task = proposed_task(repo, title.into(), Some("test-1".into()))?;
+                task.blocked_by.push("test-1.1".into());
+                task
             };
-            ticket.title = title.into();
+            ticket.title = if index == 0 { "Check the full harbor map and mark the ferry route from the visitor desk to the far end of the pier" } else { title }.into();
             Ok(ticket)
         })
         .unwrap();
@@ -53,19 +55,12 @@ fn open(width: f32, done: usize, title: &str) -> Session {
 }
 
 #[test]
-fn finished_graph_counts_done_children_without_a_close_epic_control() {
+fn finished_linked_cards_use_the_done_column_label() {
     for width in [658., 1198.] {
-        for done in 0..=2 {
-            let mut s = open(width, done, "Release the atlas");
-            s.graph();
-            s.bounds(&format!("Graph count Done ({done})"));
-            assert!(!s.visible("test-1 Close epic"));
-            if done == 2
-                && let Some(dir) = std::env::var_os("DOCKET_FINISHED_SHOTS")
-            {
-                s.save_offscreen_fixture(dir, &format!("{width}-Graph"));
-            }
-        }
+        let mut s = open(width, 2, "Release the atlas");
+        s.graph();
+        assert!(s.visible("Graph node test-1.1 Done"));
+        assert!(!s.visible("test-1.1 holds up 1"));
     }
 }
 
@@ -76,9 +71,8 @@ fn graph_card_text_stays_inside_card_in_narrow_panes() {
     for pane in [536., 658., 767.] {
         let mut s = open(pane + single, 2, title);
         s.graph();
-        s.hit("Epic map");
-        let card = s.bounds("tile-test-1");
-        let caption = s.bounds("tile title test-1");
+        let card = s.bounds("test-1.1");
+        let caption = s.bounds("node test-1.1 title");
         assert!(
             caption.left() >= card.left()
                 && caption.right() <= card.right()

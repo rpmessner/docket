@@ -344,11 +344,9 @@ fn editor_menu_shows_platform_modifier_hints() {
 }
 
 fn shot_bytes(s: &mut Session) -> Vec<u8> {
-    s.shell.update(&mut s.app, |shell, cx| {
+    s.shell.update(&mut s.app, |shell, _cx| {
         shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
         let (reply, bytes) = shell.request(Request::Shot);
-        shell.graph.capture_motion = None;
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes
     })

@@ -106,21 +106,6 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     s.hit(ACTION);
     assert_eq!(fs::read_to_string(&focused).unwrap(), command, "Board");
     assert_eq!(s.state().selection, None);
-    s.graph();
-    assert!(s.visible(ACTION));
-    s.hit(ACTION);
-    assert_eq!(
-        fs::read_to_string(&focused).unwrap(),
-        command.repeat(2),
-        "Graph"
-    );
-    assert_eq!(s.state().selection, None);
-    for _ in 0..5 {
-        s.hit("Zoom out");
-    }
-    assert!(s.visible("node test-1.1 id"));
-    assert!(!s.visible(ACTION));
-
     s.hit("Home");
     s.shell.update(&mut s.app, |shell, _| {
         shell.pane(crate::desk::Event::Focus).unwrap();
@@ -132,7 +117,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     assert!(!s.visible(ACTION));
     let card = s.bounds("Board card test-1.1");
     assert!(card.contains(&s.bounds("This build ended.").center()));
-    assert_eq!(fs::read_to_string(&focused).unwrap(), command.repeat(2));
+    assert_eq!(fs::read_to_string(&focused).unwrap(), command);
     refresh(&mut s);
     s.wait(9_000);
     s.draw();
@@ -160,14 +145,11 @@ fn build_shortcut_enter_focuses_herdr_once() {
     }
 
     let focused = env::temp_dir().join("focused");
-    for pane in ["Board", "Graph"] {
+    {
         let mut s = in_progress_card(1198.);
         refresh(&mut s);
-        if pane == "Graph" {
-            s.graph();
-        }
-        tab_to_shortcut(&mut s, pane);
-        assert!(!focused.exists(), "{pane}: focus must not activate");
+        tab_to_shortcut(&mut s);
+        assert!(!focused.exists(), "focus must not activate");
         s.list_key("enter");
         s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
             keystroke: gpui::Keystroke::parse("enter").unwrap(),
@@ -175,63 +157,10 @@ fn build_shortcut_enter_focuses_herdr_once() {
         assert_eq!(
             fs::read_to_string(&focused).expect("Enter should record a Herdr focus call"),
             "do agent.focus --terminal t7\n",
-            "{pane}: one Enter"
+            "one Enter"
         );
-        assert_eq!(s.state().selection, None, "{pane}: no card activation");
+        assert_eq!(s.state().selection, None, "no card activation");
         fs::remove_file(&focused).unwrap();
-    }
-}
-
-#[test]
-fn graph_tabs_through_the_toolbar() {
-    if env::var_os("DOCKET_WAKE_TEST").is_none() {
-        wake::run_isolated(
-            "open_build_graph_order",
-            "input_tests::open_build::graph_tabs_through_the_toolbar",
-            &recording_build(),
-        );
-        return;
-    }
-
-    for width in [1198., 658.] {
-        let mut s = in_progress_card(width);
-        refresh(&mut s);
-        s.graph();
-        let zoom = focus_target(&mut s, "Zoom in");
-        let before = s.state().zoom;
-        kit::key(&mut s, "enter");
-        assert!(
-            s.state().zoom > before,
-            "{width}: keyboard zoom from header"
-        );
-        assert_eq!(focused(&mut s), zoom);
-        let fit = focus_target(&mut s, "Fit");
-        focus_target(&mut s, "Zoom in");
-        s.list_key("tab");
-        assert_eq!(focused(&mut s), fit);
-        kit::key(&mut s, "space");
-        focus_target(&mut s, "Epic map");
-        assert!(s.visible(ACTION), "{width}: open-build shortcut");
-        assert!(!s.visible(TIP), "{width}: still in toolbar");
-        s.list_key("tab");
-        s.list_key("enter");
-        assert_eq!(
-            s.clipboard().as_deref(),
-            Some("test-1"),
-            "{width}: Copy epic id"
-        );
-        s.list_key("tab");
-        assert!(s.visible(TIP), "{width}: toolbar to shortcut");
-        let shortcut = focused(&mut s);
-        s.list_key("tab");
-        assert_ne!(
-            focused(&mut s),
-            shortcut,
-            "{width}: tab should leave the shortcut"
-        );
-        assert!(!s.visible(TIP));
-        s.list_key("shift-tab");
-        assert_eq!(focused(&mut s), shortcut, "{width}: back to shortcut");
     }
 }
 
@@ -247,50 +176,37 @@ fn build_shortcut_focus_tooltip_is_one_line() {
     }
 
     for width in [1198., 658.] {
-        for pane in ["Board", "Graph"] {
+        {
             let mut s = in_progress_card(width);
             refresh(&mut s);
-            if pane == "Graph" {
-                s.graph();
-            }
-            tab_to_shortcut(&mut s, pane);
+            tab_to_shortcut(&mut s);
             let tip = s.bounds(TIP);
-            assert!(tip.size.height <= px(38.), "{pane}, {width}: {tip:?}");
+            assert!(tip.size.height <= px(38.), "{width}: {tip:?}");
         }
     }
 }
 
-fn tab_to_shortcut(s: &mut Session, pane: &str) {
-    if pane == "Board" {
-        focus_target(s, "Board card test-1.1");
-        for _ in 0..24 {
-            s.list_key("tab");
-            let focused = s
-                .app
-                .update_window(s.handle.into(), |_, w, _| {
-                    w.context_stack()
-                        .iter()
-                        .any(|context| context.contains("OpenBuild"))
-                })
-                .unwrap();
-            if focused {
-                assert!(
-                    s.visible(TIP),
-                    "focused Board shortcut must show its tooltip"
-                );
-                return;
-            }
-        }
-    } else {
-        focus_target(s, "Fit");
-        for _ in 0..32 {
-            s.list_key("tab");
-            if s.visible(TIP) {
-                return;
-            }
+fn tab_to_shortcut(s: &mut Session) {
+    focus_target(s, "Board card test-1.1");
+    for _ in 0..24 {
+        s.list_key("tab");
+        let focused = s
+            .app
+            .update_window(s.handle.into(), |_, w, _| {
+                w.context_stack()
+                    .iter()
+                    .any(|context| context.contains("OpenBuild"))
+            })
+            .unwrap();
+        if focused {
+            assert!(
+                s.visible(TIP),
+                "focused Board shortcut must show its tooltip"
+            );
+            return;
         }
     }
-    assert!(s.visible(TIP), "{pane}: keyboard must reach shortcut");
+    panic!("keyboard must reach the build shortcut");
 }
 
 pub(super) fn focus_target(s: &mut Session, label: &str) -> gpui::FocusHandle {

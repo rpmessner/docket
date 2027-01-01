@@ -12,7 +12,7 @@ fn graph(width: f32) -> Session {
     }
     let mut s = sample(width, false, &data, 760.);
     s.graph();
-    assert_eq!(s.state().epic.as_deref(), Some("docket-q4a"));
+    assert_eq!(s.state().epic, None);
     s
 }
 
@@ -202,7 +202,6 @@ fn epic_menu_stays_open_through_graph_frames_and_reload() {
             .unwrap()
             .success()
     );
-    // Only the first epic supplies the live animation.
     for id in [
         "docket-q4a.18",
         "docket-dnc.37.18",
@@ -227,10 +226,6 @@ fn epic_menu_stays_open_through_graph_frames_and_reload() {
     s.release(p.x.into(), p.y.into());
     assert!(s.visible("All epics"));
     for frame in 1..=24 {
-        assert!(
-            s.shell
-                .update(&mut s.app, |shell, _| shell.graph.frame_pending())
-        );
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: p,
             ..Default::default()
@@ -264,105 +259,6 @@ fn epic_menu_ends_on_outside_press_and_tab_change() {
     s.release(p.x.into(), p.y.into());
     s.graph();
     assert!(!s.visible("Epic menu rows"));
-}
-
-#[test]
-fn zoom_matches_wheel_and_fit_restores_the_whole_map() {
-    let mut s = graph(658.);
-    s.hit("Fit");
-    let fit = s.state();
-    for (name, direction, limit) in [("Zoom in", 1., 300), ("Zoom out", -1., 25)] {
-        let position = s.bounds("Graph surface").center();
-        s.dispatch(PlatformInput::Scroll(ScrollEvent {
-            position,
-            delta: ScrollDelta::Lines(point(0., direction)),
-            ..Default::default()
-        }));
-        s.draw();
-        let wheel = s.state();
-        assert_ne!(wheel.zoom, fit.zoom);
-        s.hit("Fit");
-        assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
-        s.hit(name);
-        assert_eq!(s.state().zoom, wheel.zoom);
-        // Window input rounds the pointer and the viewport origin separately.
-        // The two centers can differ by one logical pixel (10 hundredths at one zoom step).
-        for (button, wheel) in s.state().pan.unwrap().into_iter().zip(wheel.pan.unwrap()) {
-            assert!(button.abs_diff(wheel) <= 10);
-        }
-        for _ in 0..21 {
-            s.hit(name);
-        }
-        assert_eq!(s.state().zoom, Some(limit));
-        s.hit("Fit");
-        assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
-    }
-}
-
-#[test]
-fn graph_control_geometry() {
-    let [(id, _, _, [_, _, _, long, _]), ..] = DATA;
-    assert_eq!(long.len(), 160);
-    // 550 framed pixels give the same 536px content as the minimum split pane.
-    for width in [480., 548., 550., 658., 1198.] {
-        let mut s = sample(width, false, &[(id, long, "bwbrd", [long; 5])], 760.);
-        s.graph();
-        check_row(&mut s);
-        s.hit("Epic filter");
-        let item = s.bounds(long);
-        assert!(item.left() >= px(0.) && item.right() <= px(width));
-        key(&mut s, "escape");
-        // A normal click replaces the whole Graph with the reader at narrow widths.
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.graph.apply(
-                crate::Event::Toggle,
-                Some("docket-dnc.37.17"),
-                &mut shell.selected,
-            );
-        });
-        s.draw();
-        check_row(&mut s);
-    }
-}
-
-fn check_row(s: &mut Session) {
-    let title = s.bounds("Graph title");
-    let counts = s.bounds("Graph counts");
-    let epic = s.bounds("Epic filter");
-    let zoom = s.bounds("Graph zoom");
-    let pane = s.bounds("Graph surface");
-    assert!(s.bounds("Epic map").left() >= pane.left());
-    assert!(s.bounds("Epic map").right() <= title.left());
-    assert!(title.right() <= pane.right());
-    let header = s.bounds("Ticket header");
-    assert!(counts.right() <= pane.right() && title.bottom() <= counts.top());
-    assert!(s.bounds("Graph").right() <= epic.left() && epic.right() <= zoom.left());
-    assert!(
-        zoom.right() <= header.right(),
-        "{zoom:?} outside {header:?}"
-    );
-    assert!(zoom.top() >= header.top() && zoom.bottom() <= header.bottom());
-    let mut end = zoom.left();
-    for label in ["Zoom out", "Zoom in", "Fit"] {
-        let b = s.bounds(label);
-        assert!(end <= b.left() && b.right() <= zoom.right());
-        assert!(zoom.top() <= b.top() && b.bottom() <= zoom.bottom());
-        end = b.right();
-    }
-    s.app.update(|cx| {
-        let (label, cell) = cx
-            .global::<Targets>()
-            .0
-            .iter()
-            .find(|(label, _)| label.starts_with("Graph text "))
-            .unwrap();
-        assert!(cell.left() >= title.left() && cell.right() <= title.right());
-        assert!(
-            cell.top() >= title.top() && cell.bottom() <= title.bottom(),
-            "{title:?} {cell:?}"
-        );
-        assert!(label.len() > "Graph text ".len(), "{label} {cell:?}");
-    });
 }
 
 #[test]
@@ -456,7 +352,7 @@ fn epic_menu_evidence() {
                 }
             }
         }
-        let mut s = session(dir, f32::from(width), 720., false);
+        let mut s = session(dir, f32::from(width), 720.);
         s.shell.update(&mut s.app, |shell, _| shell.scale = 1.);
         for (tab, name) in [
             ("Board", "board-epic-menu"),
@@ -471,83 +367,6 @@ fn epic_menu_evidence() {
             if tab == "Board" {
                 s.hit("Make offline search work");
             }
-        }
-    }
-}
-
-#[test]
-fn graph_counts_follow_the_shared_status_order() {
-    for width in [658., 1198.] {
-        let mut s = graph(width);
-        s.draw();
-        let order = [
-            "Backlog",
-            "Ready",
-            "In progress",
-            "Review",
-            "Blocked",
-            "Done",
-        ]
-        .map(|label| {
-            let b = s.bounds(&format!("Graph count {label}"));
-            (label, b.left())
-        });
-        for pair in order.windows(2) {
-            assert!(pair[0].1 < pair[1].1, "{order:?} at {width}");
-        }
-        assert!(s.bounds("Graph counts").right() <= px(width));
-    }
-}
-
-#[test]
-fn graph_toolbar_capture() {
-    use docket_platform::Appearance::{Dark, Light};
-    let Some(dir) = std::env::var_os("DOCKET_TOOLBAR_SHOTS") else {
-        return;
-    };
-    let prefix = std::env::var("DOCKET_TOOLBAR_PREFIX").unwrap_or_else(|_| "after".into());
-    let root = PathBuf::from(dir);
-    fs::create_dir_all(&root).unwrap();
-    for (width, layout, name) in [
-        (
-            1198.,
-            Some(crate::desk::State::SplitTickets),
-            "graph-1198-split",
-        ),
-        (658., Some(crate::desk::State::NarrowTickets), "graph-658"),
-        (1400., None, "graph-1400"),
-    ] {
-        for (theme_name, appearance) in [("dark", Dark), ("light", Light)] {
-            if name == "graph-1400" && theme_name == "light" {
-                continue;
-            }
-            let mut s = graph(width);
-            s.shell.update(&mut s.app, |shell, cx| {
-                if let Some(layout) = layout {
-                    shell.desk.layout = layout;
-                }
-                if let Some(model) = shell.model.as_mut() {
-                    model.theme = crate::theme::Theme::default()
-                        .resolve(Some(appearance))
-                        .pinned();
-                }
-                shell.graph.invalidate();
-                cx.notify();
-            });
-            s.draw();
-            let folder = root.join(format!("{name}-{theme_name}"));
-            fs::create_dir_all(&folder).unwrap();
-            let png = s
-                .shell
-                .update(&mut s.app, |shell, _| {
-                    shell.scale = 1.;
-                    shell.graph.capture_motion = Some(false);
-                    let result = shell.shot();
-                    shell.graph.capture_motion = None;
-                    result
-                })
-                .unwrap();
-            docket_platform::save_capture(&folder.join(format!("{prefix}.png")), &png).unwrap();
         }
     }
 }
