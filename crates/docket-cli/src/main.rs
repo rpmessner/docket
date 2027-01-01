@@ -124,6 +124,7 @@ fn warns_about_window(path: &str) -> bool {
     !matches!(
         path,
         "ui" | "inbox"
+            | "guard"
             | "repo review-routing"
             | "contract"
             | "install"
@@ -301,6 +302,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     let checkout = || write::checkout(&args, input);
     let json = args.json;
     match args.cmd.job {
+        Job::Read if args.cmd.path == "guard" => return guard::pre_tool_use(),
         Job::Questions => {
             let words: Vec<_> = args.words.into_iter().map(str::to_owned).collect();
             return question::run(args.cmd.path, &words, json);

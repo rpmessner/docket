@@ -18,6 +18,7 @@ pub mod factory;
 pub mod foreman;
 pub mod forge;
 pub mod graph;
+pub mod guard;
 pub mod herdr;
 pub mod instruction;
 pub mod issue_chat;

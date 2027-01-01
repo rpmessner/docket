@@ -514,9 +514,9 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "check",
-        "Validate tickets and document paths.",
+        "Validate tickets, document paths and new Python files.",
         "[--all]",
-        "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
+        "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging. Staged .py additions require\nallow_python = true in the staged docket.toml; --all also checks untracked\n.py files against the working-tree config.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[(
             "--all",
             "",
@@ -524,6 +524,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         )],
         ["check", "check --all"],
         "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
+    ),
+    command!(
+        Read,
+        "guard",
+        "Check a PreToolUse hook payload for destructive commands or new Python files.",
+        "",
+        "Reads one JSON payload from stdin. Supports Claude Code, Codex, Pi and\nAntigravity. Local writes and staging of new .py files in Git checkouts\nrequire allow_python = true in docket.toml. Existing committed .py files\ncan be edited. Git pull is allowed; the hook does not inspect incoming refs.\nRun Git writes separately from commands that might change files or Git state.\nUse an explicit patch file for indexed git apply. The hook does not run shell\ncode or inspect scripts on disk.",
+        &[],
+        ["guard < pre-tool-use.json", "guard paths --json"],
+        "Claude Code, Codex and Pi: exit 0 to allow, exit 2 with stderr to refuse.\nAntigravity: JSON decision and optional reason on stdout."
     ),
     command!(
         Write,

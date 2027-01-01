@@ -33,6 +33,34 @@ pub(crate) struct Config {
     pub branch_policy: BranchPolicy,
 }
 #[derive(Default, Deserialize)]
+struct PythonPolicy {
+    #[serde(default)]
+    allow_python: bool,
+}
+
+pub(crate) fn local_python_policy(root: &Path) -> Result<Option<bool>, RepositoryError> {
+    read::<PythonPolicy>(&root.join("docket.toml"))
+        .map(|policy| policy.map(|config| config.allow_python))
+}
+
+pub(crate) fn python_policy(text: &str) -> Result<bool, toml::de::Error> {
+    toml::from_str::<PythonPolicy>(text).map(|config| config.allow_python)
+}
+
+pub(crate) fn allows_python(root: &Path) -> Result<bool, RepositoryError> {
+    if let Some(allow) = local_python_policy(root)? {
+        return Ok(allow);
+    }
+    if root.join(".git").is_file() {
+        let main = Repository::main_checkout(root)?;
+        return Ok(read::<PythonPolicy>(&main.join("docket.toml"))?
+            .unwrap_or_default()
+            .allow_python);
+    }
+    Ok(false)
+}
+
+#[derive(Default, Deserialize)]
 struct BranchConfig {
     work_branch: Option<String>,
     #[serde(flatten)]
