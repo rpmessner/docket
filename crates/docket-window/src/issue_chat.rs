@@ -448,7 +448,7 @@ impl Shell {
         let request = self.chats.requests.get(&key);
         let open = move |s: &mut Self, cx: &mut Context<Self>| s.open_chat(key.clone(), cx);
         Some(if desk {
-            desk_control(request, t, cx, open)
+            desk_control(request, live.is_some(), t, cx, open)
         } else {
             control(request, live, can_start, t, cx, open)
         })
@@ -596,8 +596,9 @@ pub(crate) fn control(
         error.map(|Reason { line, why }| div().child(Failure { line, why, t })),
     )
 }
-pub(crate) fn desk_control(
+fn desk_control(
     request: Option<&Request>,
+    live: bool,
     t: Theme,
     cx: &Context<Shell>,
     open: impl Fn(&mut Shell, &mut Context<Shell>) + Clone + 'static,
@@ -605,26 +606,21 @@ pub(crate) fn desk_control(
     let busy = request.is_some_and(|r| r.phase == State::Starting);
     let error = request.and_then(|r| r.error.clone());
     let retry = open.clone();
-    let button = kit::icon_button(
-        t,
-        "desk-chat",
-        if busy {
-            "Starting chat…"
-        } else {
-            "Open chat"
-        },
-        Icon::Question,
-        32.,
-        if busy {
-            kit::State::Disabled
-        } else {
-            kit::State::Rest
-        },
-        cx.listener(move |s, _, _, cx| {
-            cx.stop_propagation();
-            open(s, cx);
-        }),
-    );
+    let (label, state) = if busy {
+        ("Starting chat…", kit::State::Disabled)
+    } else if live {
+        ("Open chat", kit::State::Rest)
+    } else {
+        ("Chat about this", kit::State::Rest)
+    };
+    let button = kit::secondary(t, "desk-chat", label.into(), state)
+        .px_2()
+        .when(!busy, |button| {
+            button.on_click(cx.listener(move |s, _, _, cx| {
+                cx.stop_propagation();
+                open(s, cx);
+            }))
+        });
     let failure = error.map(|Reason { line, why }| {
         div()
             .flex()

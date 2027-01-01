@@ -44,16 +44,7 @@ pub(super) fn run(words: &[&str], next: bool, json: bool) -> Result<(), CliError
     let cwd = env::current_dir()?;
     let path = match words {
         ["note", kind, slug] if !next => {
-            let date =
-                docket_platform::local_date()?.ok_or_else(|| usage("cannot read local date"))?;
-            note_path(
-                &cwd,
-                std::str::from_utf8(&date)
-                    .map_err(|e| usage(&e.to_string()))?
-                    .trim(),
-                kind,
-                slug,
-            )?
+            note_path(&cwd, &docket_platform::local_date(), kind, slug)?
         }
         [kind, id] => {
             // Briefs start builds and design rounds; plans start specs and wayfinding.

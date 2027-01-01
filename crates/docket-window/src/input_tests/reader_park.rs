@@ -135,6 +135,9 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
         s.hit(&format!("decision alpha {id}"));
         "question ticket test-1.1"
     } else {
+        if route == "Graph" {
+            s.link_fixture_ticket();
+        }
         s.hit(route);
         CHILD
     }
@@ -158,7 +161,11 @@ fn reader_returns_to_origin() {
                 };
                 let offsets = other_offsets(&mut s);
                 let row = s.bounds(target);
-                s.hit(target);
+                if route == "Graph" {
+                    s.open_fixture_ticket(target);
+                } else {
+                    s.hit(target);
+                }
                 assert!(s.visible("reader panel"), "{route} at {width}: {target}");
                 if escape {
                     s.list_key("escape");
@@ -340,8 +347,8 @@ fn reader_bookends() {
             point(right - gpui::Pixels::from(f64::from(inner)), top)
         );
         assert_eq!(panel.right(), right);
-        // Six pixels between panels, plus the two one-pixel borders.
-        assert_eq!(panel.bottom() + px(8.), s.bounds("footer panel").top());
+        // Window frame inset plus the gap beneath the reader pane.
+        assert_eq!(panel.bottom(), s.viewport_bottom() - px(13.));
         let header = s.bounds("reader header");
         let chat = s.bounds("Chat about this");
         assert_eq!(panel.top(), header.top());

@@ -19,7 +19,6 @@ fn graph(width: f32) -> Session {
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, width, 760.);
     s.graph();
-    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
     s
 }
 
@@ -28,25 +27,7 @@ fn graph_card_labels_backlog_even_when_the_ticket_has_a_blocker() {
     for width in [658., 1198.] {
         let mut s = graph(width);
         assert!(s.visible("Graph node test-1.1 Ready"), "{width}px");
-        for id in ["test-1.2", "test-1.3"] {
-            assert!(s.visible(&format!("Graph node {id} Backlog")), "{width}px");
-            assert!(!s.visible(&format!("Graph node {id} Blocked")), "{width}px");
-        }
-    }
-}
-
-#[test]
-fn graph_counts_backlog_separately_and_explains_its_mark() {
-    for width in [658., 1198.] {
-        let mut s = graph(width);
-        let backlog_mark = s.bounds("Graph legend Backlog");
-        let ready_mark = s.bounds("Graph legend Ready");
-        assert!(
-            ready_mark.top() > backlog_mark.top() || ready_mark.left() > backlog_mark.right(),
-            "{width}px"
-        );
-        assert!(s.visible("Graph count Backlog (2)"), "{width}px");
-        assert!(s.visible("Graph count Ready (1)"), "{width}px");
-        assert!(s.visible("Graph count Blocked (0)"), "{width}px");
+        assert!(!s.visible("test-1.2"), "{width}px");
+        assert!(s.visible("Graph node test-1.3 Backlog"), "{width}px");
     }
 }

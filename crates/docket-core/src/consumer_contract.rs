@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The same table is read by the installer and staged by the updater.
+/// The installer reads the same table from the candidate checkout.
 pub const JSON: &str = include_str!("consumer_contract.json");
 
 /// Stable wire codes, independent of the wording of a CLI diagnostic.
@@ -126,6 +126,11 @@ impl LauncherDeclaration {
             return None;
         };
         (declaration.version > 0).then_some(declaration)
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
     }
 
     pub(crate) fn issue_chat_executable(self) -> Option<PathBuf> {

@@ -28,6 +28,10 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "repo status"),
         (Read, "repo review-routing --json"),
         (Read, "contract --json"),
+        (
+            Write,
+            "install --no-default-features --accept-behind guard-hook",
+        ),
         (Write, "repo withdraw"),
         (Write, "registry adopt"),
         (Write, "init"),

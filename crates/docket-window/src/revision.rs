@@ -1,5 +1,8 @@
 //! The top bar's revision mark. It shows when the installed docket revision
 //! differs from this window's; its card names both revisions and relaunches.
+mod session;
+pub(crate) use session::RelaunchSession;
+
 use crate::{Shell, theme::Theme};
 use docket_wire::{InstalledRevision, Relation};
 use gpui::{
@@ -176,7 +179,7 @@ impl Shell {
             installed.as_ref(),
             (docket_wire::SOURCE_SHA, window_generation()),
         );
-        let changed = relation != self.revision.relation;
+        let changed = relation != self.revision.relation || installed != self.revision.installed;
         if relation.is_none() {
             self.revision.transition(Event::Clear);
         }
@@ -185,7 +188,7 @@ impl Shell {
         changed
     }
 
-    /// Refreshes the mark at startup and whenever the window is activated.
+    /// Refreshes the mark at startup, on activation and while the window is open.
     pub(crate) fn refresh_revision_mark(&mut self, cx: &mut Context<Self>) {
         if self.refresh_revision() {
             cx.notify();
@@ -249,6 +252,7 @@ impl Shell {
         match result {
             Ok(()) => cx.quit(),
             Err(reason) => {
+                RelaunchSession::clear(self.journal.as_ref());
                 self.relaunch_failed(Failure::Start, reason);
                 cx.notify();
             }

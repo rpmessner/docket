@@ -199,39 +199,6 @@ impl Shell {
             self.click_question(id, Command::Focus, cx);
         }
     }
-    pub(crate) fn badge(
-        &self,
-        repo: &docket_core::Repository,
-        ticket: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
-        let id = self
-            .checkout_questions(&repo.root)
-            .iter()
-            .find(|q| q.header.ticket.as_deref() == Some(ticket) && waiting(q))?
-            .header
-            .id
-            .clone();
-        let root = repo.root.clone();
-        Some(
-            div()
-                .id(SharedString::from(format!("badge-{ticket}")))
-                .map(crate::hit!("question badge"))
-                .size(px(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(Icon::Question.draw(14., t.needs_you))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    cx.stop_propagation();
-                    s.ticket_question(&root, &id, cx);
-                })),
-        )
-    }
     // The watcher can reorder the store immediately after a write. Keep the
     // original sort keys and card until its own exit has completed.
     pub(crate) fn waiting_cards(&self) -> (Vec<&Question>, usize) {

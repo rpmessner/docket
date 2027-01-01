@@ -66,7 +66,6 @@ impl<'a> GithubPulls<'a> {
             | State::Draft
             | State::Failing
             | State::Conflicts
-            | State::MissingEvidence
             | State::Checking => return,
         };
         group.push(Row { root, pull, reason });

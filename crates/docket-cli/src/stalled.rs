@@ -486,7 +486,7 @@ mod tests {
                     terminal: "t8".into(),
                     turn: Turn::Building,
                     gate: Some(GateActivity {
-                        kind: GateStallKind::BlockedOnLock,
+                        kind: GateStallKind::RunningGate,
                         started_at_secs: started,
                         holder: GateHolder {
                             pid: 77777,
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(item.id, "test-1");
         assert_eq!(item.kind, "gate_stalled");
         assert_eq!(item.terminal, "t8");
-        assert_eq!(item.stall.as_deref(), Some("blocked_on_lock"));
+        assert_eq!(item.stall.as_deref(), Some("running_gate"));
         assert_eq!(item.elapsed_minutes, Some(47));
         let holder = item.holder.as_ref().expect("holder details");
         assert_eq!(holder.pid, 77777);
@@ -541,46 +541,42 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn real_flock_observation_reaches_needs_attention_after_limit() {
-        use std::{process::Command, thread, time::Duration};
+    fn real_running_gate_reaches_needs_attention_after_limit() {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let lock = root.join("gate.lock");
         let holder_wt = root.join("holder-wt");
-        fs::create_dir(&holder_wt).unwrap();
+        fs::create_dir_all(holder_wt.join("scripts")).unwrap();
+        fs::File::create_new(holder_wt.join("scripts/gate.sh"))
+            .unwrap()
+            .write_all(b"echo ready\nread -r stop\n")
+            .unwrap();
         let repo = write_repo(root);
 
-        let mut holder = Command::new("flock")
-            .arg(&lock)
-            .args(["sleep", "5"])
+        let mut gate = Command::new("bash")
+            .arg("scripts/gate.sh")
             .current_dir(&holder_wt)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
-        let mut waiter = Command::new("flock")
-            .arg(&lock)
-            .args(["true"])
-            .current_dir(root)
-            .spawn()
+        let mut ready = String::new();
+        BufReader::new(gate.stdout.take().unwrap())
+            .read_line(&mut ready)
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
+        let observed = docket_platform::gate_processes::inspect(&[gate.id()]);
+        drop(gate.stdin.take());
+        gate.wait().unwrap();
 
-        let observed = docket_platform::gate_locks::inspect(&[waiter.id()]);
-        drop(waiter.kill());
-        drop(holder.kill());
-        drop(waiter.wait());
-        drop(holder.wait());
-
+        assert_eq!(ready.trim(), "ready");
         let raw = observed
-            .get(&waiter.id())
+            .get(&gate.id())
             .cloned()
-            .expect("expected Linux flock detection");
-        drop(
-            Command::new("kill")
-                .arg(raw.holder.pid.to_string())
-                .status(),
-        );
+            .expect("expected running gate");
         let activity = GateActivity::from_platform(raw);
         let holder_pid = activity.holder.pid;
         let started = activity.started_at_secs;
@@ -613,13 +609,11 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
         assert_eq!(json.board, "work");
         assert_eq!(json.needs_attention.len(), 1);
-        let holder_row = json.needs_attention[0].holder.as_ref().unwrap();
+        let item = &json.needs_attention[0];
+        assert_eq!(item.stall.as_deref(), Some("running_gate"));
+        let holder_row = item.holder.as_ref().unwrap();
         assert_eq!(holder_row.pid, holder_pid);
-        assert!(
-            holder_row.command.contains("sleep 5"),
-            "{}",
-            holder_row.command
-        );
+        assert_eq!(holder_row.command, "bash scripts/gate.sh");
         assert_eq!(
             holder_row.worktree.as_deref(),
             Some(holder_wt.to_str().unwrap())

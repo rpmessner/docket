@@ -10,21 +10,16 @@ use std::{fs, io::Write, time::Duration};
 use crate::pulls::tests::HEAD;
 mod answered;
 mod board_lanes;
-mod checkins;
 mod colours;
 mod design;
 mod divider;
 mod dock;
 mod dock_badge;
-mod docket_web_shots;
 mod finished;
-mod footer_menus;
 mod graph_backlog;
-mod graph_factory;
+mod graph_dependencies;
 mod graph_fit;
 mod graph_input;
-mod graph_stages;
-mod graph_unblocks;
 mod history;
 mod home;
 pub(crate) mod kit;
@@ -38,13 +33,13 @@ mod needs_you;
 mod open_build;
 mod pane_pulls;
 mod projects;
+mod relaunch_session;
 mod reveal_bounds;
 mod revision_mark;
 mod saved_board;
 mod scroll_cue;
 mod selection;
 mod topbar;
-mod update_pill;
 mod visual_system;
 
 pub(super) fn isolate_herdr() {
@@ -469,6 +464,7 @@ pub(crate) use wake::isolated_case as isolated_herdr_case;
 #[test]
 fn ticket_reader_preserves_each_finder_and_needs_you_opens_questions() {
     let mut s = Session::sized(1198., 689.);
+    s.link_fixture_ticket();
     drop(s.ask(None));
     for finder in ["Graph", "List", "Board"] {
         s.hit(finder);
@@ -586,7 +582,6 @@ mod approved_work;
 mod card_titles;
 mod chat;
 mod choose_project;
-mod footer_scope;
 mod idle_reads;
 mod ledger;
 mod list_sign;
@@ -871,17 +866,6 @@ impl Session {
         assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
         self.draw();
     }
-    fn filter_fixture_graph(&mut self, label: &str) {
-        let reply = self.shell.update(&mut self.app, |shell, _| {
-            shell
-                .request(Request::Send(docket_wire::Action::EpicMap(Some(
-                    label.into(),
-                ))))
-                .0
-        });
-        assert!(matches!(reply, docket_wire::Reply::State(_)), "{reply:?}");
-        self.draw();
-    }
     fn row_action(&mut self, id: &str, label: &str) {
         self.hit(&format!("More actions for {id}"));
         self.hit(&format!("{label} {id}"));
@@ -1145,6 +1129,31 @@ impl Session {
         self.press(x, y);
         self.release(x, y);
     }
+    fn link_fixture_ticket(&mut self) {
+        let root = self
+            .shell
+            .update(&mut self.app, |s, _| s.repo().unwrap().root.clone());
+        let text = COMPLETE
+            .replace("test-1", "test-1.2")
+            .replace("parent: null", "parent: test-1")
+            .replace("blocked_by: []", "blocked_by: [test-1.1]");
+        fs::File::create_new(root.join("tickets/test-1.2.md"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        self.shell.update(&mut self.app, |s, _| {
+            let checkout = s
+                .model
+                .as_mut()
+                .unwrap()
+                .repos
+                .iter_mut()
+                .find(|r| r.root == root)
+                .unwrap();
+            *checkout = docket_core::Repository::load(&root).unwrap().into();
+            s.graph.invalidate();
+        });
+    }
     fn graph(&mut self) {
         self.hit("Graph");
         self.draw();
@@ -1160,22 +1169,12 @@ impl Session {
             ScrollDelta::Lines(point(0., 1.)),
         );
     }
-    fn reveal_work_target(&mut self, label: &str) {
-        let top = self.bounds("Decision strip").bottom();
-        let bottom = self.bounds("footer panel").top();
-        for _ in 0..20 {
-            let target = self.bounds(label);
-            let scroll = if target.top() < top {
-                120.
-            } else if target.bottom() > bottom {
-                -120.
-            } else {
-                return;
-            };
-            self.scroll_at(target.center().x.into(), scroll);
-            self.draw();
-        }
-        panic!("not scrolled into view: {label}");
+    fn viewport_bottom(&mut self) -> gpui::Pixels {
+        self.app
+            .update_window(self.handle.into(), |_, window, _| {
+                window.viewport_size().height
+            })
+            .unwrap()
     }
     fn scroll_at(&mut self, x: f32, delta: f32) {
         self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
@@ -2368,6 +2367,9 @@ fn board_move_explains_a_busy_checkout_and_can_retry() {
 fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
     for tab in ["List", "Graph"] {
         let mut s = Session::sized(1198., 480.);
+        if tab == "Graph" {
+            s.link_fixture_ticket();
+        }
         let (_, id) = s.ask(None);
         s.open_fixture_question();
         s.hit(tab);
@@ -3009,6 +3011,7 @@ fn drawer_document_and_back_from_both_screens() {
     for graph in [false, true] {
         let mut test = Session::open();
         if graph {
+            test.link_fixture_ticket();
             test.graph();
         }
         test.open_fixture_ticket("test-1.1");
@@ -3027,113 +3030,6 @@ fn drawer_document_and_back_from_both_screens() {
     }
 }
 #[test]
-fn build_limit_click_survives_an_in_flight_reload() {
-    let mut s = Session::open();
-    let root = s.dir.path().join("alpha");
-    let snapshot = || {
-        let mut model = Model::default();
-        model.add_repo(docket_core::Repository::load(&root).expect("load"));
-        model
-    };
-    s.hit("List");
-    s.hit("build indicator");
-    let started = std::time::Instant::now();
-    let stale = snapshot();
-    s.hit("Repo (test)-+");
-    let label = "alpha: unknown of 1";
-    assert!(s.visible(label));
-    s.shell.update(&mut s.app, |shell, cx| {
-        shell.install(stale, started, cx);
-    });
-    s.draw();
-    assert!(s.visible(label), "pre-click reload reverted the repo limit");
-    s.shell.update(&mut s.app, |shell, cx| {
-        let now = std::time::Instant::now();
-        assert!(shell.install(snapshot(), now, cx));
-    });
-    s.draw();
-    assert!(s.visible(label));
-}
-
-#[test]
-fn build_limit_clicks_before_redraw_accumulate() {
-    let mut s = Session::open();
-    s.hit("List");
-    s.hit("build indicator");
-    let position = s.bounds("Repo (test)-+").center();
-    s.app
-        .update_window(s.handle.into(), |_, window, cx| {
-            for _ in 0..3 {
-                window.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                window.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-            }
-        })
-        .expect("rapid clicks");
-    s.draw();
-    let path = s.dir.path().join("alpha/.git/docket/build-limit");
-    assert_eq!(fs::read_to_string(&path).expect("repo limit"), "3");
-    assert!(s.visible("alpha: unknown of 3"));
-    s.hit("−");
-    assert_eq!(fs::read_to_string(path).expect("repo limit"), "2");
-    assert!(s.visible("alpha: unknown of 2"));
-}
-
-#[test]
-fn builds_button_opens_limit_controls() {
-    let mut session = Session::open().on_list();
-    let path = session.dir.path().join("config.toml");
-    session.shell.update(&mut session.app, |shell, _| {
-        shell.model.as_mut().expect("loaded").config_path = path.clone();
-    });
-    session.hit("build indicator");
-    session.draw();
-    assert!(session.records().iter().any(
-        |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
-    ));
-    let store = session.dir.path().join("alpha/.git/docket");
-    fs::File::create_new(&store).expect("invalid store");
-    session.hit("Repo (test)-+");
-    assert!(session.visible("Running in all projects: unknown · Approved work waits for Herdr"));
-    session.shell.update(&mut session.app, |shell, _| {
-        let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
-        assert_eq!(prefix.as_deref(), Some("test"));
-        assert!(reason.contains("Build limit not saved"));
-    });
-    fs::remove_file(&store).expect("restore");
-    session.hit("Repo (test)-+");
-    session.shell.update(&mut session.app, |shell, _| {
-        assert!(shell.limit_error.is_none());
-    });
-    assert_eq!(
-        fs::read_to_string(store.join("build-limit")).expect("repo cap"),
-        "1"
-    );
-    assert!(!path.exists());
-    session.hit("Repo (test)-Clear");
-    assert!(!store.join("build-limit").exists());
-    session.hit("Global-+");
-    assert!(session.visible("Limit for all projects: 1"));
-    session.hit("Global-−");
-    assert!(session.visible("Limit for all projects: 0"));
-    session.hit("Global-Clear");
-    assert!(session.visible("Set limit for all projects"));
-}
-
-#[test]
 fn clicks_name_the_list_ticket_repo_and_controls() {
     let mut test = Session::open();
     test.hit("List");
@@ -3142,11 +3038,16 @@ fn clicks_name_the_list_ticket_repo_and_controls() {
     test.hit("Close");
     assert_eq!(test.state().screen, "List");
     test.hit("beta");
+    test.link_fixture_ticket();
     test.graph();
-    if test.state().graph_mode.as_deref() == Some("map") {
-        test.hit("tile-test-1");
-    }
-    test.hit("test-1.1");
+    let p = test.bounds("test-1.1").center();
+    test.press(p.x.into(), p.y.into());
+    test.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+        position: p,
+        click_count: 2,
+        ..Default::default()
+    }));
+    test.draw();
     test.hit("Close");
     test.hit("Questions");
     test.hit("Home");
@@ -3192,40 +3093,9 @@ fn clicks_name_the_list_ticket_repo_and_controls() {
     assert!(clicks.next().is_none());
 }
 #[test]
-fn graph_frames_stop_for_idle_reduced_and_hidden_views() {
-    let mut test = Session::open();
-    let root = test.dir.path().join("alpha");
-    test.graph();
-    let pending = |test: &mut Session| {
-        test.shell
-            .update(&mut test.app, |s, _| s.graph.frame_pending())
-    };
-    assert!(!pending(&mut test));
-    start_card(&root, "test-1.1");
-    test.shell.update(&mut test.app, |s, _| {
-        s.model.as_mut().unwrap().repos[0] = docket_core::Repository::load(&root).unwrap().into();
-        s.live = Some(std::collections::BTreeSet::from([String::from("test-1.1")]));
-        s.graph.invalidate();
-    });
-    test.draw();
-    assert!(pending(&mut test));
-    test.shell
-        .update(&mut test.app, |_, cx| cx.set_reduce_motion(true));
-    test.draw();
-    assert!(!pending(&mut test));
-    test.shell
-        .update(&mut test.app, |_, cx| cx.set_reduce_motion(false));
-    test.draw();
-    assert!(pending(&mut test));
-    test.shell
-        .update(&mut test.app, |s, cx| s.navigate(crate::Event::Home, cx));
-    test.draw();
-    assert!(!pending(&mut test));
-}
-
-#[test]
 fn small_pointer_motion_still_selects_a_graph_card() {
     let mut test = Session::open();
+    test.link_fixture_ticket();
     test.graph();
     let p = test.bounds("test-1.1").center();
     test.press(p.x.into(), p.y.into());

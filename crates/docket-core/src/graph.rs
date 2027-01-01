@@ -4,6 +4,7 @@ pub use dashboard::dashboard;
 mod layout;
 mod summary;
 pub use crate::herdr::live_tickets;
+pub use layout::{Layout, arrange};
 pub use summary::{EpicGroup, OutsideBlocker, Summary};
 
 use crate::{Repository, Status, Ticket, TicketType};
@@ -310,7 +311,7 @@ pub fn build<'a>(
                 docs: documents(&repo.root, id)?,
             });
         }
-        let layout = layout::arrange(nodes.iter().map(|n| n.ticket.id.as_str()).collect(), &links)
+        let layout = arrange(nodes.iter().map(|n| n.ticket.id.as_str()).collect(), &links)
             .ok_or_else(|| io::Error::other("invalid epic layout"))?;
         for node in &mut nodes {
             (node.layer, node.row) = *layout

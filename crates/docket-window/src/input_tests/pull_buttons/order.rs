@@ -38,7 +38,7 @@ fn order(s: &mut Session, expected: &[u64], all: bool) {
 
 #[test]
 fn project_and_combined_order() {
-    let expected = [4, 6, 8, 2, 7, 9, 10, 1, 3, 5, 11, 12];
+    let expected = [3, 4, 6, 7, 8, 2, 9, 10, 1, 5, 11, 12];
     let mut s = fixture(658, 3900.);
     s.dispatch(gpui::PlatformInput::MouseMove(
         gpui::MouseMoveEvent::default(),
@@ -225,7 +225,7 @@ fn all_projects_shows_each_cards_chat_state() {
 #[test]
 fn refresh_during_approve_keeps_the_target() {
     let mut s = fixture(658, 1100.);
-    seed(&mut s, "alpha", &[(1, "checking"), (2, "ready")]);
+    seed(&mut s, "alpha", &[(1, "unavailable"), (2, "ready")]);
     order(&mut s, &[2, 1], false);
     let point = s.bounds("Approve").center();
     s.press(point.x.into(), point.y.into());
@@ -241,7 +241,7 @@ fn refresh_during_approve_keeps_the_target() {
 #[test]
 fn promotion_waits_for_pointer_exit() {
     let mut s = fixture(658, 1100.);
-    seed(&mut s, "alpha", &[(1, "checking"), (2, "ready")]);
+    seed(&mut s, "alpha", &[(1, "unavailable"), (2, "ready")]);
     let position = s.bounds("Approve").center();
     s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
         position,
@@ -263,7 +263,7 @@ fn keyboard_approves_first_visual_card_across_refresh() {
     seed(
         &mut s,
         "alpha",
-        &[(1, "checking"), (2, "ready"), (3, "ready")],
+        &[(1, "unavailable"), (2, "ready"), (3, "ready")],
     );
     for _ in 0..40 {
         key(&mut s, "tab");
@@ -296,10 +296,8 @@ fn capture_order() {
     for width in [658, 1198] {
         let mut s = fixture(width, 1850.);
         seed(&mut s, "alpha", MIXED.get(..6).unwrap());
-        let png = s.shell.update(&mut s.app, |shell, cx| {
-            shell.graph.capture_motion = Some(cx.reduce_motion());
+        let png = s.shell.update(&mut s.app, |shell, _cx| {
             let (_, png) = shell.request(docket_wire::Request::Shot);
-            shell.graph.capture_motion = None;
             png
         });
         let path = std::path::PathBuf::from(&side).join(format!("order-{width}.png"));

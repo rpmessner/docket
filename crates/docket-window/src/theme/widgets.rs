@@ -78,14 +78,14 @@ macro_rules! icons {
     };
 }
 icons! {
-    ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
+    ZoomIn => "zoom-in", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
     Approved => "circle-check", Files => "files", Document => "file-text", Clock => "clock",
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off", PinFilled => "pin-filled",
     Archive => "archive", Settings => "settings", Grip => "grip-vertical",
-    Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
+    Monitor => "monitor", Refresh => "refresh-cw", Square => "square",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
     Plus => "plus", Minus => "minus",
@@ -233,12 +233,6 @@ impl Theme {
     pub(crate) fn ticket_id_style(self, d: Div, clickable: bool, cx: &App) -> Div {
         d.text_size(px(12.))
             .font_family(mono(cx))
-            .text_color(rgb(if clickable { self.accent } else { self.muted }))
-    }
-
-    pub(crate) fn ticket_id_cached(self, d: Div, clickable: bool) -> Div {
-        d.text_size(px(12.))
-            .font_family(mono_cached())
             .text_color(rgb(if clickable { self.accent } else { self.muted }))
     }
 

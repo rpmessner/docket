@@ -452,18 +452,9 @@ mod tests {
         );
     }
     #[test]
-    fn merge_hook_input_matches_only_the_accepted_url() {
+    fn listed_questions_approve_only_the_accepted_url() {
         let repo = Repo::new();
         let id = window_approval(&repo);
-        let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
-            .parent()
-            .expect("bin");
-        assert!(
-            !bin.join("hc")
-                .try_exists()
-                .expect("no real client beside docket")
-        );
-        let path = std::env::join_paths([bin, Path::new("/usr/bin")]).expect("path");
         let check = |url: &str, accepted: bool| {
             let out = repo.cmd(&["ls", "--json"]).output().expect("list");
             let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("questions");
@@ -472,34 +463,6 @@ mod tests {
                 questions.iter().any(|q| q.approves(url, HEAD, false)),
                 accepted
             );
-            // Also run the external policy when supplied. Only Python receives the command text.
-            let Some(script) = std::env::var_os("DOCKET_MERGE_HOOK") else {
-                return;
-            };
-            let mut hook = Command::new("python3")
-                .arg(script)
-                .envs(super::support::sandbox(&repo.cwd))
-                .env("PATH", &path)
-                .current_dir(&repo.cwd)
-                .stdin(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("hook");
-            let payload = std::collections::BTreeMap::from([(
-                "tool_input",
-                std::collections::BTreeMap::from([("command", format!("gh pr merge {url}"))]),
-            )]);
-            serde_json::to_writer(hook.stdin.take().expect("stdin"), &payload).expect("payload");
-            let out = hook.wait_with_output().expect("exit");
-            if !out.status.success() {
-                assert!(
-                    std::str::from_utf8(&out.stderr)
-                        .expect("hook message")
-                        .contains("No accepted confirm"),
-                    "{out:?}"
-                );
-            }
-            assert_eq!(out.status.code(), Some(i32::from(!accepted)));
         };
         check(URL, true);
         repo.ok(&["reopen", &id, "--owner"]);

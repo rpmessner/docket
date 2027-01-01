@@ -34,12 +34,6 @@ pub(super) struct Board {
 }
 
 impl Board {
-    pub(super) fn reset_scroll(&self) {
-        for handle in &self.scroll {
-            handle.set_offset(gpui::Point::default());
-        }
-    }
-
     pub(super) fn snapshot(&self) -> Self {
         Self {
             open_edge: self.open_edge,

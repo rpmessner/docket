@@ -7,11 +7,9 @@ use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod approval_retry;
-mod chrome;
 mod marked_pull;
 mod onboarding;
 mod reflow;
-mod resume;
 mod scoped;
 mod send_back;
 mod slots;
@@ -32,19 +30,8 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
         assert!(first.join("hc").is_file());
         return true;
     }
-    // Keep the renamed runner on its own filesystem: copying a running test
-    // binary into /tmp can race parallel child spawns with ETXTBSY.
-    let bin = if test == "coordinator_controls" {
-        tempfile::tempdir_in(env::current_exe().unwrap().parent().unwrap())
-    } else {
-        tempfile::tempdir()
-    }
-    .expect("bin");
-    if test.starts_with("resume::") {
-        resume::recording_herdr(bin.path());
-    } else {
-        recording_herdr(bin.path());
-    }
+    let bin = tempfile::tempdir().expect("bin");
+    recording_herdr(bin.path());
     recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
@@ -312,8 +299,8 @@ fn watched_connections_never_offer_start_or_choice() {
         s.draw();
         assert_pull_only(&mut s);
         s.shell.update(&mut s.app, |shell, _| {
-            assert_eq!(shell.connection_text(&root, false), None);
-            assert_eq!(shell.connection_text(&root, true), None);
+            assert_eq!(shell.connection_text(&root), None);
+            assert_eq!(shell.connection_text(&root), None);
         });
     }
 }
@@ -536,7 +523,7 @@ fn watched_approval() {
         assert_pull_only(&mut fresh);
         fresh.shell.update(&mut fresh.app, |shell, _| {
             assert_eq!(
-                shell.connection_text(&root, false).as_deref(),
+                shell.connection_text(&root).as_deref(),
                 Some("Coordinator: lead")
             );
             assert!(!shell.split_visible());
@@ -849,440 +836,6 @@ esac"#;
     assert_eq!(sent.lines().count(), 1);
 }
 
-#[test]
-fn history_restores_map_scroll_and_graph_camera() {
-    use gpui::NavigationDirection::{Back, Forward};
-    if !isolated("history_restores_map_scroll_and_graph_camera") {
-        return;
-    }
-    let mut s = map_fixture(1198., 20);
-    s.filter_fixture_graph("Cross-blocked");
-    s.hit("tile-test-2");
-    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    s.side_over(Back, "Board");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    s.side_over(Forward, "Board");
-    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    s.graph();
-    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    s.hit("Epic map");
-    s.filter_fixture_graph("All");
-    let visits = s.state().history_length;
-    let offset = wheel_map(&mut s);
-    let tile = (5..=20)
-        .find(|i| {
-            let y = s.bounds(&format!("tile-test-{i}")).center().y;
-            y > gpui::px(310.) && y < gpui::px(500.)
-        })
-        .expect("visible tile");
-    s.hit(&format!("tile-test-{tile}"));
-    let fit = s.state().zoom;
-    s.wheel_graph_at(210);
-    s.draw();
-    let focused = s.state();
-    assert_ne!(focused.zoom, fit);
-    assert_eq!(focused.history_length, visits.saturating_add(1));
-    s.list_key("right");
-    let next = s.state().epic;
-    assert_ne!(next, focused.epic);
-    s.side_over(Back, "Board");
-    assert_eq!(s.state().epic, focused.epic);
-    assert_eq!(s.state().zoom, focused.zoom);
-    assert_eq!(s.state().pan, focused.pan);
-    s.side_over(Back, "Board");
-    assert_eq!(s.state().map_scroll, Some(offset));
-    s.side_over(Forward, "Board");
-    assert_eq!(s.state().zoom, focused.zoom);
-    s.side_over(Forward, "Board");
-    assert_eq!(s.state().epic, next);
-}
-
-#[test]
-fn graph_first_history() {
-    use gpui::NavigationDirection::{Back, Forward};
-    if !isolated("graph_first_history") {
-        return;
-    }
-    let mut s = board_fixture(1198., 5);
-    let start = s.state().history_position;
-    s.graph();
-    let first = s.state();
-    assert_eq!(first.history_position, start.saturating_add(1));
-    assert_eq!(first.epic.as_deref(), Some("test-1"));
-    s.graph();
-    assert_eq!(s.state().history_length, first.history_length);
-    s.wheel_graph_at(210);
-    s.draw();
-    let zoom = s.state().zoom;
-    assert_ne!(zoom, first.zoom);
-    s.hit("Epic map");
-    let map = s.state();
-    assert_eq!(map.history_position, start.saturating_add(2));
-    s.side_over(Back, "Board");
-    assert_eq!(s.state().epic, first.epic);
-    s.graph();
-    s.side_over(Forward, "Board");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    s.list_key("escape");
-    assert_eq!(s.state().epic, first.epic);
-    assert_eq!(s.state().history_position, start.saturating_add(3));
-    s.side_over(Back, "Board");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    s.hit("tile-test-2");
-    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-    s.side_over(Back, "Board");
-    s.list_key("escape");
-    assert_eq!(s.state().epic, first.epic);
-    assert_eq!(s.state().zoom, zoom);
-    s.side_over(Forward, "Board");
-    assert_eq!(s.state().epic, first.epic);
-    s.hit("Board");
-    assert!(s.visible("Column Backlog"));
-    assert_eq!(s.state().graph_mode, None);
-}
-
-#[test]
-fn graph_first() {
-    if !isolated("graph_first") {
-        return;
-    }
-    for width in [658., 1198.] {
-        let mut s = board_fixture(width, 5);
-        let tickets = s.dir.path().join("alpha/tickets");
-        let first = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
-        let second = first
-            .replace("test-1.1", "test-1.2")
-            .replace("blocked_by: []", "blocked_by: [\"test-1.1\"]");
-        fs::File::create_new(tickets.join("test-1.2.md"))
-            .unwrap()
-            .write_all(second.as_bytes())
-            .unwrap();
-        reload_override(&mut s);
-        s.graph();
-        if let Some(dir) = env::var_os("DOCKET_GRAPH_SHOTS") {
-            s.save_offscreen_fixture(dir, &format!("graph-{width}"));
-        }
-        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-        assert!(s.visible("test-1.1") && s.visible("test-1.2"));
-        assert!(s.shell.update(&mut s.app, |shell, _| {
-            shell.graph.has_edge("test-1.1", "test-1.2")
-        }));
-        s.hit("Epic map");
-        s.hit("tile-test-2");
-        let fit = s.state().zoom;
-        s.wheel_graph_at(210);
-        s.draw();
-        let before = s.state();
-        assert_eq!(before.epic.as_deref(), Some("test-2"));
-        assert_ne!(before.zoom, fit);
-        s.graph();
-        assert_eq!(s.state().epic, before.epic);
-        assert_eq!(s.state().zoom, before.zoom);
-        s.hit("Epic map");
-        s.list_key("escape");
-        assert_eq!(s.state().epic, before.epic);
-        assert_eq!(s.state().zoom, before.zoom);
-        assert_eq!(s.state().pan, before.pan);
-        s.hit("Epic map");
-        s.hit("Board");
-        assert!(s.visible("Column Backlog"));
-        s.graph();
-        assert_eq!(s.state().epic, before.epic);
-        assert_eq!(s.state().zoom, before.zoom);
-    }
-}
-
-fn finish_graph_child(s: &mut Session, epic: &str) {
-    use docket_core::column::{Actor, Event};
-    let root = s.dir.path().join("alpha");
-    let child = format!("{epic}.1");
-    move_card(&root, &child, Actor::Owner, Event::CloseWithoutDelivery);
-    reload_override(s);
-}
-
-#[test]
-fn graph_keys_traverse_only_reachable_epics() {
-    if !isolated("graph_keys_traverse_only_reachable_epics") {
-        return;
-    }
-    let mut s = board_fixture(1198., 6);
-    finish_graph_child(&mut s, "test-6");
-    s.graph();
-    let mut reached = vec![s.state().epic];
-    for _ in 0..6 {
-        s.list_key("right");
-        let epic = s.state().epic;
-        if reached.last() == Some(&epic) {
-            break;
-        }
-        reached.push(epic);
-    }
-    assert_eq!(reached, [Some("test-1".into()), Some("test-5".into())]);
-    s.hit("Epic map");
-    s.filter_fixture_graph("Active");
-    for i in 1..=6 {
-        assert_eq!(s.visible(&format!("tile-test-{i}")), matches!(i, 1 | 5));
-    }
-}
-
-#[test]
-fn graph_arrows_stop_at_category_ends() {
-    if !isolated("graph_arrows_stop_at_category_ends") {
-        return;
-    }
-    for width in [658., 1198.] {
-        let mut s = map_fixture(width, 5);
-        s.filter_fixture_graph("Active");
-        s.hit("tile-test-1");
-        for (id, key) in [("test-1", "left"), ("test-5", "right")] {
-            let before = s.state();
-            assert_eq!(before.epic.as_deref(), Some(id));
-            s.list_key(key);
-            assert_eq!(s.state().epic, before.epic);
-            assert_eq!(s.state().history_length, before.history_length);
-            if let Some(dir) = env::var_os("DOCKET_ARROW_SHOTS") {
-                s.save_offscreen_fixture(dir, &format!("{width}-{id}"));
-            }
-            if id == "test-1" {
-                s.list_key("right");
-            }
-        }
-        s.list_key("left");
-        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-        s.hit("Epic map");
-        s.filter_fixture_graph("All");
-        s.hit("tile-test-2");
-        for key in ["left", "right"] {
-            s.list_key(key);
-            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        }
-    }
-}
-
-#[test]
-fn graph_arrows_follow_the_open_epic_after_it_finishes() {
-    if !isolated("graph_arrows_follow_the_open_epic_after_it_finishes") {
-        return;
-    }
-    let mut s = board_fixture(1198., 5);
-    add_map_blockers(&mut s);
-    s.hit("All projects tab");
-    s.graph();
-    assert!(s.state().all_projects);
-    s.hit("tile-test-5");
-    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
-    s.list_key("right");
-    assert_eq!(s.state().epic.as_deref(), Some("test-5"));
-    s.list_key("left");
-    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    finish_graph_child(&mut s, "test-1");
-    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    s.list_key("right");
-    assert_eq!(s.state().epic.as_deref(), Some("test-4"));
-    s.list_key("left");
-    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-}
-
-#[test]
-fn epic_map() {
-    if !isolated("epic_map") {
-        return;
-    }
-    for width in [1198., 658., 480.] {
-        for count in [1, 2] {
-            let mut small = map_fixture(width, count);
-            assert_eq!(small.state().graph_mode.as_deref(), Some("focus"));
-            assert_eq!(small.state().epic.as_deref(), Some("test-1"));
-            small.hit("Epic map");
-            small.hit(&format!("tile-test-{count}"));
-            assert_eq!(small.state().epic, Some(format!("test-{count}")));
-            small.list_key("escape");
-            assert_eq!(small.state().graph_mode.as_deref(), Some("map"));
-            small.filter_fixture_graph("Active");
-            resume_graph(&mut small);
-            small.graph();
-            assert_reset(&mut small);
-        }
-        let mut s = map_fixture(width, 20);
-        check_map(&mut s);
-        let mut active = map_fixture(width, 20);
-        active.filter_fixture_graph("Active");
-        scroll_map(&mut active);
-    }
-}
-
-#[test]
-fn epic_map_grouping_tiles_have_no_board_stage() {
-    if !isolated("epic_map_grouping_tiles_have_no_board_stage") {
-        return;
-    }
-    let mut s = map_fixture(1198., 4);
-    let mut leaked = Vec::new();
-    for scope in ["project", "all projects"] {
-        if scope == "all projects" {
-            s.hit("All projects tab");
-            assert!(s.state().all_projects);
-        }
-        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-        for (filter, id) in [("Idle", "test-3"), ("Finished", "test-4")] {
-            s.filter_fixture_graph(filter);
-            let title = s.bounds(&format!("tile title {id}"));
-            let room_for_badge = if filter == "Idle" {
-                s.bounds("0/1 done · 0 ready");
-                title.right() < s.bounds(&format!("tile heading {id}")).right()
-            } else {
-                let total = s.bounds(&format!("tile total {id}"));
-                total.left() - title.right() > gpui::px(8.)
-            };
-            if room_for_badge {
-                leaked.push((scope, filter));
-            }
-        }
-    }
-    assert_eq!(leaked, []);
-}
-
-#[test]
-fn epic_links() {
-    if !isolated("epic_links") {
-        return;
-    }
-    for width in [1198., 658.] {
-        let mut s = map_fixture(width, 5);
-        s.hit("needs-test-2-test-1.1");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
-        s.list_key("escape");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
-        add_map_blockers(&mut s);
-        s.filter_fixture_graph("Cross-blocked");
-        assert!(!s.visible("needs-test-2-port-1"));
-        s.hit("more-test-2");
-        s.hit("needs-test-2-port-1");
-        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
-        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-        assert!(
-            s.state().graph_blockers["test-2"]
-                .iter()
-                .any(|b| b.repo.as_deref() == Some("beta"))
-        );
-        s.hit("needs-test-2-test-1.1");
-        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-        s.hit("graph-back");
-        assert!(s.visible("needs-test-2-port-1"));
-        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
-        s.filter_fixture_graph("Active");
-        s.hit("needs-test-5-test-2.1");
-        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        s.hit("needs-test-2-test-1.1");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
-        s.hit("graph-back");
-        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        s.list_key("escape");
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-5"));
-        assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
-        for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
-            s.filter_fixture_graph(filter);
-            s.hit(tile);
-            // Focus a source outside the filter without changing the return map.
-            s.shell.update(&mut s.app, |shell, _| {
-                shell.epic_map(None, Some("test-2")).expect("focus source");
-            });
-            s.draw();
-            s.hit("needs-test-2-test-1.1");
-            assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-            s.list_key("escape");
-            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-            s.hit("Epic map");
-            assert_eq!(s.state().graph_filter, Some(filter.to_ascii_lowercase()));
-            assert!(s.visible(tile));
-        }
-    }
-}
-
-#[test]
-fn scrolled_epic_links() {
-    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
-    if !isolated("scrolled_epic_links") {
-        return;
-    }
-    for width in [1198., 658.] {
-        let mut s = map_fixture(width, 20);
-        let position = s.bounds("overview viewport").center();
-        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        s.dispatch(PlatformInput::Scroll(ScrollEvent {
-            position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-960.))),
-            ..Default::default()
-        }));
-        s.draw();
-        let target = "needs-test-2-test-1.1";
-        let viewport = s.bounds("overview viewport");
-        let link = s.bounds(target);
-        if !viewport.contains(&link.center()) {
-            s.dispatch(PlatformInput::Scroll(ScrollEvent {
-                position: viewport.center(),
-                delta: ScrollDelta::Pixels(point(px(0.), viewport.center().y - link.center().y)),
-                ..Default::default()
-            }));
-            s.draw();
-        }
-        let offset = s.state().map_scroll.expect("scroll");
-        assert!(offset < 0.);
-        assert!(
-            viewport.contains(&s.bounds(target).center()),
-            "{width}: {link:?} outside {viewport:?}"
-        );
-        s.hit(target);
-        s.draw();
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
-        assert!(s.state().map_scroll.expect("revealed") > offset);
-        assert!(viewport.contains(&s.bounds("tile-test-1").center()));
-        s.list_key("escape");
-        assert_eq!(s.state().map_scroll, Some(offset));
-        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
-    }
-}
-
-fn add_map_blockers(s: &mut Session) {
-    let alpha = s.dir.path().join("alpha");
-    let beta = s.dir.path().join("beta");
-    for (root, id, parent, blocker) in [
-        (&beta, "port-1", "null", "[]"),
-        (&alpha, "test-2.2", "test-2", "[\"port-1\"]"),
-        (&alpha, "test-5.2", "test-5", "[\"test-2.1\"]"),
-    ] {
-        let text = include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
-            .replace("test-1", id)
-            .replace("parent: null", &format!("parent: {parent}"))
-            .replace("blocked_by: []", &format!("blocked_by: {blocker}"));
-        fs::File::create_new(root.join(format!("tickets/{id}.md")))
-            .expect("new")
-            .write_all(text.as_bytes())
-            .expect("write");
-    }
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(
-        config,
-        "repos = ['{}', '{}']",
-        alpha.display(),
-        beta.display()
-    )
-    .expect("config");
-    install(s, Model::read(config.path()));
-}
-
-fn map_fixture(width: f32, count: usize) -> Session {
-    let mut s = board_fixture(width, count);
-    s.graph();
-    if count >= 3 {
-        s.hit("Epic map");
-    }
-    s
-}
-
 fn board_fixture(width: f32, count: usize) -> Session {
     let mut s = Session::sized(width, 600.);
     stub(s.dir.path(), "echo '[]'");
@@ -1356,124 +909,6 @@ fn type_hierarchy() {
     }
 }
 
-fn resume_graph(s: &mut Session) {
-    let before = s.state();
-    s.hit("Board");
-    reload_override(s);
-    s.graph();
-    if before.graph_mode.as_deref() == Some("map") && s.state().epic.is_some() {
-        s.hit("Epic map");
-    }
-    let after = s.state();
-    assert_eq!(after.graph_mode, before.graph_mode);
-    assert_eq!(after.graph_filter, before.graph_filter);
-    assert_eq!(after.map_scroll, before.map_scroll);
-    assert_eq!(
-        (after.epic, after.zoom, after.pan),
-        (before.epic, before.zoom, before.pan)
-    );
-}
-
-fn assert_reset(s: &mut Session) {
-    let state = s.state();
-    assert_eq!(state.graph_mode.as_deref(), Some("map"));
-    assert_eq!(state.graph_filter.as_deref(), Some("all"));
-    assert_eq!(state.map_scroll, Some(0.));
-    assert_eq!(state.epic, None);
-}
-
-fn check_map(s: &mut Session) {
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    for i in 1..=20 {
-        assert!(s.visible(&format!("tile-test-{i}")), "{i}");
-    }
-    for (label, id) in [
-        ("Cross-blocked", 2),
-        ("Idle", 3),
-        ("Finished", 4),
-        ("All", 1),
-        ("Active", 1),
-    ] {
-        s.filter_fixture_graph(label);
-        assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
-        assert!(s.visible(&format!("tile-test-{id}")), "{label}: test-{id}");
-        assert_eq!(
-            s.shell
-                .update(&mut s.app, |shell, _| shell.graph.frame_pending()),
-            matches!(label, "All" | "Active")
-        );
-        assert_eq!(
-            s.visible("tile-test-2"),
-            matches!(label, "All" | "Cross-blocked")
-        );
-    }
-}
-fn wheel_map(s: &mut Session) -> f32 {
-    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
-    let position = s.bounds("overview viewport").center();
-    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position,
-        ..Default::default()
-    }));
-    s.dispatch(PlatformInput::Scroll(ScrollEvent {
-        position,
-        delta: ScrollDelta::Pixels(point(px(0.), px(-160.))),
-        ..Default::default()
-    }));
-    s.draw();
-    let offset = s.state().map_scroll.expect("offset");
-    assert!(offset < 0.);
-    offset
-}
-
-fn scroll_map(s: &mut Session) {
-    use gpui::px;
-    let offset = wheel_map(s);
-    resume_graph(s);
-    let tile = (5..=20)
-        .find(|i| {
-            let y = s.bounds(&format!("tile-test-{i}")).center().y;
-            y > px(310.) && y < px(500.)
-        })
-        .expect("visible");
-    s.hit(&format!("tile-test-{tile}"));
-    assert_eq!(s.state().epic, Some(format!("test-{tile}")));
-    let fit = s.state().zoom;
-    s.wheel_graph_at(210);
-    s.draw();
-    assert_ne!(fit, s.state().zoom);
-    resume_graph(s);
-    reload_override(s);
-    s.hit("Epic map");
-    assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
-    assert_eq!(s.state().map_scroll, Some(offset));
-    resume_graph(s);
-    for _ in 0..12 {
-        s.list_key("tab");
-        let on_tile = s
-            .app
-            .update_window(s.handle.into(), |_, w, _| {
-                w.context_stack()
-                    .iter()
-                    .any(|context| context.contains("EpicTile"))
-            })
-            .unwrap();
-        if on_tile {
-            break;
-        }
-    }
-    s.list_key("enter");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
-    let epic = s.state().epic;
-    s.graph();
-    assert_eq!(s.state().epic, epic);
-    s.hit("Epic map");
-    s.filter_fixture_graph("Idle");
-    s.graph();
-    assert_eq!(s.state().epic, epic);
-    assert_eq!(s.state().graph_filter.as_deref(), Some("idle"));
-}
-
 fn coordinator_at(root: &Path) {
     writeln!(
         fs::File::create_new(env::temp_dir().join("root")).expect("file"),
@@ -1484,77 +919,11 @@ fn coordinator_at(root: &Path) {
 }
 
 #[test]
-fn session_before_start() {
-    if !isolated("session_before_start") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(
-        config,
-        "repos = [{root:?}]\ncoordinator_start = '/bin/false'"
-    )
-    .expect("write");
-    install(&mut s, Model::read(config.path()));
-    coordinator_at(&root);
-    s.hit("List");
-    install(&mut s, Model::read(config.path()));
-    assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::Targets>()
-                .0
-                .contains_key("Start repo coordinator + chat")
-        );
-    });
-}
-
-#[test]
-fn session_between_render_and_click() {
-    if !isolated("session_between_render_and_click") {
-        return;
-    }
-    let mut s = Session::open();
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    let bin = env::temp_dir();
-    stub(&bin, "touch \"$TMPDIR/unexpected\"");
-    let launcher = bin.join("probe");
-    fs::rename(bin.join("gh"), &launcher).expect("launcher");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(
-        config,
-        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
-    )
-    .expect("config");
-    install(&mut s, Model::read(config.path()));
-    s.hit("List");
-    s.bounds("Start repo coordinator + chat");
-    coordinator_at(&root);
-    s.hit("Start repo coordinator + chat");
-    assert!(!bin.join("unexpected").exists());
-    s.bounds("Focus repo coordinator + chat");
-}
-
-#[test]
 fn ended_coordinator() {
     if !isolated("ended_coordinator") {
         return;
     }
     let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
-test "$1" = --pair || exit 2
-echo "$3" > "$TMPDIR/root"
-echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
-echo 'alpha: resumed t38 at t42'
-: > "$TMPDIR/chat"
-echo 'alpha-chat: started at t44'"#,
-    );
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);
         let root = s.dir.path().join("alpha");
@@ -1578,560 +947,20 @@ echo 'alpha-chat: started at t44'"#,
         }
         fs::File::create(bin.join("normal")).unwrap();
         reload(&mut s, None);
-        s.hit("List");
-        s.bounds("Start repo coordinator + chat");
+        assert!(rx.try_recv().is_err(), "clean exit is not a hangup");
         fs::remove_file(bin.join("normal")).unwrap();
-        fs::File::create(bin.join("offline")).unwrap();
-        reload(&mut s, None);
-        fs::remove_file(bin.join("offline")).unwrap();
         coordinator_at(&root);
         reload(&mut s, None);
-        s.bounds("Focus repo coordinator + chat");
-        assert!(rx.try_recv().is_err());
+        assert!(rx.try_recv().is_err(), "own coordinator is still live");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, Some("t99"));
-        let resume = s.bounds("Resume coordinator");
-        assert!(!s.visible("Start a new one"));
-        assert!(!s.visible("global-focus"));
-        assert!(resume.right() < s.bounds("build indicator").left());
-        s.shell.update(&mut s.app, |shell, _| {
-            let text = shell.connection_text(&root, true).unwrap();
-            assert!(
-                text.starts_with("Coordinator ended ") && text.ends_with(" ago · lead (global)")
-            );
-        });
-        watch_shot(&mut s, &format!("ended-global-{width}"));
         assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
-        assert!(!s.visible("lead (global)"));
-        s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.bounds("Focus repo coordinator + chat");
-        fs::remove_file(bin.join("root")).unwrap();
-        reload(&mut s, None);
-        watch_shot(&mut s, &format!("ended-{width}"));
-        s.hit("Resume coordinator");
-        s.bounds("Focus repo coordinator + chat");
-        assert!(rx.try_recv().is_err());
-        assert_eq!(
-            fs::read_to_string(bin.join("calls")).unwrap(),
-            format!(
-                "--pair\n--focus\n{0}\n--pair\n--focus\n{0}\n",
-                root.display()
-            )
-        );
-        fs::remove_file(bin.join("root")).unwrap();
-        fs::File::create(bin.join("other")).unwrap();
-        reload(&mut s, None);
-        s.bounds("Resume coordinator");
-        assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
-        for file in ["calls", "other", "ended", "ended-ms"] {
-            fs::remove_file(bin.join(file)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn covered_coordinator_warning() {
-    if !isolated("covered_coordinator_warning") {
-        return;
-    }
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    writeln!(
-        fs::File::create(env::temp_dir().join("dead-label")).unwrap(),
-        "{}",
-        s.dir.path().join("alpha").display()
-    )
-    .unwrap();
-    reload(&mut s, Some("t99"));
-    s.hit("List");
-    watch_shot(&mut s, "dead-label");
-    s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
-    s.bounds("Start repo coordinator + chat");
-    assert!(!s.visible("global-focus"));
-}
-
-#[test]
-fn global_unsupported() {
-    if !isolated("global_unsupported") {
-        return;
-    }
-    let bin = env::temp_dir();
-    stub(&bin, "echo usage >&2; echo unknown --global >&2; exit 2");
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    reload(&mut s, None);
-    s.hit("All projects tab");
-    s.hit("List");
-    s.hit("global-start");
-    s.bounds("Update coordinator-start to manage the global coordinator.");
-    assert!(!s.visible("Start repo coordinator + chat"));
-}
-
-#[test]
-fn global_controls() {
-    if !isolated("global_controls") {
-        return;
-    }
-    let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"echo "$*" >> "$TMPDIR/calls"
-case "$*" in
-'--global --focus --expect t99') echo 'global: focused t99' ;;
-'--global --focus'|'--global --focus --fresh')
- touch "$TMPDIR/global"
- if test -f "$TMPDIR/global-ended" && test "$#" = 2; then
-   echo 'global: last coordinator t90 ended by hang-up at noon'
-   echo 'global: resumed t90 at t99'
- else echo 'global: started at t99'; fi ;;
-*) exit 2 ;;
-esac"#,
-    );
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 689.);
-        stub(s.dir.path(), "echo '[]'");
-        reload(&mut s, None);
-        s.hit("All projects tab");
-        s.hit("List");
-        s.bounds("No global coordinator");
-        assert!(!s.visible("Start repo coordinator + chat"));
-        s.hit("Start global coordinator");
-        s.bounds("Global coordinator · Live");
-        assert!(!s.visible("Global coordinator: t99"));
-        let position = s.bounds("Global coordinator · Live").center();
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        s.draw();
-        s.wait(1000);
-        s.draw();
-        s.bounds("Tooltip Global coordinator · Live · t99");
-        // Simulate a loaded host during Focus's live identity check.
-        let read = bin.join("focus-read");
-        if !read.exists() {
-            fs::File::create(bin.join("slow-focus")).unwrap();
-        }
-        s.hit("global-focus");
-        assert!(read.exists());
-        watch_shot(&mut s, &format!("present-{width}"));
-        for (flag, message) in [
-            (
-                "several",
-                "Remove extra role=global-coordinator labels from t98, t99. Keep one.",
-            ),
-            (
-                "both",
-                "t99 has both roles. Remove role=coordinator or role=global-coordinator.",
-            ),
-        ] {
-            fs::File::create(bin.join(flag)).unwrap();
-            reload(&mut s, None);
-            s.bounds(message);
-            assert!(!s.visible("global-focus"));
-            fs::remove_file(bin.join(flag)).unwrap();
-        }
-        fs::File::create(bin.join("global-ended")).unwrap();
-        fs::remove_file(bin.join("global")).unwrap();
-        reload(&mut s, None);
-        s.bounds("Global coordinator ended");
-        assert!(!s.visible("global-fresh"));
-        watch_shot(&mut s, &format!("global-ended-{width}"));
-        s.hit("global-resume");
-        s.bounds("Global coordinator · Live");
-        assert_eq!(
-            fs::read_to_string(bin.join("calls")).unwrap(),
-            "--global --focus\n--global --focus --expect t99\n--global --focus\n"
-        );
-        for file in ["calls", "global", "global-ended"] {
-            fs::remove_file(bin.join(file)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn old_launcher() {
-    if !isolated("old_launcher") {
-        return;
-    }
-    let bin = env::temp_dir();
-    let launcher = bin.join("coordinator-start");
-    stub(
-        &bin,
-        r#"echo "$*" >> "$TMPDIR/calls"
-if test -f "$TMPDIR/updated"; then
-  test "$1" = --pair || exit 1
-  shift
-  : > "$TMPDIR/chat"
-  echo 'harbor-inventory-chat: started at t44'
-elif test "$1" = --pair; then
-  echo 'usage: coordinator-start [-h] [--global] [--focus] [--expect ADDRESS]' >&2
-  read -r flag < "$TMPDIR/flag"
-  echo "coordinator-start: error: unrecognized arguments: $flag" >&2
-  echo 'extra detail' >&2
-  exit 2
-fi
-test "$1" = --focus && test "$#" = 2 || exit 1
-echo "$2" > "$TMPDIR/root"
-echo 'harbor-inventory: started at t42'"#,
-    );
-    fs::rename(bin.join("gh"), &launcher).unwrap();
-    let notice = "Chat not started: update coordinator-start for paired sessions.";
-    for (width, flag, change) in [
-        (658., "--focus", "other-failure"),
-        (658., "--pair", "footer"),
-        (1198., "--pair", "footer"),
-    ] {
-        writeln!(fs::File::create_new(bin.join("flag")).unwrap(), "{flag}").unwrap();
-        let mut s = Session::sized(width, 689.);
-        s.app
-            .simulate_window_scale_factor_change(s.handle.into(), 1.);
-        stub(s.dir.path(), "echo '[]'");
-        let root = s.dir.path().join("harbor-inventory");
-        fs::rename(s.dir.path().join("alpha"), &root).unwrap();
-        let mut config = tempfile::NamedTempFile::new().unwrap();
-        writeln!(
-            config,
-            "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
-        )
-        .unwrap();
-        install(&mut s, Model::read(config.path()));
-        s.hit("List");
-        s.hit("Start repo coordinator + chat");
-        s.draw();
-        if let Some(folder) = env::var_os("FK5_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, cx| {
-                shell.graph.capture_motion = Some(cx.reduce_motion());
-                let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-                shell.graph.capture_motion = None;
-                assert!(!bytes.is_empty(), "{reply:?}");
-                bytes
-            });
-            fs::File::create_new(Path::new(&folder).join(format!("{change}-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
-        }
-        let calls = fs::read_to_string(bin.join("calls")).unwrap();
-        fs::remove_file(bin.join("calls")).unwrap();
-        fs::remove_file(bin.join("flag")).unwrap();
-        if flag == "--focus" {
-            s.bounds("coordinator-start: error: unrecognized arguments: --focus");
-            s.bounds("Start repo coordinator + chat");
-            assert_eq!(calls, format!("--pair --focus {}\n", root.display()));
-            continue;
-        }
-        assert_eq!(
-            calls,
-            format!("--pair --focus {0}\n--focus {0}\n", root.display())
-        );
-        s.bounds("Focus repo coordinator + chat");
-        s.bounds(notice);
-        fs::remove_file(bin.join("root")).unwrap();
-        fs::File::create_new(bin.join("updated")).unwrap();
-        install(&mut s, Model::read(config.path()));
-        s.hit("Start repo coordinator + chat");
-        s.bounds("Focus repo coordinator + chat");
-        assert!(!s.visible(notice));
-        for file in ["calls", "root", "chat", "updated"] {
-            fs::remove_file(bin.join(file)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn coordinator_controls() {
-    if !isolated("coordinator_controls") {
-        return;
-    }
-    let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
-test "$1" = --pair || exit 2
-shift
-test "$1" = --focus || exit 2
-printf '%s\n' "$PATH" "$(command -v docket)" > "$TMPDIR/path"
-if test "$2" = --expect; then
-  test "$#" = 4 || exit 2
-  echo "alpha: already running at $3"
-else
-  test "$#" = 2 || exit 2
-  echo "$2" > "$TMPDIR/root"
-  echo 'alpha: started at t42'
-fi
-if test -f "$TMPDIR/chat"; then echo 'alpha-chat: already running at t44'; else
-  : > "$TMPDIR/chat"
-  echo 'alpha-chat: started at t44'
-fi"#,
-    );
-    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 689.);
-        let root = s.dir.path().join("alpha");
-        stub(s.dir.path(), "echo '[]'");
-        reload(&mut s, None);
-        s.hit("List");
-        watch_shot(&mut s, &format!("none-{width}"));
-        s.hit("Start repo coordinator + chat");
-        watch_shot(&mut s, &format!("connected-{width}"));
-        fs::remove_file(bin.join("chat")).expect("chat started");
-        let mut expected_path = env::var("PATH").unwrap();
-        if docket_platform::herdr::desktop_path().unwrap().is_some() {
-            use std::fmt::Write as _;
-            write!(
-                expected_path,
-                ":{}/.local/bin:/opt/homebrew/bin:/usr/local/bin",
-                bin.display()
-            )
-            .unwrap();
-            fs::File::create(bin.join("app-down")).unwrap();
-            s.hit("Focus repo coordinator + chat");
-            s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
-            assert!(!bin.join("chat").exists());
-            fs::remove_file(bin.join("app-down")).unwrap();
-        }
-        s.hit("Focus repo coordinator + chat");
-        assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
-        let exe = env::current_exe().unwrap();
-        assert_eq!(
-            fs::read_to_string(bin.join("path")).unwrap(),
-            format!(
-                "{}:{}\n{}\n",
-                exe.parent().unwrap().display(),
-                expected_path,
-                exe.display()
-            )
-        );
-        fs::remove_file(bin.join("root")).expect("gone");
         reload(&mut s, Some("t99"));
-        watch_shot(&mut s, &format!("global-{width}"));
-        assert!(!s.visible("Coordinator: lead (global)"));
-        s.bounds("Global coordinator t99 covers alpha");
-        assert!(!s.visible("global-focus"));
-        s.bounds("coordinator is deprecated. Use role=global-coordinator.");
-        s.hit("Start repo coordinator + chat");
-        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.hit("Focus repo coordinator + chat");
-        assert_eq!(
-            fs::read_to_string(bin.join("calls")).expect("calls"),
-            format!(
-                "--pair\n--focus\n{0}\n--pair\n--focus\n--expect\nt42\n{0}\n--pair\n--focus\n{0}\n--pair\n--focus\n--expect\nt42\n{0}\n",
-                root.display()
-            )
-        );
-        for file in ["calls", "root", "chat"] {
-            fs::remove_file(bin.join(file)).expect("reset");
+        assert!(rx.try_recv().is_err(), "same hangup alerts only once");
+        for file in ["ended", "ended-ms"] {
+            fs::remove_file(bin.join(file)).unwrap();
         }
     }
-}
-
-#[test]
-fn coordinator_failures() {
-    if !isolated("coordinator_failures") {
-        return;
-    }
-    let bin = env::temp_dir();
-    let mut s = Session::sized(658., 689.);
-    let root = s.dir.path().join("alpha");
-    stub(s.dir.path(), "echo '[]'");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    let launcher = bin.join("not installed");
-    writeln!(
-        config,
-        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
-    )
-    .expect("config");
-    install(&mut s, Model::read(config.path()));
-    s.hit("List");
-    s.hit("Start repo coordinator + chat");
-    s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
-    stub(
-        &bin,
-        r#"echo "$*" >> "$TMPDIR/calls"
-if test "$1" = --pair; then shift; elif test -f "$TMPDIR/chat-failed" || test -f "$TMPDIR/incomplete"; then echo 'alpha: focused t42'; exit 0; fi
-if test -f "$TMPDIR/incomplete"; then echo 'alpha: already running at t42'; exit 0; fi
-test "$2" = --expect || exit 1
-if test -f "$TMPDIR/chat-failed"; then echo 'cannot start chat' >&2; exit 1; fi
-if test -f "$TMPDIR/old"; then
-  echo 'usage: coordinator-start [--focus] [repo]' >&2
-  echo 'unrecognized arguments: --expect' >&2
-  exit 2
-fi
-echo 'Terminal t42 is gone.' >&2
-echo 'extra detail' >&2
-/bin/mv "$TMPDIR/root" "$TMPDIR/gone"
-exit 1"#,
-    );
-    fs::rename(bin.join("gh"), launcher).expect("launcher");
-    coordinator_at(&root);
-    install(&mut s, Model::read(config.path()));
-    fs::File::create_new(bin.join("old")).expect("old");
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("This launcher cannot focus: update coordinator-start");
-    install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
-    fs::remove_file(bin.join("old")).expect("updated");
-    fs::File::create_new(bin.join("chat-failed")).unwrap();
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("cannot start chat");
-    fs::remove_file(bin.join("chat-failed")).unwrap();
-    fs::File::create_new(bin.join("incomplete")).unwrap();
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("This launcher cannot focus: update coordinator-start");
-    fs::remove_file(bin.join("incomplete")).unwrap();
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("Terminal t42 is gone.");
-    s.bounds("Start repo coordinator + chat");
-    coordinator_at(&root);
-    install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("Terminal t42 is gone."));
-    fs::remove_file(bin.join("root")).expect("gone");
-    fs::File::create_new(bin.join("offline")).expect("offline");
-    s.hit("Focus repo coordinator + chat");
-    s.bounds("Herdr is offline.");
-    assert!(!s.visible("Start repo coordinator + chat"));
-    assert_eq!(
-        fs::read_to_string(bin.join("calls")).expect("calls"),
-        format!(
-            "--pair --focus --expect t42 {0}\n--focus --expect t42 {0}\n",
-            root.display()
-        )
-        .repeat(3)
-            + &format!("--pair --focus --expect t42 {}\n", root.display())
-    );
-}
-
-#[test]
-fn start_live_session() {
-    if !isolated("start_live_session") {
-        return;
-    }
-    let mut s = Session::open();
-    let root = s.dir.path().join("alpha");
-    let bin = env::temp_dir();
-    stub(
-        &bin,
-        r#"test "$1" = --pair || exit 2
-shift
-test "$1" = --focus || exit 2
-echo "$2" >> "$TMPDIR/launches"
-if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
-echo "$2" > "$TMPDIR/root"
-echo 'alpha: started at t42'
-: > "$TMPDIR/chat"
-echo 'alpha-chat: started at t44'"#,
-    );
-    let launcher = bin.join("launch probe");
-    fs::rename(bin.join("gh"), &launcher).expect("launcher");
-    stub(s.dir.path(), "echo '[]'");
-    let mut config = tempfile::NamedTempFile::new().expect("config");
-    writeln!(config, "repos = [{root:?}]\ncoordinator_start = 'wrong'\n[coordinator_starts]\n{root:?} = {launcher:?}").expect("write");
-    let load = || Model::read(config.path());
-    fs::File::create_new(bin.join("offline")).expect("offline");
-    install(&mut s, load());
-    s.hit("List");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::Targets>()
-                .0
-                .contains_key("Start repo coordinator + chat")
-        );
-    });
-    fs::remove_file(bin.join("offline")).expect("online");
-    install(&mut s, load());
-    s.bounds("Runs launch probe");
-    s.check_selectable("No coordinator", "No coordinator");
-    s.check_selectable("Runs launch probe", "Runs launch");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::TextTargets>()
-                .0
-                .contains_key("Start repo coordinator + chat")
-        );
-    });
-    fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Start repo coordinator + chat");
-    s.bounds("cannot start probe");
-    fs::remove_file(bin.join("fail-start")).expect("success");
-    s.hit("Start repo coordinator + chat");
-    install(&mut s, load());
-    assert_eq!(
-        fs::read_to_string(bin.join("launches")).expect("launches"),
-        format!("{0}\n{0}\n", root.display())
-    );
-    s.bounds("Focus repo coordinator + chat");
-}
-
-#[test]
-fn unlabelled_requires_click() {
-    if !isolated("unlabelled_requires_click") {
-        return;
-    }
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    coordinator_at(&root);
-    let bin = env::temp_dir();
-    fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
-    reload(&mut s, None);
-    s.hit("List");
-    assert!(!s.visible("Focus repo coordinator + chat"));
-    assert!(!bin.join("labels").exists());
-    s.hit("choose t42");
-    assert_eq!(
-        fs::read_to_string(bin.join("labels")).unwrap(),
-        "label t42 role=coordinator --json\n"
-    );
-    s.bounds("Focus repo coordinator + chat");
-}
-
-#[test]
-fn choose_live_session() {
-    use docket_core::coordinator::link::State;
-    if !isolated("choose_live_session") {
-        return;
-    }
-    let mut s = Session::sized(658., 689.);
-    stub(s.dir.path(), "echo '[]'");
-    let root = s.dir.path().join("alpha");
-    coordinator_at(&root);
-    fs::File::create_new(env::temp_dir().join("two")).expect("two");
-    reload(&mut s, Some("t999"));
-    let config = s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_ref().expect("model").routing.clone()
-    });
-    let observe = || {
-        config
-            .link(&root, &docket_core::herdr::snapshot())
-            .expect("configured")
-    };
-    assert_eq!(observe().state(false), State::Choose);
-    s.shell.update(&mut s.app, |shell,_| {
-        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("A coordinator has not been chosen for alpha. · Configured address unavailable: t999"));
-    });
-    assert_eq!(observe().stale, ["t999"]);
-    s.hit("List");
-    s.check_selectable("t43 · t43 · pi · age unknown", "t43");
-    s.app.update(|cx| {
-        assert!(
-            !cx.global::<super::TextTargets>()
-                .0
-                .contains_key("Use this one")
-        );
-    });
-    s.hit("choose t43");
-    assert_eq!(
-        fs::read_to_string(env::temp_dir().join("labels")).expect("labels"),
-        "label t43 role=coordinator --json\nlabel t42 role= --json\n"
-    );
-    let link = observe();
-    assert_eq!(link.route.address(), Some("t43"));
-    assert_eq!(link.state(false), State::Own);
-    assert_eq!(link.state(true), State::Trouble);
 }
 
 fn design_ticket(root: &Path) {
@@ -2231,32 +1060,6 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         assert!(state.coordinator_warnings[&alpha].contains("1 answer is waiting"));
         s.hit(repo);
         s.hit("List");
-        if repo == "alpha" {
-            let panel = s.bounds("footer panel");
-            let warning = s.bounds("coordinator warning");
-            let builds = s.bounds("build indicator");
-            assert!(
-                warning.right() < builds.left() || warning.bottom() < builds.top(),
-                "warning {warning:?} overlaps Limit {builds:?}"
-            );
-            for cell in [warning, builds] {
-                assert!(
-                    cell.left() >= panel.left()
-                        && cell.right() <= panel.right()
-                        && cell.top() >= panel.top()
-                        && cell.bottom() <= panel.bottom(),
-                    "{cell:?} outside {panel:?}"
-                );
-            }
-        } else {
-            s.app.update(|cx| {
-                assert!(
-                    !cx.global::<super::Targets>()
-                        .0
-                        .contains_key("coordinator warning")
-                );
-            });
-        }
     }
 }
 
@@ -2288,7 +1091,7 @@ fn legacy_parking_does_not_silence_question_answers() {
     assert!(!s.visible("global-focus"));
     assert!(!s.visible("global-start"));
     s.shell.update(&mut s.app, |shell, _| {
-        assert!(shell.connection_text(&root, false).is_some());
+        assert!(shell.connection_text(&root).is_some());
         assert!(shell.coordinator_warning(&root).is_none());
     });
     s.hit("Questions");
@@ -2327,12 +1130,7 @@ fn unlisted_repo_has_no_wake_target() {
         ] {
             crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
         }
-        assert!(shell.connection_text(&root, false).is_none());
-        assert!(
-            shell
-                .connection_panel(&root, crate::theme::Theme::default(), cx)
-                .is_none()
-        );
+        assert!(shell.connection_text(&root).is_none());
     });
     s.app.run_until_parked();
     assert_eq!(messages(), "");
@@ -2753,8 +1551,7 @@ fn two_tickets_one_build() {
         s.bounds("Board card test-2").origin.x
     );
     s.hit("List");
-    s.bounds("1 running");
-    s.bounds("Limit: 8");
+    s.bounds("1 building");
     assert_eq!(messages(), "");
 }
 
@@ -2850,6 +1647,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
         return;
     }
     let mut s = Session::open();
+    assert!(!s.visible("Building count"));
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     let path = root.join("tickets/test-1.1.md");
@@ -2874,6 +1672,10 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
 
     // Coordinator t99 is live: self-build is building, not stale_claim, not stalled.
     reload_override(&mut s);
+    s.bounds("1 building");
+    if let Some(dir) = env::var_os("DOCKET_PROJECT_CHAT_SHOTS") {
+        s.save_offscreen_fixture(dir, "self-build-sidebar");
+    }
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();
@@ -2897,6 +1699,19 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
             .any(|row| row.id == "test-1.1")
     );
 
+    let bin = env::temp_dir();
+    fs::File::create_new(bin.join("parallel")).unwrap();
+    for (labels, expected) in [
+        ("test-2,test-3", "2 building"),
+        ("test-1.1,test-2", "1 building"),
+    ] {
+        writeln!(fs::File::create(bin.join("build")).unwrap(), "{labels}").unwrap();
+        reload_override(&mut s);
+        s.bounds(expected);
+    }
+    fs::remove_file(bin.join("parallel")).unwrap();
+    fs::remove_file(bin.join("build")).unwrap();
+
     // Coordinator t99 finishes ($TMPDIR/root makes t99 finished and t42 live): stalled again.
     writeln!(
         fs::File::create(env::temp_dir().join("root")).unwrap(),
@@ -2905,6 +1720,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
     )
     .unwrap();
     reload_override(&mut s);
+    assert!(!s.visible("Building count"));
     s.shell.update(&mut s.app, |shell, _| {
         let repo = shell.repo().unwrap();
         let ticket = repo.get("test-1.1").unwrap();

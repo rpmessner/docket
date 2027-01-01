@@ -136,8 +136,8 @@ use the normal two-read wake rule. The CLI need not fetch an image to compute pi
 
 ## Pull request review
 
-**Refuse until fixed** (owner, docket-q-5903725c0b2f9a77). For a marked pull,
-require the publisher to list every build ID on a `Tickets:` line
+**Publisher and closeout requirements.** For a marked pull, require the publisher
+to list every build ID on a `Tickets:` line
 in Summary. Check each against the main checkout. Also check exact ticket IDs in the
 head branch so deleting the line cannot hide a marked branch. Do not use a single
 best-effort ticket hint, incidental prose references or changed files. If neither
@@ -157,28 +157,29 @@ in that option require:
   width on both sides. Repeat rows for additional states and widths. Record
   `Captured: BASE HEAD` with full comparison commit IDs in Evidence.
 
-Parse rendered Markdown, excluding examples, comments and quoted text. Reject
+Parse rendered Markdown, excluding examples, comments and quoted text. Flag
 ambiguous or duplicate declarations, bare links, missing pairs, reused proposal
 links and mismatched revisions. Keep evidence in the pull body, not a commit that
 would move its own head. The publisher checks the final diff and image content.
 Docket checks structure, identity and availability, not the truth of the prose.
 
 Show the result on the resting card next to the action, before the first click.
-Keep failures and conflicts visible too. Like Send back, identify the exact canonical
-pull URL and head. Unlike Send back, derive this result from current evidence. Never
-write a sent-back record, notify a build or manufacture an approval on a failed check.
+The checklist is advisory for Approve; the publisher still supplies the evidence
+above. Keep failing checks and merge conflicts as blockers. Displaying the checklist
+never records a decision or notifies a build.
 
 | Observation | Card | Approve |
 | --- | --- | --- |
 | No marked ticket | Unchanged | Existing rules |
-| Checking or required data unreadable | `Checking design evidence` or `Cannot check design: reason.` | Unavailable |
-| Picture failures | List each picture and side with the reason and any applicable limit. Red cross: the coordinator must replace it. Amber arrows: download failed, Retry that picture. Blue spinner: retrying, Retry disabled. Setup problems have no picture retry. | Unavailable |
-| Any missing or stale item | `Not ready: ...` listing ticket and gaps, e.g. `warning-colours: missing After` | Unavailable |
-| All marked tickets pass | `Design evidence ready` with access to captures | Existing two clicks |
+| Checking pictures | `Checking design evidence` | Existing rules |
+| Review data cannot be read or the pull does not match origin | Cannot check design | Unavailable |
+| Picture failures | List each picture and side with the reason and any applicable limit. Red cross: the coordinator must replace it. Amber arrows: download failed, Retry that picture. Blue spinner: retrying, Retry disabled. Setup problems have no picture retry. | Existing rules |
+| Any missing or stale item | `Not ready: ...` listing ticket and gaps, e.g. `warning-colours: missing After` | Existing rules |
+| All marked tickets pass | `Design evidence ready` with access to captures | Existing rules |
 
 Local cards and All projects rows count changes and pictures when ready. Show changes
-opens the checklist for that pull; the choice survives list refresh. When blocked,
-show the gap and picture reasons first, then the affected changes with their full
+opens the checklist for that pull; the choice survives list refresh. When evidence
+has gaps, show the reasons first, then the affected changes with their full
 descriptions. Count affected changes once each. Keep passed changes behind a counted
 disclosure. Align Visual, Before and After under one set of headings. A green check
 means passed and an amber square means missing. Picture problems use the same
@@ -186,9 +187,9 @@ signs as their reasons above the grid.
 
 Recheck the open pull, base, head, body, ticket marks and answers before writing
 any receipt, including via non-pointer actions. On change reset confirmation and
-recompute. Discard late results for old inputs. A push requires new captures and
-merge approval, not a new design answer unless the proposal changed. This gates
-writing a receipt. It does not revoke one later or change the merge hook.
+recompute. Discard late results for old inputs. Picture availability does not gate
+writing a receipt. After a push, the publisher retakes captures and the new head
+needs its own merge approval, not a new design answer unless the proposal changed.
 
 ## Acceptance checks
 
@@ -196,9 +197,10 @@ writing a receipt. It does not revoke one later or change the merge hook.
   sibling can take the last slot. Pick a pictured option in a linked worktree and
   check both queues. Reopen it between observing capacity and starting the build:
   the launcher must stop. Corrupt history must never restore permission.
-- Replay the badge example with synthetic data. Show exactly which evidence is
-  missing before Approve. Replace the body without pushing, then push a new head.
-  Neither a cached result nor a previous merge receipt may stand in for a fresh check.
+- Replay the badge example with synthetic data. Check that Approve records the
+  displayed head while the checklist still shows what is missing. Replace the body
+  without pushing, then push a new head. Neither a cached result nor a previous
+  approval receipt may stand in for a fresh check.
 - Capture the question and pull cards at 658 and 1198 logical pixels, including a
   failed image. Use the existing pull slideshow and the resting-card entry from
   docket-1ob. Verify that viewing images neither answers nor approves anything.

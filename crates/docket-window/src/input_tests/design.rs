@@ -540,7 +540,7 @@ fn failed_option_has_no_pick_until_retry() {
         s.release(position.x.into(), position.y.into());
         s.draw();
         let menu = card.s.bounds(&format!("More actions for {}", card.id));
-        assert!(menu.bottom() <= card.s.bounds("build indicator").top());
+        assert!(menu.bottom() <= card.s.viewport_bottom());
         card.s
             .assert_ink("Image unavailable", |t| t.wash(t.colors[2], 9));
         card.capture("failed");

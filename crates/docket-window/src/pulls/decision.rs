@@ -38,22 +38,11 @@ impl Pull {
             return State::SentBack;
         }
         let mut status = self.status().0;
-        if !approved && !matches!(status, State::Failing | State::Conflicts) {
-            // Failures only the owner or coordinator can fix. Pictures still
-            // Checking, Trying or Setup wait instead.
-            let picture_blocked = self.evidence.pictures().iter().any(|p| {
-                matches!(
-                    p.state,
-                    super::design::picture::State::Missing
-                        | super::design::picture::State::Replace
-                        | super::design::picture::State::Retry
-                )
-            });
-            if !self.review.gaps.is_empty() || picture_blocked {
-                status = State::MissingEvidence;
-            } else if !self.evidence.available() {
-                status = State::Checking;
-            }
+        if !approved
+            && !matches!(status, State::Failing | State::Conflicts)
+            && matches!(self.evidence, super::design::Evidence::Failed(_))
+        {
+            status = State::Checking;
         }
         if step(status, Event::SendBack).is_ok() {
             if self.is_sent_back_at_head() {
@@ -93,10 +82,7 @@ mod tests {
             for &from in row.from {
                 assert_eq!(step(from, row.event), row.result);
                 let allowed = match row.event {
-                    Event::SendBack => matches!(
-                        from,
-                        State::Failing | State::Conflicts | State::MissingEvidence
-                    ),
+                    Event::SendBack => matches!(from, State::Failing | State::Conflicts),
                     Event::Retry => from == State::SentBack,
                     Event::Approve => {
                         matches!(from, State::Mergeable | State::Pending | State::Draft)
@@ -128,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn owner_cannot_fix_a_picture_failure_so_send_back_is_offered() {
+    fn picture_failures_and_retries_do_not_block_approval() {
         use super::super::design::Evidence;
         use docket_core::design_review::Capture;
         let capture = Capture {
@@ -144,20 +130,18 @@ mod tests {
             pull.evidence = evidence;
             pull
         };
-        // Outside the picture viewer: a coordinator fix is needed, not a wait.
-        let pull = with(Evidence::outside_fixture(&capture));
-        assert_eq!(pull.decision(false, Scope::Allowed), State::MissingEvidence);
-        assert!(pull.waiting(false, Scope::Allowed));
-        assert!(step(State::MissingEvidence, Event::Approve).is_err());
-        assert!(step(State::MissingEvidence, Event::SendBack).is_ok());
-        // Download failed: Send back is offered until a retry is in flight.
-        let pull = with(Evidence::download_fixture(&capture, false));
-        assert_eq!(pull.decision(false, Scope::Allowed), State::MissingEvidence);
-        // A retry in flight is still loading: wait, no Send back.
-        let pull = with(Evidence::download_fixture(&capture, true));
-        assert_eq!(pull.decision(false, Scope::Allowed), State::Checking);
-        assert!(pull.waiting(false, Scope::Allowed));
-        assert!(super::action(State::Checking, None).is_none());
+        for evidence in [
+            Evidence::outside_fixture(&capture),
+            Evidence::download_fixture(&capture, false),
+            Evidence::download_fixture(&capture, true),
+            Evidence::Checking,
+        ] {
+            let pull = with(evidence);
+            let state = pull.decision(false, Scope::Allowed);
+            assert_eq!(state, State::Mergeable);
+            assert!(pull.waiting(false, Scope::Allowed));
+            assert_eq!(super::action(state, None), Some(Event::Approve));
+        }
     }
 
     #[test]

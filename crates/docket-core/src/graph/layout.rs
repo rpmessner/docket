@@ -5,7 +5,9 @@ mod route;
 mod tests;
 
 type Link<'a> = (&'a str, &'a str);
-pub(super) struct Layout<'a> {
+/// Deterministic slots and orthogonal routes for a dependency diagram.
+#[derive(Debug)]
+pub struct Layout<'a> {
     pub cards: BTreeMap<&'a str, (usize, usize)>,
     pub edges: Vec<Edge<'a>>,
 }
@@ -171,7 +173,10 @@ fn optimize(columns: &mut [Column<'_>], links: &[Link<'_>]) -> Option<()> {
     Some(())
 }
 
-pub(super) fn arrange<'a>(ids: Vec<&'a str>, links: &[Link<'a>]) -> Option<Layout<'a>> {
+/// Lay out unique card keys with blocker-to-dependent links. Returns `None`
+/// when the graph cannot be arranged (for example, a dependency cycle).
+#[must_use]
+pub fn arrange<'a>(ids: Vec<&'a str>, links: &[Link<'a>]) -> Option<Layout<'a>> {
     let depths = layers(&ids, links)?;
     let mut columns = vec![Column::default(); depths.values().max()?.checked_add(1)?];
     for &id in &ids {

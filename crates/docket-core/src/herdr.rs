@@ -51,6 +51,7 @@ pub(crate) struct Terminal {
     turn: Option<u64>,
     pub(crate) finished_ms: Option<u64>,
     pub(crate) exit_code: Option<i32>,
+    signal: Option<i32>,
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
@@ -741,6 +742,25 @@ impl Snapshot {
             .collect()
     }
 
+    /// Working terminals plus observed coordinator self-builds not covered by a working terminal.
+    /// A terminal counts once even when it carries several tickets.
+    #[must_use]
+    pub fn building_count(&self) -> usize {
+        if self.self_builds.is_empty() {
+            return self.builds.len();
+        }
+        let working = building_ids(&self.builds);
+        let extra = self
+            .self_builds
+            .iter()
+            .filter(|(id, address)| {
+                !working.contains(id.as_str())
+                    && self.terminals.get(*address).is_some_and(Terminal::live)
+            })
+            .count();
+        self.builds.len().saturating_add(extra)
+    }
+
     fn building_ids_with(&self, terminals: BTreeMap<String, Build>) -> BTreeSet<String> {
         let mut ids = building_ids(&self.builds);
         for (id, build) in terminals {
@@ -1016,18 +1036,26 @@ pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
     live_snapshot(&hc).or_else(|error| {
         // A terminal can disappear between ls and get. Start over once so
         // a notice still requires a complete observation, not a partial roster.
-        if error
-            .get_ref()
-            .and_then(|cause| cause.downcast_ref::<Refused>())
-            .is_some_and(|Refused(reason)| {
-                matches!(*reason, "terminal not found" | "terminal finished")
-            })
-        {
+        if stale_terminal(&error) {
             live_snapshot(&hc)
         } else {
             Err(error)
         }
     })
+}
+
+fn stale_terminal(error: &io::Error) -> bool {
+    matches!(
+        terminal_refusal(error),
+        Some("terminal not found" | "terminal finished")
+    )
+}
+
+fn terminal_refusal(error: &io::Error) -> Option<&'static str> {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<Refused>())
+        .map(|Refused(reason)| *reason)
 }
 
 fn now_ms() -> u64 {
@@ -1096,7 +1124,7 @@ fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
         .collect();
     if !pid_targets.is_empty() {
         let root_pids: Vec<u32> = pid_targets.iter().map(|(_, pid)| *pid).collect();
-        let observed = docket_platform::gate_locks::inspect(&root_pids);
+        let observed = docket_platform::gate_processes::inspect(&root_pids);
         for (address, pid) in pid_targets {
             if let Some(activity) = observed.get(&pid).cloned() {
                 result.gate_activities.insert(

@@ -5,7 +5,6 @@ mod backlog;
 pub mod board_evidence;
 pub mod capacity;
 pub mod check;
-pub mod checkins;
 mod codec;
 pub mod column;
 mod config;
@@ -40,8 +39,6 @@ pub mod status;
 pub mod store_paths;
 mod ticket;
 pub mod ticket_pictures;
-pub mod updater;
-pub mod updater_schedule;
 pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};

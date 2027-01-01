@@ -8,18 +8,25 @@ or `docket --skill` for the agent workflow.
 
 ## Set up this checkout
 
-With Python 3.11+, Rust stable, and Cargo's bin directory (normally `~/.cargo/bin`) on `PATH`,
-run from the repo root:
+With Rust stable and Cargo's bin directory (normally `~/.cargo/bin`) on `PATH`, run from the
+repo root:
 
 ```sh
-python3 scripts/install.py
+cargo run --locked -p docket-cli --no-default-features -- install
 docket --version
 git config --local core.hooksPath .foreman/hooks
 docket check
 ```
 
 For the paired macOS app and CLI, use `scripts/mac/install.sh` instead of the first command.
-Both installers check the [consumer contract](#consumer-contract) before replacing Docket.
+Both routes build the installer from this checkout and check the [consumer contract](#consumer-contract)
+before replacing Docket. Python is not required for these installs. To install only the CLI on
+Linux, append `--no-default-features` after `install`.
+
+On Linux, update Docket and the dotfiles Taskfile together before running `task docket:install`.
+The old task calls the removed Python installer. If you've updated only Docket, use the Cargo
+command above until your dotfiles checkout is updated too.
+
 The hook setting applies to all worktrees of this clone. Its pre-commit hook runs `docket check`.
 
 ### Consumer contract
@@ -27,7 +34,7 @@ The hook setting applies to all worktrees of this clone. Its pre-commit hook run
 `docket contract --json` prints the installed contract. To see what a new build requires before
 installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
 that checkout. Only the dotfiles guard hook must declare compatibility. Update it to version 5
-before installing Docket or publishing an install receipt. After checking the candidate,
+before installing Docket. After checking the candidate,
 the guard hook installer writes `{"version":5}` to
 `~/.config/docket/consumer-contract/guard-hook.json`.
 
@@ -38,9 +45,7 @@ updated yet.
 
 If an installer refuses, update the guard hook so it writes the declaration, then retry. To
 proceed despite the warning, pass `--accept-behind guard-hook` to the manual installer.
-`docket ready` warns on stderr without changing the command's result. The scheduled
-updater has no override. **Waiting for hook update** clears on the next poll after the guard
-hook declares a compatible version.
+`docket ready` warns on stderr without changing the command's result.
 
 Version 5 removes the legacy queue and its pickup values. Use `docket ready --json` to read
 Ready and `docket capacity --json` to read slot grants. Use `docket column wait` and
@@ -491,16 +496,17 @@ The runner records an outcome once with `docket instruction outcome ID --accepta
 --detail TEXT`, using the question ID and `acceptance` from the list. Docket does not retire
 the build. Stop and ordinary instructions still use dispatch.
 
-### Retire automatic updates
+### Install on another machine
 
-Run the [normal install](#set-up-this-checkout) on a machine that used automatic updates. The install removes
-its old enrollment and schedule and leaves your settings and projects alone. On macOS, run
-`task docket:install` explicitly if you use the dotfiles tasks; `task sync` skips Docket there.
-If Docket is open, use **Relaunch to update** after installing.
+Run `task sync` from the dotfiles checkout on that machine. On Linux, use the
+[checked Cargo install](#set-up-this-checkout) if sync skips Docket or still calls
+`scripts/install.py`. On macOS, sync skips Docket. After syncing, run
+`task docket:install` from the dotfiles checkout or `scripts/mac/install.sh` from
+the Docket checkout.
 
-To stop polling without reinstalling, run `scripts/bootstrap --revoke` on that machine.
-To drop a machine from the desktop's check-in list, run `docket updater check-in-forget NAME --json`
-on the desktop. It refuses if the machine checked in within the last 15 minutes.
+If Docket was open during the install, click the revision dot in the ticket
+header and choose **Relaunch to update**. The install also removes any leftover
+Docket schedule.
 
 ### Start a coordinator
 

@@ -80,7 +80,6 @@ fn assert_still_under_hover(s: &mut Session, label: &str, case: &str) {
     assert!(rest.contains_key(label), "{case}: missing {label}");
     hover(s, label);
     let hovered = snapshot(s);
-    hover(s, "");
     let moved: Vec<_> = rest
         .iter()
         .filter_map(|(name, before)| {

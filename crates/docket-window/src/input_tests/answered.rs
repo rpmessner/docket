@@ -256,11 +256,9 @@ fn answered_tab_count_captures() {
             s.hit("History");
             s.bounds("answer search");
 
-            let bytes = s.shell.update(&mut s.app, |shell, cx| {
+            let bytes = s.shell.update(&mut s.app, |shell, _cx| {
                 shell.scale = 1.;
-                shell.graph.capture_motion = Some(cx.reduce_motion());
                 let (reply, bytes) = shell.request(Request::Shot);
-                shell.graph.capture_motion = None;
                 assert!(!bytes.is_empty(), "{reply:?}");
                 bytes
             });
@@ -621,11 +619,9 @@ fn capture_withdrawn_ledger() {
     let capture = |s: &mut Session, key: &str| {
         let root = std::path::Path::new(&dir).join(key);
         fs::create_dir_all(&root).unwrap();
-        let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        let bytes = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(Request::Shot);
-            shell.graph.capture_motion = None;
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });

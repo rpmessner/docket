@@ -5,7 +5,6 @@ mod board_report;
 mod capacity;
 mod catalog;
 mod check;
-mod checkins;
 mod connect;
 mod consumer_contract;
 mod doc;
@@ -104,33 +103,6 @@ fn emit_refusal(code: RefusalCode, message: &impl fmt::Display) {
     }));
 }
 
-fn updater_command(input: &[String]) -> io::Result<bool> {
-    if let [group, verb, alias, format] = input
-        && group == "updater"
-        && verb == "check-in-forget"
-        && format == "--json"
-    {
-        checkins::forget(alias)?;
-        return Ok(true);
-    }
-    let [group, verb, format] = input else {
-        return Ok(false);
-    };
-    if group != "updater" || format != "--json" {
-        return Ok(false);
-    }
-    match verb.as_str() {
-        "table" => output::updater_table()?,
-        "schedule-table" => output::updater_schedule_table()?,
-        "check-in-table" => output::updater_checkin_table()?,
-        "identity" => output::updater_identity()?,
-        "check-in" => checkins::record()?,
-        "check-ins" => checkins::list()?,
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
 fn require_config() -> io::Result<()> {
     let path = docket_platform::window_config()?;
     if !path.try_exists()? {
@@ -154,6 +126,7 @@ fn warns_about_window(path: &str) -> bool {
         "ui" | "inbox"
             | "repo review-routing"
             | "contract"
+            | "install"
             | "ticket-state"
             | "connect"
             | "connect end"
@@ -194,21 +167,12 @@ fn run(json_errors: &mut bool) -> Result<ExitCode, CliError> {
     } else if input.is_empty() {
         require_config()?;
     }
-    if let [group, args @ ..] = input.as_slice()
-        && group == "install-receipt"
-    {
-        install_receipt::run(args)?;
-        return Ok(ExitCode::SUCCESS);
-    }
     #[cfg(feature = "window")]
     if input == ["ui", "--relaunch-candidate"] {
         ui::start_replacement()?;
         return Ok(ExitCode::SUCCESS);
     }
     if agy_session_hook(&input)? {
-        return Ok(ExitCode::SUCCESS);
-    }
-    if updater_command(&input)? {
         return Ok(ExitCode::SUCCESS);
     }
     if input == ["guard", "paths", "--json"] {
@@ -299,6 +263,13 @@ fn command_error(cmd: &catalog::Command, needs_setup: bool, error: CliError) -> 
 /// After ticket writes or checks, score Ready work for opted-in projects.
 /// The command has already completed; scoring does not change its result.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    if args.cmd.path == "install" {
+        return Ok(docket_platform::install::run(
+            args.options.contains_key("--no-default-features"),
+            |home| consumer_contract::check_install(home, &args.accept_behind),
+            install_receipt::record_install,
+        )?);
+    }
     if args.cmd.path.starts_with("ticket-rules ") {
         return ticket_rules::run(&write::checkout(&args, input)?, &args);
     }

@@ -967,20 +967,14 @@ impl Shell {
         let number = p.number;
         let pull = p.clone();
         let path = self.pulls.path.clone();
-        let images = self.journal.as_ref().map(|j| j.0.join("pull-images"));
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
             let saved = cx
                 .background_spawn(async move {
-                    let path = path.as_deref();
-                    let pictures = design::ApprovalPictures {
-                        dir: images.as_deref(),
-                        path,
-                    };
                     pull.approval(state)
                         .ok_or(ApprovalError::Unavailable)?
-                        .publish(&dir, watched, path, &pictures)
+                        .publish(&dir, watched, path.as_deref())
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {

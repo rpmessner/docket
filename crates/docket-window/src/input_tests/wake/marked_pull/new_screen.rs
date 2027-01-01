@@ -48,7 +48,7 @@ fn unmatched_table_keys_keep_the_ordinary_picture_viewer() {
         .replace("test-1.1/badge |", "test-1.1/old-counter |");
     refresh(&mut s, &text);
     assert!(s.visible("Not ready · 2 of 2 changes need fixes"));
-    assert!(!s.visible("Approve"));
+    assert!(s.visible("Approve"));
     s.hit("View 4 pictures");
     s.draw();
     assert_eq!(s.state().viewer, Some(asset("warning-colours", "before")));
@@ -56,10 +56,8 @@ fn unmatched_table_keys_keep_the_ordinary_picture_viewer() {
 }
 
 #[test]
-fn opens_the_new_picture_and_existing_pair_but_refuses_an_unreadable_after() {
-    if !isolated(
-        "marked_pull::new_screen::opens_the_new_picture_and_existing_pair_but_refuses_an_unreadable_after",
-    ) {
+fn opens_the_new_picture_and_existing_pair() {
+    if !isolated("marked_pull::new_screen::opens_the_new_picture_and_existing_pair") {
         return;
     }
     let (mut s, store, _, text) = fixture(658, false, 900., mixed_proposal, mixed_body);
@@ -79,38 +77,9 @@ fn opens_the_new_picture_and_existing_pair_but_refuses_an_unreadable_after() {
     s.draw();
     assert!(s.visible("Approve"));
 
-    let dir = s.dir.path().to_owned();
-    fs::remove_dir_all(dir.join("pull-images")).unwrap();
-    let sample = SAMPLE
-        .replace("\"number\":7", "\"number\":158")
-        .replace("pull/7", "pull/158")
-        .replace(
-            "\"body\":\"\"",
-            &format!(
-                "\"baseRefOid\":\"{BASE}\",\"body\":{}",
-                serde_json::to_string(&text).unwrap()
-            ),
-        );
-    stub(
-        &dir,
-        &format!(
-            "if [ \"$1\" = api ]; then echo \"$4\" >> '{0}/recheck.log'; case \"$4\" in *warning-colours/after.png*) printf corrupt; exit 0;; esac; exec /bin/cat '{0}/fixture.png'; fi\nprintf '%s' '{sample}'",
-            dir.display()
-        ),
-    );
     s.hit("Approve");
-    let calls = fs::read_to_string(dir.join("recheck.log")).unwrap();
-    let locked: Vec<_> = calls.lines().take(3).collect();
-    assert_eq!(locked.len(), 3, "{calls}");
-    for (call, required) in locked.iter().zip([
-        "warning-colours/after.png",
-        "badge/before.png",
-        "badge/after.png",
-    ]) {
-        assert!(call.contains(required), "{calls}");
-    }
     assert_eq!(
         Store::local(URL, store.root(), false).unwrap().check(HEAD),
-        Verdict::Missing
+        Verdict::OwnerApproved
     );
 }

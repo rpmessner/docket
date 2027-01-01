@@ -32,6 +32,7 @@ pub(crate) struct Picker {
     sidebar_projects: Option<gpui::FocusHandle>,
     sidebar_scroll: ScrollHandle,
     pins: BTreeSet<PathBuf>,
+    chat_opening: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
 #[derive(Clone)]
@@ -43,6 +44,7 @@ struct Menu {
     running: Vec<PathBuf>,
     error: Option<String>,
     order_error: Option<(PathBuf, String)>,
+    chat_error: Option<(PathBuf, String)>,
     query: String,
     active: usize,
     scroll: ScrollHandle,
@@ -274,6 +276,7 @@ impl Shell {
                 "down" if !parked => self.move_project(&root, order::Direction::Down, cx),
                 "s" => self.open_settings(&root, cx),
                 "p" if !parked => self.pin(&root, cx),
+                "c" => self.open_project_chat(root, cx),
                 _ => {}
             }
             return;
@@ -499,6 +502,7 @@ impl Shell {
             running: Vec::new(),
             error: None,
             order_error: None,
+            chat_error: None,
             query: String::new(),
             active: 0,
             scroll: ScrollHandle::default(),
@@ -512,6 +516,32 @@ impl Shell {
             h.focus(w, cx);
         }
         cx.notify();
+    }
+
+    fn open_project_chat(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if !self.picker.chat_opening.insert(root.clone()) {
+            return;
+        }
+        if let Some(menu) = &mut self.picker.menu {
+            menu.chat_error = None;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (root, result) = cx
+                .background_spawn(async move {
+                    let result = docket_core::herdr::owner_chat::open_project_chat(&root);
+                    (root, result)
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                shell.picker.chat_opening.remove(&root);
+                if let (Err(error), Some(menu)) = (result, &mut shell.picker.menu) {
+                    menu.chat_error = Some((root, error.to_string()));
+                }
+                cx.notify();
+            }));
+        })
+        .detach();
     }
 
     fn running_tag(&self, menu: &Menu, choice: &Choice, t: Theme) -> Option<Div> {
@@ -540,12 +570,7 @@ impl Shell {
         })
     }
 
-    pub(super) fn project_menu(
-        &self,
-        t: Theme,
-        bottom_gap: gpui::Pixels,
-        cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
         let model = self.model.as_ref()?;
         let choices = self.picker.choices(model, menu);
@@ -587,7 +612,7 @@ impl Shell {
             }
             list = list.child(line);
         }
-        Some(self.picker_overlay(list, menu, model.repos.len(), t, bottom_gap, cx))
+        Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
     fn choose_menu_scope(&mut self, choice: &Choice, w: &mut Window, cx: &mut Context<Self>) {
         let folded = self.ticket_header_visible() && self.compact_bar();
@@ -639,10 +664,14 @@ impl Shell {
         menu: &Menu,
         total: usize,
         t: Theme,
-        bottom_gap: gpui::Pixels,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let sidebar = self.ticket_header_visible();
+        let bottom = if self.sidebar_build_count().is_some() {
+            50 + sidebar::BUILD_COUNT_HEIGHT
+        } else {
+            50
+        };
         let offset = px(if self.picker.wrapped { 96. } else { 52. });
         let panel = kit::menu_panel(t)
             .gap_2()
@@ -691,7 +720,7 @@ impl Shell {
                     .text_xs()
                     .text_color(rgb(t.muted))
                     .map(crate::hit!("Menu keys"))
-                    .child("Alt+↑ ↓ Reorder   Alt+S Settings   Alt+P Pin"),
+                    .child("Alt+↑ ↓ Reorder   Alt+S Settings   Alt+P Pin   Alt+C Chat"),
             );
         div()
             .id("picker-overlay")
@@ -719,9 +748,7 @@ impl Shell {
                     .absolute()
                     .left_3()
                     .top_3()
-                    .bottom(gpui::Pixels::from(
-                        50_u32.saturating_add(u32::from(bottom_gap)),
-                    ))
+                    .bottom(gpui::Pixels::from(bottom))
                     .flex()
                     .items_end()
                     .child(panel.occlude())

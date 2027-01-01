@@ -27,6 +27,10 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
+        Self::project("demo")
+    }
+
+    fn project(prefix: &str) -> Self {
         let dir = tempfile::tempdir().expect("scratch home");
         let home = dir.path().canonicalize().expect("canonical home");
         let root = home.join("project");
@@ -63,7 +67,7 @@ impl Machine {
             root,
             base,
         };
-        machine.exec(&["init", "--prefix", "demo"]);
+        machine.exec(&["init", "--prefix", prefix]);
         machine
     }
 
@@ -124,13 +128,34 @@ get)
     case "$2" in
     t42) echo '{{"address":"t42","state":"live","cwd":"{root}","labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"working"}}}}' ;;
     t43) read -r ticket < "$HOME/legacy-build"
-         printf '{{"address":"t43","state":"live","cwd":"{root}","labels":{{"ticket":"%s"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"done"}}}}\n' "$ticket" ;;
+         printf '{{"address":"t43","state":"live","cwd":"{root}","labels":{{"ticket":"%s"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"done"}},"created_ms":42,"turn":1}}\n' "$ticket" ;;
     esac ;;
 send) echo "$*" >> "$HOME/sends"; echo '{{}}' ;;
 *) exit 1 ;;
 esac
 "#,
                 root = self.root.display(),
+            ),
+            0o700,
+        );
+    }
+
+    fn legacy_terminal(&self, ticket: &str, grant: Option<usize>, state: &str, turn: u32) {
+        let launch = grant.map_or_else(String::new, |id| format!(r#", "docket.launch":"{id}""#));
+        super::executable::install(
+            &self.home.join("bin/hc"),
+            &format!(
+                r#"#!/bin/sh
+case "$1" in
+ls) if [ -f "$HOME/legacy-one-scan" ]; then
+        if [ -f "$HOME/legacy-first-scan" ]; then echo '{{"terminals":[]}}'; exit 0; fi
+        : > "$HOME/legacy-first-scan"
+    fi
+    echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
+get) echo '{{"address":"t42","state":"live","labels":{{"ticket":"{ticket}"{launch}}},"status":{{"app":"pi","state":"{state}"}},"foreground":{{"name":"pi"}},"created_ms":42,"turn":{turn}}}' ;;
+*) exit 1 ;;
+esac
+"#
             ),
             0o700,
         );
@@ -486,10 +511,102 @@ fn schedule_card(machine: &Machine, ticket: &str) -> Move {
 }
 
 #[test]
-fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
+fn all_ready_cards_are_offered_without_a_slot_limit() {
+    let machine = Machine::new();
+    let other = Machine::project("other");
+    let body = super::fixtures::proposal()
+        .replace("## Touches\n", "## Touches\nPaths:\n- `shared.rs`\n\n");
+    let mut tickets = BTreeMap::new();
+    for project in [&machine, &other] {
+        for n in 0..5 {
+            let title = format!("Ready {n}");
+            let ticket: HasId = project.read(&["new", &title, "--body", &body, "--json"]);
+            schedule_card(project, &ticket.id);
+            tickets.insert(ticket.id, &project.base);
+        }
+    }
+    let previous: Capacity = machine.read(&["capacity", "--json"]);
+    assert_eq!(previous.granted.len(), 1);
+    // Neither the old machine pause, project cap nor collision rule can delay these cards.
+    put(&other.root.join(".git/docket/build-limit"), "0\n");
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}, {:?}]\ncollision_enforce = ['demo']\n[builds]\nglobal = 0\norder = [{:?}]\n",
+            machine.root, other.root, other.root,
+        ),
+    );
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let mut pending = BTreeMap::new();
+    let mut remaining = tickets;
+    for n in 0..10 {
+        let frame = peer.next();
+        let (id, _, ticket, base) = start(&frame);
+        assert_eq!(remaining.remove(ticket).expect("new offer"), base);
+        if n < 5 {
+            peer.ack(id);
+        } else {
+            pending.insert(id.to_owned(), frame);
+        }
+    }
+    assert!(remaining.is_empty());
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]).len(), 10);
+    for _ in 0..5 {
+        let frame = peer.next();
+        let (id, _, _, _) = start(&frame);
+        assert_eq!(pending.remove(id).expect("original delivery ID"), frame);
+        peer.ack(id);
+    }
+    assert!(pending.is_empty());
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.disconnect();
+}
+
+#[test]
+fn a_failed_run_is_not_offered_again_until_its_card_returns_to_ready() {
+    let machine = Machine::new();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+    let ticket = machine.ticket("A run that will fail");
+    schedule_card(&machine, &ticket);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, _, _) = start(&offer);
+    peer.ack(id);
+    peer.apply(&finish(run, "f1", FinishOutcome::Failed, None), "f1");
+    assert_eq!(card(&machine, &ticket).column(), Column::Blocked);
+    peer.disconnect();
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    machine.exec(&["column", "clear", &ticket]);
+    let offer = peer.next();
+    let (_, new_run, new_ticket, _) = start(&offer);
+    assert_eq!(new_ticket, ticket);
+    assert_ne!(new_run, run);
+    peer.disconnect();
+}
+
+#[test]
+fn one_start_and_one_owner_answer_survive_restarts() {
     let machine = Machine::new();
     let first = machine.ticket("First");
     let second = machine.ticket("Next");
+    machine.exec(&["dep", "add", &second, &first]);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     schedule_card(&machine, &first);
@@ -510,7 +627,7 @@ fn one_start_and_one_owner_answer_survive_restarts_and_release_the_slot() {
     peer.apply(&progress(run), "p1");
     let picked_up = card(&machine, &first);
     assert_eq!(picked_up.column(), Column::InProgress);
-    peer.disconnect(); // foreman disconnect: Docket must keep the slot
+    peer.disconnect(); // A disconnect must not end the run.
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 1);
     assert_eq!(capacity.granted.len(), 0);
@@ -1057,7 +1174,6 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
-    schedule_card(&machine, &next);
     let stop_instruction: HasId = machine.read(&[
         "instruction",
         "new",
@@ -1123,6 +1239,7 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
         card(&machine, &first).wait_target(),
         Some(wait_target.as_str())
     );
+    schedule_card(&machine, &next);
     let offer = peer.next();
     let (id, next_run, ticket, _) = start(&offer);
     assert_eq!(ticket, next);
@@ -1143,17 +1260,15 @@ fn an_owner_stop_replays_and_holds_its_slot_until_finish() {
 }
 
 #[test]
-fn resuming_a_stop_does_not_release_a_foreman_slot_before_finish() {
+fn resuming_a_stop_does_not_offer_a_second_run_before_finish() {
     let machine = Machine::new();
     let first = machine.ticket("Stop this");
-    let next = machine.ticket("Next");
     schedule_card(&machine, &first);
     let mut peer = machine.session();
     assert_eq!(peer.hello(&[]), []);
     let offer = peer.next();
     let (id, run, _, _) = start(&offer);
     peer.ack(id);
-    schedule_card(&machine, &next);
     let stop: HasId = machine.read(&[
         "instruction",
         "new",
@@ -1176,14 +1291,26 @@ fn resuming_a_stop_does_not_release_a_foreman_slot_before_finish() {
         "--reason",
         "Wait here",
     ]);
-    assert!(matches!(peer.next(), FromDocket::Stop { .. }));
+    let FromDocket::Stop { id, .. } = peer.next() else {
+        panic!("expected Stop");
+    };
+    peer.ack(&id);
     finish_stop_instruction(&machine, &first, &stop.id);
     assert_eq!(card(&machine, &first).wait_target(), None);
     let capacity: Capacity = machine.read(&["capacity", "--json"]);
     assert_eq!(capacity.running, 1);
     assert!(capacity.granted.is_empty());
+    peer.disconnect();
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &first, RunState::Stopping));
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
     peer.apply(&finish(run, "f1", FinishOutcome::Stopped, None), "f1");
-    assert!(matches!(peer.next(), FromDocket::Start { .. }));
+    let offer = peer.next();
+    assert_eq!(start(&offer).2, first);
+    assert_ne!(start(&offer).1, run);
     peer.disconnect();
 }
 
@@ -1219,6 +1346,111 @@ fn finish_stop_instruction(machine: &Machine, ticket: &str, instruction: &str) {
             "Owner resumed",
         ]);
     }
+}
+
+fn stop_legacy_self_build(machine: &Machine) -> (String, String) {
+    machine.coordinator();
+    let ticket = machine.ticket("Resume a stopped legacy build with no terminal");
+    schedule_card(machine, &ticket);
+    machine.exec(&["capacity", "--json"]);
+    machine.exec(&["slot", "self", &ticket]);
+    let stop: HasId = machine.read(&[
+        "instruction",
+        "new",
+        &ticket,
+        "--stop",
+        "--round",
+        "1",
+        "--terminal",
+        "t42",
+        "--text",
+        "Wait here",
+        "--json",
+    ]);
+    machine.exec(&[
+        "column",
+        "wait",
+        &ticket,
+        "--waits-on",
+        &format!("instruction:{}", stop.id),
+        "--reason",
+        "Wait here",
+    ]);
+    (ticket, stop.id)
+}
+
+#[test]
+fn a_paused_legacy_build_resumes_through_its_coordinator_on_the_first_connect_poll() {
+    let machine = Machine::new();
+    let (ticket, stop) = stop_legacy_self_build(&machine);
+    machine.exec(&["capacity", "--json"]);
+    finish_stop_instruction(&machine, &ticket, &stop);
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+
+    // Connect must recover the legacy resume without a capacity read after clearing the wait.
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    expect_legacy_resume(&machine, &peer, &ticket, Duration::from_secs(8));
+    peer.disconnect();
+}
+
+#[test]
+fn connection_observes_a_legacy_self_build_stop_and_resume_without_a_capacity_read() {
+    use docket_core::slots::history::{Event, History};
+    let machine = Machine::new();
+    let (ticket, stop) = stop_legacy_self_build(&machine);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+    let history = History::new(&machine.home.join(".local/share/docket"));
+    let paused = || {
+        history
+            .read()
+            .expect("legacy history")
+            .into_iter()
+            .any(|line| line.ticket == ticket && line.event == Event::OwnerPaused)
+    };
+    assert!(!paused());
+    assert_eq!(card(&machine, &ticket).column(), Column::Blocked);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !paused() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Connect did not observe the blocked legacy stop"
+        );
+        let frame = peer.output.recv_timeout(Duration::from_millis(100));
+        assert!(
+            matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+            "unexpected Foreman frame: {frame:?}"
+        );
+    }
+    finish_stop_instruction(&machine, &ticket, &stop);
+    expect_legacy_resume(&machine, &peer, &ticket, Duration::from_secs(22));
+    peer.disconnect();
+}
+
+fn expect_legacy_resume(machine: &Machine, peer: &Peer, ticket: &str, timeout: Duration) {
+    let notice = format!("t42 [docket] Slot granted: {ticket}, resume.");
+    let started = std::time::Instant::now();
+    while !machine.messages().contains(&notice) {
+        assert!(
+            started.elapsed() < timeout,
+            "missing legacy resume grant notice"
+        );
+        let frame = peer.output.recv_timeout(Duration::from_millis(100));
+        assert!(
+            matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+            "unexpected Foreman frame: {frame:?}"
+        );
+    }
+    assert_eq!(card(machine, ticket).column(), Column::Ready);
 }
 
 #[test]
@@ -1270,6 +1502,192 @@ fn a_legacy_fix_round_still_notifies_the_coordinator_with_foreman_connected() {
     assert!(
         messages.contains(&format!("t42 [docket] Slot granted: {ticket}, fix round.")),
         "{messages}"
+    );
+    peer.disconnect();
+}
+
+fn legacy_fix_in_review(machine: &Machine) -> String {
+    use docket_core::column::{Actor, Change, Event, Run};
+    machine.coordinator();
+    let ticket = machine.ticket("Fix an existing review");
+    schedule_card(machine, &ticket);
+    machine.exec(&["capacity", "--json"]);
+    machine.exec(&["slot", "self", &ticket]);
+    let review = move_card(
+        machine,
+        &ticket,
+        Change {
+            cause: Event::HandOff,
+            actor: Actor::Worker,
+            run: Run::HandedOff,
+            public_reason: None,
+            at: jiff::Timestamp::now(),
+        },
+    );
+    assert_eq!(review.column(), Column::Review);
+    put(&machine.home.join("legacy-build"), &format!("{ticket}\n"));
+    ticket
+}
+
+#[test]
+fn a_queued_legacy_step_up_in_review_advances_without_any_ready_cards() {
+    let machine = Machine::new();
+    let step_up = legacy_fix_in_review(&machine);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n[builds]\nglobal = 0\n", machine.root),
+    );
+    machine.exec(&["slot", "ask", &step_up, "step_up", "--json"]);
+    let review = card(&machine, &step_up);
+    assert_eq!(review.column(), Column::Review);
+    let notice = format!("t42 [docket] Slot granted: {step_up}, step-up.");
+    assert!(!machine.messages().contains(&notice));
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "queued step-up stayed in Review without a grant"
+        );
+        assert!(
+            matches!(
+                peer.output.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "Foreman should not receive the legacy step-up"
+        );
+    }
+    assert_eq!(card(&machine, &step_up), review);
+    peer.disconnect();
+}
+
+#[test]
+fn a_legacy_finishing_request_keeps_its_route_after_a_wait_clears() {
+    let machine = Machine::new();
+    let ticket = legacy_fix_in_review(&machine);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n[builds]\nglobal = 0\n", machine.root),
+    );
+    machine.exec(&["slot", "ask", &ticket, "step_up", "--json"]);
+    machine.exec(&[
+        "column",
+        "wait",
+        &ticket,
+        "--reason",
+        "Wait for the design owner",
+    ]);
+    // An old reader sees the card leave the line while blocked.
+    machine.exec(&["capacity", "--json"]);
+    machine.exec(&["column", "clear", &ticket]);
+    fs::remove_file(machine.home.join("legacy-build")).expect("old terminal exits while waiting");
+    assert_eq!(card(&machine, &ticket).column(), Column::Ready);
+
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let notice = format!("t42 [docket] Slot granted: {ticket}, step-up.");
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing legacy step-up grant notice"
+        );
+        let frame = peer.output.recv_timeout(Duration::from_millis(100));
+        assert!(
+            matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+            "unexpected Foreman frame: {frame:?}"
+        );
+    }
+    peer.disconnect();
+}
+
+#[test]
+fn a_queued_legacy_fix_gets_its_grant_without_a_capacity_command() {
+    let machine = Machine::new();
+    let fix = legacy_fix_in_review(&machine);
+    let occupying = machine.ticket("Keep the old slot occupied");
+    schedule_card(&machine, &occupying);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, ticket, _) = start(&offer);
+    assert_eq!(ticket, occupying);
+    peer.ack(id);
+    peer.apply(&progress(run), "p1");
+    let notice = format!("t42 [docket] Slot granted: {fix}, fix round.");
+    machine.exec(&["slot", "ask", &fix, "fix_round", "--json"]);
+    assert_eq!(card(&machine, &fix).column(), Column::Ready);
+    assert!(!machine.messages().contains(&notice));
+    machine.forge();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}]\ncollision_enforce = ['demo']\n",
+            machine.root
+        ),
+    );
+
+    peer.disconnect();
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &occupying, RunState::Working));
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !machine.messages().contains(&notice) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing legacy fix grant notice"
+        );
+        assert!(
+            matches!(
+                peer.output.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "Foreman should not receive the legacy fix"
+        );
+    }
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = capacity.granted.as_slice() else {
+        panic!("one legacy fix grant")
+    };
+    assert_eq!(grant.ticket, fix);
+    machine.exec(&[
+        "slot",
+        "redeem",
+        &fix,
+        "fix_round",
+        &grant.id.to_string(),
+        "--json",
+    ]);
+    peer.disconnect();
+}
+
+#[test]
+fn a_queued_legacy_fix_is_not_offered_to_foreman_when_its_terminal_exits() {
+    let machine = Machine::new();
+    let fix = legacy_fix_in_review(&machine);
+    machine.exec(&["slot", "ask", &fix, "fix_round", "--json"]);
+    assert_eq!(card(&machine, &fix).column(), Column::Ready);
+    assert!(
+        machine
+            .messages()
+            .contains(&format!("t42 [docket] Slot granted: {fix}, fix round."))
+    );
+    fs::remove_file(machine.home.join("legacy-build")).expect("legacy terminal exits");
+    let ready = machine.ticket("An unrelated new card");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, ticket, _) = start(&offer);
+    assert_eq!(ticket, ready);
+    peer.ack(id);
+    assert!(
+        matches!(
+            peer.output.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "Foreman should not receive the legacy fix"
     );
     peer.disconnect();
 }
@@ -1337,6 +1755,13 @@ fn a_refused_offer_warns_the_coordinator_once() {
 fn offering_work_asks_github_nothing() {
     let machine = Machine::new();
     machine.forge();
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!(
+            "repos = [{:?}]\ncollision_enforce = ['demo']\n",
+            machine.root,
+        ),
+    );
     let ticket = machine.ticket("Start without the forge");
     schedule_card(&machine, &ticket);
     let calls = machine.home.join("gh-calls");
@@ -1348,6 +1773,308 @@ fn offering_work_asks_github_nothing() {
     assert_eq!(start(&peer.next()).2, ticket);
     peer.disconnect();
     assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+}
+
+#[test]
+fn a_redeemed_legacy_launch_is_not_offered_even_before_its_terminal_exists() {
+    let machine = Machine::new();
+    let launching = machine.ticket("Already redeemed by the legacy launcher");
+    schedule_card(&machine, &launching);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = capacity.granted.as_slice() else {
+        panic!("one legacy grant")
+    };
+    machine.exec(&[
+        "slot",
+        "redeem",
+        &launching,
+        "new",
+        &grant.id.to_string(),
+        "--json",
+    ]);
+    let ready = machine.ticket("Ready for Foreman");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, ticket, _) = start(&offer);
+    assert_eq!(ticket, ready);
+    peer.ack(id);
+    assert!(matches!(
+        peer.output.recv_timeout(Duration::from_secs(3)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.disconnect();
+}
+
+#[test]
+fn connection_observes_an_ordinary_redeemed_launch_without_granting_new_work() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Already redeemed by the legacy launcher");
+    schedule_card(&machine, &ticket);
+    let capacity: Capacity = machine.read(&["capacity", "--json"]);
+    let [grant] = capacity.granted.as_slice() else {
+        panic!("one legacy grant")
+    };
+    machine.exec(&[
+        "slot",
+        "redeem",
+        &ticket,
+        "new",
+        &grant.id.to_string(),
+        "--json",
+    ]);
+    put(
+        &machine.home.join("docket/config.toml"),
+        &format!("repos = [{:?}]\n", machine.root),
+    );
+    machine.legacy_terminal(&ticket, Some(grant.id), "working", 1);
+    let ready = machine.ticket("An unrelated new card");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, _, offered, _) = start(&offer);
+    assert_eq!(offered, ready);
+    peer.ack(id);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while card(&machine, &ticket).column() != Column::InProgress {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "redeemed launch stayed in Ready"
+        );
+        assert!(matches!(
+            peer.output.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+    }
+    let history =
+        docket_core::slots::history::History::new(&machine.home.join(".local/share/docket"));
+    assert!(
+        history
+            .read()
+            .expect("legacy history")
+            .iter()
+            .all(|line| line.ticket != ready
+                || line.event != docket_core::slots::history::Event::Granted)
+    );
+    peer.disconnect();
+}
+
+#[test]
+fn a_labelled_legacy_build_is_not_offered_after_its_terminal_exits_between_scans() {
+    check_legacy_pickup_between_scans(LegacyGrant::None);
+}
+
+#[test]
+fn an_unused_grant_does_not_hide_a_legacy_pickup_observed_between_scans() {
+    check_legacy_pickup_between_scans(LegacyGrant::Unused);
+}
+
+#[test]
+fn a_redeemed_legacy_launch_starts_even_if_its_terminal_exits_between_scans() {
+    check_legacy_pickup_between_scans(LegacyGrant::Redeemed);
+}
+
+#[test]
+fn a_matching_redeemed_startup_is_recorded_even_if_its_terminal_exits_between_scans() {
+    check_legacy_pickup_between_scans(LegacyGrant::Startup);
+}
+
+#[test]
+fn a_legacy_pickup_receipt_repairs_the_same_ready_move_after_reconnect() {
+    check_legacy_pickup_between_scans(LegacyGrant::LostPickup);
+}
+
+#[test]
+fn a_working_terminal_without_the_launch_id_does_not_claim_a_redeemed_card() {
+    check_legacy_pickup_between_scans(LegacyGrant::MissingLaunchId);
+}
+
+#[derive(Clone, Copy)]
+enum LegacyGrant {
+    None,
+    Unused,
+    Redeemed,
+    Startup,
+    LostPickup,
+    MissingLaunchId,
+}
+
+fn check_legacy_pickup_between_scans(route: LegacyGrant) {
+    use docket_core::slots::history::{Event, History};
+    let machine = Machine::new();
+    let legacy = machine.ticket("Already working in a labelled terminal");
+    let original = schedule_card(&machine, &legacy);
+    let launch = if matches!(route, LegacyGrant::None) {
+        None
+    } else {
+        let capacity: Capacity = machine.read(&["capacity", "--json"]);
+        let [grant] = capacity.granted.as_slice() else {
+            panic!("one unused grant")
+        };
+        assert_eq!(grant.ticket, legacy);
+        if matches!(
+            route,
+            LegacyGrant::Redeemed
+                | LegacyGrant::Startup
+                | LegacyGrant::LostPickup
+                | LegacyGrant::MissingLaunchId
+        ) {
+            machine.exec(&[
+                "slot",
+                "redeem",
+                &legacy,
+                "new",
+                &grant.id.to_string(),
+                "--json",
+            ]);
+            Some(grant.id)
+        } else {
+            None
+        }
+    };
+    let witness = launch.filter(|_| !matches!(route, LegacyGrant::MissingLaunchId));
+    let (state, turn) = if matches!(route, LegacyGrant::Startup) {
+        ("idle", 0)
+    } else {
+        ("working", 1)
+    };
+    machine.legacy_terminal(&legacy, witness, state, turn);
+    put(&machine.home.join("legacy-one-scan"), "");
+    let ready = machine.ticket("Ready while the legacy terminal is live");
+    schedule_card(&machine, &ready);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, ticket, _) = start(&offer);
+    assert_eq!(ticket, ready);
+    peer.ack(id);
+    peer.disconnect();
+
+    // The terminal appeared in the first scan and was gone before the next read.
+    assert!(machine.home.join("legacy-first-scan").is_file());
+    let history = History::new(&machine.home.join(".local/share/docket"));
+    let started = history
+        .read()
+        .expect("legacy history")
+        .into_iter()
+        .find(|line| line.ticket == legacy && line.event == Event::Started);
+    let expected = if matches!(route, LegacyGrant::MissingLaunchId) {
+        assert!(
+            started.is_none(),
+            "a redemption still requires matching launch proof"
+        );
+        Column::Ready
+    } else {
+        let started = started.expect("recorded the first scan as a legacy start");
+        assert_eq!(started.scheduled_at, Some(original.at()));
+        if let Some(launch) = launch {
+            assert_eq!(started.grant_id, Some(launch));
+            assert!(!started.ungranted);
+        }
+        Column::InProgress
+    };
+    if matches!(route, LegacyGrant::LostPickup) {
+        // Simulate an interrupted Board write after the Started receipt was saved.
+        put(
+            &machine.root.join(format!("tickets/{legacy}.column.json")),
+            &serde_json::to_string(&original).expect("original Ready revision"),
+        );
+    }
+    let next = machine.ticket("Ready after the legacy terminal exits");
+    schedule_card(&machine, &next);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &ready, RunState::Offered));
+    let offer = peer.next();
+    let (id, _, ticket, _) = start(&offer);
+    assert_eq!(ticket, next, "the legacy card must not be offered again");
+    peer.ack(id);
+    assert!(
+        matches!(
+            peer.output.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "the legacy card must not be offered again"
+    );
+    assert_eq!(card(&machine, &legacy).column(), expected);
+    peer.disconnect();
+    if matches!(route, LegacyGrant::LostPickup) {
+        expect_offer_after_reschedule(&machine, &legacy);
+    }
+}
+
+fn expect_offer_after_reschedule(machine: &Machine, ticket: &str) {
+    use docket_core::column::{Actor, Change, Event, Run};
+    for cause in [Event::PutAside, Event::Schedule] {
+        move_card(
+            machine,
+            ticket,
+            Change {
+                cause,
+                actor: Actor::Owner,
+                run: Run::Idle,
+                public_reason: None,
+                at: jiff::Timestamp::now(),
+            },
+        );
+    }
+    let mut peer = machine.session();
+    assert_eq!(
+        peer.hello(&[]).len(),
+        2,
+        "only the unrelated runs survived the restart"
+    );
+    assert_eq!(start(&peer.next()).2, ticket);
+    peer.disconnect();
+}
+
+#[test]
+fn a_blocker_saved_during_the_herdr_scan_prevents_the_offer_until_it_closes() {
+    let machine = Machine::new();
+    let ticket = machine.ticket("Ready before getting a blocker");
+    let blocker = machine.ticket("Open blocker");
+    let unrelated = machine.ticket("Still ready after the scan");
+    schedule_card(&machine, &ticket);
+    schedule_card(&machine, &unrelated);
+    super::executable::install(
+        &machine.home.join("bin/hc"),
+        &format!(
+            r#"#!/bin/sh
+[ "$1" = ls ] || exit 1
+if [ ! -f "$HOME/dep-added" ]; then
+    (cd '{root}' && '{docket}' dep add '{ticket}' '{blocker}') >&2 || exit 1
+    : > "$HOME/dep-added"
+fi
+printf '%s\n' '{{"terminals":[]}}'
+"#,
+            root = machine.root.display(),
+            docket = env!("CARGO_BIN_EXE_docket")
+        ),
+        0o700,
+    );
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[]), []);
+    let offer = peer.next();
+    let (id, run, offered, _) = start(&offer);
+    assert!(machine.home.join("dep-added").is_file());
+    assert_eq!(
+        offered, unrelated,
+        "the blocker must prevent the first offer"
+    );
+    peer.ack(id);
+    let frame = peer.output.recv_timeout(Duration::from_secs(3));
+    assert!(
+        matches!(frame, Err(mpsc::RecvTimeoutError::Timeout)),
+        "unexpected offer while blocked: {frame:?}"
+    );
+    peer.disconnect();
+
+    machine.exec(&["close", &blocker, "--reason", "Blocker done"]);
+    let mut peer = machine.session();
+    assert_eq!(peer.hello(&[run]), open(run, &unrelated, RunState::Offered));
+    assert_eq!(start(&peer.next()).2, ticket);
+    peer.disconnect();
 }
 
 #[test]
@@ -1375,7 +2102,6 @@ fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
         "--json",
     ]);
     schedule_card(&machine, &first.id);
-    schedule_card(&machine, &second.id);
     let previous: Capacity = machine.read(&["capacity", "--json"]);
     let [grant] = previous.granted.as_slice() else {
         panic!("one grant for both overlapping tickets")
@@ -1426,6 +2152,7 @@ fn an_offered_grant_cannot_be_redeemed_by_the_legacy_route() {
     peer.ack(id);
     peer.apply(&progress(run), "p1");
     peer.apply(&finish(run, "f1", FinishOutcome::Done, None), "f1");
+    schedule_card(&machine, &second.id);
     let next = peer.next();
     assert_eq!(start(&next).2, second.id);
     peer.disconnect();

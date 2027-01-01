@@ -212,25 +212,11 @@ fn ticket_tabs_stay_put_when_switching_views() {
             assert_eq!(tabs.map(|tab| s.bounds(tab)), board, "{view} at {width}");
             assert_eq!(s.bounds("Ticket header"), header);
             let current = s.bounds(sidebar);
-            assert_eq!(current.origin, projects.origin);
-            assert_eq!(current.size.width, projects.size.width);
-            if width >= 900. && view != "Board" {
-                let footer = s.bounds("footer panel");
-                let gap = u32::from(footer.top()).saturating_sub(u32::from(current.bottom()));
-                assert!(
-                    gap >= u32::from(crate::theme::Theme::inset()),
-                    "sidebar and footer borders touch on {view}"
-                );
-                assert_eq!(footer.left(), current.left());
-                assert_eq!(footer.right(), header.right());
-            }
+            assert_eq!(current, projects);
             assert!(!s.visible("Project scroller"));
             s.open_project_picker();
             let projects = s.bounds("Project picker");
             assert!(s.bounds("Projects filter").bottom() < projects.top());
-            if view != "Board" {
-                assert!(projects.bottom() <= s.bounds("footer panel").top());
-            }
             assert!(s.visible("Choose beta"));
             s.list_key("escape");
             s.open_global_review_desk();
@@ -352,12 +338,9 @@ fn shared_header_fits_with_notices() {
         s.shell.update(&mut s.app, |shell, cx| {
             crate::pulls::tests::seed_pull_outage(&mut shell.pulls, &root);
             shell.model.as_mut().unwrap().requests = vec![request];
-            shell.update.state = crate::update::State::Aged;
-            shell.update.days = 3;
             cx.notify();
         });
         s.draw();
-        let pill = "Ready for 3 days · Relaunch to update";
         for view in ["Board", "List", "Graph"] {
             s.click_target(view);
             if view == "Graph" {
@@ -370,7 +353,6 @@ fn shared_header_fits_with_notices() {
                 "Graph",
                 "Epic filter",
                 "1 repo request",
-                pill,
                 "Pull details unavailable",
             ];
             let mut edge = header.left();
@@ -380,9 +362,8 @@ fn shared_header_fits_with_notices() {
                 .chain(shared)
                 .chain(
                     match view {
-                        "Board" => [None, None],
                         "List" => [Some("Search shortcut /"), Some("List status menu")],
-                        _ => [Some("Graph zoom"), None],
+                        _ => [None, None],
                     }
                     .into_iter()
                     .flatten(),
@@ -421,11 +402,9 @@ fn list_header_evidence_shots() {
         ("658-light", 658., Light),
     ] {
         let mut s = harbour_session(width, appearance);
-        let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        let bytes = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(Request::Shot);
-            shell.graph.capture_motion = None;
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });

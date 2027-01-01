@@ -1,8 +1,8 @@
 //! Read the window's local record stores, without its notification or observation effects.
 mod pulls;
+pub(super) use pulls::Details;
 #[cfg(test)]
 pub(super) use pulls::read_with;
-pub(super) use pulls::{Details, picture};
 
 use docket_core::{Repository, coordinator::Config, question, steps};
 use std::{

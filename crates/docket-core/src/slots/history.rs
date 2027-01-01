@@ -56,6 +56,13 @@ pub enum NoticeResult {
     LaunchRefused,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantPolicy {
+    /// A legacy finishing grant issued without the retired admission rules.
+    LegacyFinish,
+}
+
 /// One history line. Each job transition carries the job kind and Go time it
 /// ranked with, so a replay does not depend on Go marks deleted at close.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -80,7 +87,7 @@ pub struct WaitLine {
     /// The Go clock the job ranked with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go_at: Option<Timestamp>,
-    /// Saved scheduling move that authorized this unused start grant.
+    /// Saved Ready move for revalidating a grant or reconciling a pickup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_at: Option<Timestamp>,
     /// A start seen with no grant.
@@ -91,6 +98,8 @@ pub struct WaitLine {
     /// unmeasured in the capacity report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_policy: Option<GrantPolicy>,
     /// The stopped turn on a fix grant, or turn zero on a launch's `started`
     /// line before it reports working. Older versions logged idle on `freed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,6 +152,7 @@ impl WaitLine {
             scheduled_at: None,
             ungranted: false,
             total: None,
+            grant_policy: None,
             terminal_turn: None,
             continued: false,
             collision: None,

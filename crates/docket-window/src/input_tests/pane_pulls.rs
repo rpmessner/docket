@@ -125,6 +125,9 @@ fn selected_epic_survives_reload_while_another_tab_is_visible() {
         docket_core::Repository::write(&root, |repo| {
             let mut ticket = repo.get(source).expect("template").clone();
             ticket.id = id.into();
+            if id == "test-2" {
+                ticket.title = "Second epic".into();
+            }
             ticket.parent = ticket.parent.map(|_| "test-2".into());
             Ok(ticket)
         })
@@ -140,9 +143,9 @@ fn selected_epic_survives_reload_while_another_tab_is_visible() {
     };
     reload(&mut s);
     s.graph();
-    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    s.hit("Epic map");
-    s.hit("tile-test-2");
+    assert_eq!(s.state().epic, None);
+    s.hit("Epic filter");
+    s.hit("Second epic");
     let selected = s.state().epic;
     assert_eq!(selected.as_deref(), Some("test-2"));
     s.hit("List");

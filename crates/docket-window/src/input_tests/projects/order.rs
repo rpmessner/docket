@@ -220,6 +220,35 @@ fn failed_save_stays_under_the_attempted_row_and_can_be_retried() {
 }
 
 #[test]
+fn project_chat_error_is_visible_with_a_reorder_error() {
+    let mut s = open(1198., &["atlas", "birch"], &["atlas", "birch"]);
+    let config = s.dir.path().join("config.toml");
+    fs::rename(&config, s.dir.path().join("original.toml")).unwrap();
+    fs::create_dir(&config).unwrap();
+    s.list_key("down");
+    s.list_key("down");
+    s.list_key("alt-up");
+    let reorder = "Project order not saved: the config path is a folder. Try again.";
+    s.bounds(reorder);
+    s.hit("Chat birch");
+    s.bounds(reorder);
+    let chat = s
+        .app
+        .update(|cx| {
+            cx.global::<Targets>().0.iter().find_map(|(label, bounds)| {
+                label
+                    .starts_with("Cannot reach Herdr to open Chat:")
+                    .then_some(*bounds)
+            })
+        })
+        .expect("Chat error remains visible even though the reorder failed");
+    assert!(chat.top() >= s.bounds("Choose birch").bottom());
+    if let Some(dir) = std::env::var_os("DOCKET_PROJECT_CHAT_SHOTS") {
+        s.save_offscreen_fixture(dir, "project-chat-and-reorder-errors");
+    }
+}
+
+#[test]
 fn a_filtered_unlisted_move_keeps_its_unmoved_neighbor_unlisted() {
     let mut s = open(520., &["atlas", "birch", "cedar"], &["atlas"]);
     for key in ["c", "e", "d"] {

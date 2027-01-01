@@ -265,7 +265,9 @@ fn message_measurements() {
             let actions = s.bounds("message actions");
             let heading = s.bounds("message heading");
             assert!(heading.origin.x >= row.origin.x && heading.right() <= row.right());
-            assert!(actions.bottom() <= px(916.) && actions.origin.y >= heading.bottom());
+            assert!(
+                actions.bottom() <= s.viewport_bottom() && actions.origin.y >= heading.bottom()
+            );
         }
     }
 }
@@ -296,7 +298,7 @@ fn capture_round() {
                     if saved { "saved-" } else { "" }
                 ));
             fs::create_dir_all(&folder).unwrap();
-            let bytes = entity.update(&mut app, |shell, cx| {
+            let bytes = entity.update(&mut app, |shell, _cx| {
                 shell.size = size(px(w), px(960.));
                 shell.desk.layout = if width == 658 {
                     crate::desk::State::NarrowDecisions
@@ -326,9 +328,7 @@ fn capture_round() {
                         .to_string();
                 }
                 shell.desk.mail.opened = Some(rows[if saved { 6 } else { 1 }].id.clone());
-                shell.graph.capture_motion = Some(cx.reduce_motion());
                 let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-                shell.graph.capture_motion = None;
                 assert!(!bytes.is_empty(), "{reply:?}");
                 bytes
             });

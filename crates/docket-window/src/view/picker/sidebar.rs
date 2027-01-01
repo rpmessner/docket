@@ -4,6 +4,8 @@ use gpui::{Div, KeyDownEvent, Stateful, Window, div, prelude::*, px, rgb};
 
 const WIDTH: u32 = 204;
 
+pub(super) const BUILD_COUNT_HEIGHT: u32 = 24;
+
 pub(super) fn sidebar_edge() -> u32 {
     WIDTH.saturating_add(u32::from(Theme::inset()))
 }
@@ -326,6 +328,7 @@ impl Shell {
                     .pt_1()
                     .border_t_1()
                     .border_color(rgb(t.border))
+                    .children(self.sidebar_build_line(t))
                     .child(projects),
             )
             .on_key_down(kit::tab_key)
@@ -360,6 +363,24 @@ impl Shell {
         true
     }
 
+    fn sidebar_build_line(&self, t: Theme) -> Option<Div> {
+        let text = format!("{} building", self.sidebar_build_count()?);
+        Some(
+            row()
+                .px_2()
+                .h(gpui::Pixels::from(BUILD_COUNT_HEIGHT))
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .map(crate::hit!("Building count"))
+                .map(crate::hit!(text.clone()))
+                .child(text),
+        )
+    }
+
+    pub(super) fn sidebar_build_count(&self) -> Option<usize> {
+        (self.building_count > 0).then_some(self.building_count)
+    }
+
     fn sidebar_projects(&self, t: Theme, cx: &Context<Self>) -> Stateful<Div> {
         let open = self.picker.open();
         let face = row()
@@ -388,32 +409,9 @@ impl Shell {
             && (self.picker.sidebar_open || self.picker.open())
     }
 
-    pub(in crate::view) fn sidebar_footer_backdrop(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        (self.ticket_header_visible() && (self.picker.open() || self.sidebar_overlay_open())).then(
-            || {
-                div()
-                    .id("dismiss-sidebar-over-footer")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        if s.compact_bar() {
-                            s.close_sidebar(w, cx);
-                        } else {
-                            s.close_project_menu(w, cx);
-                        }
-                    }))
-            },
-        )
-    }
-
     pub(in crate::view) fn project_sidebar_overlay(
         &self,
         t: Theme,
-        bottom_gap: gpui::Pixels,
         cx: &Context<Self>,
     ) -> Option<Div> {
         self.sidebar_overlay_open().then(|| {
@@ -433,7 +431,7 @@ impl Shell {
                         .absolute()
                         .left(Theme::inset())
                         .top_0()
-                        .bottom(bottom_gap)
+                        .bottom_0()
                         .max_w(gpui::Pixels::from(
                             u32::from(self.size.width)
                                 .saturating_sub(u32::from(Theme::inset()).saturating_mul(2)),

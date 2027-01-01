@@ -86,11 +86,9 @@ fn header_note_sits_between_waiting_header_and_cards() {
             shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance));
         });
         s.draw();
-        let shot_bytes = s.shell.update(&mut s.app, |shell, cx| {
+        let shot_bytes = s.shell.update(&mut s.app, |shell, _cx| {
             shell.scale = 1.;
-            shell.graph.capture_motion = Some(cx.reduce_motion());
             let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-            shell.graph.capture_motion = None;
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });

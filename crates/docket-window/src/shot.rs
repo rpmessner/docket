@@ -63,15 +63,11 @@ impl Shell {
             live: self.live.clone(),
             terminals: self.terminals.clone(),
             builds: self.builds.clone(),
-            allocation: self.allocation.clone(),
+            building_count: self.building_count,
             chats: self.chats.clone(),
             wakes: self.wakes.clone(),
             connections: std::mem::take(&mut self.connections),
-            limits: self.limits,
-            limit_error: self.limit_error.clone(),
-            checkins: self.checkins.snapshot(),
             scroll: self.scroll.copy(),
-            update: self.update.snapshot(),
             revision: self.revision.clone(),
             ..Self::empty(None)
         };

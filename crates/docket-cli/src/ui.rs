@@ -53,15 +53,9 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["tickets"] => Action::Tickets,
         ["decisions"] => Action::Decisions,
         ["graph"] => Action::Graph(None),
-        ["graph", "map"] => Action::EpicMap(None),
-        ["graph", "map", filter] => Action::EpicMap(Some((*filter).into())),
-        ["graph", "focus", id] => Action::FocusEpic((*id).into()),
-        ["graph", "follow", epic, ticket] => Action::FollowBlocker {
-            epic: (*epic).into(),
-            ticket: (*ticket).into(),
-        },
+        ["graph", "map" | "follow", ..] => return Err(usage("the epic map has been removed")),
         ["graph", "back"] => Action::GraphBack,
-        ["graph", id] => Action::Graph(Some((*id).into())),
+        ["graph", "focus", id] | ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
         ["pulls"] => Action::Pulls,
         ["all-projects"] => Action::AllProjects,
@@ -219,28 +213,6 @@ fn selected_pid() -> io::Result<Option<u32>> {
         .transpose()
 }
 
-/// Whether a window answers, and the build SHA it reports (absent in builds without one).
-pub(super) enum Window {
-    Closed,
-    Open(Option<String>),
-}
-
-impl Window {
-    pub(super) fn sha(&self) -> Option<&str> {
-        match self {
-            Self::Closed | Self::Open(None) => None,
-            Self::Open(Some(sha)) => Some(sha),
-        }
-    }
-}
-
-pub(super) fn running_sha() -> io::Result<Window> {
-    Ok(match answering_window(selected_pid()?)? {
-        None => Window::Closed,
-        Some(state) => Window::Open(state.source_sha),
-    })
-}
-
 /// The running window's state for the CLI's revision warning: bounded to a
 /// short wait, and `None` when no window socket exists.
 pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>> {
@@ -255,6 +227,7 @@ pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>>
     }
 }
 
+#[cfg(feature = "window")]
 fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {
     let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
         return Ok(None);
@@ -276,7 +249,7 @@ pub(super) fn start_replacement() -> io::Result<()> {
         .ok_or_else(|| usage("missing replacement handshake"))?;
     let mut file = std::fs::File::create_new(path)?;
     file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
-    docket_window::run_replacement(crate::slots::window::reader())
+    docket_window::run_replacement()
 }
 
 fn launch() -> Result<(), CliError> {
@@ -285,11 +258,7 @@ fn launch() -> Result<(), CliError> {
         use docket_platform::launcher;
         let claim = launcher::claim()?;
         let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
-            Launch::Start => {
-                return Ok(docket_window::run_with_slots(
-                    crate::slots::window::reader(),
-                )?);
-            }
+            Launch::Start => return Ok(docket_window::run()?),
             Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
             Launch::Reuse(_) => "A docket window is already open.",
             Launch::Opening => "A docket window is already opening.",

@@ -149,16 +149,10 @@ impl Shell {
         let watched = self.watched();
         let tools = row()
             .min_w_0()
-            .when(compact && self.screen.graph(), Styled::flex_none)
             .ml_auto()
             .gap_1()
             .children(
                 (!watched && self.screen.list()).then(|| self.list_header_tools(t, compact, cx)),
-            )
-            .children(
-                (!watched && self.screen.graph() && self.finder_visible())
-                    .then(|| self.graph.zoom_controls(t, cx))
-                    .flatten(),
             )
             .children(
                 (!watched && !board && !self.desk.layout.narrow())
@@ -193,7 +187,6 @@ impl Shell {
                 )
             })
             .children(self.request_control_in_header(t, compact, cx))
-            .children(self.update_pill_in_header(t, compact, cx))
             .children(
                 (!watched)
                     .then(|| self.board_pull_notice(t, compact, cx))

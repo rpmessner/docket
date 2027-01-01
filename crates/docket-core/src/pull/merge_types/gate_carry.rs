@@ -69,9 +69,8 @@ fn published_head(
     Ok(Some((head.to_owned(), published.tree)))
 }
 
-// closeout.py's build_records copies ticket Markdown and documents under a build
-// directory. Loop records, evidence, the gates record and gate-failure logs ride
-// separately.
+// The publisher copies ticket Markdown and documents under a build directory.
+// Loop records, evidence, the gates record and gate-failure logs travel separately.
 fn publish_document(path: &str) -> bool {
     let mut parts = path.split('/');
     match (parts.next(), parts.next(), parts.next()) {

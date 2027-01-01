@@ -247,7 +247,7 @@ fn linked_repo_loads_local_design_question_without_gh_and_opens_local_viewer() {
 }
 
 #[test]
-fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again() {
+fn linked_repo_missing_local_picture_is_advisory_and_recovers_on_check_again() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     setup_repo(&root, true);
@@ -316,15 +316,12 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
 
     assert!(s.visible("On this machine"));
     assert!(s.visible("Check again"));
-    assert!(s.visible("Missing local picture blocks approval"));
-    assert!(s.visible("Send back for a fix"));
+    assert!(s.visible("Approve"));
+    assert!(!s.visible("Send back for a fix"));
     assert!(s.visible("View 1 change"));
-
-    // Approval check itself must also refuse while the local picture is missing.
-    let recheck_err = s
-        .shell
-        .read_with(&s.app, |shell, _| shell.recheck_first_pull(&root).is_err());
-    assert!(recheck_err);
+    s.shell
+        .read_with(&s.app, |shell, _| shell.recheck_first_pull(&root))
+        .unwrap();
 
     // Restore the missing file on disk and click Check again.
     write_png(&root.join(after), true, false);
@@ -334,12 +331,11 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
     assert!(s.visible("On this machine"));
     assert!(s.visible("View 1 change"));
 
-    // Deleting the file after Checked must still block Pull::recheck.
+    // Picture availability can change without invalidating the pinned review.
     fs::remove_file(root.join(after)).unwrap();
-    let blocked_after_delete = s
-        .shell
-        .read_with(&s.app, |shell, _| shell.recheck_first_pull(&root).is_err());
-    assert!(blocked_after_delete);
+    s.shell
+        .read_with(&s.app, |shell, _| shell.recheck_first_pull(&root))
+        .unwrap();
 }
 
 const REMOTE_PICTURE: &str = "https://user-images.githubusercontent.com/123/album.png";
@@ -430,9 +426,8 @@ fn set_tone(s: &mut Session, light: bool) {
 }
 
 fn save_shot(s: &mut Session, out: &Path, filename: &str) {
-    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+    let bytes = s.shell.update(&mut s.app, |shell, _cx| {
         shell.scale = 1.;
-        shell.graph.capture_motion = Some(cx.reduce_motion());
         let (reply, bytes) = shell.request(docket_wire::Request::Shot);
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes

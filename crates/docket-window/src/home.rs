@@ -74,17 +74,8 @@ impl Shell {
         Ok(())
     }
 
-    pub(super) fn home_from_footer(&mut self, cx: &mut Context<Self>) {
-        self.begin_visit();
-        self.dismiss_epics(cx);
-        self.home.board.reset_scroll();
-        if self.select_home().is_ok() {
-            cx.notify();
-        }
-    }
-
     fn open_home_epic(&mut self, root: PathBuf, id: String, cx: &mut Context<Self>) {
-        self.change_epic(Some((root, id)), cx);
+        self.change_epic(Some(&(root, id)), cx);
     }
 
     pub(super) fn restore_home_epic(&mut self, epic: Option<&(PathBuf, String)>) {
@@ -125,9 +116,8 @@ impl Shell {
         self.change_epic(None, cx);
     }
 
-    fn change_epic(&mut self, choice: Option<(PathBuf, String)>, cx: &mut Context<Self>) {
-        if self.home.epic.as_ref().map(|e| (&e.root, &e.id))
-            == choice.as_ref().map(|(root, id)| (root, id))
+    fn change_epic(&mut self, choice: Option<&(PathBuf, String)>, cx: &mut Context<Self>) {
+        if self.home.epic.as_ref().map(|e| (&e.root, &e.id)) == choice.map(|(root, id)| (root, id))
         {
             return;
         }
@@ -136,18 +126,9 @@ impl Shell {
             return;
         }
         self.begin_visit();
-        self.restore_home_epic(choice.as_ref());
+        self.restore_home_epic(choice);
         self.list_scroll = gpui::UniformListScrollHandle::default();
-        self.graph.reset_epic_filter(choice.is_some());
-        if self.screen.graph() {
-            if let Some((root, id)) = choice {
-                self.target_project(&root);
-                self.selected = Some(id);
-            } else {
-                self.selected = None;
-            }
-            self.prepare();
-        }
+        self.graph.open_scope();
         cx.notify();
     }
 

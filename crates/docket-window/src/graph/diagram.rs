@@ -1,291 +1,476 @@
-use super::{Backlog, DiagramState, Pos, Status, Work, graph, point, sum};
-use docket_core::column::Column;
-use std::collections::BTreeMap;
+use super::{Pos, Shell, point};
+use docket_core::{Repository, Ticket, column::Column, graph};
+use gpui::{Font, SharedString, TextRun, Window, px, rgb};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
-pub(super) const WIDTH: i64 = 210;
-pub(super) const HEIGHT: i64 = 46;
-const TRACK: i64 = 9;
-pub(super) const HEAD: i64 = 7;
-// Up to this many half-steps either side of a row's center, each is three pixels.
-const REACH: i64 = 6;
-const REACH_PX: i64 = 18;
+pub(super) const WIDTH: i64 = 194;
+pub(super) const HEAD: i64 = 9;
+const TRACK: i64 = 8;
+pub(super) const PADDING: i64 = 18;
+pub(super) const TITLE: i64 = 13;
+pub(super) const TITLE_LINE: i64 = 17;
+pub(super) const REASON: i64 = 12;
+pub(super) const REASON_LINE: i64 = 15;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Key {
+    pub root: PathBuf,
+    pub id: String,
+}
 
 pub(super) struct Card {
-    pub id: String,
+    pub key: Key,
     pub title: String,
-    pub state: DiagramState,
-    pub go: Option<String>,
-    pub finished: bool,
-    pub sample: super::motion::Sample,
-    pub in_review: bool,
-    pub stage: Option<super::stages::Stage>,
-    pub unblocks: usize,
+    pub column: Column,
+    pub wait: Option<String>,
+    pub holds_up: usize,
     pub origin: Pos,
+    pub height: i64,
 }
-impl Card {
-    fn new(
-        node: &graph::Node<'_>,
-        repo: &super::Repository,
-        review: &super::BTreeSet<&str>,
-        live: Option<&super::BTreeSet<String>>,
-        stages: Option<&super::stages::Stages>,
-        origin: Pos,
-    ) -> Self {
-        let ticket = node.ticket;
-        let state = graph::diagram_state(repo, ticket, live);
-        Self {
-            id: ticket.id.clone(),
-            title: ticket.title.clone(),
-            state,
-            finished: repo.finished_epic(&ticket.id).is_some(),
-            go: repo.finished_epic(&ticket.id).map(|_| "Finished".into()),
-            sample: super::motion::Sample::default(),
-            in_review: review.contains(ticket.id.as_str()),
-            stage: stages
-                .filter(|_| state == Work(Status::Building))
-                .and_then(|stages| stages.get(&ticket.id))
-                .cloned(),
-            unblocks: node.unblocks,
-            origin,
-        }
-    }
-}
+
 pub(super) struct Line {
-    pub from: String,
-    pub source: usize,
-    pub to: String,
+    pub from: usize,
+    pub to: usize,
     pub closed: bool,
     pub points: Vec<Pos>,
 }
-impl Line {
-    pub(super) fn touches(&self, id: &str) -> bool {
-        self.from == id || self.to == id
-    }
-}
+
 pub(super) struct Diagram {
-    pub summary: graph::Summary,
-    pub saved_columns: bool,
-    pub light: u64,
-    pub id: String,
-    pub title: String,
     pub cards: Vec<Card>,
     pub lines: Vec<Line>,
+    pub unlinked: usize,
     pub extent: Pos,
     pub attention: Option<(Pos, Pos)>,
+    outgoing: Vec<Vec<usize>>,
+    incoming: Vec<Vec<usize>>,
 }
 
-fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
-    let priority = |card: &Card| match card.state {
-        Work(Status::Blocked | Status::Building) => 3,
-        Work(Status::Ready) => 2,
-        Work(Status::Closed | Status::Stalled) | Backlog => u8::from(card.origin.x == first_column),
-    };
-    let highest = cards.iter().map(priority).max()?;
-    cards
-        .iter()
-        .filter(|card| priority(card) == highest)
-        .map(|card| card.origin)
-        .fold(None, |bounds, min| {
-            let max = sum(min, point(WIDTH, HEIGHT));
-            Some(bounds.map_or((min, max), |(a, b)| {
-                (
-                    point(a.x.min(min.x), a.y.min(min.y)),
-                    point(b.x.max(max.x), b.y.max(max.y)),
-                )
-            }))
-        })
+#[derive(Clone)]
+pub(super) struct Chain {
+    up: BTreeSet<usize>,
+    down: BTreeSet<usize>,
 }
 
-// Levels are half-steps from a row's center: three pixels each, closer
-// together when a busy row needs more than six on one side.
-fn reach(epic: &graph::Epic<'_>) -> i64 {
-    epic.edges
-        .iter()
-        .flat_map(|e| &e.levels)
-        .map(|l| i64::from(l.unsigned_abs()))
-        .max()
-        .unwrap_or(0)
-        .max(REACH)
+impl Chain {
+    pub(super) fn lights(&self, card: usize) -> bool {
+        self.up.contains(&card) || self.down.contains(&card)
+    }
+    pub(super) fn lights_line(&self, line: &Line) -> bool {
+        (self.up.contains(&line.from) && self.up.contains(&line.to))
+            || (self.down.contains(&line.from) && self.down.contains(&line.to))
+    }
 }
 
-fn offset(level: i32, reach: i64) -> i64 {
-    i64::from(level)
-        .saturating_mul(REACH_PX)
-        .checked_div(reach)
-        .unwrap_or(0)
-}
-
-fn index(i: usize) -> i64 {
-    i64::try_from(i).unwrap_or(i64::MAX)
-}
-impl Diagram {
-    pub(super) fn use_saved_columns(&mut self, repo: &super::Repository) {
-        self.saved_columns = true;
-        for card in &mut self.cards {
-            let Some(ticket) = repo.get(&card.id) else {
-                continue;
-            };
-            card.state = match ticket.column() {
-                Column::Backlog => Backlog,
-                Column::Ready | Column::Review => Work(Status::Ready),
-                Column::InProgress => Work(Status::Building),
-                Column::Blocked => Work(Status::Blocked),
-                Column::Done => Work(Status::Closed),
-            };
-            card.finished = ticket.column() == Column::Done;
-            card.go = (ticket.column() == Column::Ready).then(String::new);
+fn reach(links: &[Vec<usize>], start: usize) -> BTreeSet<usize> {
+    let mut pending = vec![start];
+    let mut seen = BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        if seen.insert(current)
+            && let Some(next) = links.get(current)
+        {
+            pending.extend(next);
         }
-        for line in &mut self.lines {
-            line.closed = repo
-                .get(&line.from)
-                .is_some_and(|ticket| ticket.column() == Column::Done);
+    }
+    seen
+}
+
+impl Card {
+    fn new(
+        shell: &Shell,
+        repo: &Repository,
+        ticket: &Ticket,
+        window: &Window,
+        font: &Font,
+    ) -> Self {
+        let wait = shell.graph_owner_wait(repo, ticket);
+        let title = &ticket.title;
+        let height = 34_i64
+            .saturating_add(wrapped(window, font, title, TITLE).saturating_mul(TITLE_LINE))
+            .saturating_add(wait.as_deref().map_or(0, |text| {
+                wrapped(window, font, text, REASON).saturating_mul(REASON_LINE)
+            }));
+        Self {
+            key: Key {
+                root: repo.root.clone(),
+                id: ticket.id.clone(),
+            },
+            title: title.clone(),
+            column: ticket.column(),
+            wait,
+            holds_up: 0,
+            origin: Pos::default(),
+            height,
         }
-        self.attention = attention_bounds(&self.cards, 24);
-        let columns = self
-            .cards
-            .iter()
-            .filter_map(|card| Some(repo.get(&card.id)?.column()));
-        self.summary = super::map::saved_summary(self.summary.clone(), repo, &self.id, columns);
     }
 
-    pub(super) fn new(
-        epic: &graph::Epic<'_>,
-        repo: &super::Repository,
-        review: &super::BTreeSet<&str>,
-        live: Option<&super::BTreeSet<String>>,
-        stages: Option<&super::stages::Stages>,
-    ) -> Self {
-        let tracks = epic
-            .edges
-            .iter()
-            .flat_map(|e| &e.tracks)
-            .flatten()
-            .max()
-            .map_or(0, |i| index(*i).saturating_add(1));
-        let gap = TRACK.saturating_mul(tracks).saturating_add(37).max(64);
-        let x = |layer| {
-            index(layer)
-                .saturating_mul(WIDTH.saturating_add(gap))
-                .saturating_add(24)
-        };
-        let y = |row| {
-            index(row)
-                .saturating_mul(HEIGHT.saturating_add(22))
-                .saturating_add(24)
-        };
-        let reach = reach(epic);
-        let center = |row, level| {
-            y(row)
-                .saturating_add(HEIGHT / 2)
-                .saturating_add(offset(level, reach))
-        };
-        let nodes: BTreeMap<_, _> = epic
-            .nodes
-            .iter()
+    fn center(&self) -> i64 {
+        self.origin.y.saturating_add(self.height / 2)
+    }
+}
+
+fn wrapped(window: &Window, font: &Font, text: &str, size: i64) -> i64 {
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color: rgb(0).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let lines = window.text_system().shape_text(
+        SharedString::from(text),
+        super::pixels(size),
+        &[run],
+        Some(px(168.)),
+        None,
+    );
+    lines.map_or(1, |lines| {
+        index(
+            lines
+                .iter()
+                .map(|line| line.wrap_boundaries().len().saturating_add(1))
+                .sum(),
+        )
+    })
+}
+
+pub(super) fn index(i: usize) -> i64 {
+    i64::try_from(i).unwrap_or(i64::MAX)
+}
+
+type InScope<'a> = BTreeMap<(&'a Path, &'a str), (&'a Repository, &'a Ticket)>;
+
+fn scope(shell: &Shell) -> InScope<'_> {
+    let epic = shell.home_epic();
+    shell
+        .ticket_repos()
+        .into_iter()
+        .flat_map(|repo| {
+            repo.list(None, None)
+                .into_iter()
+                .filter(move |ticket| ticket.on_board() && Shell::epic_includes(epic, repo, ticket))
+                .map(move |ticket| ((repo.root.as_path(), ticket.id.as_str()), (repo, ticket)))
+        })
+        .collect()
+}
+
+impl Diagram {
+    pub(super) fn new(shell: &Shell, window: &Window, font: &Font) -> Option<Self> {
+        let scope = scope(shell);
+        let keys: BTreeMap<_, _> = scope
+            .keys()
             .enumerate()
-            .map(|(i, n)| (n.ticket.id.as_str(), (i, n)))
+            .map(|(index, &key)| (key, index.to_string()))
             .collect();
-        let cards: Vec<_> = epic
-            .nodes
-            .iter()
-            .map(|n| Card::new(n, repo, review, live, stages, point(x(n.layer), y(n.row))))
-            .collect();
-        let mut lines = Vec::new();
-        for edge in &epic.edges {
-            let (Some((source, a)), Some((_, b))) = (nodes.get(edge.from), nodes.get(edge.to))
-            else {
-                continue;
-            };
-            let level = |stop: usize| edge.levels.get(stop).copied().unwrap_or(0);
-            let mut row = a.row;
-            let mut points = vec![sum(
-                point(x(a.layer), center(row, level(0))),
-                point(WIDTH, 0),
-            )];
-            let stops = edge.waypoints.iter().copied().chain([b.row]);
-            for (i, (next, track)) in stops.zip(&edge.tracks).enumerate() {
-                if let Some(lane) = track
-                    && next != row
-                {
-                    let bend = x(a.layer.saturating_add(i))
-                        .saturating_add(WIDTH + 14)
-                        .saturating_add(TRACK.saturating_mul(index(*lane)));
-                    points.extend([
-                        point(bend, center(row, level(i))),
-                        point(bend, center(next, level(i.saturating_add(1)))),
-                    ]);
+        let mut links = BTreeSet::new();
+        for (&key, &(repo, ticket)) in &scope {
+            let to = keys.get(&key)?.as_str();
+            for blocker in &ticket.blocked_by {
+                let root = if repo.get(blocker).is_some() {
+                    Some(repo.root.as_path())
+                } else {
+                    ticket
+                        .foreign_blockers
+                        .get(blocker)
+                        .and_then(|edge| edge.repo.as_deref())
+                };
+                if let Some(from) = root.and_then(|root| keys.get(&(root, blocker.as_str()))) {
+                    links.insert((from.as_str(), to));
                 }
-                row = next;
             }
-            points.push(point(
-                x(b.layer).saturating_sub(HEAD),
-                center(b.row, level(edge.tracks.len())),
-            ));
-            lines.push(Line {
-                from: edge.from.to_owned(),
-                source: *source,
-                to: edge.to.to_owned(),
-                closed: matches!(a.state, Status::Closed),
+        }
+        let linked: BTreeSet<_> = links.iter().flat_map(|&(from, to)| [from, to]).collect();
+        let unlinked = scope.len().saturating_sub(linked.len());
+        let mut ids = Vec::new();
+        let mut cards = Vec::new();
+        for (key, (repo, ticket)) in scope {
+            let id = keys.get(&key)?.as_str();
+            if linked.contains(id) {
+                ids.push(id);
+                cards.push(Card::new(shell, repo, ticket, window, font));
+            }
+        }
+        let mut diagram = Self {
+            outgoing: vec![Vec::new(); cards.len()],
+            incoming: vec![Vec::new(); cards.len()],
+            cards,
+            lines: Vec::new(),
+            unlinked,
+            extent: point(1, 1),
+            attention: None,
+        };
+        if ids.is_empty() {
+            return Some(diagram);
+        }
+        let links: Vec<_> = links.into_iter().collect();
+        let layout = graph::arrange(ids.clone(), &links)?;
+        diagram.place(&layout, &ids)?;
+        Some(diagram)
+    }
+
+    fn place(&mut self, layout: &graph::Layout<'_>, ids: &[&str]) -> Option<()> {
+        let positions: BTreeMap<_, _> = ids
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+        let grid = Grid::new(layout, &positions, &self.cards)?;
+        let slots: Vec<_> = ids
+            .iter()
+            .map(|id| layout.cards.get(id).copied())
+            .collect::<Option<_>>()?;
+        for edge in &layout.edges {
+            let from = *positions.get(edge.from)?;
+            let to = *positions.get(edge.to)?;
+            self.outgoing.get_mut(from)?.push(to);
+            self.incoming.get_mut(to)?.push(from);
+        }
+        let adjacent = layout.edges.iter().all(|edge| edge.waypoints.is_empty());
+        let compact = if adjacent {
+            Some(super::lanes::centers(
+                &slots,
+                &self.cards,
+                &self.incoming,
+                &self.outgoing,
+            )?)
+        } else {
+            None
+        };
+        for (i, (&(layer, row), card)) in slots.iter().zip(&mut self.cards).enumerate() {
+            let center = match &compact {
+                Some(y) => y.get(i)?,
+                None => grid.centers.get(&row)?,
+            };
+            card.origin = point(grid.x(layer), center.saturating_sub(card.height / 2));
+        }
+        for incoming in &mut self.incoming {
+            incoming.sort_by_key(|&i| self.cards.get(i).map(Card::center));
+        }
+        for edge in &layout.edges {
+            let from = *positions.get(edge.from)?;
+            let to = *positions.get(edge.to)?;
+            let start = self.cards.get(from)?;
+            let end = self.cards.get(to)?;
+            let points = if adjacent {
+                direct_path(edge, start, end, from, self.incoming.get(to)?)?
+            } else {
+                grid.path(edge, layout, start, end)?
+            };
+            self.lines.push(Line {
+                from,
+                to,
+                closed: start.column == Column::Done,
                 points,
             });
         }
-        let last = epic.nodes.iter().map(|n| n.layer).max().unwrap_or_default();
-        let bottom = epic
-            .nodes
-            .iter()
-            .map(|n| n.row)
-            .chain(epic.edges.iter().flat_map(|e| e.waypoints.iter().copied()))
-            .max()
-            .unwrap_or_default();
-        Self {
-            summary: epic.summary(repo),
-            saved_columns: false,
-            light: 0,
-            id: epic.id.to_owned(),
-            title: epic.title.to_owned(),
-            attention: attention_bounds(&cards, x(0)),
-            cards,
-            lines,
-            extent: point(
-                x(last).saturating_add(WIDTH + 24),
-                y(bottom).saturating_add(HEIGHT + 24),
-            ),
+        self.summarize()
+    }
+
+    fn summarize(&mut self) -> Option<()> {
+        for i in 0..self.cards.len() {
+            if matches!(self.cards.get(i)?.column, Column::Blocked | Column::Done) {
+                continue;
+            }
+            let count = reach(&self.outgoing, i)
+                .into_iter()
+                .filter(|&j| {
+                    i != j
+                        && self
+                            .cards
+                            .get(j)
+                            .is_some_and(|card| card.column != Column::Done)
+                })
+                .count();
+            self.cards.get_mut(i)?.holds_up = count;
         }
+        let right = self.cards.iter().map(|card| card.origin.x).max()?;
+        let bottom = self
+            .cards
+            .iter()
+            .map(|card| card.origin.y.saturating_add(card.height))
+            .chain(
+                self.lines
+                    .iter()
+                    .flat_map(|line| line.points.iter().map(|point| point.y)),
+            )
+            .max()?;
+        self.extent = point(
+            right.saturating_add(WIDTH + PADDING),
+            bottom.saturating_add(PADDING),
+        );
+        self.attention = self
+            .cards
+            .iter()
+            .filter(|card| matches!(card.column, Column::Blocked | Column::InProgress))
+            .fold(None, |bounds, card| {
+                let min = card.origin;
+                let max = super::sum(min, point(WIDTH, card.height));
+                Some(bounds.map_or((min, max), |(a, b): (Pos, Pos)| {
+                    (
+                        point(a.x.min(min.x), a.y.min(min.y)),
+                        point(b.x.max(max.x), b.y.max(max.y)),
+                    )
+                }))
+            });
+        Some(())
+    }
+
+    pub(super) fn chain(&self, index: usize) -> Chain {
+        Chain {
+            up: reach(&self.incoming, index),
+            down: reach(&self.outgoing, index),
+        }
+    }
+
+    pub(super) fn index(&self, key: &Key) -> Option<usize> {
+        self.cards.iter().position(|card| &card.key == key)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+struct Grid {
+    gap: i64,
+    centers: BTreeMap<usize, i64>,
+    level_limit: i64,
+}
 
-    #[test]
-    fn attention_falls_back_to_ready_then_the_first_column() {
-        let card = |state, x, y| Card {
-            id: String::new(),
-            title: String::new(),
-            state,
-            go: None,
-            finished: false,
-            sample: super::super::motion::Sample::default(),
-            in_review: false,
-            stage: None,
-            unblocks: 0,
-            origin: point(x, y),
-        };
-        let mut cards = [
-            card(Work(Status::Closed), 24, 24),
-            card(Backlog, 24, 92),
-            card(Work(Status::Ready), 298, 92),
-            card(Work(Status::Stalled), 298, 160),
-        ];
-        assert_eq!(
-            attention_bounds(&cards, 24),
-            Some((point(298, 92), point(508, 138)))
-        );
-        cards[2].state = Work(Status::Closed);
-        assert_eq!(
-            attention_bounds(&cards, 24),
-            Some((point(24, 24), point(234, 138)))
-        );
+impl Grid {
+    fn new(
+        layout: &graph::Layout<'_>,
+        positions: &BTreeMap<&str, usize>,
+        cards: &[Card],
+    ) -> Option<Self> {
+        let tracks = layout
+            .edges
+            .iter()
+            .flat_map(|e| e.tracks.iter().flatten())
+            .max()
+            .copied()
+            .unwrap_or(0);
+        let gap = TRACK.saturating_mul(index(tracks)).saturating_add(50);
+        let mut rows = BTreeMap::<usize, i64>::new();
+        for (&id, &(_, row)) in &layout.cards {
+            let card = cards.get(*positions.get(id)?)?;
+            rows.entry(row)
+                .and_modify(|height| *height = (*height).max(card.height))
+                .or_insert(card.height);
+        }
+        for row in layout.edges.iter().flat_map(|e| &e.waypoints) {
+            rows.entry(*row).or_insert(51);
+        }
+        let mut bottom = PADDING;
+        let centers: BTreeMap<_, _> = rows
+            .into_iter()
+            .map(|(row, height)| {
+                let center = bottom.saturating_add(height / 2);
+                bottom = bottom.saturating_add(height).saturating_add(35);
+                (row, center)
+            })
+            .collect();
+        let level_limit = layout
+            .edges
+            .iter()
+            .flat_map(|e| &e.levels)
+            .map(|level| i64::from(level.unsigned_abs()))
+            .max()
+            .unwrap_or(0)
+            .max(6);
+        Some(Self {
+            gap,
+            centers,
+            level_limit,
+        })
     }
+
+    fn x(&self, layer: usize) -> i64 {
+        index(layer)
+            .saturating_mul(WIDTH.saturating_add(self.gap))
+            .saturating_add(PADDING)
+    }
+
+    fn path(
+        &self,
+        edge: &graph::Edge<'_>,
+        layout: &graph::Layout<'_>,
+        start: &Card,
+        end: &Card,
+    ) -> Option<Vec<Pos>> {
+        let &(layer, mut row) = layout.cards.get(edge.from)?;
+        let &(_, target_row) = layout.cards.get(edge.to)?;
+        let level = |at: usize| {
+            i64::from(edge.levels.get(at).copied().unwrap_or(0))
+                .saturating_mul(18)
+                .checked_div(self.level_limit)
+                .unwrap_or_default()
+        };
+        let mut points = vec![point(
+            start.origin.x.saturating_add(WIDTH),
+            start.center().saturating_add(level(0)),
+        )];
+        for (i, (next, track)) in edge
+            .waypoints
+            .iter()
+            .copied()
+            .chain([target_row])
+            .zip(&edge.tracks)
+            .enumerate()
+        {
+            if let Some(track) = track
+                && row != next
+            {
+                let bend = self
+                    .x(layer.saturating_add(i))
+                    .saturating_add(WIDTH + 22)
+                    .saturating_add(TRACK.saturating_mul(index(*track)));
+                points.push(point(
+                    bend,
+                    self.centers.get(&row)?.saturating_add(level(i)),
+                ));
+                points.push(point(
+                    bend,
+                    self.centers
+                        .get(&next)?
+                        .saturating_add(level(i.saturating_add(1))),
+                ));
+            }
+            row = next;
+        }
+        points.push(point(
+            end.origin.x.saturating_sub(HEAD),
+            end.center().saturating_add(level(edge.tracks.len())),
+        ));
+        Some(points)
+    }
+}
+
+fn direct_path(
+    edge: &graph::Edge<'_>,
+    start: &Card,
+    end: &Card,
+    from: usize,
+    sources: &[usize],
+) -> Option<Vec<Pos>> {
+    let rank = index(sources.iter().position(|&i| i == from)?);
+    let last_rank = index(sources.len().saturating_sub(1));
+    let spread = rank
+        .saturating_mul(2)
+        .saturating_sub(last_rank)
+        .saturating_mul(7)
+        .checked_div(last_rank.max(1))?;
+    let y = end.center().saturating_add(spread);
+    let from_x = start.origin.x.saturating_add(WIDTH);
+    let to_x = end.origin.x.saturating_sub(HEAD);
+    let track = edge.tracks.first().copied().flatten().unwrap_or(0);
+    let bend = from_x
+        .saturating_add(22)
+        .saturating_add(TRACK.saturating_mul(index(track)));
+    Some(vec![
+        point(from_x, start.center()),
+        point(bend, start.center()),
+        point(bend, y),
+        point(to_x, y),
+    ])
 }

@@ -24,7 +24,6 @@ fn pull_color(t: Theme, state: State) -> u32 {
         State::Pending => t.colors[0],
         State::Draft
         | State::Checking
-        | State::MissingEvidence
         | State::OtherTarget
         | State::Release
         | State::Unrecorded
@@ -197,7 +196,6 @@ fn combined_pull_header(
         State::Mergeable
         | State::Pending
         | State::Draft
-        | State::MissingEvidence
         | State::Checking
         | State::SentBack
         | State::OtherTarget
@@ -395,9 +393,7 @@ impl Shell {
         let status = match state {
             State::Approved => "Approved",
             State::Mergeable => "Mergeable",
-            State::MissingEvidence => "Not ready: design evidence",
-            State::Checking if !p.evidence.pictures().is_empty() => "Cannot check design",
-            State::Checking => "Checking design evidence",
+            State::Checking => "Cannot check design",
             State::Draft => "Draft",
             State::Failing => "Checks failed",
             State::Conflicts => "Conflicts",
@@ -462,7 +458,6 @@ impl Shell {
                     | State::Draft
                     | State::Failing
                     | State::Conflicts
-                    | State::MissingEvidence
                     | State::Checking
                     | State::SentBack
                     | State::Approved => None,
@@ -1443,11 +1438,8 @@ impl Shell {
             |c| c.decision(p),
         );
         let stripe = pull_color(t, state);
-        let desk_decision = expanded
-            && matches!(
-                state,
-                State::Mergeable | State::Failing | State::Conflicts | State::MissingEvidence
-            );
+        let desk_decision =
+            expanded && matches!(state, State::Mergeable | State::Failing | State::Conflicts);
         let ticket = repo.readable().and_then(|r| p.ticket_hint(r));
         let mut block = pull_block(
             t,
@@ -1485,23 +1477,6 @@ impl Shell {
         block = block.children(actions::send_back_receipt(p, state, t));
         if let Some(panel) = self.aligned_evidence_panel(p, t, cx) {
             block = block.child(panel);
-        }
-        if !p.review.gaps.is_empty()
-            && !matches!(
-                state,
-                State::SentBack
-                    | State::Approved
-                    | State::OtherTarget
-                    | State::Release
-                    | State::Unrecorded
-                    | State::Stacked
-            )
-        {
-            block = block.child(
-                div()
-                    .text_sm()
-                    .child("Send back asks the coordinator for the missing evidence."),
-            );
         }
         let actions = if state == State::Unrecorded && expanded {
             self.record_actions(repo, p, t, cx)

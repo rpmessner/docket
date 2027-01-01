@@ -211,28 +211,12 @@ impl InitiativeIds {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct CheckinFeed {
-    pub registry: Result<docket_core::checkins::Registry, String>,
-    pub receipt: Option<docket_core::checkins::InstallReceipt>,
-}
-
-impl Default for CheckinFeed {
-    fn default() -> Self {
-        Self {
-            registry: Ok(docket_core::checkins::Registry::default()),
-            receipt: None,
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct StageFeed {
     pub watch: Option<std::sync::Arc<Watch>>,
     targets: BTreeMap<PathBuf, (PathBuf, Vec<String>)>,
 }
 
-type StagesByRoot = BTreeMap<PathBuf, crate::graph::stages::Stages>;
 type StatusRecords = BTreeMap<PathBuf, BTreeMap<String, crate::display_state::BuildRecord>>;
 
 pub(super) fn observe_build_rounds(current: &mut StatusRecords, previous: &StatusRecords) {
@@ -268,28 +252,15 @@ impl StageFeed {
         }
     }
 
-    pub(super) fn read(&self) -> (StagesByRoot, StatusRecords) {
-        let mut stages_by_root = BTreeMap::new();
+    pub(super) fn read(&self) -> StatusRecords {
         let mut records_by_root = BTreeMap::new();
         for (root, (main, ids)) in &self.targets {
-            let mut stages = BTreeMap::new();
             let mut records = BTreeMap::new();
             let mut other_members = BTreeMap::<_, Option<_>>::new();
             for id in ids {
                 let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
                     continue;
                 };
-                let observed = record.last_stage_move();
-                if let Some(stage) = &observed {
-                    stages.insert(
-                        id.clone(),
-                        crate::graph::stages::Stage::new(
-                            stage.destination,
-                            stage.off_graph,
-                            stage.origin,
-                        ),
-                    );
-                }
                 if !record.abandoned() {
                     let facts = crate::display_state::BuildRecord::read(&record, main, id);
                     for member in record.tickets().iter().filter(|member| *member != id) {
@@ -306,16 +277,14 @@ impl StageFeed {
                     records.entry(id).or_insert(record);
                 }
             }
-            stages_by_root.insert(root.clone(), stages);
             records_by_root.insert(root.clone(), records);
         }
-        (stages_by_root, records_by_root)
+        records_by_root
     }
 }
 
 #[derive(Default)]
 pub(super) struct Model {
-    pub checkins: CheckinFeed,
     pub owner_name: Option<String>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
@@ -335,14 +304,11 @@ pub(super) struct Model {
     pub claimed: Claimed,
     pub initiatives: InitiativeLinks,
     pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
-    pub global: docket_core::coordinator::global::GlobalLink,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
     pub list_dates: BTreeMap<PathBuf, BTreeMap<String, (i32, i32)>>,
-    pub stages: StagesByRoot,
-    pub factory: Option<docket_core::factory::Blueprint>,
     pub status_records: StatusRecords,
     pub stage_feed: StageFeed,
     pub notices: Vec<String>,
@@ -405,7 +371,6 @@ impl Model {
                 .collect(),
         );
         self.claimed.observe_window(&mut snapshot);
-        self.global = self.routing.global_link(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.initiative_ids = InitiativeIds(std::sync::Arc::new(
             self.active_projects()
@@ -585,32 +550,6 @@ impl Model {
             .insert(repo.root.clone(), (main.to_owned(), targets));
     }
 
-    fn read_factory(&mut self) {
-        let mut paths = self
-            .remotes
-            .iter()
-            .filter_map(|(root, remote)| {
-                remote
-                    .repo()
-                    .filter(|repo| repo.slug().eq_ignore_ascii_case("rpmessner/skills"))?;
-                let Ok(main) = docket_core::Repository::main_checkout(root) else {
-                    return None;
-                };
-                Some(main.join("factory/factory.yaml"))
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        if paths.len() == 1
-            && let Some(path) = paths.pop_first()
-        {
-            if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
-                self.observe(parent);
-            }
-            if let Ok(blueprint) = docket_core::factory::Blueprint::read(&path) {
-                self.factory = Some(blueprint);
-            }
-        }
-    }
-
     fn read_requests(&mut self, data: &Config) {
         let requests = docket_platform::data_dir()
             .and_then(|dir| docket_core::onboarding::pending(&dir, &data.routing));
@@ -621,46 +560,14 @@ impl Model {
                 .push(format!("Could not read repo requests: {e}")),
         }
     }
-    fn read_checkins(&mut self) {
-        let Ok(dir) = docket_platform::data_dir() else {
-            return;
-        };
-        // Slot ranking opens and appends wait history in this same directory.
-        // Only records consumed by the model can invalidate this snapshot.
-        for name in [
-            docket_core::store_paths::REQUESTS,
-            docket_core::checkins::REGISTRY_FILE,
-            docket_core::checkins::RECEIPT_FILE,
-        ] {
-            let path = dir.join(name);
-            if let Some(watch) = &self.watch
-                && let Err(error) = watch.file(&path)
-            {
+    fn watch_requests(&mut self) {
+        if let (Some(watch), Some(dir)) = (&self.watch, &self.data_dir) {
+            let path = dir.join(docket_core::store_paths::REQUESTS);
+            if let Err(error) = watch.file(&path) {
                 self.notices
                     .push(format!("Could not watch {}: {error}.", path.display()));
             }
         }
-        self.read_checkins_from(&dir);
-    }
-    fn read_checkins_from(&mut self, dir: &Path) {
-        let path = dir.join(docket_core::checkins::REGISTRY_FILE);
-        match docket_core::checkins::Registry::read(&path) {
-            Ok(registry) => self.checkins.registry = Ok(registry),
-            Err(_error) => {
-                let message = String::from("Could not read machine check-ins.");
-                self.checkins.registry = Err(message.clone());
-                self.notices.push(message);
-            }
-        }
-        self.checkins.receipt = docket_core::checkins::InstallReceipt::read(
-            &dir.join(docket_core::checkins::RECEIPT_FILE),
-        )
-        .into_iter()
-        .flatten()
-        .next();
-    }
-    fn read_data_dir(&mut self) {
-        self.data_dir = docket_platform::data_dir().into_iter().next();
     }
 
     pub(super) fn read(config: &Path) -> Self {
@@ -674,7 +581,7 @@ impl Model {
         }
         config.clone_into(&mut model.config_path);
         model.registry_dir = docket_platform::registry_dir();
-        model.read_data_dir();
+        model.data_dir = docket_platform::data_dir().into_iter().next();
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }
@@ -697,7 +604,7 @@ impl Model {
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
         if docket_platform::window_config().is_ok_and(|p| p == config) {
-            model.read_checkins();
+            model.watch_requests();
             if let Ok(data) = &config_data {
                 model.read_requests(data);
             }
@@ -759,8 +666,7 @@ impl Model {
                 .notices
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
-        model.read_factory();
-        (model.stages, model.status_records) = model.stage_feed.read();
+        model.status_records = model.stage_feed.read();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
         model
@@ -875,10 +781,7 @@ mod tests {
                 .poll(&mut Context::from_waker(Waker::noop()))
                 .is_ready()
         );
-        assert_eq!(
-            model.stage_feed.read().0[root]["test-1"],
-            crate::graph::stages::Stage::new("review", true, None)
-        );
+        assert!(model.stage_feed.read()[root].contains_key("test-1"));
     }
 
     #[test]
@@ -970,18 +873,5 @@ mod tests {
             loading(Duration::from_millis(201)),
             Some("Reading tickets…")
         );
-    }
-    #[test]
-    fn corrupt_checkins_adds_notice_without_claiming_empty() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().expect("dir");
-        std::fs::File::create(dir.path().join(docket_core::checkins::REGISTRY_FILE))
-            .expect("create")
-            .write_all(b"{corrupt")
-            .expect("write");
-        let mut model = Model::default();
-        model.read_checkins_from(dir.path());
-        assert!(model.checkins.registry.is_err());
-        assert_eq!(model.notices, ["Could not read machine check-ins."]);
     }
 }

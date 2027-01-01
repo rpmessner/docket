@@ -300,7 +300,7 @@ fn standalone_confirm_swaps_accept_for_send_and_keeps_the_recommendation_in_the_
         s.draw();
         assert!(s.bounds(&menu).right() < s.bounds("Send answer").left());
         assert!(!s.visible("Accept"));
-        s.bounds("Open chat");
+        s.bounds("Chat about this");
         kit::key(&mut s, "tab"); // Chat
         kit::key(&mut s, "tab"); // ⋯
         kit::key(&mut s, "down");

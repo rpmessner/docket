@@ -40,46 +40,24 @@ fn absolute(path: &Path) -> io::Result<&str> {
         })
 }
 
-/// The stable path for a running docket binary. `current_exe` resolves the
-/// updater's selector, so a managed build maps back to the stable CLI path.
-/// Never pin a launch to one build.
-fn stable_binary(binary: &Path, home: &Path) -> PathBuf {
-    let managed = binary
-        .strip_prefix(home.join(".local/share/docket/updater"))
-        .is_ok_and(|path| {
-            path.starts_with("current")
-                || (path.components().count() == 3
-                    && path.as_os_str().as_encoded_bytes().starts_with(b"build-")
-                    && path.ends_with("bin/docket"))
-        });
-    if managed {
-        home.join(".cargo/bin/docket")
-    } else {
-        binary.to_owned()
-    }
-}
-
 /// The installed docket to relaunch the window with, resolved as the menu entry
 /// is. An in-place reinstall leaves Linux's exe link reading `<path> (deleted)`;
 /// that path then holds the new build.
-fn installed_binary(exe: &Path, home: &Path) -> PathBuf {
-    let exe = exe
-        .to_str()
+fn installed_binary(exe: &Path) -> PathBuf {
+    exe.to_str()
         .and_then(|s| s.strip_suffix(" (deleted)"))
-        .map_or_else(|| exe.to_owned(), PathBuf::from);
-    stable_binary(&exe, home)
+        .map_or_else(|| exe.to_owned(), PathBuf::from)
 }
 
 /// # Errors
-/// Fails if the running executable or the home directory cannot be found.
+/// Fails if the running executable cannot be found.
 pub fn relaunch_binary() -> io::Result<PathBuf> {
-    let home = env::home_dir().ok_or_else(|| io::Error::other("no home directory"))?;
-    Ok(installed_binary(&env::current_exe()?, &home))
+    Ok(installed_binary(&env::current_exe()?))
 }
 
 fn entry(binary: &Path, home: &Path) -> io::Result<String> {
     // Exec quoting is decoded after desktop string escapes, not by a shell.
-    let exec = absolute(&stable_binary(binary, home))?
+    let exec = absolute(binary)?
         .replace('\\', r"\\\\")
         .replace('"', r#"\\""#)
         .replace('$', r"\\$")
@@ -344,29 +322,13 @@ mod tests {
     }
 
     #[test]
-    fn managed_menu_survives_a_generation_change() {
-        let home = Path::new("/home/viewer");
-        let binary = home.join(".local/share/docket/updater/build-123/bin/docket");
-        let text = super::entry(&binary, home).expect("desktop entry");
-        assert!(text.contains("Exec=\"/home/viewer/.cargo/bin/docket\" ui"));
-    }
-
-    #[test]
-    fn relaunch_follows_an_in_place_reinstall_and_the_managed_link() {
-        let home = Path::new("/home/viewer");
+    fn relaunch_follows_an_in_place_reinstall() {
         assert_eq!(
-            super::installed_binary(Path::new("/home/viewer/.cargo/bin/docket (deleted)"), home),
+            super::installed_binary(Path::new("/home/viewer/.cargo/bin/docket (deleted)")),
             Path::new("/home/viewer/.cargo/bin/docket")
         );
         assert_eq!(
-            super::installed_binary(
-                &home.join(".local/share/docket/updater/build-123/bin/docket"),
-                home
-            ),
-            home.join(".cargo/bin/docket")
-        );
-        assert_eq!(
-            super::installed_binary(Path::new("/opt/docket"), home),
+            super::installed_binary(Path::new("/opt/docket")),
             Path::new("/opt/docket")
         );
     }

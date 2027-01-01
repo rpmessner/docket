@@ -328,10 +328,8 @@ impl Shell {
                 )
             } else if state == State::Failing {
                 "Checks must pass before approval".into()
-            } else if p.review.source.is_local() && !p.evidence.pictures().is_empty() {
-                "Missing local picture blocks approval".into()
             } else {
-                "Design evidence is missing".into()
+                "Pull request was sent back".into()
             };
             (text, t.colors[2])
         };
@@ -471,22 +469,6 @@ impl Shell {
             return (done, note);
         }
         if state == State::Checking {
-            if p.evidence == Evidence::Checking {
-                return (
-                    button(Face::Busy("Checking…")),
-                    ("Approval waits for verified pictures".into(), wait),
-                );
-            }
-            if p.evidence
-                .pictures()
-                .iter()
-                .any(|pic| matches!(pic.state, picture::State::Checking | picture::State::Trying))
-            {
-                return (
-                    button(Face::Busy("Loading…")),
-                    ("Loading required pictures…".into(), wait),
-                );
-            }
             return (
                 button(Face::Disabled),
                 ("Design evidence could not be verified".into(), bad),
@@ -558,7 +540,10 @@ impl Shell {
                 }));
         let note = self.pulls.failure(&p.url).map_or_else(
             || {
-                let text = if p.open_blockers().is_empty() {
+                let text = if p.open_blockers().is_empty()
+                    && p.review.gaps.is_empty()
+                    && p.evidence.pictures().is_empty()
+                {
                     "Send back is available only for blockers"
                 } else {
                     ""
@@ -673,10 +658,8 @@ impl Shell {
         let (send, (reason, color)) = self.fix_button(repo, p, state, true, t, cx);
         let why = if state == State::Conflicts {
             "Resolve conflicts with the base branch first."
-        } else if state == State::Failing {
-            "Checks must pass before approval."
         } else {
-            "Required design evidence is missing."
+            "Checks must pass before approval."
         };
         let items = vec![Item::refused("Approve", Icon::Approved, why)];
         column = column.child(pull_note(reason, color, false, cx));
@@ -739,7 +722,7 @@ impl Shell {
             State::Release => return muted("Release branch"),
             State::Stacked => return muted("Waiting for the one below it."),
             State::Unrecorded => return muted("Not from Docket. Managed on GitHub."),
-            State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
+            State::Failing | State::Conflicts | State::SentBack => {
                 let (send, note) = self.fix_button(repo, p, state, false, t, cx);
                 (
                     send,
