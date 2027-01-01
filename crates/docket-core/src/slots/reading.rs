@@ -12,7 +12,7 @@ use super::{
         self, Claim, CollisionInput, CollisionObservation, CollisionVerdict, Footprint,
         GitSnapshot, Missing, RosterMark, Target,
     },
-    history::{Event as Line, GrantLapses, WaitLine},
+    history::{Event as Line, GrantLapses, GrantPolicy, WaitLine},
     lifecycle::{self, Effect, Event, State},
     pause, rank, snapshot,
 };
@@ -277,6 +277,7 @@ struct Record {
     granted: Option<(Timestamp, Slot)>,
     /// The grant identity survives until the launch starts or is canceled.
     grant_id: Option<usize>,
+    grant_policy: Option<GrantPolicy>,
     scheduled_at: Option<Timestamp>,
     /// Enforced grants and launches also retain a collision pin.
     reservation: Option<AdmissionGrant>,
@@ -300,6 +301,7 @@ impl Record {
             go_at: None,
             granted: None,
             grant_id: None,
+            grant_policy: None,
             scheduled_at: None,
             reservation: None,
             started_claims: BTreeMap::new(),
@@ -500,6 +502,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
                 grant_id: line.slot_id(index),
+                grant_policy: line.grant_policy,
                 scheduled_at: line.scheduled_at,
                 reservation: matches!(line.event, Line::Granted | Line::Redeemed)
                     .then(|| line.admission.as_deref().cloned())
@@ -909,7 +912,7 @@ fn observe(
             if let Some(kind) = first_join {
                 record.job = kind;
             }
-            let turn = turn_evidence(&record, seen, id, working);
+            let turn = turn_evidence(&record, seen.live_builds.get(id), working, owner_stopped);
             // The foreman offer was durably recorded under this machine lock
             // after the normal rank revalidated this exact grant. It consumes
             // the grant even if the run finished before the next observation.
@@ -1209,11 +1212,11 @@ fn observation<'a>(seen: &Seen<'a>, ticket: &str) -> Option<&'a BuildObservation
 
 fn turn_evidence<'a>(
     record: &Record,
-    seen: &Seen<'a>,
-    ticket: &str,
+    terminal: Option<&'a Option<BuildObservation>>,
     working: bool,
+    owner_stopped: bool,
 ) -> TurnEvidence<'a> {
-    let build = observation(seen, ticket);
+    let build = terminal.and_then(Option::as_ref);
     let tracked = build.zip(record.terminal_turn.as_ref());
     let startup = build.and_then(|build| {
         build
@@ -1228,7 +1231,7 @@ fn turn_evidence<'a>(
         }) {
             return TurnEvidence::Stopped;
         }
-        return if let Some(turn) = startup.filter(|_| !seen.owner_stopped.contains(ticket)) {
+        return if let Some(turn) = startup.filter(|_| !owner_stopped) {
             TurnEvidence::Startup(turn)
         } else if working {
             TurnEvidence::Working
@@ -1237,7 +1240,7 @@ fn turn_evidence<'a>(
         };
     }
     if record.state == State::Starting
-        && !seen.owner_stopped.contains(ticket)
+        && !owner_stopped
         && startup.is_some_and(|turn| record.terminal_turn.as_ref() == Some(turn))
     {
         return TurnEvidence::StillStarting;
@@ -1252,12 +1255,12 @@ fn turn_evidence<'a>(
     }
     if (record.job == JobKind::New || record.state == State::Starting)
         && let Some(turn) = build.and_then(BuildObservation::initial_idle_turn)
-        && !seen.owner_stopped.contains(ticket)
+        && !owner_stopped
     {
         return TurnEvidence::Startup(turn);
     }
     let started = match record.job {
-        JobKind::New | JobKind::DesignRound => seen.live_builds.contains_key(ticket),
+        JobKind::New | JobKind::DesignRound => terminal.is_some(),
         JobKind::FixRound => {
             tracked.is_some_and(|(build, before)| build.identity.advanced_from(before))
         }
@@ -1315,7 +1318,10 @@ fn grant(
             line.place = places.get(grant.ticket.as_str()).copied();
             line.why = Some(grant.why);
             line.go_at = record.go_at;
-            line.total = Some(seen.settings.total);
+            line.total = (!ranked.cutover).then_some(seen.settings.total);
+            if ranked.cutover {
+                line.grant_policy = Some(GrantPolicy::LegacyFinish);
+            }
             line.scheduled_at = scheduling_revision(seen, &grant.ticket, grant.kind);
             record.log_grant(&mut line);
             if record.job == JobKind::FixRound {
@@ -1464,6 +1470,7 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
             history,
             attempts: &BuildAttempts::new(),
             priority: None,
+            cutover: None,
         },
     );
     reading.collect_grant_lapses(history);
@@ -1518,6 +1525,8 @@ pub struct ManagedRuns<'a> {
     pub coordinator: bool,
     /// Leave new grants for the connected foreman to rank and offer together.
     pub priority: Option<ForemanPriority<'a>>,
+    /// Observe legacy starts, but admit only these explicitly requested finishing jobs.
+    pub cutover: Option<&'a BTreeMap<String, JobKind>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1550,6 +1559,131 @@ impl ManagedRuns<'_> {
                 .consumed
                 .and_then(|grants| grants.get(ticket))
                 .is_some_and(|grant| Some(*grant) == record.grant_id)
+    }
+}
+
+/// Legacy launch state that can still race a Foreman offer during the cutover.
+/// An unused grant may be taken over, but a redeemed launch or self build belongs
+/// to its existing launcher even before Herdr can see it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LegacyStart {
+    Waiting(JobKind),
+    Grant {
+        id: usize,
+        job: JobKind,
+    },
+    InFlight(JobKind),
+    /// An owner stop was observed; clearing it allows a resume.
+    Paused,
+}
+
+#[must_use]
+pub fn legacy_starts(history: &[WaitLine]) -> BTreeMap<String, LegacyStart> {
+    project_legacy_starts(replay(history).records)
+}
+
+fn project_legacy_starts(records: Records) -> BTreeMap<String, LegacyStart> {
+    records
+        .into_iter()
+        .filter_map(|(id, record)| {
+            let launch = match record.state {
+                State::Waiting => LegacyStart::Waiting(record.job),
+                // A finishing ask can rejoin after a wait made it leave the line.
+                State::NotStartable if record.job.finishing() => LegacyStart::Waiting(record.job),
+                State::Paused => LegacyStart::Paused,
+                State::Granted => LegacyStart::Grant {
+                    id: record.grant_id?,
+                    job: record.job,
+                },
+                State::Launching | State::Starting => LegacyStart::InFlight(record.job),
+                State::Running if record.holds_self() => LegacyStart::InFlight(record.job),
+                State::NotStartable | State::Running | State::Stopped | State::Done => return None,
+            };
+            Some((id, launch))
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+pub struct LegacyPickups {
+    pub starts: BTreeMap<String, LegacyStart>,
+    pub pickups: BTreeMap<String, Timestamp>,
+    pub lines: Vec<WaitLine>,
+}
+
+/// Record the pickups seen by the first Herdr scan, under the launch lock.
+/// Use the same launch proof and lifecycle as a slot read, without ranking or
+/// making any decisions about missing terminals or new admissions. A Started
+/// receipt for the same Ready move also repairs an interrupted board pickup.
+#[must_use]
+pub fn legacy_positive_pickups(
+    history: &[WaitLine],
+    ready: &BTreeMap<String, Timestamp>,
+    live: &BTreeMap<String, Option<BuildObservation>>,
+    working: &BTreeSet<String>,
+    at: Timestamp,
+) -> LegacyPickups {
+    let Replayed {
+        mut records,
+        mut starts,
+        mut pauses,
+        ..
+    } = replay(history);
+    let mut pickups: BTreeMap<_, _> = history
+        .iter()
+        .filter_map(|line| {
+            let revision = *ready.get(&line.ticket)?;
+            (line.event == Line::Started && line.scheduled_at == Some(revision))
+                .then(|| (line.ticket.clone(), revision))
+        })
+        .collect();
+    let mut lines = Vec::new();
+    for (id, revision) in ready {
+        if *revision > at
+            || pickups.contains_key(id)
+            || !(live.contains_key(id) || working.contains(id))
+        {
+            continue;
+        }
+        let record = records.entry(id.clone()).or_insert_with(|| Record::new(id));
+        let working = working.contains(id);
+        let turn = turn_evidence(record, live.get(id), working, false);
+        if record.state == State::Running && working {
+            pickups.insert(id.clone(), *revision);
+            continue;
+        }
+        let observed = Now {
+            turn,
+            access: Access::Stays,
+            held: false,
+            must_redeem: record.reservation.is_some(),
+            expires: None,
+            at,
+        };
+        if let Some(fired) = event(record.state, observed)
+            && let Ok(step) = lifecycle::step(record.state, fired)
+            && step
+                .effects
+                .iter()
+                .any(|effect| logged(*effect) == Some(Line::Started))
+        {
+            let startup = if let TurnEvidence::Startup(turn) = turn {
+                Some(turn)
+            } else {
+                None
+            };
+            pickups.insert(id.clone(), *revision);
+            let mut pickup = apply(record, id, &step, at, startup, &mut starts, &mut pauses);
+            for line in pickup.iter_mut().filter(|line| line.event == Line::Started) {
+                line.scheduled_at = Some(*revision);
+            }
+            lines.extend(pickup);
+        }
+    }
+    LegacyPickups {
+        starts: project_legacy_starts(records),
+        pickups,
+        lines,
     }
 }
 
@@ -1595,6 +1729,7 @@ fn read_prepared(
         history,
         attempts,
         priority: managed.priority,
+        cutover: managed.cutover,
     };
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
@@ -2019,6 +2154,7 @@ struct CollisionRead<'a> {
     history: &'a [WaitLine],
     attempts: &'a BuildAttempts<'a>,
     priority: Option<ForemanPriority<'a>>,
+    cutover: Option<&'a BTreeMap<String, JobKind>>,
 }
 
 #[derive(Default)]
@@ -2182,7 +2318,8 @@ fn revalidate(
     let mut checked = BTreeMap::new();
     let mut releases = Vec::new();
     for (id, record) in &replayed.records {
-        if record.state != State::Granted {
+        if record.state != State::Granted || record.grant_policy == Some(GrantPolicy::LegacyFinish)
+        {
             continue;
         }
         if seen.scheduling.is_some()
@@ -2311,6 +2448,7 @@ type Scores = BTreeMap<String, (JobKind, CollisionObservation)>;
 
 #[derive(Default)]
 struct Ranked {
+    cutover: bool,
     grants: Vec<super::Grant>,
     pins: BTreeMap<String, AdmissionGrant>,
     last_grant_id: usize,
@@ -2451,6 +2589,22 @@ fn select(
         .filter(|job| !skip.contains(job.ticket.as_str()))
         .cloned()
         .collect();
+    if let Some(finishing) = read.cutover {
+        // Keep the old grant/redeem handshake, but do not rank or reserve capacity.
+        ranked.cutover = true;
+        ranked.grants = candidates
+            .into_iter()
+            .filter(|job| job.kind.finishing() && finishing.get(&job.ticket) == Some(&job.kind))
+            .map(|job| super::Grant {
+                ticket: job.ticket,
+                project: job.project,
+                kind: job.kind,
+                slot: Slot::Shared,
+                why: super::Why::Room,
+            })
+            .collect();
+        return ranked;
+    }
     let enforce = read.projects.values().any(|project| project.enforce);
     if !enforce {
         ranked.grants = rank(

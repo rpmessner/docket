@@ -722,18 +722,11 @@ pub fn run() -> io::Result<()> {
     launch(None, true)
 }
 
-/// Open the window with the shared capacity reader used by the CLI.
-/// # Errors
-/// Returns setup and window creation failures.
-pub fn run_with_slots(read_slots: SlotReader) -> io::Result<()> {
-    launch(Some(read_slots), true)
-}
-
 /// Start a replacement without activating it or requesting focus.
 /// # Errors
 /// Returns setup and window creation failures.
-pub fn run_replacement(read_slots: SlotReader) -> io::Result<()> {
-    launch(Some(read_slots), false)
+pub fn run_replacement() -> io::Result<()> {
+    launch(None, false)
 }
 
 fn launch(read_slots: Option<SlotReader>, activate: bool) -> io::Result<()> {

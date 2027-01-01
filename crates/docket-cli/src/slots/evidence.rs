@@ -1,6 +1,7 @@
 //! Design readiness and terminal observations used for admission.
 use docket_core::{
     Repository, Ticket,
+    column::Column,
     herdr::{Build, Snapshot, Turn},
     question::{Questions, design_wait},
     steps::{State, Steps},
@@ -10,6 +11,53 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
 };
+
+pub(super) fn buildable_card(repo: &Repository, ticket: &Ticket) -> bool {
+    ticket.on_board()
+        && ticket.schedulable()
+        && ticket
+            .blocked_by
+            .iter()
+            .all(|id| repo.blocker_closed(ticket, id))
+}
+
+fn ready_card(repo: &Repository, ticket: &Ticket) -> bool {
+    ticket.column() == Column::Ready && buildable_card(repo, ticket)
+}
+
+pub(crate) fn owner_stop_card(ticket: &Ticket) -> bool {
+    ticket.column() == Column::Blocked
+        && ticket
+            .column_move()
+            .and_then(docket_core::column::Move::wait_target)
+            .is_some_and(|target| {
+                docket_core::instruction::binding_stop_target(ticket, target) == Ok(true)
+            })
+}
+
+pub(crate) fn legacy_finishing_card(repo: &Repository, ticket: &Ticket) -> bool {
+    matches!(
+        ticket.column(),
+        Column::Ready | Column::InProgress | Column::Review
+    ) && buildable_card(repo, ticket)
+}
+
+pub(crate) fn foreman_card(repo: &Repository, ticket: &Ticket) -> bool {
+    ready_card(repo, ticket)
+        && ticket
+            .column_move()
+            .is_some_and(|moved| moved.cause() != docket_core::column::Event::QueueFix)
+}
+
+pub(crate) fn ready_for_foreman(repo: &Repository) -> io::Result<Vec<&Ticket>> {
+    let mut ready = repo.list(None, None);
+    ready.retain(|ticket| foreman_card(repo, ticket));
+    if !ready.is_empty() {
+        let facts = Facts::read(repo)?;
+        ready.retain(|ticket| facts.design(ticket).is_none() || facts.design_round(ticket));
+    }
+    Ok(ready)
+}
 
 #[derive(Default)]
 pub(super) struct Facts {

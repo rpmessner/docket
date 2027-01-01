@@ -12,7 +12,9 @@ use docket_core::{
         collision::{Blocker, CollisionVerdict},
         history::NoticeResult,
         lifecycle::State,
-        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, Refusal, UNGRANTED},
+        reading::{
+            Action, CollisionWait, Launch, Live, Queued, Reading, Refusal, UNGRANTED, foreman_start,
+        },
     },
 };
 use serde::{Deserialize, Serialize, de::value::StrDeserializer};
@@ -132,17 +134,21 @@ struct Excluded {
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
     let config = Config::read()?;
-    // An unset total keeps the no-limit path: nothing is ranked or granted.
-    let machine = limits
-        .global
-        .map(|_| crate::slots::Machine::load(repo, &config))
+    // A connected legacy launcher can still read its issued grant without a total.
+    let cutover = limits.global.is_none() && crate::connect::connected()?;
+    let machine = (limits.global.is_some() || cutover)
+        .then(|| crate::slots::Machine::load(repo, &config))
         .transpose()?;
     let repo = machine
         .as_ref()
         .map_or(repo, |machine| machine.reader_repo(repo));
     let (snapshot, slots, settings) = if let Some(machine) = &machine {
         let settings = BuildSettings::new(&limits, &config, machine.caps(repo));
-        let (snapshot, slots) = machine.read(repo, &config, &settings, None)?;
+        let (snapshot, slots) = if cutover {
+            machine.read_cutover(repo, &config, None, &BTreeMap::new())?
+        } else {
+            machine.read(repo, &config, &settings, None)?
+        };
         (snapshot, slots, settings)
     } else {
         read_unranked(repo, &limits, &config)
@@ -356,7 +362,8 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     }
     let action = slot_action(args, ticket)?;
     let limits = Limits::read(&docket_platform::window_config()?)?;
-    if limits.global.is_none() {
+    let cutover = limits.global.is_none() && crate::connect::connected()?;
+    if limits.global.is_none() && !cutover {
         return Err(refusal(
             RefusalCode::NoAction,
             "No total is set, so docket grants no slots. Start work as before.",
@@ -366,7 +373,22 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let config = Config::read()?;
     let machine = crate::slots::Machine::load(&repo, &config)?;
     let settings = BuildSettings::new(&limits, &config, machine.caps(&repo));
-    let (_snapshot, slots) = machine.read(&repo, &config, &settings, Some(action))?;
+    let (_, slots) = if cutover {
+        let finishing = match action {
+            Action::Ask { job, .. } if !foreman_start(job, false) => {
+                BTreeMap::from([(ticket.to_owned(), job)])
+            }
+            Action::Ask { .. }
+            | Action::Withdraw { .. }
+            | Action::TakeSelf { .. }
+            | Action::Redeem { .. }
+            | Action::LaunchFailed { .. }
+            | Action::Release { .. } => BTreeMap::new(),
+        };
+        machine.read_cutover(&repo, &config, Some(action), &finishing)?
+    } else {
+        machine.read(&repo, &config, &settings, Some(action))?
+    };
     let reading = match slots {
         Slots::Ranked(reading) => reading,
         Slots::Refused(reason) => {

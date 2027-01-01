@@ -1,8 +1,7 @@
 use super::{Config, Machine, Path, PathBuf, Read, Reader, Repository, Slots, io, poll::Poll};
+use docket_core::capacity::BuildSettings;
 use docket_core::store_paths;
-use docket_core::{capacity::BuildSettings, herdr};
 use docket_platform::FileStamp;
-use docket_window::{SlotInput, SlotObservation, SlotReader, SlotReading};
 use std::{collections::BTreeMap, fs};
 
 #[derive(Default)]
@@ -157,62 +156,6 @@ impl Projects {
         }
         Ok(self.loaded.as_ref())
     }
-}
-
-/// Own one set of derived inputs per window, off the UI thread.
-pub(crate) fn reader() -> SlotReader {
-    let mut projects = Projects::default();
-    let mut poll = Poll::default();
-    Box::new(move |input| observe(input, &mut projects, &mut poll))
-}
-
-fn observe(
-    input: SlotInput,
-    projects: &mut Projects,
-    poll: &mut Poll,
-) -> io::Result<SlotObservation> {
-    let SlotInput {
-        config,
-        limits,
-        roots,
-        collision_rosters,
-    } = input;
-    let blocker_config = Config::read().into_iter().next();
-    let blocker_roots = blocker_config.as_ref().map(|c| c.repos.as_slice());
-    let Some((reader, machine)) = projects.read(&roots, &config, blocker_roots, |root| {
-        Repository::load_with(root, blocker_roots)
-    })?
-    else {
-        return Ok(SlotObservation {
-            snapshot: herdr::window_snapshot().into_iter().next(),
-            slots: SlotReading::Loading,
-        });
-    };
-    let settings = machine.rank_settings(
-        reader,
-        &BuildSettings::new(&limits, &config, machine.caps(reader)),
-    )?;
-    let (snapshot, slots) = machine.read_with(
-        reader,
-        &config,
-        &settings,
-        Reader::Window,
-        Read {
-            snapshot: herdr::window_observer(),
-            data_dir: docket_platform::data_dir(),
-            poll: Some(poll),
-            pulls: |root: &Path| super::Pulls {
-                roster: collision_rosters.get(root).cloned(),
-            },
-            notify: |lines: &[super::WaitLine]| machine.notify(reader, &config, lines),
-        },
-    )?;
-    let slots = match slots {
-        Slots::Ranked(reading) => SlotReading::Ranked(reading),
-        Slots::Paused(error) => SlotReading::paused(&error),
-        Slots::Unranked | Slots::Refused(_) => SlotReading::Loading,
-    };
-    Ok(SlotObservation { snapshot, slots })
 }
 
 #[cfg(test)]

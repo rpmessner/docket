@@ -523,6 +523,33 @@ fn status_vocabulary_children_column() {
 }
 
 #[test]
+fn ready_cards_have_no_slot_wait_in_the_window() {
+    let out = env::var_os("DOCKET_READY_SHOTS").map(PathBuf::from);
+    for (width, name) in [(1198., "1198"), (658., "658")] {
+        let mut s = atlas_status_fixture(width);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.model.as_mut().unwrap().limits.global = Some(0);
+        });
+        go_action(&mut s, Action::Board);
+        s.bounds("Column Ready (1)");
+        s.bounds("Board card atlas-1.2");
+        s.shell.update(&mut s.app, |shell, _| {
+            let repo = shell.repo().expect("Atlas project");
+            let ready = repo.get("atlas-1.2").expect("Ready ticket");
+            let blocked = repo.get("atlas-1.1").expect("Blocked ticket");
+            assert!(shell.column_display(repo, ready).reason.is_none());
+            assert_eq!(
+                shell.column_display(repo, blocked).reason.as_deref(),
+                Some("Wait for the walkthrough")
+            );
+        });
+        if let Some(out) = out.as_deref() {
+            capture(&mut s, Some(out), "board", name, false);
+        }
+    }
+}
+
+#[test]
 fn status_vocabulary_captures() {
     let Some(dir) = env::var_os("DOCKET_STATUS_SHOTS") else {
         return;
